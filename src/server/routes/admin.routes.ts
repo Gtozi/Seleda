@@ -1065,14 +1065,34 @@ router.delete('/organizations/:id', authenticate, requirePermission('settings:ma
 // ── Tenant Data Export / Import / Delete ─────────────────────────────────
 
 const TENANT_DATA_TABLES = [
-  'properties', 'rooms', 'room_types', 'rate_plans', 'packages', 'seasons',
-  'reservations', 'guests', 'folios', 'folio_lines', 'folio_payments',
-  'housekeeping_task_mgmt', 'guest_requests', 'work_requests',
-  'spa_appointments', 'fb_table_reservations', 'fb_room_service_orders',
-  'banquet_events', 'transport_requests', 'outlets', 'menu_items', 'ingredients',
-  'inventory_items', 'inventory_grns', 'inventory_stock_movements',
-  'journal_entries', 'journal_lines', 'employees',
+  'properties', 'room_types', 'rooms', 'seasons', 'rate_plans', 'packages',
+  'yield_policies', 'rms_promotions', 'corporate_accounts', 'guests',
+  'reservations', 'chart_of_accounts', 'folios', 'folio_lines', 'folio_payments',
+  'cashier_shifts', 'group_profiles', 'group_bookings', 'group_blocks',
+  'pre_registrations', 'guest_services', 'guest_requests',
+  'guest_communications', 'guest_feedback', 'lost_found', 'mobile_check_ins',
+  'digital_keys', 'guest_notifications', 'guest_faqs', 'guest_payment_methods',
+  'loyalty_transactions', 'public_testimonials',
+  'housekeeping_task_mgmt', 'hk_linen_stock', 'hk_amenity_stock',
+  'housekeeping_maintenance_issues', 'housekeeping_communication_messages',
+  'outlets', 'fb_kds_stations', 'menu_items', 'ingredients', 'recipes',
+  'fb_room_service_menu_items', 'orders', 'fb_room_service_orders',
+  'fb_table_reservations',
+  'uinv_stores', 'uinv_items', 'uinv_stock_balances', 'uinv_stock_ledger',
+  'inventory_items', 'inventory_suppliers', 'inventory_grns',
+  'inventory_stock_movements', 'vendors',
+  'eng_technicians', 'spare_parts', 'pm_schedules', 'work_requests', 'work_orders',
+  'accounting_periods', 'bank_accounts', 'ap_vendors', 'ap_bills',
+  'journal_entries', 'journal_lines', 'fixed_assets', 'admin_tax_rules',
+  'employees', 'sales_leads', 'sales_proposals', 'sales_contracts',
+  'banquet_venues', 'banquet_events',
+  'spa_treatments', 'spa_therapists', 'spa_rooms', 'spa_appointments',
+  'transport_config_items', 'transport_vehicles', 'transport_drivers',
+  'transport_requests', 'airport_shuttle_requests', 'sec_incidents',
+  'admin_departments', 'admin_feature_flags', 'admin_devices',
 ];
+
+const NO_TENANT_COL_TABLES = new Set(['banquet_events']);
 
 // Export all data for a tenant (table-by-table JSON dump)
 router.get('/tenants/:tenantId/export', authenticate, requireSuperAdmin, async (req, res) => {
@@ -1149,7 +1169,7 @@ router.delete('/tenants/:tenantId/data', authenticate, requireSuperAdmin, async 
   }
 });
 
-// Import tenant data from JSON export
+// Import tenant data from JSON export or Excel workbook payload
 router.post('/tenants/:tenantId/import', authenticate, requireSuperAdmin, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) {
     return res.status(503).json({ error: 'Database not configured' });
@@ -1166,16 +1186,51 @@ router.post('/tenants/:tenantId/import', authenticate, requireSuperAdmin, async 
     let imported = 0;
     const errors: string[] = [];
 
-    for (const [table, rows] of Object.entries(tables)) {
-      if (!Array.isArray(rows) || rows.length === 0) continue;
+    // Ensure referenced organization exists if properties are being imported
+    if (Array.isArray(tables.properties) && tables.properties.length > 0) {
+      const orgIds = Array.from(new Set(tables.properties.map((p: any) => p.organization_id).filter(Boolean)));
+      for (const orgId of orgIds) {
+        const { data: existingOrg } = await supabaseAdmin
+          .from('organizations')
+          .select('id')
+          .eq('id', orgId)
+          .maybeSingle();
+        if (!existingOrg) {
+          const { data: tenantRow } = await supabaseAdmin
+            .from('tenants')
+            .select('name, code')
+            .eq('id', tenantId)
+            .maybeSingle();
+          await supabaseAdmin.from('organizations').insert({
+            id: orgId,
+            org_name: tenantRow?.name || 'Imported Organization',
+            org_code: (tenantRow?.code || 'ORG').toUpperCase().slice(0, 16),
+            is_active: true,
+          });
+        }
+      }
+    }
+
+    // Warn on unknown sheets (ignoring documentation sheets like Instructions)
+    for (const table of Object.keys(tables)) {
+      if (table === 'Instructions' || table === 'README') continue;
       if (!TENANT_DATA_TABLES.includes(table)) {
         errors.push(`Skipped unknown table: ${table}`);
-        continue;
       }
+    }
+
+    // Upsert in dependency order so parent tables always land before child tables
+    for (const table of TENANT_DATA_TABLES) {
+      const rows = tables[table];
+      if (!Array.isArray(rows) || rows.length === 0) continue;
+
+      const payload = NO_TENANT_COL_TABLES.has(table)
+        ? rows
+        : rows.map((r: any) => ({ ...r, tenant_id: tenantId }));
 
       const { error } = await supabaseAdmin
         .from(table)
-        .upsert(rows.map((r: any) => ({ ...r, tenant_id: tenantId })));
+        .upsert(payload);
       if (error) {
         errors.push(`${table}: ${error.message}`);
       } else {

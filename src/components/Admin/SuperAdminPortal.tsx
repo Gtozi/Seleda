@@ -2738,8 +2738,43 @@ const TenantDataModal: React.FC<{ tenant: Tenant; onClose: () => void; onRefresh
     if (!importFile) return;
     setImporting(true);
     try {
-      const text = await importFile.text();
-      const data = JSON.parse(text);
+      let data: any;
+      const lowerName = importFile.name.toLowerCase();
+      if (lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls')) {
+        const XLSX = await import('xlsx');
+        const buf = await importFile.arrayBuffer();
+        const wb = XLSX.read(buf, { type: 'array' });
+        const sheetAliases: Record<string, string> = {
+          hk_comm_messages: 'housekeeping_communication_messages',
+        };
+        const parseCell = (val: any) => {
+          if (typeof val !== 'string') return val;
+          const trimmed = val.trim();
+          if (trimmed === '') return null;
+          if (trimmed === 'TRUE' || trimmed === 'true') return true;
+          if (trimmed === 'FALSE' || trimmed === 'false') return false;
+          if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+            try { return JSON.parse(trimmed); } catch { return val; }
+          }
+          return val;
+        };
+        const tables: Record<string, any[]> = {};
+        for (const sheetName of wb.SheetNames) {
+          if (sheetName === 'Instructions' || sheetName === 'README') continue;
+          const tableName = sheetAliases[sheetName] || sheetName;
+          const rawRows = XLSX.utils.sheet_to_json<Record<string, any>>(wb.Sheets[sheetName], { defval: null });
+          if (rawRows.length > 0) {
+            tables[tableName] = rawRows.map((row) =>
+              Object.fromEntries(Object.entries(row).map(([k, v]) => [k, parseCell(v)]))
+            );
+          }
+        }
+        data = { tables };
+      } else {
+        const text = await importFile.text();
+        data = JSON.parse(text);
+      }
+
       const response = await fetch(`${apiBase}/api/admin/tenants/${tenant.id}/import`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2748,7 +2783,7 @@ const TenantDataModal: React.FC<{ tenant: Tenant; onClose: () => void; onRefresh
       });
       if (response.ok) {
         const result = await response.json();
-        alert(`Imported ${result.imported} rows${result.errors?.length ? `\nErrors: ${result.errors.join(', ')}` : ''}`);
+        alert(`Imported ${result.imported} rows${result.errors?.length ? `\nNotes: ${result.errors.join(', ')}` : ''}`);
         setImportFile(null);
         onRefresh();
       } else {
@@ -2757,7 +2792,7 @@ const TenantDataModal: React.FC<{ tenant: Tenant; onClose: () => void; onRefresh
       }
     } catch (error) {
       console.error('Import failed:', error);
-      alert('Import failed - invalid JSON or network error');
+      alert('Import failed - invalid JSON/Excel file or network error');
     } finally {
       setImporting(false);
     }
@@ -2790,10 +2825,10 @@ const TenantDataModal: React.FC<{ tenant: Tenant; onClose: () => void; onRefresh
             <label className="flex flex-col items-center gap-2 p-4 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors cursor-pointer">
               <Upload size={24} className="text-blue-600" />
               <span className="text-sm font-medium text-slate-900 dark:text-white">Import Data</span>
-              <span className="text-xs text-slate-500">Upload backup JSON</span>
+              <span className="text-xs text-slate-500">Upload JSON or Excel (.xlsx)</span>
               <input
                 type="file"
-                accept=".json"
+                accept=".json,.xlsx,.xls"
                 onChange={(e) => setImportFile(e.target.files?.[0] || null)}
                 className="hidden"
               />
