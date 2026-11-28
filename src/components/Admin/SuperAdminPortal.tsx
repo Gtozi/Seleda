@@ -1823,6 +1823,7 @@ const PortalManagementTab: React.FC<{ tenants: Tenant[] }> = ({ tenants }) => {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [expandedDepartments, setExpandedDepartments] = useState<Set<string>>(new Set());
+  const [touchedKeys, setTouchedKeys] = useState<Set<string>>(new Set());
   const [dirty, setDirty] = useState(false);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
@@ -1874,6 +1875,7 @@ const PortalManagementTab: React.FC<{ tenants: Tenant[] }> = ({ tenants }) => {
           setGlobalToggles(data.globalToggles || {});
           setPortalEnabled(data.portalSettings?.enabled !== false);
           setCustomDomain(data.portalSettings?.customDomain || '');
+          setTouchedKeys(new Set());
           setDirty(false);
         } else {
           const err = await response.json().catch(() => ({}));
@@ -1905,6 +1907,7 @@ const PortalManagementTab: React.FC<{ tenants: Tenant[] }> = ({ tenants }) => {
       else copy[key] = next;
       return copy;
     });
+    setTouchedKeys(prev => new Set(prev).add(key));
     setDirty(true);
     setNotice(null);
   };
@@ -1916,6 +1919,7 @@ const PortalManagementTab: React.FC<{ tenants: Tenant[] }> = ({ tenants }) => {
       delete copy[key];
       return copy;
     });
+    setTouchedKeys(prev => new Set(prev).add(key));
     setDirty(true);
     setNotice(null);
   };
@@ -1946,6 +1950,7 @@ const PortalManagementTab: React.FC<{ tenants: Tenant[] }> = ({ tenants }) => {
         credentials: 'include',
         body: JSON.stringify({
           moduleToggles,
+          touchedKeys: Array.from(touchedKeys),
           portalSettings: {
             enabled: portalEnabled,
             customDomain: customDomain.trim() || null,
@@ -1959,6 +1964,7 @@ const PortalManagementTab: React.FC<{ tenants: Tenant[] }> = ({ tenants }) => {
           setPortalEnabled(data.portalSettings.enabled !== false);
           setCustomDomain(data.portalSettings.customDomain || '');
         }
+        setTouchedKeys(new Set());
         setDirty(false);
         setNotice({ type: 'success', message: 'Portal settings and module toggles saved successfully.' });
       } else {
@@ -2688,11 +2694,15 @@ const TenantDataModal: React.FC<{ tenant: Tenant; onClose: () => void; onRefresh
 
   const apiBase = getApiBaseUrl();
 
-  const handleExport = async () => {
+  const handleExport = async (format: 'json' | 'xlsx' = 'json') => {
     setExporting(true);
     try {
       const response = await fetch(`${apiBase}/api/admin/tenants/${tenant.id}/export`, { credentials: 'include' });
-      if (response.ok) {
+      if (!response.ok) {
+        alert('Export failed');
+        return;
+      }
+      if (format === 'json') {
         const blob = await response.blob();
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -2701,7 +2711,40 @@ const TenantDataModal: React.FC<{ tenant: Tenant; onClose: () => void; onRefresh
         a.click();
         URL.revokeObjectURL(url);
       } else {
-        alert('Export failed');
+        const payload = await response.json();
+        const tables = (payload?.tables || {}) as Record<string, Record<string, any>[]>;
+        const XLSX = await import('xlsx');
+        const wb = XLSX.utils.book_new();
+        const sheetAliases: Record<string, string> = {
+          housekeeping_communication_messages: 'hk_comm_messages',
+        };
+        const instructionsRows = [
+          { Step: '1', Topic: 'Overview', Details: `Exported from tenant "${tenant.name}" (${tenant.code}). Each tab corresponds to a database table.` },
+          { Step: '2', Topic: 'Re-importing', Details: 'Edit rows or add new ones, then upload this .xlsx file using Import Data in SuperAdmin.' },
+          { Step: '3', Topic: 'JSON Columns', Details: 'Cells containing JSON objects or arrays must remain valid JSON text.' },
+        ];
+        const instSheet = XLSX.utils.json_to_sheet(instructionsRows);
+        instSheet['!cols'] = [{ wch: 8 }, { wch: 20 }, { wch: 90 }];
+        XLSX.utils.book_append_sheet(wb, instSheet, 'Instructions');
+
+        for (const [tableName, rows] of Object.entries(tables)) {
+          if (!Array.isArray(rows) || rows.length === 0) continue;
+          const formatted = rows.map((r) => {
+            const obj: Record<string, any> = {};
+            for (const [k, v] of Object.entries(r)) {
+              if (k === 'tenant_id') continue;
+              obj[k] = v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : v;
+            }
+            return obj;
+          });
+          const ws = XLSX.utils.json_to_sheet(formatted);
+          const headers = Object.keys(formatted[0] || {});
+          ws['!cols'] = headers.map((h) => ({ wch: Math.min(42, Math.max(14, h.length + 4)) }));
+          const sheetName = (sheetAliases[tableName] || tableName).slice(0, 31);
+          XLSX.utils.book_append_sheet(wb, ws, sheetName);
+        }
+
+        XLSX.writeFile(wb, `tenant-${tenant.code}-${Date.now()}.xlsx`);
       }
     } catch (error) {
       console.error('Export failed:', error);
@@ -2812,15 +2855,27 @@ const TenantDataModal: React.FC<{ tenant: Tenant; onClose: () => void; onRefresh
 
         <div className="p-6 space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <button
-              onClick={handleExport}
-              disabled={exporting}
-              className="flex flex-col items-center gap-2 p-4 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors disabled:opacity-50"
-            >
+            <div className="flex flex-col items-center gap-2 p-4 border border-slate-200 dark:border-slate-700 rounded-lg">
               <Download size={24} className="text-emerald-600" />
               <span className="text-sm font-medium text-slate-900 dark:text-white">Export Data</span>
               <span className="text-xs text-slate-500">Download full tenant backup</span>
-            </button>
+              <div className="flex items-center gap-2 mt-1">
+                <button
+                  onClick={() => handleExport('xlsx')}
+                  disabled={exporting}
+                  className="px-2.5 py-1 text-xs font-medium bg-emerald-600 text-white rounded hover:bg-emerald-700 transition-colors disabled:opacity-50"
+                >
+                  Excel (.xlsx)
+                </button>
+                <button
+                  onClick={() => handleExport('json')}
+                  disabled={exporting}
+                  className="px-2.5 py-1 text-xs font-medium border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors disabled:opacity-50"
+                >
+                  JSON
+                </button>
+              </div>
+            </div>
 
             <label className="flex flex-col items-center gap-2 p-4 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors cursor-pointer">
               <Upload size={24} className="text-blue-600" />
@@ -2859,7 +2914,7 @@ const TenantDataModal: React.FC<{ tenant: Tenant; onClose: () => void; onRefresh
           <div className="text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-900/40 p-3 rounded-lg">
             <p className="font-medium mb-1">Notes:</p>
             <ul className="list-disc list-inside space-y-1">
-              <li>Export downloads a JSON file with all tenant data (properties, rooms, reservations, guests, etc.)</li>
+              <li>Export downloads a JSON or Excel (.xlsx) file with all tenant data (properties, rooms, reservations, guests, etc.)</li>
               <li>Import restores data from a backup — use Delete Data first to clear existing rows</li>
               <li>Delete Data removes ALL tenant data — dangerous, cannot be undone</li>
             </ul>

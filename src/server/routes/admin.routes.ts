@@ -815,7 +815,7 @@ router.patch('/tenants/:tenantId/module-toggles', authenticate, requireSuperAdmi
   }
 
   const { tenantId } = req.params;
-  const { moduleToggles, portalSettings } = req.body || {};
+  const { moduleToggles, portalSettings, touchedKeys } = req.body || {};
 
   if (!moduleToggles || typeof moduleToggles !== 'object') {
     return res.status(400).json({ error: 'moduleToggles object is required' });
@@ -860,9 +860,22 @@ router.patch('/tenants/:tenantId/module-toggles', authenticate, requireSuperAdmi
       delete updatedPortal.guestPortalEnabled;
     }
 
+    const updatedAdminToggles: Record<string, boolean> = { ...(currentSettings.adminModuleToggles || {}) };
+    if (Array.isArray(touchedKeys)) {
+      for (const k of touchedKeys) {
+        if (typeof k === 'string' && moduleToggles[k] !== false) {
+          delete updatedAdminToggles[k];
+        }
+      }
+    }
+    for (const [k, v] of Object.entries(moduleToggles)) {
+      if (v === true) delete updatedAdminToggles[k];
+    }
+
     const updatedSettings = {
       ...currentSettings,
       moduleToggles,
+      adminModuleToggles: updatedAdminToggles,
       portal: updatedPortal,
     };
 
