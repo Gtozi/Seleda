@@ -872,6 +872,7 @@ export const supabaseService = {
         taxPercent: Number(data.tax_percent) || 15,
         serviceChargePercent: Number(data.service_charge_percent) || 10,
         exchangeRate: Number(data.exchange_rate) || 1,
+        exchangeRateSourceUrl: data.exchange_rate_source_url || '',
         heroImageUrl: data.hero_image_url || '',
         contactPhone: data.contact_phone || '',
         publicTagline: data.public_tagline || '',

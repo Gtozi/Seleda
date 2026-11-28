@@ -30,9 +30,9 @@ import {
 } from 'lucide-react';
 
 export default function AnalyticsDashboard() {
-  const { rooms, reservations, stats, groupBookings, campaigns, formatAmount, currency } = useERP();
+  const { rooms, reservations, stats, groupBookings, campaigns, formatAmount, currency, globalHotelSettings } = useERP();
   
-  const EXCHANGE_RATE = 120;
+  const EXCHANGE_RATE = globalHotelSettings?.exchangeRate || 120;
   const scale = (val: number) => currency === 'ETB' ? val * EXCHANGE_RATE : val;
 
   // Dynamic Occupancy calculations by Room Type

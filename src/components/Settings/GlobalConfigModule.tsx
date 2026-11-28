@@ -49,6 +49,7 @@ export default function GlobalConfigModule() {
     taxPercent: globalHotelSettings.taxPercent || 15,
     serviceChargePercent: globalHotelSettings.serviceChargePercent || 10,
     exchangeRate: globalHotelSettings.exchangeRate || 1,
+    exchangeRateSourceUrl: globalHotelSettings.exchangeRateSourceUrl || '',
     cancellationGraceHours: globalHotelSettings.cancellationGraceHours || 24,
     cancellationPenaltyPercent: globalHotelSettings.cancellationPenaltyPercent || 0,
     creditLimitDefault: globalHotelSettings.creditLimitDefault || 0,
@@ -63,6 +64,35 @@ export default function GlobalConfigModule() {
     termsWildernessEmergency: globalHotelSettings.termsWildernessEmergency || '',
   });
   const [portalSaveStatus, setPortalSaveStatus] = useState<'idle' | 'saving' | 'success'>('idle');
+  const [liveRateStatus, setLiveRateStatus] = useState<{ loading: boolean; info?: string; error?: string }>({ loading: false });
+
+  const handleFetchLiveRate = async () => {
+    setLiveRateStatus({ loading: true });
+    try {
+      const resp = await fetch('/api/finance/sync-live-exchange-rate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ sourceUrl: portalData.exchangeRateSourceUrl.trim() }),
+      });
+      const json = await resp.json().catch(() => ({}));
+      if (!resp.ok || !json.rate) {
+        setLiveRateStatus({ loading: false, error: json.error || 'Failed to fetch live rate' });
+        return;
+      }
+      setPortalData(p => ({ ...p, exchangeRate: json.rate }));
+      updateGlobalSettings({
+        exchangeRate: json.rate,
+        exchangeRateSourceUrl: portalData.exchangeRateSourceUrl.trim(),
+      });
+      setLiveRateStatus({
+        loading: false,
+        info: `1 USD = ${json.rate} ETB (${json.provider})`,
+      });
+    } catch (err: any) {
+      setLiveRateStatus({ loading: false, error: err?.message || 'Network error' });
+    }
+  };
   const [selectedMetaType, setSelectedMetaType] = useState(roomTypeMetadata[0]?.type || '');
 
   const [connStatus, setConnStatus] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
@@ -206,6 +236,7 @@ export default function GlobalConfigModule() {
                       taxPercent: portalData.taxPercent,
                       serviceChargePercent: portalData.serviceChargePercent,
                       exchangeRate: portalData.exchangeRate,
+                      exchangeRateSourceUrl: portalData.exchangeRateSourceUrl.trim(),
                       cancellationGraceHours: portalData.cancellationGraceHours,
                       cancellationPenaltyPercent: portalData.cancellationPenaltyPercent,
                       creditLimitDefault: portalData.creditLimitDefault,
@@ -305,6 +336,7 @@ export default function GlobalConfigModule() {
                       taxPercent: portalData.taxPercent,
                       serviceChargePercent: portalData.serviceChargePercent,
                       exchangeRate: portalData.exchangeRate,
+                      exchangeRateSourceUrl: portalData.exchangeRateSourceUrl.trim(),
                     });
                     setPortalSaveStatus('success');
                     setTimeout(() => setPortalSaveStatus('idle'), 3000);
@@ -339,9 +371,36 @@ export default function GlobalConfigModule() {
                         <input type="number" value={portalData.serviceChargePercent} onChange={e => setPortalData(p => ({ ...p, serviceChargePercent: Number(e.target.value) }))} className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl text-sm focus:ring-1 focus:ring-indigo-500 outline-none transition dark:text-slate-200" />
                       </div>
                       <div className="space-y-1.5">
-                        <label className="text-xs font-mono uppercase text-slate-450 tracking-wider font-bold">Exchange Rate</label>
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-xs font-mono uppercase text-slate-450 tracking-wider font-bold">Exchange Rate (USD → ETB)</label>
+                          <button
+                            type="button"
+                            onClick={handleFetchLiveRate}
+                            disabled={liveRateStatus.loading}
+                            className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline disabled:opacity-50"
+                          >
+                            {liveRateStatus.loading ? 'Fetching...' : 'Fetch Live Rate'}
+                          </button>
+                        </div>
                         <input type="number" step="0.01" value={portalData.exchangeRate} onChange={e => setPortalData(p => ({ ...p, exchangeRate: Number(e.target.value) }))} className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl text-sm focus:ring-1 focus:ring-indigo-500 outline-none transition dark:text-slate-200" />
+                        {liveRateStatus.info && <p className="text-[11px] text-emerald-600 dark:text-emerald-400">{liveRateStatus.info}</p>}
+                        {liveRateStatus.error && <p className="text-[11px] text-rose-600 dark:text-rose-400">{liveRateStatus.error}</p>}
                       </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-mono uppercase text-slate-450 tracking-wider font-bold">
+                        Exchange Rate Source Website / API URL (Optional)
+                      </label>
+                      <input
+                        type="url"
+                        value={portalData.exchangeRateSourceUrl}
+                        onChange={e => setPortalData(p => ({ ...p, exchangeRateSourceUrl: e.target.value }))}
+                        placeholder="https://open.er-api.com/v6/latest/USD (or bank/FX webpage URL)"
+                        className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-mono focus:ring-1 focus:ring-indigo-500 outline-none transition dark:text-slate-200"
+                      />
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        When set, toggling currency to ETB or clicking "Fetch Live Rate" pulls the USD → ETB rate from this website/API. Leave blank to use the default live FX feed.
+                      </p>
                     </div>
                   </div>
                   <hr className="border-slate-100 dark:border-slate-800" />

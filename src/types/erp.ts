@@ -780,6 +780,7 @@ export interface GlobalHotelSettings {
   taxPercent: number;
   serviceChargePercent: number;
   exchangeRate: number;
+  exchangeRateSourceUrl?: string;
   heroImageUrl?: string;
   contactPhone?: string;
   contactEmail?: string;

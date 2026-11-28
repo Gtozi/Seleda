@@ -318,6 +318,218 @@ router.get('/exchange-rates', authenticate, async (req, res) => {
   return res.json(rates);
 });
 
+/** Validate a user-supplied FX source URL (http/https, non-private host). */
+function isSafeExternalFxUrl(rawUrl: string): URL | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '::1' ||
+      host.startsWith('127.') ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      host.startsWith('169.254.') ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/** Extract a USD -> ETB rate from either a JSON payload or an HTML webpage. */
+function extractUsdToEtbFromBody(body: string, contentType: string): number | null {
+  const trimmed = body.trim();
+  const looksJson = contentType.includes('application/json') || trimmed.startsWith('{') || trimmed.startsWith('[');
+  if (looksJson) {
+    try {
+      const json: any = JSON.parse(trimmed);
+      const directCandidates = [
+        json?.rates?.ETB,
+        json?.conversion_rates?.ETB,
+        json?.data?.ETB,
+        json?.ETB,
+        json?.usd_to_etb,
+        json?.usdToEtb,
+        json?.exchangeRate,
+        json?.exchange_rate,
+        json?.rate,
+      ];
+      for (const c of directCandidates) {
+        const n = Number(c);
+        if (Number.isFinite(n) && n > 1 && n < 10000) return n;
+      }
+      // Array of currency rows (e.g. bank rate API: [{ currency: 'USD', selling: 128.5 }])
+      const list = Array.isArray(json) ? json : Array.isArray(json?.data) ? json.data : Array.isArray(json?.rates) ? json.rates : null;
+      if (list) {
+        const usdRow = list.find((r: any) =>
+          String(r?.currency || r?.code || r?.CurrencyCode || r?.symbol || '').toUpperCase().includes('USD')
+        );
+        if (usdRow) {
+          for (const k of ['selling', 'buying', 'rate', 'exchangeRate', 'transactionalSelling', 'cashSelling', 'mid', 'value']) {
+            const n = Number(usdRow[k]);
+            if (Number.isFinite(n) && n > 10 && n < 10000) return n;
+          }
+        }
+      }
+    } catch {
+      // fall through to text regex
+    }
+  }
+
+  // HTML / plain text fallback: strip tags and find realistic rate near USD / US Dollar / ETB
+  const plain = trimmed
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ');
+  const patterns = [
+    /(?:USD|US\s*Dollar)[^0-9]{0,80}(\d{2,4}(?:\.\d{1,4})?)/i,
+    /1\s*USD\s*=\s*(\d{2,4}(?:\.\d{1,4})?)\s*ETB/i,
+    /ETB[^0-9]{0,40}(\d{2,4}(?:\.\d{1,4})?)/i,
+  ];
+  for (const re of patterns) {
+    const m = plain.match(re);
+    if (m) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n > 10 && n < 10000) return n;
+    }
+  }
+  return null;
+}
+
+/** Resolve configured exchange_rate_source_url for the current tenant or global settings. */
+async function getConfiguredFxSourceUrl(req: any): Promise<string> {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return '';
+  try {
+    const tenantId = req.tenant?.id || req.user?.activeTenantId;
+    if (tenantId) {
+      const { data: tenant } = await supabaseAdmin.from('tenants').select('settings').eq('id', tenantId).maybeSingle();
+      const url = tenant?.settings?.erpSettings?.exchange_rate_source_url;
+      if (typeof url === 'string' && url.trim()) return url.trim();
+    }
+    const { data: gs } = await supabaseAdmin.from('global_settings').select('exchange_rate_source_url').eq('id', 'main').maybeSingle();
+    return typeof gs?.exchange_rate_source_url === 'string' ? gs.exchange_rate_source_url.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Fetch real-time USD -> ETB exchange rate from a configured website/API URL
+ * (falling back to public FX providers if no custom URL is configured),
+ * update the in-memory currencyService, and return the live rate.
+ */
+async function fetchLiveUsdToEtbRate(customUrl?: string): Promise<{ rate: number; rates: Record<string, number>; provider: string; fetchedAt: string }> {
+  const providers: { url: string; name: string; isCustom?: boolean }[] = [];
+  if (customUrl && customUrl.trim()) {
+    const safe = isSafeExternalFxUrl(customUrl);
+    if (!safe) throw new Error('Invalid or disallowed exchange rate source URL');
+    providers.push({ url: safe.toString(), name: safe.hostname, isCustom: true });
+  } else {
+    providers.push(
+      { url: 'https://open.er-api.com/v6/latest/USD', name: 'open.er-api.com' },
+      { url: 'https://api.exchangerate-api.com/v4/latest/USD', name: 'exchangerate-api.com' },
+    );
+  }
+
+  let lastError = 'All FX providers failed';
+  for (const p of providers) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 7000);
+      const resp = await fetch(p.url, {
+        signal: ctrl.signal,
+        headers: {
+          'User-Agent': 'SELEDA-ERP-FX-Sync/1.0',
+          Accept: 'application/json,text/html,text/plain;q=0.9,*/*;q=0.8',
+        },
+      });
+      clearTimeout(timer);
+      if (!resp.ok) {
+        lastError = `${p.name} returned HTTP ${resp.status}`;
+        continue;
+      }
+      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+      const body = await resp.text();
+      const etb = extractUsdToEtbFromBody(body, contentType);
+      if (!etb || !Number.isFinite(etb) || etb <= 0) {
+        lastError = `Could not extract a valid USD -> ETB rate from ${p.name}`;
+        continue;
+      }
+      const rounded = Math.round(etb * 100) / 100;
+      const etbBaseRates: Record<string, number> = { ETB: 1, USD: Number((1 / rounded).toFixed(6)) };
+      try {
+        const json: any = JSON.parse(body);
+        const eur = Number(json?.rates?.EUR);
+        const gbp = Number(json?.rates?.GBP);
+        const aed = Number(json?.rates?.AED);
+        if (Number.isFinite(eur) && eur > 0) etbBaseRates.EUR = Number((eur / rounded).toFixed(6));
+        if (Number.isFinite(gbp) && gbp > 0) etbBaseRates.GBP = Number((gbp / rounded).toFixed(6));
+        if (Number.isFinite(aed) && aed > 0) etbBaseRates.AED = Number((aed / rounded).toFixed(6));
+      } catch { /* non-JSON page only provides USD -> ETB */ }
+
+      currencyService.updateExchangeRates(etbBaseRates);
+      return {
+        rate: rounded,
+        rates: etbBaseRates,
+        provider: p.name,
+        fetchedAt: new Date().toISOString(),
+      };
+    } catch (err: any) {
+      lastError = err?.message || lastError;
+    }
+  }
+  throw new Error(lastError);
+}
+
+router.get('/live-exchange-rate', authenticate, async (req, res) => {
+  try {
+    const queryUrl = typeof req.query.sourceUrl === 'string' ? req.query.sourceUrl : '';
+    const sourceUrl = queryUrl || (await getConfiguredFxSourceUrl(req));
+    const live = await fetchLiveUsdToEtbRate(sourceUrl);
+    return res.json({ base: 'USD', target: 'ETB', sourceUrl: sourceUrl || null, ...live });
+  } catch (err: any) {
+    return res.status(502).json({ error: err?.message || 'Failed to fetch live exchange rate' });
+  }
+});
+
+router.post('/sync-live-exchange-rate', authenticate, async (req, res) => {
+  try {
+    const bodyUrl = typeof req.body?.sourceUrl === 'string' ? req.body.sourceUrl.trim() : '';
+    const sourceUrl = bodyUrl || (await getConfiguredFxSourceUrl(req));
+    const live = await fetchLiveUsdToEtbRate(sourceUrl);
+    if (hasSupabaseAdminConfig && supabaseAdmin) {
+      const tenantId = req.tenant?.id || req.user?.activeTenantId;
+      if (tenantId) {
+        const { data: tenant } = await supabaseAdmin.from('tenants').select('settings').eq('id', tenantId).maybeSingle();
+        const currentSettings = tenant?.settings || {};
+        const erpSettings = {
+          ...(currentSettings.erpSettings || {}),
+          exchange_rate: live.rate,
+          ...(bodyUrl !== undefined ? { exchange_rate_source_url: bodyUrl } : {}),
+        };
+        await supabaseAdmin.from('tenants').update({ settings: { ...currentSettings, erpSettings }, updated_at: new Date().toISOString() }).eq('id', tenantId);
+      } else {
+        await supabaseAdmin.from('global_settings').update({
+          exchange_rate: live.rate,
+          ...(bodyUrl !== undefined ? { exchange_rate_source_url: bodyUrl } : {}),
+          updated_at: new Date().toISOString(),
+        }).eq('id', 'main');
+      }
+    }
+    cacheService.invalidatePattern('chart-of-accounts:*');
+    cacheService.invalidatePattern('journal-entries:*');
+    return res.json({ success: true, base: 'USD', target: 'ETB', sourceUrl: sourceUrl || null, ...live });
+  } catch (err: any) {
+    return res.status(502).json({ error: err?.message || 'Failed to sync live exchange rate' });
+  }
+});
+
 router.post('/exchange-rates', authenticate, async (req, res) => {
   const { rates, effectiveDate } = req.body || {};
   if (!rates || typeof rates !== 'object') {

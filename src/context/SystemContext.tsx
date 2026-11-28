@@ -147,7 +147,21 @@ export const SystemProvider: React.FC<{ enabled?: boolean; children: React.React
   const [structuredAuditLogs, setStructuredAuditLogs] = useState<SystemAuditLog[]>([]);
   const [customRoles, setCustomRoles] = useState<CustomRole[]>([]);
   const [systemUsers, setSystemUsers] = useState<User[]>([]);
-  const [currency, setCurrency] = useState<'USD' | 'ETB'>('USD');
+  const [currency, setCurrencyState] = useState<'USD' | 'ETB'>('USD');
+
+  const setCurrency = useCallback((nextCurrency: 'USD' | 'ETB') => {
+    setCurrencyState(nextCurrency);
+    if (nextCurrency === 'ETB' && enabledRef.current) {
+      fetch('/api/finance/live-exchange-rate', { credentials: 'include' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          if (data?.rate && Number.isFinite(Number(data.rate)) && Number(data.rate) > 0) {
+            setGlobalHotelSettings(prev => ({ ...prev, exchangeRate: Number(data.rate) }));
+          }
+        })
+        .catch(() => { /* keep existing configured rate on offline/timeout */ });
+    }
+  }, []);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('erp-theme');
