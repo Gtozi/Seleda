@@ -1145,12 +1145,24 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
           <Route path="/guest/:tab" element={<GuestPortal />} />
           <Route 
             path="/pos/login" 
-            element={<POSLoginRoute onLoginSuccess={handlePOSLoginSuccess} />}
+            element={
+              moduleToggles['f&b'] === false || moduleToggles['f&b_pos'] === false ? (
+                <div className="min-h-screen flex items-center justify-center bg-slate-950 text-slate-300 text-sm p-6 text-center">
+                  POS module has been disabled by an administrator.
+                </div>
+              ) : (
+                <POSLoginRoute onLoginSuccess={handlePOSLoginSuccess} />
+              )
+            }
           />
           <Route 
             path="/pos" 
             element={
-              !posSessionChecked ? (
+              moduleToggles['f&b'] === false || moduleToggles['f&b_pos'] === false ? (
+                <div className="min-h-screen flex items-center justify-center bg-slate-950 text-slate-300 text-sm p-6 text-center">
+                  POS module has been disabled by an administrator.
+                </div>
+              ) : !posSessionChecked ? (
                 <div className="min-h-screen flex items-center justify-center bg-slate-900">
                   <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-500" />
                 </div>
@@ -1199,7 +1211,11 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
           <Route
             path="/kds"
             element={
-              !sessionChecked ? (
+              moduleToggles['f&b'] === false || moduleToggles['f&b_kds'] === false ? (
+                <div className="min-h-screen flex items-center justify-center bg-slate-950 text-slate-300 text-sm p-6 text-center">
+                  Kitchen Display (KDS) module has been disabled by an administrator.
+                </div>
+              ) : !sessionChecked ? (
                 <div className="flex-1 flex items-center justify-center bg-slate-950 text-slate-300 text-sm">Verifying secure session...</div>
               ) : !currentUser ? (
                 <Navigate to="/login?redirect=/kds" replace />
@@ -1214,7 +1230,11 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
           <Route
             path="/kds-management"
             element={
-              !sessionChecked ? (
+              moduleToggles['f&b'] === false || moduleToggles['f&b_kds'] === false ? (
+                <div className="min-h-screen flex items-center justify-center bg-slate-950 text-slate-300 text-sm p-6 text-center">
+                  Kitchen Display (KDS) module has been disabled by an administrator.
+                </div>
+              ) : !sessionChecked ? (
                 <div className="flex-1 flex items-center justify-center bg-slate-950 text-slate-300 text-sm">Verifying secure session...</div>
               ) : !currentUser ? (
                 <Navigate to="/login?redirect=/kds-management" replace />

@@ -18,7 +18,8 @@ import React from 'react';
 import { Navigate, Outlet } from 'react-router-dom';
 import { ShieldAlert } from 'lucide-react';
 import { useERP } from '../../context/ERPContext';
-import { getDefaultErpPath } from '../../config/departments';
+import { DEPARTMENTS, getDefaultErpPath } from '../../config/departments';
+import { getTabsForDepartment, isTabEnabledByToggles } from '../../config/departmentTabs';
 import { ForcedPasswordChangeScreen } from './ForcedPasswordChangeScreen';
 import type { User } from '../../types/erp';
 
@@ -81,10 +82,25 @@ export function ErpLayout({ sessionChecked, currentUser, mustChangePassword, onP
  * inside the `/erp` layout route. Redirects to the user's default department.
  */
 export function ErpIndexRedirect({ currentUser }: { currentUser: User | null }) {
+  const { globalHotelSettings } = useERP();
   if (!currentUser) {
     return <Navigate to="/login" replace />;
   }
-  return <Navigate to={getDefaultErpPath(currentUser)} replace />;
+  const toggles = globalHotelSettings?.moduleToggles || {};
+  const defaultPath = getDefaultErpPath(currentUser);
+  const defaultSeg = defaultPath.split('/')[2];
+  const defaultDept = DEPARTMENTS.find(d => d.urlSegment === defaultSeg);
+  if (!defaultDept || defaultDept.key === 'admin' || defaultDept.key === 'settings' || toggles[defaultDept.key] !== false) {
+    return <Navigate to={defaultPath} replace />;
+  }
+  // Default department is disabled — redirect to the first enabled department
+  const fallback = DEPARTMENTS.find(d => {
+    if (d.key === 'settings') return false;
+    if (d.key !== 'admin' && toggles[d.key] === false) return false;
+    const tabs = getTabsForDepartment(d.key);
+    return tabs.length === 0 || tabs.some(t => isTabEnabledByToggles(d.key, t.id, toggles));
+  });
+  return <Navigate to={fallback ? `/erp/${fallback.urlSegment}` : '/erp/settings'} replace />;
 }
 
 export default ErpLayout;

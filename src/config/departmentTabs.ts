@@ -533,6 +533,7 @@ export function isTabEnabledByToggles(
   tabId: string,
   moduleToggles: Record<string, boolean>,
 ): boolean {
+  if (moduleToggles[`${deptKey}_${tabId}`] === false) return false;
   const toggleKey = findTab(deptKey, tabId)?.toggleKey;
   return !toggleKey || moduleToggles[toggleKey] !== false;
 }
