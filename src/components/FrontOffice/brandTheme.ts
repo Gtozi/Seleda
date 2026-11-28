@@ -29,8 +29,8 @@ export const surface = {
 
 export const text = {
   primary: 'text-gray-900 dark:text-white',
-  secondary: 'text-gray-600 dark:text-gray-400',
-  muted: 'text-gray-500 dark:text-gray-500',
+  secondary: 'text-gray-600 dark:text-slate-300',
+  muted: 'text-gray-500 dark:text-slate-400',
   accent: 'text-[var(--color-accent-operations)] dark:text-[var(--color-accent-operations)]',
 } as const;
 

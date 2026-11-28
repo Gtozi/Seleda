@@ -94,12 +94,13 @@
 }
 
 .dark {
-  /* Earthy Luxury Color Tokens - Dark Mode 
-  --color-bg-page: #1C1714;
-  --color-bg-surface: #2A211C;
-  --color-border: #464C32;
-  --color-text-secondary: #AAA0BA;
-  --color-text-primary: #F0F6D0;
+  /* Earthy Luxury Color Tokens - Dark Mode (High-Contrast Readability) */
+  --color-bg-page: #0f172a;
+  --color-bg-surface: #1e293b;
+  --color-border: #334155;
+  --color-text-secondary: #cbd5e1;
+  --color-text-primary: #f8fafc;
+  color-scheme: dark;
 
   /* Domain accents - brightened and slightly desaturated for dark mode */
   --color-accent-operations: #D9785A;
@@ -151,18 +152,20 @@
   --color-info: #7C9C9A;
   --color-info-hover: #8FACAA;
   
-  /* Tailwind color overrides for dark mode */
-  --color-white: #1C1714;
-  --color-slate-50: #1C1714;
-  --color-slate-100: #2A211C;
-  --color-slate-200: #463C32;
-  --color-slate-300: #363C32;
-  --color-slate-400: #A8A0AA;
-  --color-slate-500: #A8A0AA;
-  --color-slate-600: #F0D6D8;
-  --color-slate-700: #F0D6D8;
-  --color-slate-800: #D0E6D8;
-  --color-slate-900: #80E6D8;
+  /* Preserve standard Tailwind white & slate scale in dark mode so
+     dark:bg-slate-800 / dark:bg-slate-900 / dark:text-white / dark:text-slate-200
+     render with crisp, predictable contrast across all components. */
+  --color-white: #ffffff;
+  --color-slate-50: #f8fafc;
+  --color-slate-100: #f1f5f9;
+  --color-slate-200: #e2e8f0;
+  --color-slate-300: #cbd5e1;
+  --color-slate-400: #94a3b8;
+  --color-slate-500: #64748b;
+  --color-slate-600: #475569;
+  --color-slate-700: #334155;
+  --color-slate-800: #1e293b;
+  --color-slate-900: #0f172a;
 }
 
 @media (prefers-color-scheme: dark) {

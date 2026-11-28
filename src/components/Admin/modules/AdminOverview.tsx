@@ -6,7 +6,6 @@ import {
   Loader2, LayoutDashboard, ArrowRight,
   type LucideIcon,
 } from 'lucide-react';
-import StatCard from '../../FrontOffice/StatCard';
 import { PageHeader, SectionCard } from '../../FrontOffice/ui';
 import { button, layout } from '../../FrontOffice/brandTheme';
 import { adminAuthHeaders } from '../shared/ResourceManager';
@@ -98,10 +97,19 @@ const AdminOverview: React.FC = () => {
             </button>
           }
         >
-          <div className={`${layout.kpiGrid} p-5`}>
-            {g.stats.map(s => (
-              <StatCard key={s.label} title={s.label} value={s.value} icon={s.icon} tone={s.tone} />
-            ))}
+          <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+            {g.stats.map(s => {
+              const Icon = s.icon;
+              return (
+                <div key={s.label} className="flex items-center justify-between px-5 py-3 text-sm">
+                  <span className="flex items-center gap-2.5 text-slate-600 dark:text-slate-300">
+                    <Icon size={15} className="text-slate-400" />
+                    {s.label}
+                  </span>
+                  <span className="font-mono font-semibold text-slate-900 dark:text-white">{s.value}</span>
+                </div>
+              );
+            })}
           </div>
         </SectionCard>
       ))}

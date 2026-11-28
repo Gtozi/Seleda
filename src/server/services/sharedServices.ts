@@ -643,7 +643,10 @@ export function resolveTenantPortalFlags(
 
   const superAdminLockedToggles: Record<string, boolean> = {};
   for (const [k, v] of Object.entries(globalToggles)) {
-    if (v === false) superAdminLockedToggles[k] = true;
+    // SuperAdmin's explicit per-tenant `true` override takes precedence over global default `false`
+    if (v === false && superAdminTenantToggles[k] !== true) {
+      superAdminLockedToggles[k] = true;
+    }
   }
   for (const [k, v] of Object.entries(superAdminTenantToggles)) {
     if (v === false) superAdminLockedToggles[k] = true;
