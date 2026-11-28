@@ -50,15 +50,18 @@ export default function GlobalSystemSettings() {
 }
 
 function LocalizationModule() {
-  const { globalHotelSettings, submitGlobalSettingsChange } = useERP();
+  const { globalHotelSettings, submitGlobalSettingsChange, updateGlobalSettings } = useERP();
   const [locales, setLocales] = useState<{ code: string; name: string; nativeName?: string }[]>([]);
   const [form, setForm] = useState({
     timezone: globalHotelSettings.timezone || 'Africa/Addis_Ababa',
     dateFormat: globalHotelSettings.dateFormat || 'YYYY-MM-DD',
     language: globalHotelSettings.defaultLanguage || 'en',
     currency: globalHotelSettings.baseCurrency || 'USD',
+    exchangeRate: globalHotelSettings.exchangeRate || 1,
+    exchangeRateSourceUrl: globalHotelSettings.exchangeRateSourceUrl || '',
   });
   const [saveStatus, setSaveStatus] = useState<'idle' | 'success'>('idle');
+  const [liveRateStatus, setLiveRateStatus] = useState<{ loading: boolean; info?: string; error?: string }>({ loading: false });
 
   React.useEffect(() => {
     fetch('/api/admin/control/runtime/locales', { credentials: 'include' })
@@ -76,21 +79,53 @@ function LocalizationModule() {
       dateFormat: globalHotelSettings.dateFormat || 'YYYY-MM-DD',
       language: globalHotelSettings.defaultLanguage || 'en',
       currency: globalHotelSettings.baseCurrency || 'USD',
+      exchangeRate: globalHotelSettings.exchangeRate || 1,
+      exchangeRateSourceUrl: globalHotelSettings.exchangeRateSourceUrl || '',
     });
-  }, [globalHotelSettings.timezone, globalHotelSettings.dateFormat, globalHotelSettings.defaultLanguage, globalHotelSettings.baseCurrency]);
+  }, [globalHotelSettings.timezone, globalHotelSettings.dateFormat, globalHotelSettings.defaultLanguage, globalHotelSettings.baseCurrency, globalHotelSettings.exchangeRate, globalHotelSettings.exchangeRateSourceUrl]);
 
   const languageOptions = locales.length > 0 ? locales : [{ code: 'en', name: 'English' }];
+
+  const handleFetchLiveRate = async () => {
+    setLiveRateStatus({ loading: true });
+    try {
+      const resp = await fetch('/api/finance/sync-live-exchange-rate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ sourceUrl: form.exchangeRateSourceUrl.trim() }),
+      });
+      const json = await resp.json().catch(() => ({}));
+      if (!resp.ok || !json.rate) {
+        setLiveRateStatus({ loading: false, error: json.error || 'Failed to fetch live exchange rate' });
+        return;
+      }
+      setForm(f => ({ ...f, exchangeRate: json.rate }));
+      updateGlobalSettings({
+        exchangeRate: json.rate,
+        exchangeRateSourceUrl: form.exchangeRateSourceUrl.trim(),
+      });
+      setLiveRateStatus({
+        loading: false,
+        info: `1 USD = ${json.rate} ETB (from ${json.provider})`,
+      });
+    } catch (err: any) {
+      setLiveRateStatus({ loading: false, error: err?.message || 'Network error' });
+    }
+  };
 
   const handleSave = () => {
     submitGlobalSettingsChange(
       'Localization Preferences',
-      `Timezone: ${form.timezone}, Date Format: ${form.dateFormat}, Language: ${form.language}, Currency: ${form.currency}`,
+      `Timezone: ${form.timezone}, Date Format: ${form.dateFormat}, Language: ${form.language}, Currency: ${form.currency}, Exchange Rate: ${form.exchangeRate}`,
       'global-setting',
       {
         timezone: form.timezone,
         dateFormat: form.dateFormat,
         defaultLanguage: form.language,
         baseCurrency: form.currency,
+        exchangeRate: Number(form.exchangeRate) || 1,
+        exchangeRateSourceUrl: form.exchangeRateSourceUrl.trim(),
       }
     );
     setSaveStatus('success');
@@ -147,6 +182,43 @@ function LocalizationModule() {
               <option value="EUR">EUR — Euro</option>
               <option value="GBP">GBP — British Pound</option>
             </select>
+          </div>
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                Exchange Rate (USD → ETB)
+              </label>
+              <button
+                type="button"
+                onClick={handleFetchLiveRate}
+                disabled={liveRateStatus.loading}
+                className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline disabled:opacity-50"
+              >
+                {liveRateStatus.loading ? 'Fetching...' : 'Fetch Live Rate'}
+              </button>
+            </div>
+            <input
+              type="number"
+              step="0.01"
+              value={form.exchangeRate}
+              onChange={e => setForm(f => ({ ...f, exchangeRate: Number(e.target.value) }))}
+              className={inputCls}
+            />
+            {liveRateStatus.info && <p className="text-xs text-emerald-600 dark:text-emerald-400 mt-1">{liveRateStatus.info}</p>}
+            {liveRateStatus.error && <p className="text-xs text-rose-600 dark:text-rose-400 mt-1">{liveRateStatus.error}</p>}
+          </div>
+          <div className="md:col-span-2">
+            <label className={labelCls}>Live Exchange Rate Website / API URL (Optional)</label>
+            <input
+              type="url"
+              value={form.exchangeRateSourceUrl}
+              onChange={e => setForm(f => ({ ...f, exchangeRateSourceUrl: e.target.value }))}
+              placeholder="https://open.er-api.com/v6/latest/USD (or bank/FX webpage URL)"
+              className={`${inputCls} font-mono`}
+            />
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              When set, toggling currency to ETB in the header or clicking &ldquo;Fetch Live Rate&rdquo; pulls the USD → ETB rate from this website/API and applies it system-wide.
+            </p>
           </div>
         </div>
       </SectionCard>
