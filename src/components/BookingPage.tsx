@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
-import { getEffectiveNightlyRate } from '../utils/pricing';
+import { getEffectiveNightlyRate, getSeasonMultiplier, getRatePlanModifier } from '../utils/pricing';
 import { motion, AnimatePresence } from 'motion/react';
 import { supabase, hasSupabaseConfig } from '../lib/supabase';
 import {
@@ -49,7 +49,10 @@ import {
   ClipboardList,
   UserCheck,
   Car,
-  Globe
+  Globe,
+  Landmark,
+  Smartphone,
+  Lock
 } from 'lucide-react';
 import TermsAndConditionsModal from './TermsAndConditionsModal';
 import AirportShuttleModal, { AirportShuttleDetails } from './AirportShuttleModal';
@@ -61,6 +64,7 @@ interface PublicRoom {
   title: string;
   description: string;
   rate: number;
+  baseRate?: number;
   capacity: number;
   available: number;
   features: string[];
@@ -371,13 +375,11 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
-  // Payment gateway states
-  const [paymentMethod, setPaymentMethod] = useState<'chapa' | 'arifpay' | 'telebirr' | 'bank' | 'card'>('chapa');
+  // Unified Payment Gateway states (Chapa / ArifPay resolved server-side)
+  const [paymentChannel, setPaymentChannel] = useState<'card' | 'wallet' | 'bank'>('card');
+  const [offlineBankMode, setOfflineBankMode] = useState(false);
+  const [gatewayStatus, setGatewayStatus] = useState<{ configured: boolean; provider: 'chapa' | 'arifpay' | null } | null>(null);
   const [paying, setPaying] = useState(false);
-  const [paymentCardName, setPaymentCardName] = useState('');
-  const [paymentCardNum, setPaymentCardNum] = useState('');
-  const [paymentCardExpiry, setPaymentCardExpiry] = useState('');
-  const [paymentCardCVC, setPaymentCardCVC] = useState('');
   const [paymentPhone, setPaymentPhone] = useState('');
   const [paymentRef, setPaymentRef] = useState('');
   const [paymentError, setPaymentError] = useState('');
@@ -452,6 +454,11 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
     if (pending.specialRequests) setSpecialRequests(pending.specialRequests);
     if (pending.checkIn) setCheckIn(pending.checkIn);
     if (pending.checkOut) setCheckOut(pending.checkOut);
+    if (Array.isArray(pending.selectedItems)) setSelectedItems(pending.selectedItems);
+    if (pending.selectedPackageQuantities) setSelectedPackageQuantities(pending.selectedPackageQuantities);
+    if (pending.selectedGuestServiceQuantities) setSelectedGuestServiceQuantities(pending.selectedGuestServiceQuantities);
+    if (pending.airportShuttleDetails) setAirportShuttleDetails(pending.airportShuttleDetails);
+    if (typeof pending.voucherDiscount === 'number') setVoucherDiscount(pending.voucherDiscount);
 
     setConfirmation({
       reservationIds: pending.reservationIds,
@@ -462,31 +469,29 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
     });
 
     const label = gateway === 'arifpay' ? 'ArifPay' : 'Chapa';
-    setPaymentMethod(gateway);
+    if (pending.paymentChannel) setPaymentChannel(pending.paymentChannel);
 
     if (status === 'cancel') {
-      setPaymentError(`${label} checkout was cancelled. You can retry or select another payment method.`);
+      setPaymentError(`${label} checkout was cancelled. You can retry or select another payment option.`);
       return;
     }
     if (status === 'error') {
-      setPaymentError(`${label} checkout encountered an error. Please try again or select another payment method.`);
+      setPaymentError(`${label} checkout encountered an error. Please try again or select another payment option.`);
       return;
     }
 
     const refToken = gateway === 'arifpay' ? pending.sessionId : (params.get('ref') || pending.merchantReference);
     if (status === 'success' && refToken) {
       setPaying(true);
-      const verifyUrl = gateway === 'arifpay'
-        ? '/api/public/bookings/arifpay/verify'
-        : '/api/public/bookings/chapa/verify';
-      const verifyBody = gateway === 'arifpay'
-        ? { reservationIds: pending.reservationIds, guestEmail: pending.guestEmail, sessionId: refToken }
-        : { reservationIds: pending.reservationIds, guestEmail: pending.guestEmail, reference: refToken };
-
-      fetch(verifyUrl, {
+      fetch('/api/public/bookings/checkout/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(verifyBody),
+        body: JSON.stringify({
+          provider: gateway,
+          reservationIds: pending.reservationIds,
+          guestEmail: pending.guestEmail,
+          reference: refToken,
+        }),
       })
         .then(async (r) => ({ ok: r.ok, data: await r.json().catch(() => ({})) }))
         .then(({ ok, data }) => {
@@ -545,6 +550,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
         const pkgData = await pkgRes.json();
         const gsData = await gsRes.json();
         setRooms(roomsData.rooms || []);
+        setSeasons(roomsData.seasons || []);
         setPackages(pkgData.packages || []);
         setGuestServices(gsData.guestServices || []);
       } catch (e: any) {
@@ -619,28 +625,32 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
   }, []);
 
 
-  // Load rate plans and seasons
+  // Load rate plans once on mount (seasons come from loadCatalog's /api/public/rooms)
   useEffect(() => {
-    const loadRatePlansAndSeasons = async () => {
+    const loadRatePlans = async () => {
       try {
-        const [rpRes, roomsRes] = await Promise.all([
-          fetch('/api/public/rate-plans'),
-          fetch(`/api/public/rooms?checkIn=${encodeURIComponent(checkIn)}&checkOut=${encodeURIComponent(checkOut)}`)
-        ]);
+        const rpRes = await fetch('/api/public/rate-plans');
         if (rpRes.ok) {
           const rpData = await rpRes.json();
           setRatePlans(rpData.ratePlans || []);
         }
-        if (roomsRes.ok) {
-          const roomsData = await roomsRes.json();
-          setSeasons(roomsData.seasons || []);
-        }
       } catch (e) {
-        console.error('Failed to load rate plans/seasons:', e);
+        console.error('Failed to load rate plans:', e);
       }
     };
-    loadRatePlansAndSeasons();
-  }, [checkIn, checkOut]);
+    loadRatePlans();
+  }, []);
+
+  // Query which unified online payment gateway (Chapa / ArifPay) is active
+  useEffect(() => {
+    const q = selectedPropertyId ? `?propertyId=${encodeURIComponent(selectedPropertyId)}` : '';
+    fetch(`/api/public/bookings/payment-gateway${q}`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (data) setGatewayStatus({ configured: !!data.configured, provider: data.provider || null });
+      })
+      .catch(() => { /* ignore */ });
+  }, [selectedPropertyId]);
 
   // Voucher redemption function
   const applyVoucher = async () => {
@@ -678,35 +688,47 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
     }));
   }, [checkIn, checkOut]);
 
+  const clampOccupancy = useCallback((roomType: string, rawAdults: number, rawChildren: number): RoomOccupancy => {
+    const room = rooms.find(r => r.type === roomType);
+    const maxCap = Math.max(1, room?.capacity || 10);
+    const safeAdults = Math.min(maxCap, Math.max(1, rawAdults));
+    const safeChildren = Math.min(Math.max(0, maxCap - safeAdults), Math.max(0, rawChildren));
+    return { adults: safeAdults, children: safeChildren };
+  }, [rooms]);
+
   const setRoomQuantity = useCallback((roomType: string, quantity: number) => {
     if (quantity <= 0) {
       setSelectedItems(prev => prev.filter(item => item.roomType !== roomType));
     } else {
       setSelectedItems(prev => {
         const existing = prev.find(item => item.roomType === roomType);
+        const defaultOcc = clampOccupancy(roomType, adults, children);
         if (!existing) {
-          const occupancies: RoomOccupancy[] = Array.from({ length: quantity }, () => ({ adults, children }));
+          const occupancies: RoomOccupancy[] = Array.from({ length: quantity }, () => ({ ...defaultOcc }));
           return [...prev, { roomType, quantity, occupancies }];
         }
         const currentOccs = existing.occupancies || [];
         const newOccs: RoomOccupancy[] = Array.from({ length: quantity }, (_, i) =>
-          currentOccs[i] || { adults, children }
+          currentOccs[i] || { ...defaultOcc }
         );
         return prev.map(item => item.roomType === roomType ? { ...item, quantity, occupancies: newOccs } : item);
       });
     }
-  }, [adults, children]);
+  }, [adults, children, clampOccupancy]);
 
   const setRoomOccupancy = useCallback((roomType: string, roomIndex: number, field: 'adults' | 'children', value: number) => {
     setSelectedItems(prev => prev.map(item => {
       if (item.roomType !== roomType) return item;
       const occupancies = [...(item.occupancies || [])];
       if (occupancies[roomIndex]) {
-        occupancies[roomIndex] = { ...occupancies[roomIndex], [field]: value };
+        const cur = occupancies[roomIndex];
+        const nextAdults = field === 'adults' ? value : cur.adults;
+        const nextChildren = field === 'children' ? value : cur.children;
+        occupancies[roomIndex] = clampOccupancy(roomType, nextAdults, nextChildren);
       }
       return { ...item, occupancies };
     }));
-  }, []);
+  }, [clampOccupancy]);
 
   const totalGuests = useMemo(() => {
     return selectedItems.reduce((sum, item) => {
@@ -760,21 +782,29 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
   }, [selectedGuestServices]);
 
   const pricing = useMemo(() => {
-    if (selectedItems.length === 0 || nights === 0) return { roomTotal: 0, packageTotal: 0, guestServicesTotal: 0, tax: 0, serviceCharge: 0, total: 0, additionalFees: 0, seasonMultiplier: 1, ratePlanModifier: 1, seasonName: '', ratePlanName: '', addonDetails: [] };
+    if (selectedItems.length === 0 || nights === 0) return { roomTotal: 0, packageTotal: 0, guestServicesTotal: 0, tax: 0, serviceCharge: 0, total: 0, additionalFees: 0, seasonMultiplier: 1, ratePlanModifier: 1, seasonName: '', ratePlanName: '', addonDetails: [], subtotal: 0 };
 
-    // Calculate room total (base rate only - fees calculated by DB)
+    const season = getSeasonMultiplier(checkIn, Array.isArray(seasons) ? seasons : (seasons ? [seasons] : []));
+    const normalizedRatePlans = ratePlans.map(rp => ({
+      ...rp,
+      base_modifier: rp.baseModifier ?? rp.base_modifier ?? 1,
+    }));
+    const ratePlan = getRatePlanModifier(selectedRatePlanId, normalizedRatePlans);
+
+    // Calculate room total using RMS-overridden nightly base + season + rate plan (matching backend)
     const roomTotal = selectedItems.reduce((sum, item) => {
       const room = rooms.find(r => r.type === item.roomType);
-      const baseRate = room ? room.baseRate || room.rate : 0;
-      return sum + baseRate * nights * item.quantity;
+      const stayBase = room ? (room.rate || room.baseRate || 0) : 0;
+      const effectiveRate = getEffectiveNightlyRate(stayBase, season.multiplier, ratePlan.modifier);
+      return sum + effectiveRate * nights * item.quantity;
     }, 0);
 
     const packageTotal = selectedPackages.reduce((sum, p) => sum + p.price * p.quantity * (p.chargeFrequency === 'daily' ? nights : 1), 0);
     const shuttleService = selectedGuestServices.find(gs => gs.name.toLowerCase().includes('airport') || gs.name.toLowerCase().includes('shuttle'));
-    const shuttleQuantity = (shuttleService ? airportShuttleDetails.pickup.quantity + airportShuttleDetails.dropOff.quantity : 0);
+    const shuttleQuantity = shuttleService ? (airportShuttleDetails.pickup.quantity + airportShuttleDetails.dropOff.quantity) : 0;
     const guestServicesTotal = selectedGuestServices.reduce((sum, gs) => {
       const isShuttle = gs.name.toLowerCase().includes('airport') || gs.name.toLowerCase().includes('shuttle');
-      return sum + gs.price * (isShuttle ? shuttleQuantity : gs.quantity);
+      return sum + gs.price * (isShuttle ? Math.max(1, shuttleQuantity) : gs.quantity);
     }, 0);
     const subtotal = roomTotal + packageTotal + guestServicesTotal;
 
@@ -787,14 +817,14 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
       serviceCharge: 0,
       additionalFees: 0,
       total: subtotal,
-      seasonMultiplier: 1,
-      ratePlanModifier: 1,
-      seasonName: '',
-      ratePlanName: '',
+      seasonMultiplier: season.multiplier,
+      ratePlanModifier: ratePlan.modifier,
+      seasonName: season.name,
+      ratePlanName: ratePlan.name,
       addonDetails: [],
       subtotal
     };
-  }, [selectedItems, rooms, nights, selectedPackages, selectedGuestServices, checkIn]);
+  }, [selectedItems, rooms, nights, selectedPackages, selectedGuestServices, checkIn, seasons, ratePlans, selectedRatePlanId, airportShuttleDetails]);
 
   // Fetch fee breakdown from database
   const [feeBreakdown, setFeeBreakdown] = useState<any>(null);
@@ -1028,130 +1058,78 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
     setPaying(true);
     setPaymentError('');
     try {
-      const details: Record<string, string> = {};
-      let paymentMethodLabel = 'Direct Bank Transfer';
-      if (paymentMethod === 'card') {
-        if (!paymentCardNum || !paymentCardExpiry || !paymentCardCVC) {
-          throw new Error('Please fill in all credit card details.');
-        }
-        details.cardholderName = paymentCardName;
-        details.maskedCardNumber = `•••• •••• •••• ${paymentCardNum.slice(-4)}`;
-        paymentMethodLabel = 'Credit Card';
-      } else if (paymentMethod === 'telebirr') {
-        if (!paymentPhone) {
-          throw new Error('Please enter your mobile wallet number.');
-        }
-        details.phoneNumber = paymentPhone;
-        paymentMethodLabel = 'Mobile Money (Telebirr)';
-      } else if (paymentMethod === 'chapa') {
-        if (!paymentRef.trim()) {
-          const returnUrl = `${window.location.origin}${window.location.pathname}${embedded ? '?section=booking' : ''}`;
-          const initRes = await fetch('/api/public/bookings/chapa/initiate', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              reservationIds: confirmation.reservationIds,
-              guestEmail,
-              guestName: guestName || primaryContact,
-              guestPhone: paymentPhone || guestPhone,
-              returnUrl,
-            })
-          });
-          const initData = await initRes.json().catch(() => ({}));
-          if (!initRes.ok) {
-            throw new Error(initData.error || 'Failed to start Chapa checkout');
-          }
-          if (initData.alreadyPaid) {
-            setConfirmation(prev => prev ? { ...prev, status: 'Confirmed' } : null);
-            return;
-          }
-          if (initData.checkoutUrl) {
-            sessionStorage.setItem('seleda_chapa_pending', JSON.stringify({
-              reservationIds: confirmation.reservationIds,
-              totalAmount: confirmation.totalAmount,
-              isGroupBooking: confirmation.isGroupBooking,
-              groupBookingId: confirmation.groupBookingId,
-              merchantReference: initData.merchantReference,
-              guestEmail,
-              guestName,
-              primaryContact,
-              guestPhone,
-              guestNationality,
-              specialRequests,
-              checkIn,
-              checkOut,
-            }));
-            window.location.href = initData.checkoutUrl;
-            return;
-          }
-          throw new Error('Chapa did not return a checkout URL');
-        }
-        if (paymentPhone) details.phoneNumber = paymentPhone;
-        details.transactionRef = paymentRef.trim();
-        details.gateway = 'Chapa';
-        paymentMethodLabel = 'Chapa';
-      } else if (paymentMethod === 'arifpay') {
-        if (!paymentRef.trim()) {
-          const returnUrl = `${window.location.origin}${window.location.pathname}${embedded ? '?section=booking' : ''}`;
-          const initRes = await fetch('/api/public/bookings/arifpay/initiate', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              reservationIds: confirmation.reservationIds,
-              guestEmail,
-              guestPhone: paymentPhone || guestPhone,
-              returnUrl,
-            })
-          });
-          const initData = await initRes.json().catch(() => ({}));
-          if (!initRes.ok) {
-            throw new Error(initData.error || 'Failed to start ArifPay checkout');
-          }
-          if (initData.alreadyPaid) {
-            setConfirmation(prev => prev ? { ...prev, status: 'Confirmed' } : null);
-            return;
-          }
-          if (initData.paymentUrl) {
-            sessionStorage.setItem('seleda_arifpay_pending', JSON.stringify({
-              reservationIds: confirmation.reservationIds,
-              totalAmount: confirmation.totalAmount,
-              isGroupBooking: confirmation.isGroupBooking,
-              groupBookingId: confirmation.groupBookingId,
-              sessionId: initData.sessionId,
-              guestEmail,
-              guestName,
-              primaryContact,
-              guestPhone,
-              guestNationality,
-              specialRequests,
-              checkIn,
-              checkOut,
-            }));
-            window.location.href = initData.paymentUrl;
-            return;
-          }
-          throw new Error('ArifPay did not return a checkout URL');
-        }
-        if (paymentPhone) details.phoneNumber = paymentPhone;
-        details.transactionRef = paymentRef.trim();
-        details.gateway = 'Arifpay';
-        paymentMethodLabel = 'Arifpay';
+      // Offline manual bank transfer fallback
+      if (offlineBankMode) {
+        const res = await fetch('/api/public/bookings/confirm-payment', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            reservationIds: confirmation.reservationIds,
+            guestEmail,
+            paymentMethod: 'Direct Bank Transfer',
+            paymentDetails: {
+              method: 'Bank Transfer',
+              ...(paymentRef.trim() ? { transactionRef: paymentRef.trim() } : {}),
+            },
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Payment confirmation failed');
+        setConfirmation(prev => prev ? { ...prev, status: 'Confirmed' } : null);
+        setShowWaitlistedReceipt(true);
+        return;
       }
-      
-      const res = await fetch('/api/public/bookings/confirm-payment', {
+
+      // Unified Online Checkout API (backend routes to Chapa or ArifPay)
+      const returnUrl = `${window.location.origin}${window.location.pathname}${embedded ? '?section=booking' : ''}`;
+      const initRes = await fetch('/api/public/bookings/checkout/initiate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           reservationIds: confirmation.reservationIds,
           guestEmail,
-          paymentMethod: paymentMethodLabel,
-          paymentDetails: details
-        })
+          guestName: guestName || primaryContact,
+          guestPhone: paymentPhone || guestPhone,
+          paymentChannel,
+          returnUrl,
+        }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Payment processing failed');
-      
-      setConfirmation(prev => prev ? { ...prev, status: 'Confirmed' } : null);
+      const initData = await initRes.json().catch(() => ({}));
+      if (!initRes.ok) {
+        throw new Error(initData.error || 'Failed to start online checkout');
+      }
+      if (initData.alreadyPaid) {
+        setConfirmation(prev => prev ? { ...prev, status: 'Confirmed' } : null);
+        return;
+      }
+      if (initData.checkoutUrl && (initData.provider === 'chapa' || initData.provider === 'arifpay')) {
+        const storageKey = initData.provider === 'arifpay' ? 'seleda_arifpay_pending' : 'seleda_chapa_pending';
+        sessionStorage.setItem(storageKey, JSON.stringify({
+          reservationIds: confirmation.reservationIds,
+          totalAmount: confirmation.totalAmount,
+          isGroupBooking: confirmation.isGroupBooking,
+          groupBookingId: confirmation.groupBookingId,
+          merchantReference: initData.provider === 'chapa' ? initData.reference : undefined,
+          sessionId: initData.provider === 'arifpay' ? initData.reference : undefined,
+          paymentChannel,
+          guestEmail,
+          guestName,
+          primaryContact,
+          guestPhone,
+          guestNationality,
+          specialRequests,
+          checkIn,
+          checkOut,
+          selectedItems,
+          selectedPackageQuantities,
+          selectedGuestServiceQuantities,
+          airportShuttleDetails,
+          voucherDiscount,
+        }));
+        window.location.href = initData.checkoutUrl;
+        return;
+      }
+      throw new Error('Payment gateway did not return a checkout URL');
     } catch (e: any) {
       setPaymentError(e.message || 'Payment processing failed');
     } finally {
@@ -1243,293 +1221,185 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              {/* Left Column: Secure Checkout Form */}
+              {/* Left Column: Unified Secure Checkout Form */}
               <div className="lg:col-span-7 bg-white border border-stone-200 rounded-3xl p-6 sm:p-8 shadow-xl shadow-stone-900/5 space-y-6">
-                <div className="border-b border-stone-100 pb-4 space-y-1">
-                  <h3 className="font-bold text-stone-900 text-lg flex items-center gap-2">
-                    <ShieldCheck className="text-emerald-500" size={20} /> Secure Reservation Gateway
-                  </h3>
-                  <p className="text-xs text-stone-500">Your details are processed with end-to-end bank-grade encryption.</p>
+                <div className="border-b border-stone-100 pb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div>
+                    <h3 className="font-bold text-stone-900 text-lg flex items-center gap-2">
+                      <ShieldCheck className="text-emerald-500" size={20} /> Secure Payment Checkout
+                    </h3>
+                    <p className="text-xs text-stone-500 mt-0.5">Pay instantly by card, mobile wallet, or bank transfer via our encrypted gateway.</p>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/70 self-start sm:self-center shrink-0">
+                    <Lock size={11} /> 256-Bit SSL
+                  </span>
                 </div>
 
                 <form onSubmit={handleCompletePayment} className="space-y-6">
-                  {/* Select Payment Method */}
-                  <div className="space-y-2">
-                    <label className="text-[10px] font-extrabold uppercase tracking-widest text-stone-400">Payment Method</label>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                      {[
-                        { id: 'chapa' as const, label: 'Chapa', sub: 'Cards, Telebirr, CBE', icon: Globe },
-                        { id: 'arifpay' as const, label: 'Arifpay', sub: 'Ethiopian Wallets & Banks', icon: ShieldCheck },
-                        { id: 'telebirr' as const, label: 'Telebirr', sub: 'Mobile Money', icon: Zap },
-                        { id: 'bank' as const, label: 'Bank Transfer', sub: 'CBE / Awash / Wire', icon: MapPin },
-                        { id: 'card' as const, label: 'Credit Card', sub: 'Visa / Mastercard', icon: CreditCard },
-                      ].map(m => {
-                        const Icon = m.icon;
-                        const active = paymentMethod === m.id;
-                        return (
-                          <button
-                            key={m.id}
-                            type="button"
-                            onClick={() => { setPaymentMethod(m.id); setPaymentError(''); }}
-                            className={`p-3 border rounded-xl flex flex-col items-start gap-1 transition-all cursor-pointer text-left ${
-                              active
-                                ? 'border-amber-500 bg-amber-500/5 text-stone-900 shadow-sm ring-1 ring-amber-500'
-                                : 'border-stone-200 text-stone-500 hover:border-amber-400 hover:text-stone-700'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2">
-                              <Icon size={16} className={active ? 'text-amber-500' : 'text-stone-400'} />
-                              <span className="text-xs font-bold">{m.label}</span>
-                            </div>
-                            <span className="text-[10px] text-stone-400 leading-tight">{m.sub}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Chapa & Arifpay Gateway inputs */}
-                  {(paymentMethod === 'chapa' || paymentMethod === 'arifpay') && (
-                    <div className="space-y-4 bg-stone-50 p-4 border border-stone-200 rounded-2xl">
-                      <div className="flex items-center justify-between border-b border-stone-200/60 pb-2.5">
-                        <span className="text-xs font-bold text-stone-800">
-                          {paymentMethod === 'chapa' ? 'Chapa Checkout' : 'Arifpay Checkout'}
-                        </span>
-                        <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
-                          {paymentMethod === 'chapa' ? 'ETB / USD' : 'ETB'}
-                        </span>
-                      </div>
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-extrabold uppercase tracking-wider text-stone-500">Mobile Number (+251)</label>
-                        <div className="flex gap-2">
-                          <span className="px-3.5 py-2.5 bg-stone-200 border border-stone-300 rounded-xl text-xs font-bold text-stone-700 flex items-center shrink-0">
-                            +251
-                          </span>
-                          <input
-                            type="tel"
-                            value={paymentPhone}
-                            onChange={e => setPaymentPhone(e.target.value.replace(/\D/g, ''))}
-                            placeholder="911223344"
-                            className="w-full px-4 py-2.5 bg-white border border-stone-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-amber-400/30 focus:border-amber-400 transition font-bold text-stone-800"
-                          />
+                  {!offlineBankMode ? (
+                    <>
+                      {/* Unified Online Checkout Channels (Card / Mobile Wallet / Bank Transfer) */}
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[10px] font-extrabold uppercase tracking-widest text-stone-400">Select Payment Option</label>
+                          {gatewayStatus?.provider && (
+                            <span className="text-[10px] font-semibold text-stone-400">
+                              Powered by {gatewayStatus.provider === 'arifpay' ? 'ArifPay' : 'Chapa'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          {[
+                            { id: 'card' as const, label: 'Card', sub: 'Visa & Mastercard', icon: CreditCard },
+                            { id: 'wallet' as const, label: 'Mobile Wallet', sub: 'Telebirr, CBE Birr & more', icon: Smartphone },
+                            { id: 'bank' as const, label: 'Bank Transfer', sub: 'CBE, Awash, Abyssinia', icon: Landmark },
+                          ].map(ch => {
+                            const Icon = ch.icon;
+                            const active = paymentChannel === ch.id;
+                            return (
+                              <button
+                                key={ch.id}
+                                type="button"
+                                onClick={() => { setPaymentChannel(ch.id); setPaymentError(''); }}
+                                className={`p-3.5 border rounded-2xl flex flex-col items-start gap-1.5 transition-all cursor-pointer text-left ${
+                                  active
+                                    ? 'border-amber-500 bg-amber-50/60 text-stone-900 shadow-sm ring-1 ring-amber-500'
+                                    : 'border-stone-200 bg-white text-stone-600 hover:border-amber-300 hover:bg-stone-50/60'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between w-full">
+                                  <div className={`w-8 h-8 rounded-xl flex items-center justify-center ${active ? 'bg-amber-500 text-white' : 'bg-stone-100 text-stone-500'}`}>
+                                    <Icon size={16} />
+                                  </div>
+                                  {active && <CheckCircle2 size={15} className="text-amber-600" />}
+                                </div>
+                                <div className="pt-1">
+                                  <span className="block text-xs font-bold text-stone-900">{ch.label}</span>
+                                  <span className="block text-[10px] text-stone-400 leading-tight mt-0.5">{ch.sub}</span>
+                                </div>
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
-                      <div className="space-y-1">
+
+                      {/* Optional Phone Number for Faster Wallet / Checkout Prefill */}
+                      <div className="bg-stone-50/80 border border-stone-200/80 rounded-2xl p-4 space-y-3">
+                        <div className="space-y-1.5">
+                          <label className="text-[10px] font-extrabold uppercase tracking-wider text-stone-500 flex items-center justify-between">
+                            <span>Mobile Number {paymentChannel === 'wallet' ? '(for wallet prompt)' : '(optional)'}</span>
+                            <span className="normal-case font-normal text-stone-400">Prefills checkout</span>
+                          </label>
+                          <div className="flex gap-2">
+                            <span className="px-3.5 py-2.5 bg-stone-200/80 border border-stone-300/70 rounded-xl text-xs font-bold text-stone-700 flex items-center shrink-0">
+                              +251
+                            </span>
+                            <input
+                              type="tel"
+                              value={paymentPhone}
+                              onChange={e => setPaymentPhone(e.target.value.replace(/\D/g, ''))}
+                              placeholder={guestPhone ? guestPhone.replace(/^\+?251/, '') : '911223344'}
+                              className="w-full px-4 py-2.5 bg-white border border-stone-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-amber-400/30 focus:border-amber-400 transition font-semibold text-stone-800"
+                            />
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-stone-500 leading-relaxed">
+                          You will be redirected to our secure hosted payment page to complete your{' '}
+                          <strong className="text-stone-700">
+                            {paymentChannel === 'card' ? 'card' : paymentChannel === 'wallet' ? 'mobile wallet' : 'bank transfer'}
+                          </strong>{' '}
+                          payment of <strong className="text-stone-900">{formatPrice(confirmation.totalAmount)}</strong> for reservation{' '}
+                          <strong className="text-stone-700 font-mono">{confirmation.reservationIds[0]}</strong>.
+                        </p>
+                      </div>
+                    </>
+                  ) : (
+                    /* Manual Offline Bank Transfer Fallback */
+                    <div className="space-y-4 bg-stone-50 p-5 border border-stone-200 rounded-2xl text-xs text-stone-600">
+                      <div className="flex items-center justify-between border-b border-stone-200/60 pb-2.5">
+                        <span className="font-bold text-stone-800 flex items-center gap-1.5">
+                          <Landmark size={15} className="text-amber-600" /> Direct Bank Transfer (Offline)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => { setOfflineBankMode(false); setPaymentError(''); }}
+                          className="text-[11px] font-semibold text-amber-700 hover:underline cursor-pointer"
+                        >
+                          Back to Online Pay
+                        </button>
+                      </div>
+                      {settings?.invoiceBankDetails ? (
+                        <div className="whitespace-pre-line leading-relaxed text-stone-700 font-medium">
+                          {settings.invoiceBankDetails}
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          <div className="space-y-1">
+                            <p className="font-bold text-stone-800">Commercial Bank of Ethiopia (CBE)</p>
+                            <p className="text-stone-500">Account Name: <strong className="text-stone-800">{displayHotelName}</strong></p>
+                            <p className="text-stone-500">Account Number: <strong className="font-mono text-stone-800 text-sm">1000 4829 3819 1932</strong></p>
+                          </div>
+                          <div className="space-y-1 border-t border-stone-200/60 pt-2.5">
+                            <p className="font-bold text-stone-800">Awash Bank</p>
+                            <p className="text-stone-500">Account Name: <strong className="text-stone-800">{displayHotelName}</strong></p>
+                            <p className="text-stone-500">Account Number: <strong className="font-mono text-stone-800 text-sm">0132 0293 4819 2831</strong></p>
+                          </div>
+                        </div>
+                      )}
+                      <div className="space-y-1.5 pt-1">
                         <label className="text-[10px] font-extrabold uppercase tracking-wider text-stone-500">
-                          Transaction Reference <span className="normal-case font-normal text-stone-400">(optional if paying via phone prompt)</span>
+                          Transfer Reference <span className="normal-case font-normal text-stone-400">(optional)</span>
                         </label>
                         <input
                           type="text"
                           value={paymentRef}
                           onChange={e => setPaymentRef(e.target.value)}
-                          placeholder={paymentMethod === 'chapa' ? 'e.g. CHAPA-TX-123456' : 'e.g. ARIF-TX-123456'}
+                          placeholder="e.g. FT2412345678"
                           className="w-full px-4 py-2.5 bg-white border border-stone-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-amber-400/30 focus:border-amber-400 transition font-mono font-semibold text-stone-800"
                         />
                       </div>
-                      <p className="text-[10px] text-stone-500 leading-relaxed">
-                        Confirming submits your {paymentMethod === 'chapa' ? 'Chapa' : 'Arifpay'} payment details for reservation <strong className="text-stone-700">{confirmation.reservationIds[0]}</strong>.
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Payment Card Details inputs */}
-                  {paymentMethod === 'card' && (
-                    <div className="space-y-4">
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-extrabold uppercase tracking-wider text-stone-500">Name on Card</label>
-                        <input
-                          type="text"
-                          required
-                          value={paymentCardName}
-                          onChange={e => setPaymentCardName(e.target.value)}
-                          placeholder="John Doe"
-                          className="w-full px-4 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-amber-400/30 focus:border-amber-400 transition font-medium text-stone-800"
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-extrabold uppercase tracking-wider text-stone-500">Card Number</label>
-                        <input
-                          type="text"
-                          required
-                          maxLength={19}
-                          value={paymentCardNum}
-                          onChange={e => {
-                            const val = e.target.value.replace(/\D/g, '');
-                            const matches = val.match(/\d{4,16}/g);
-                            const match = matches && matches[0] || '';
-                            const parts = [];
-                            for (let i=0, len=match.length; i<len; i+=4) {
-                              parts.push(match.substring(i, i+4));
-                            }
-                            if (parts.length > 0) {
-                              setPaymentCardNum(parts.join(' '));
-                            } else {
-                              setPaymentCardNum(val);
-                            }
-                          }}
-                          placeholder="4111 2222 3333 4444"
-                          className="w-full px-4 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-amber-400/30 focus:border-amber-400 transition font-mono tracking-wider font-semibold text-stone-800"
-                        />
-                      </div>
-                      <div className="grid grid-cols-2 gap-4">
-                        <div className="space-y-1">
-                          <label className="text-[10px] font-extrabold uppercase tracking-wider text-stone-500">Expiry Date</label>
-                          <input
-                            type="text"
-                            required
-                            maxLength={5}
-                            value={paymentCardExpiry}
-                            onChange={e => {
-                              const val = e.target.value.replace(/\D/g, '');
-                              if (val.length >= 2) {
-                                setPaymentCardExpiry(`${val.slice(0, 2)}/${val.slice(2, 4)}`);
-                              } else {
-                                setPaymentCardExpiry(val);
-                              }
-                            }}
-                            placeholder="MM/YY"
-                            className="w-full px-4 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-amber-400/30 focus:border-amber-400 transition font-mono tracking-widest font-semibold text-stone-800"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-[10px] font-extrabold uppercase tracking-wider text-stone-500">CVC / CVV</label>
-                          <input
-                            type="password"
-                            required
-                            maxLength={4}
-                            value={paymentCardCVC}
-                            onChange={e => setPaymentCardCVC(e.target.value.replace(/\D/g, ''))}
-                            placeholder="•••"
-                            className="w-full px-4 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-amber-400/30 focus:border-amber-400 transition font-mono tracking-widest font-semibold text-stone-800"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Payment Mobile Money (Telebirr) inputs */}
-                  {paymentMethod === 'telebirr' && (
-                    <div className="space-y-4 bg-stone-50 p-4 border border-stone-100 rounded-2xl">
-                      <div className="space-y-1">
-                        <label className="text-[10px] font-extrabold uppercase tracking-wider text-stone-500">Telebirr Registered Number</label>
-                        <div className="flex gap-2">
-                          <span className="px-4 py-2.5 bg-stone-200 border border-stone-300 rounded-xl text-xs font-bold text-stone-700 flex items-center shrink-0">
-                            +251
-                          </span>
-                          <input
-                            type="tel"
-                            required
-                            value={paymentPhone}
-                            onChange={e => setPaymentPhone(e.target.value.replace(/\D/g, ''))}
-                            placeholder="911223344"
-                            className="w-full px-4 py-2.5 bg-white border border-stone-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-amber-400/30 focus:border-amber-400 transition font-bold text-stone-800"
-                          />
-                        </div>
-                        <p className="text-[10px] text-stone-400 mt-1">We will send a secure transaction approval prompt to your mobile device.</p>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Payment Bank Transfer details */}
-                  {paymentMethod === 'bank' && (
-                    <div className="space-y-4 bg-stone-50 p-5 border border-stone-200 rounded-2xl text-xs text-stone-600">
-                      {settings?.invoiceBankDetails ? (
-                        <div className="space-y-3">
-                          <p className="font-bold text-stone-800 flex items-center gap-1 border-b border-stone-200/60 pb-2 mb-2">
-                            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" /> Official Bank Transfer Details
-                          </p>
-                          <div className="whitespace-pre-line leading-relaxed pl-1 text-stone-700 font-medium font-sans">
-                            {settings.invoiceBankDetails}
-                          </div>
-                        </div>
-                      ) : (
-                        <>
-                          <div className="space-y-2">
-                            <p className="font-bold text-stone-800 flex items-center gap-1">
-                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" /> Commercial Bank of Ethiopia (CBE)
-                            </p>
-                            <p className="pl-2.5 text-stone-500">Account Name: <strong className="text-stone-800">SELEDA Luxury Resort Booking</strong></p>
-                            <p className="pl-2.5 text-stone-500">Account Number: <strong className="font-mono text-stone-800 text-sm">1000 4829 3819 1932</strong></p>
-                          </div>
-                          <div className="space-y-2 border-t border-stone-100 pt-3">
-                            <p className="font-bold text-stone-800 flex items-center gap-1">
-                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" /> Awash Bank
-                            </p>
-                            <p className="pl-2.5 text-stone-500">Account Name: <strong className="text-stone-800">SELEDA Resort PLC</strong></p>
-                            <p className="pl-2.5 text-stone-500">Account Number: <strong className="font-mono text-stone-800 text-sm">0132 0293 4819 2831</strong></p>
-                          </div>
-                        </>
-                      )}
-                      <div className="bg-white p-3 border border-stone-100 rounded-xl text-[10px] leading-normal text-stone-500 mt-2">
-                        Please proceed with transfer of the total amount. Submit payment receipt with your <strong>Reservation ID ({confirmation.reservationIds[0]})</strong> to <strong className="text-amber-600">{settings?.contactEmail || 'billing@seledaresort.com'}</strong>.
+                      <div className="bg-white p-3 border border-stone-100 rounded-xl text-[10px] leading-normal text-stone-500">
+                        Please transfer the total amount and quote Reservation ID <strong>{confirmation.reservationIds[0]}</strong>. Send proof to <strong className="text-amber-600">{settings?.contactEmail || 'frontdesk@hotel.com'}</strong>.
                       </div>
                     </div>
                   )}
 
                   {paymentError && (
                     <p className="text-xs font-semibold text-rose-600 bg-rose-50 border border-rose-100/50 p-3 rounded-xl flex items-center gap-2">
-                      <AlertCircle size={14} /> {paymentError}
+                      <AlertCircle size={14} className="shrink-0" /> {paymentError}
                     </p>
                   )}
 
-                  {/* Pay button for card/telebirr */}
-                  {paymentMethod !== 'bank' && (
-                    <button
-                      type="submit"
-                      disabled={paying}
-                      className="w-full py-4 bg-stone-900 text-white font-bold text-xs uppercase tracking-widest rounded-xl hover:bg-stone-800 disabled:bg-stone-300 disabled:cursor-not-allowed transition flex items-center justify-center gap-2 active:scale-98 cursor-pointer shadow-md shadow-stone-900/5"
-                    >
-                      {paying ? (
-                        <>
-                          <Loader2 size={14} className="animate-spin" /> Processing Secure Payment...
-                        </>
-                      ) : (
-                        `Pay ${formatPrice(confirmation.totalAmount)} & Confirm stay`
-                      )}
-                    </button>
-                  )}
-                </form>
-
-                {/* Bank transfer button outside form */}
-                {paymentMethod === 'bank' && (
                   <button
-                    type="button"
-                    onClick={async () => {
-                      setPaying(true);
-                      setPaymentError('');
-                      try {
-                        const res = await fetch('/api/public/bookings/confirm-payment', {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({
-                            reservationIds: confirmation.reservationIds,
-                            guestEmail,
-                            paymentMethod: 'Direct Bank Transfer',
-                            paymentDetails: { method: 'Bank Transfer' }
-                          })
-                        });
-                        const data = await res.json();
-                        if (!res.ok) throw new Error(data.error || 'Payment confirmation failed');
-                        setConfirmation(prev => prev ? { ...prev, status: 'Confirmed' } : null);
-                        setShowWaitlistedReceipt(true);
-                      } catch (e: any) {
-                        setPaymentError(e.message || 'Payment confirmation failed');
-                      } finally {
-                        setPaying(false);
-                      }
-                    }}
+                    type="submit"
                     disabled={paying}
-                    className="w-full py-4 bg-stone-900 text-white font-bold text-xs uppercase tracking-widest rounded-xl hover:bg-stone-800 disabled:bg-stone-300 disabled:cursor-not-allowed transition flex items-center justify-center gap-2 active:scale-98 cursor-pointer shadow-md shadow-stone-900/5"
+                    className="w-full py-4 bg-stone-900 text-white font-bold text-xs uppercase tracking-widest rounded-xl hover:bg-stone-800 disabled:bg-stone-300 disabled:cursor-not-allowed transition flex items-center justify-center gap-2 active:scale-[0.99] cursor-pointer shadow-lg shadow-stone-900/10"
                   >
                     {paying ? (
                       <>
-                        <Loader2 size={14} className="animate-spin" /> Confirming Payment...
+                        <Loader2 size={14} className="animate-spin" /> {offlineBankMode ? 'Confirming Transfer...' : 'Redirecting to Secure Checkout...'}
                       </>
+                    ) : offlineBankMode ? (
+                      'Confirm & View Transfer Receipt'
                     ) : (
-                      'Confirm & View Transfer Reservation Receipt'
+                      <>
+                        <Lock size={14} /> Pay {formatPrice(confirmation.totalAmount)} & Confirm Stay
+                      </>
                     )}
                   </button>
-                )}
+
+                  {!offlineBankMode && (
+                    <div className="text-center pt-1">
+                      <button
+                        type="button"
+                        onClick={() => { setOfflineBankMode(true); setPaymentError(''); }}
+                        className="text-[11px] font-medium text-stone-400 hover:text-stone-700 underline underline-offset-2 transition cursor-pointer"
+                      >
+                        Prefer manual offline bank transfer? View bank details
+                      </button>
+                    </div>
+                  )}
+                </form>
               </div>
 
               {/* Right Column: Mini Selection Breakdown & Invoice Summary */}
@@ -1612,7 +1482,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                 <div className="p-4 bg-stone-100 border border-stone-200 rounded-xl flex items-start gap-2 text-xs text-stone-500">
                   <ShieldCheck className="text-emerald-500 shrink-0 mt-0.5" size={16} />
                   <span>
-                    <strong>Cancellation Grace Period:</strong> Free cancellation up to 48 hours before check-in. If cancelled in time, your secure deposit is 100% refunded to your payment method automatically.
+                    <strong>Cancellation Grace Period:</strong> Free cancellation up to {settings?.cancellationGraceHours || 24} hours before check-in. If cancelled in time, your secure deposit is 100% refunded to your payment method automatically.
                   </span>
                 </div>
               </div>
@@ -2522,11 +2392,14 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                   className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-sm font-medium text-stone-900 focus:ring-2 focus:ring-amber-400 focus:border-amber-400 outline-none transition"
                 >
                   <option value="">Standard Rate</option>
-                  {ratePlans.map(rp => (
-                    <option key={rp.id} value={rp.id}>
-                      {rp.name} {rp.base_modifier != 1 ? `(${rp.base_modifier}x)` : ''}
-                    </option>
-                  ))}
+                  {ratePlans.map(rp => {
+                    const mod = rp.baseModifier ?? rp.base_modifier ?? 1;
+                    return (
+                      <option key={rp.id} value={rp.id}>
+                        {rp.name} {mod != 1 ? `(${mod}x)` : ''}
+                      </option>
+                    );
+                  })}
                 </select>
                 {selectedRatePlanId && (
                   <p className="text-xs text-stone-500 mt-1">
@@ -2688,6 +2561,12 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                                         <span>{room.roomSizeSqm} sqm</span>
                                       </div>
                                     )}
+                                    {room.capacity > 0 && (
+                                      <div className="text-xs text-stone-500 flex items-center gap-1.5">
+                                        <Users size={12} />
+                                        <span>Max {room.capacity} guest{room.capacity > 1 ? 's' : ''}</span>
+                                      </div>
+                                    )}
                                   </div>
                                 </div>
 
@@ -2749,8 +2628,9 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                                                   <span className="w-5 text-center text-xs font-semibold text-stone-900">{occ.adults}</span>
                                                   <button
                                                     type="button"
-                                                    onClick={(e) => { e.stopPropagation(); setRoomOccupancy(room.type, occIdx, 'adults', Math.min(10, occ.adults + 1)); }}
-                                                    className="w-6 h-6 rounded-full border border-stone-200 bg-white flex items-center justify-center text-stone-500 hover:border-amber-400 hover:text-amber-600 transition"
+                                                    onClick={(e) => { e.stopPropagation(); setRoomOccupancy(room.type, occIdx, 'adults', Math.min(room.capacity || 10, occ.adults + 1)); }}
+                                                    disabled={occ.adults + occ.children >= (room.capacity || 10)}
+                                                    className="w-6 h-6 rounded-full border border-stone-200 bg-white flex items-center justify-center text-stone-500 hover:border-amber-400 hover:text-amber-600 disabled:opacity-40 transition"
                                                   >
                                                     <Plus size={10} />
                                                   </button>
@@ -2767,8 +2647,9 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                                                   <span className="w-5 text-center text-xs font-semibold text-stone-900">{occ.children}</span>
                                                   <button
                                                     type="button"
-                                                    onClick={(e) => { e.stopPropagation(); setRoomOccupancy(room.type, occIdx, 'children', Math.min(10, occ.children + 1)); }}
-                                                    className="w-6 h-6 rounded-full border border-stone-200 bg-white flex items-center justify-center text-stone-500 hover:border-amber-400 hover:text-amber-600 transition"
+                                                    onClick={(e) => { e.stopPropagation(); setRoomOccupancy(room.type, occIdx, 'children', Math.min(room.capacity || 10, occ.children + 1)); }}
+                                                    disabled={occ.adults + occ.children >= (room.capacity || 10)}
+                                                    className="w-6 h-6 rounded-full border border-stone-200 bg-white flex items-center justify-center text-stone-500 hover:border-amber-400 hover:text-amber-600 disabled:opacity-40 transition"
                                                   >
                                                     <Plus size={10} />
                                                   </button>
@@ -3500,8 +3381,8 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                     {selectedItems.map(item => {
                       const room = rooms.find(r => r.type === item.roomType);
                       if (!room) return null;
-                      const baseRate = room.baseRate || room.rate;
-                      const effectiveRate = getEffectiveNightlyRate(baseRate, finalPricing.seasonMultiplier, finalPricing.ratePlanModifier);
+                      const stayBase = room.rate || room.baseRate || 0;
+                      const effectiveRate = getEffectiveNightlyRate(stayBase, finalPricing.seasonMultiplier, finalPricing.ratePlanModifier);
                       const occs = item.occupancies || [];
                       const hasPerRoom = occs.length > 1 && occs.some(o => o.adults !== occs[0].adults || o.children !== occs[0].children);
                       return (
@@ -3524,12 +3405,16 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                         <span className="font-medium">{formatPrice(pkg.price * pkg.quantity * (pkg.chargeFrequency === 'daily' ? nights : 1))}</span>
                       </div>
                     ))}
-                    {selectedGuestServices.map(gs => (
-                      <div key={gs.id} className="flex justify-between text-stone-600">
-                        <span>{gs.name} {gs.quantity > 1 ? `× ${gs.quantity}` : ''}</span>
-                        <span className="font-medium">{formatPrice(gs.price * gs.quantity)}</span>
-                      </div>
-                    ))}
+                    {selectedGuestServices.map(gs => {
+                      const isShuttle = gs.name.toLowerCase().includes('airport') || gs.name.toLowerCase().includes('shuttle');
+                      const qty = isShuttle ? Math.max(1, airportShuttleDetails.pickup.quantity + airportShuttleDetails.dropOff.quantity) : gs.quantity;
+                      return (
+                        <div key={gs.id} className="flex justify-between text-stone-600">
+                          <span>{gs.name} {qty > 1 ? `× ${qty}` : ''}</span>
+                          <span className="font-medium">{formatPrice(gs.price * qty)}</span>
+                        </div>
+                      );
+                    })}
                     {finalPricing.seasonName && (
                       <div className="flex justify-between text-amber-700 text-xs">
                         <span>Season: {finalPricing.seasonName} ({finalPricing.seasonMultiplier}x)</span>

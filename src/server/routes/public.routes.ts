@@ -1120,7 +1120,7 @@ router.post('/bookings', publicBookingLimiter, async (req, res) => {
     const roomTypeIds = await getTenantRoomTypeIds(req);
 
     const allotmentsQ = operator_id
-      ? supabaseAdmin.from('allotments').select('*').eq('operator_id', operator_id).gte('stay_date', checkIn).lte('stay_date', checkOut).eq('is_released', false)
+      ? supabaseAdmin.from('allotments').select('*').eq('operator_id', operator_id).gte('stay_date', checkIn).lt('stay_date', checkOut).eq('is_released', false)
       : null;
     if (allotmentsQ && roomTypeIds !== null) {
       allotmentsQ.in('room_type_id', roomTypeIds.length ? roomTypeIds : ['00000000-0000-0000-0000-000000000000']);
@@ -2206,6 +2206,294 @@ router.post(['/bookings/chapa/webhook', '/bookings/chapa/webhook/:res'], async (
   } catch (e: any) {
     console.error('Chapa webhook error:', e);
     return res.status(500).json({ error: e.message || 'Webhook processing failed' });
+  }
+});
+
+// ── Unified Public Payment Gateway (Chapa / ArifPay) ─────────────────────
+// Both Chapa and ArifPay support Card, Mobile Wallet, and Bank Transfer on
+// their hosted checkout. This unified layer lets the frontend use one API
+// while the backend selects whichever gateway is configured/preferred.
+type GatewayProvider = 'chapa' | 'arifpay';
+type PaymentChannelHint = 'card' | 'wallet' | 'bank';
+
+async function resolveActivePaymentGateway(
+  req: any,
+  propertyId?: string | null,
+  preferredProvider?: unknown,
+): Promise<{
+  provider: GatewayProvider | null;
+  availableProviders: GatewayProvider[];
+  chapaCfg: Awaited<ReturnType<typeof resolveChapaConfig>>;
+  arifpayCfg: Awaited<ReturnType<typeof resolveArifpayConfig>>;
+}> {
+  const [chapaCfg, arifpayCfg] = await Promise.all([
+    resolveChapaConfig(req, propertyId),
+    resolveArifpayConfig(req, propertyId),
+  ]);
+  const availableProviders: GatewayProvider[] = [];
+  if (chapaCfg) availableProviders.push('chapa');
+  if (arifpayCfg) availableProviders.push('arifpay');
+
+  const preferred = typeof preferredProvider === 'string' ? preferredProvider.toLowerCase().trim() : '';
+  if ((preferred === 'chapa' || preferred === 'arifpay') && availableProviders.includes(preferred)) {
+    return { provider: preferred, availableProviders, chapaCfg, arifpayCfg };
+  }
+  const envDefault = String(process.env.PUBLIC_PAYMENT_GATEWAY || '').toLowerCase().trim();
+  if ((envDefault === 'chapa' || envDefault === 'arifpay') && availableProviders.includes(envDefault)) {
+    return { provider: envDefault, availableProviders, chapaCfg, arifpayCfg };
+  }
+  return { provider: availableProviders[0] || null, availableProviders, chapaCfg, arifpayCfg };
+}
+
+router.get('/bookings/payment-gateway', async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return res.status(503).json({ error: 'Database not configured' });
+  }
+  const propertyId = isUuid(req.query.propertyId) ? String(req.query.propertyId) : null;
+  const { provider, availableProviders } = await resolveActivePaymentGateway(req, propertyId);
+  return res.json({
+    configured: provider !== null,
+    provider,
+    availableProviders,
+    supportedChannels: ['card', 'wallet', 'bank'],
+  });
+});
+
+router.post('/bookings/checkout/initiate', publicBookingLimiter, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return res.status(503).json({ error: 'Database not configured' });
+  }
+  const { reservationIds, guestEmail, guestName, guestPhone, returnUrl, paymentChannel, provider: requestedProvider } = req.body || {};
+  if (!Array.isArray(reservationIds) || reservationIds.length === 0 || reservationIds.length > 50 || !reservationIds.every((id: unknown) => typeof id === 'string')) {
+    return res.status(400).json({ error: 'reservationIds is required' });
+  }
+  if (typeof guestEmail !== 'string' || !guestEmail.trim()) {
+    return res.status(400).json({ error: 'guestEmail is required' });
+  }
+
+  try {
+    const { data: reservations, error: fetchError } = await scopeTenant(
+      supabaseAdmin
+        .from('reservations')
+        .select('id, property_id, room_type, total_amount, payments, notes, guest_email, guest_name, status, channel, payment_status')
+        .in('id', reservationIds),
+      getRequestTenantId(req));
+
+    if (fetchError) throw fetchError;
+    if (!reservations || reservations.length !== reservationIds.length) {
+      return res.status(404).json({ error: 'Reservations not found' });
+    }
+    const email = guestEmail.trim().toLowerCase();
+    if (reservations.some((r: any) => String(r.guest_email || '').toLowerCase() !== email)) {
+      return res.status(403).json({ error: 'Email does not match reservation' });
+    }
+    if (reservations.some((r: any) => r.channel !== 'Direct Website')) {
+      return res.status(403).json({ error: 'Reservation is not payable online' });
+    }
+    if (reservations.every((r: any) => r.payment_status === 'Paid')) {
+      return res.json({ success: true, alreadyPaid: true });
+    }
+    if (reservations.some((r: any) => !['Waitlisted', 'Pending', 'Reserved'].includes(r.status))) {
+      return res.status(409).json({ error: 'Reservation can no longer be paid online' });
+    }
+
+    const { provider, chapaCfg, arifpayCfg } = await resolveActivePaymentGateway(req, reservations[0]?.property_id, requestedProvider);
+    if (!provider) {
+      return res.status(503).json({
+        error: 'Online payment gateway is not configured yet. Please configure Chapa or ArifPay in Admin → Payment Gateways, or use Manual Bank Transfer.',
+        code: 'GATEWAY_NOT_CONFIGURED',
+      });
+    }
+
+    const totalAmount = Math.round(reservations.reduce((s: number, r: any) => s + (Number(r.total_amount) || 0), 0) * 100) / 100;
+    if (totalAmount <= 0) {
+      return res.status(400).json({ error: 'Invalid reservation total amount' });
+    }
+
+    const apiOrigin = getPublicApiOrigin(req);
+    const safeReturnBase = (typeof returnUrl === 'string' && returnUrl.startsWith('http'))
+      ? returnUrl.split('?')[0]
+      : `${apiOrigin}/public-portal`;
+    const sep = safeReturnBase.includes('?') ? '&' : '?';
+    const resQuery = encodeURIComponent(reservationIds.join(','));
+
+    if (provider === 'chapa' && chapaCfg) {
+      const amountMinor = Math.round(totalAmount * 100);
+      const merchantReference = `CH-${randomUUID().replace(/-/g, '').slice(0, 16).toUpperCase()}`;
+      const fullName = String(guestName || reservations[0]?.guest_name || 'Guest').trim();
+      const parts = fullName.split(/\s+/);
+      const firstName = parts[0] || 'Guest';
+      const lastName = parts.slice(1).join(' ') || 'Guest';
+
+      const customer: Record<string, string> = { email: guestEmail.trim(), first_name: firstName, last_name: lastName };
+      if (typeof guestPhone === 'string' && guestPhone.trim()) {
+        const digits = guestPhone.replace(/\D/g, '');
+        customer.phone_number = digits.startsWith('251') ? digits : `251${digits.replace(/^0+/, '')}`;
+      }
+
+      const callbackUrl = `${apiOrigin}/api/public/bookings/chapa/webhook/${resQuery}`;
+      const returnUrlFull = `${safeReturnBase}${sep}chapa=success&ref=${encodeURIComponent(merchantReference)}`;
+      const endpoint = chapaCfg.version === 'v1' ? `${chapaCfg.baseUrl}/transaction/initialize` : `${chapaCfg.baseUrl}/payments/hosted`;
+      const v1Phone = customer.phone_number ? `0${customer.phone_number.replace(/^251/, '').replace(/^0+/, '')}` : undefined;
+
+      const payload = chapaCfg.version === 'v1'
+        ? {
+            amount: totalAmount.toFixed(2),
+            currency: chapaCfg.currency,
+            email: customer.email,
+            first_name: firstName,
+            last_name: lastName,
+            ...(v1Phone && v1Phone.length === 10 ? { phone_number: v1Phone } : {}),
+            tx_ref: merchantReference,
+            callback_url: callbackUrl,
+            return_url: returnUrlFull,
+          }
+        : {
+            amount: amountMinor,
+            currency: chapaCfg.currency,
+            merchant_reference: merchantReference,
+            customer,
+            callback_url: callbackUrl,
+            return_url: returnUrlFull,
+          };
+
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${chapaCfg.apiKey}`,
+        'Content-Type': 'application/json',
+      };
+      if (chapaCfg.version === 'v2') headers['Idempotency-Key'] = randomUUID();
+
+      const chapaRes = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload) });
+      const chapaData = await chapaRes.json().catch(() => ({}));
+      if (!chapaRes.ok || chapaData?.status === 'failed') {
+        return res.status(502).json({ error: formatChapaError(chapaData, `Failed to create Chapa checkout session (${chapaRes.status})`) });
+      }
+      const checkoutUrl = chapaData?.data?.checkout_url || chapaData?.checkout_url || chapaData?.data?.payment_url || chapaData?.payment_url;
+      if (!checkoutUrl) {
+        return res.status(502).json({ error: 'Invalid response from Chapa checkout API' });
+      }
+      return res.json({ success: true, provider: 'chapa', checkoutUrl, reference: merchantReference });
+    }
+
+    if (provider === 'arifpay' && arifpayCfg) {
+      const channelHint: PaymentChannelHint | undefined =
+        paymentChannel === 'card' || paymentChannel === 'wallet' || paymentChannel === 'bank' ? paymentChannel : undefined;
+      const methodsByChannel: Record<PaymentChannelHint, string[]> = {
+        card: ['CARD'],
+        wallet: ['TELEBIRR'],
+        bank: ['CBE', 'AWASH'],
+      };
+      const payload: Record<string, any> = {
+        cancelUrl: `${safeReturnBase}${sep}arifpay=cancel&res=${resQuery}`,
+        errorUrl: `${safeReturnBase}${sep}arifpay=error&res=${resQuery}`,
+        successUrl: `${safeReturnBase}${sep}arifpay=success&res=${resQuery}`,
+        notifyUrl: `${apiOrigin}/api/public/bookings/arifpay/webhook?res=${resQuery}`,
+        expireDate: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+        nonce: randomUUID(),
+        paymentMethods: channelHint ? methodsByChannel[channelHint] : ['TELEBIRR', 'CBE', 'AWASH', 'CARD'],
+        items: [
+          {
+            name: `Hotel Reservation (${reservationIds[0]}${reservationIds.length > 1 ? ` +${reservationIds.length - 1}` : ''})`,
+            price: totalAmount,
+            quantity: 1,
+          },
+        ],
+        email: guestEmail.trim(),
+      };
+      if (typeof guestPhone === 'string' && guestPhone.trim()) {
+        payload.phone = guestPhone.trim();
+      }
+
+      const apRes = await fetch(`${arifpayCfg.baseUrl}/api/checkout/session`, {
+        method: 'POST',
+        headers: { 'x-arifpay-key': arifpayCfg.apiKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const apData = await apRes.json().catch(() => ({}));
+      if (!apRes.ok || apData?.error) {
+        const errMsg = (typeof apData?.error === 'string' ? apData.error : null) || apData?.msg || apData?.message || 'Failed to create ArifPay checkout session';
+        return res.status(502).json({ error: errMsg });
+      }
+      const sessionId = apData?.data?.sessionId || apData?.sessionId;
+      const paymentUrl = apData?.data?.paymentUrl || apData?.paymentUrl;
+      if (!sessionId || !paymentUrl) {
+        return res.status(502).json({ error: 'Invalid response from ArifPay checkout API' });
+      }
+      return res.json({ success: true, provider: 'arifpay', checkoutUrl: paymentUrl, reference: sessionId });
+    }
+
+    return res.status(503).json({ error: 'Payment gateway unavailable' });
+  } catch (e: any) {
+    console.error('Unified checkout initiate error:', e);
+    return res.status(500).json({ error: e.message || 'Failed to initiate checkout' });
+  }
+});
+
+router.post('/bookings/checkout/verify', publicBookingLimiter, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return res.status(503).json({ error: 'Database not configured' });
+  }
+  const { provider, reservationIds, guestEmail, reference } = req.body || {};
+  if ((provider !== 'chapa' && provider !== 'arifpay') || !Array.isArray(reservationIds) || reservationIds.length === 0 || !reference || typeof guestEmail !== 'string') {
+    return res.status(400).json({ error: 'provider, reservationIds, guestEmail, and reference are required' });
+  }
+
+  try {
+    const { data: reservations, error: fetchError } = await scopeTenant(
+      supabaseAdmin
+        .from('reservations')
+        .select('id, property_id, total_amount, payments, notes, guest_email, status, channel, payment_status')
+        .in('id', reservationIds),
+      getRequestTenantId(req));
+
+    if (fetchError) throw fetchError;
+    if (!reservations || reservations.length !== reservationIds.length) {
+      return res.status(404).json({ error: 'Reservations not found' });
+    }
+    const email = guestEmail.trim().toLowerCase();
+    if (reservations.some((r: any) => String(r.guest_email || '').toLowerCase() !== email)) {
+      return res.status(403).json({ error: 'Email does not match reservation' });
+    }
+    if (reservations.every((r: any) => r.payment_status === 'Paid')) {
+      return res.json({ success: true, status: 'Confirmed', paymentStatus: 'Paid', alreadyPaid: true, roomAssignments: {} });
+    }
+
+    if (provider === 'chapa') {
+      const cfg = await resolveChapaConfig(req, reservations[0]?.property_id);
+      if (!cfg) return res.status(503).json({ error: 'Chapa is not configured' });
+      const verification = await fetchChapaVerification(cfg, String(reference));
+      if (!verification.paid) {
+        return res.status(402).json({ error: `Chapa payment status is ${verification.statusText}. Please complete payment and try again.` });
+      }
+      const expectedMajor = Math.round(reservations.reduce((s: number, r: any) => s + (Number(r.total_amount) || 0), 0) * 100) / 100;
+      if (verification.amountMajor > 0 && verification.amountMajor + 0.02 < expectedMajor) {
+        return res.status(400).json({ error: 'Verified Chapa amount does not match reservation total' });
+      }
+      const roomAssignments = await confirmPublicReservationsPayment(
+        req,
+        reservations,
+        'Chapa',
+        { gateway: 'Chapa', transactionRef: verification.chapaRef, merchantReference: String(reference) },
+      );
+      return res.json({ success: true, status: 'Confirmed', paymentStatus: 'Paid', provider: 'chapa', roomAssignments });
+    }
+
+    const cfg = await resolveArifpayConfig(req, reservations[0]?.property_id);
+    if (!cfg) return res.status(503).json({ error: 'ArifPay is not configured' });
+    const session = await fetchArifpaySession(cfg.baseUrl, cfg.apiKey, String(reference));
+    if (!session.paid) {
+      return res.status(402).json({ error: `ArifPay payment status is ${session.statusText}. Please complete payment and try again.` });
+    }
+    const roomAssignments = await confirmPublicReservationsPayment(
+      req,
+      reservations,
+      'Arifpay',
+      { gateway: 'Arifpay', transactionRef: String(reference) },
+    );
+    return res.json({ success: true, status: 'Confirmed', paymentStatus: 'Paid', provider: 'arifpay', roomAssignments });
+  } catch (e: any) {
+    console.error('Unified checkout verify error:', e);
+    return res.status(500).json({ error: e.message || 'Payment verification failed' });
   }
 });
 
