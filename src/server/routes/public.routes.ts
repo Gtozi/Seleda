@@ -1529,50 +1529,13 @@ router.post('/bookings/confirm-payment', publicBookingLimiter, async (req, res) 
         return res.status(409).json({ error: 'Reservation can no longer be paid online' });
       }
 
-      // 2. Ensure rooms are assigned before confirming payment (promotion)
-      const roomAssignments = await autoAssignRoomsForPublicBookings(reservationIds, supabaseAdmin);
-
-      // 3. Loop through and update each reservation with a payment record
-      for (const r of reservations) {
-        if (r.payment_status === 'Paid') continue;
-        const paymentObj = {
-          description: `Direct Website Deposit Payment (${paymentMethod})`,
-          amount: r.total_amount,
-          date: new Date().toISOString(),
-          method: paymentMethod,
-          details: paymentDetails
-        };
-        const currentPayments = Array.isArray(r.payments) ? r.payments : [];
-        const updatedPayments = [...currentPayments, paymentObj];
-
-        const paymentNote = `Website direct payment confirmed via ${paymentMethod}. Details: ${JSON.stringify(paymentDetails)}`;
-        const updatedNotes = r.notes
-          ? `${r.notes}\n${paymentNote}`
-          : paymentNote;
-
-        const { error: updateError } = await supabaseAdmin
-          .from('reservations')
-          .update({
-            status: 'Confirmed',
-            payment_status: 'Paid',
-            payments: updatedPayments,
-            notes: updatedNotes
-          })
-          .eq('id', r.id);
-
-        if (updateError) throw updateError;
-      }
-
-      // 3. Write a system audit log for the payment confirmation
-      await writeAuditEvent({
+      // 2-4. Assign rooms, record payment, update status, write audit log
+      const roomAssignments = await confirmPublicReservationsPayment(
         req,
-        action: 'public_payment.confirmed',
-        entityType: 'Reservation',
-        entityId: reservationIds[0],
-        module: 'public_booking',
-        outcome: 'success',
-        details: { reservationIds, paymentMethod, roomAssignments }
-      });
+        reservations,
+        paymentMethod,
+        paymentDetails
+      );
 
       return res.json({ success: true, status: 'Confirmed', paymentStatus: 'Paid', roomAssignments });
     } catch (e: any) {
@@ -1580,6 +1543,312 @@ router.post('/bookings/confirm-payment', publicBookingLimiter, async (req, res) 
       return res.status(500).json({ error: e.message || 'Payment confirmation failed' });
     }
   });
+
+// Shared helper to promote & mark public reservations as Confirmed + Paid idempotently
+async function confirmPublicReservationsPayment(
+  req: any,
+  reservations: any[],
+  paymentMethod: string,
+  paymentDetails: Record<string, string>
+): Promise<Record<string, string>> {
+  const reservationIds = reservations.map((r: any) => r.id);
+  const roomAssignments = await autoAssignRoomsForPublicBookings(reservationIds, supabaseAdmin!);
+
+  for (const r of reservations) {
+    if (r.payment_status === 'Paid') continue;
+    const paymentObj = {
+      description: `Direct Website Deposit Payment (${paymentMethod})`,
+      amount: r.total_amount,
+      date: new Date().toISOString(),
+      method: paymentMethod,
+      details: paymentDetails
+    };
+    const currentPayments = Array.isArray(r.payments) ? r.payments : [];
+    const updatedPayments = [...currentPayments, paymentObj];
+
+    const paymentNote = `Website direct payment confirmed via ${paymentMethod}. Details: ${JSON.stringify(paymentDetails)}`;
+    const updatedNotes = r.notes ? `${r.notes}\n${paymentNote}` : paymentNote;
+
+    const { error: updateError } = await supabaseAdmin!
+      .from('reservations')
+      .update({
+        status: 'Confirmed',
+        payment_status: 'Paid',
+        payments: updatedPayments,
+        notes: updatedNotes
+      })
+      .eq('id', r.id);
+
+    if (updateError) throw updateError;
+  }
+
+  await writeAuditEvent({
+    req,
+    action: 'public_payment.confirmed',
+    entityType: 'Reservation',
+    entityId: reservationIds[0],
+    module: 'public_booking',
+    outcome: 'success',
+    details: { reservationIds, paymentMethod, roomAssignments }
+  });
+
+  return roomAssignments;
+}
+
+// Resolve ArifPay API key + base URL from admin_payment_gateways or env
+async function resolveArifpayConfig(propertyId?: string | null): Promise<{ apiKey: string; baseUrl: string; mode: string } | null> {
+  let gateway: any = null;
+  try {
+    const { data } = await supabaseAdmin!
+      .from('admin_payment_gateways')
+      .select('*')
+      .ilike('provider', '%arifpay%')
+      .eq('enabled', true);
+    if (Array.isArray(data) && data.length > 0) {
+      gateway = data.find((g: any) => propertyId && g.property_id === propertyId) || data.find((g: any) => !g.property_id) || data[0];
+    }
+  } catch { /* table may not exist yet */ }
+
+  const secretRef = typeof gateway?.secret_ref === 'string' ? gateway.secret_ref.trim() : '';
+  const apiKey = (secretRef && process.env[secretRef]) || process.env.ARIFPAY_API_KEY || '';
+  if (!apiKey) return null;
+
+  const mode = gateway?.mode === 'live' || process.env.ARIFPAY_MODE === 'live' ? 'live' : 'sandbox';
+  const baseUrl = (process.env.ARIFPAY_BASE_URL || (mode === 'live' ? 'https://gateway.arifpay.net' : 'https://gateway.arifpay.org')).replace(/\/$/, '');
+  return { apiKey, baseUrl, mode };
+}
+
+async function fetchArifpaySession(baseUrl: string, apiKey: string, sessionId: string): Promise<{ paid: boolean; raw: any; statusText: string }> {
+  const res = await fetch(`${baseUrl}/api/checkout/session/${encodeURIComponent(sessionId)}`, {
+    method: 'GET',
+    headers: { 'x-arifpay-key': apiKey, 'Content-Type': 'application/json' },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.msg || data?.message || `ArifPay session lookup failed (${res.status})`);
+  }
+  const txStatus = String(
+    data?.data?.transaction?.transactionStatus ||
+    data?.data?.transactionStatus ||
+    data?.data?.status ||
+    data?.transactionStatus ||
+    data?.status ||
+    ''
+  ).toUpperCase();
+  const paid = ['SUCCESS', 'PAID', 'COMPLETED'].includes(txStatus);
+  return { paid, raw: data, statusText: txStatus || 'PENDING' };
+}
+
+// Initiate an ArifPay hosted checkout session (server-computed amount)
+router.post('/bookings/arifpay/initiate', publicBookingLimiter, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return res.status(503).json({ error: 'Database not configured' });
+  }
+  const { reservationIds, guestEmail, guestPhone, returnUrl } = req.body || {};
+  if (!Array.isArray(reservationIds) || reservationIds.length === 0 || reservationIds.length > 50 || !reservationIds.every((id: unknown) => typeof id === 'string')) {
+    return res.status(400).json({ error: 'reservationIds is required' });
+  }
+  if (typeof guestEmail !== 'string' || !guestEmail.trim()) {
+    return res.status(400).json({ error: 'guestEmail is required' });
+  }
+
+  try {
+    const { data: reservations, error: fetchError } = await scopeTenant(
+      supabaseAdmin
+        .from('reservations')
+        .select('id, property_id, room_type, total_amount, payments, notes, guest_email, status, channel, payment_status')
+        .in('id', reservationIds),
+      getRequestTenantId(req));
+
+    if (fetchError) throw fetchError;
+    if (!reservations || reservations.length !== reservationIds.length) {
+      return res.status(404).json({ error: 'Reservations not found' });
+    }
+    const email = guestEmail.trim().toLowerCase();
+    if (reservations.some((r: any) => String(r.guest_email || '').toLowerCase() !== email)) {
+      return res.status(403).json({ error: 'Email does not match reservation' });
+    }
+    if (reservations.some((r: any) => r.channel !== 'Direct Website')) {
+      return res.status(403).json({ error: 'Reservation is not payable online' });
+    }
+    if (reservations.every((r: any) => r.payment_status === 'Paid')) {
+      return res.json({ success: true, alreadyPaid: true });
+    }
+    if (reservations.some((r: any) => !['Waitlisted', 'Pending', 'Reserved'].includes(r.status))) {
+      return res.status(409).json({ error: 'Reservation can no longer be paid online' });
+    }
+
+    const cfg = await resolveArifpayConfig(reservations[0]?.property_id);
+    if (!cfg) {
+      return res.status(503).json({
+        error: 'ArifPay is not configured yet. Set ARIFPAY_API_KEY on the server or configure it in Admin → Payment Gateways.',
+        code: 'ARIFPAY_NOT_CONFIGURED'
+      });
+    }
+
+    const totalAmount = Math.round(reservations.reduce((s: number, r: any) => s + (Number(r.total_amount) || 0), 0) * 100) / 100;
+    if (totalAmount <= 0) {
+      return res.status(400).json({ error: 'Invalid reservation total amount' });
+    }
+
+    const host = req.get('host');
+    const apiOrigin = `${req.protocol}://${host}`;
+    const safeReturnBase = (typeof returnUrl === 'string' && returnUrl.startsWith('http'))
+      ? returnUrl.split('?')[0]
+      : `${apiOrigin}/public-portal`;
+    const sep = safeReturnBase.includes('?') ? '&' : '?';
+    const resQuery = encodeURIComponent(reservationIds.join(','));
+
+    const payload: Record<string, any> = {
+      cancelUrl: `${safeReturnBase}${sep}arifpay=cancel&res=${resQuery}`,
+      errorUrl: `${safeReturnBase}${sep}arifpay=error&res=${resQuery}`,
+      successUrl: `${safeReturnBase}${sep}arifpay=success&res=${resQuery}`,
+      notifyUrl: `${apiOrigin}/api/public/bookings/arifpay/webhook?res=${resQuery}`,
+      expireDate: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+      nonce: randomUUID(),
+      paymentMethods: ['TELEBIRR', 'CBE', 'AWASH', 'CARD'],
+      items: [
+        {
+          name: `Hotel Reservation (${reservationIds[0]}${reservationIds.length > 1 ? ` +${reservationIds.length - 1}` : ''})`,
+          price: totalAmount,
+          quantity: 1,
+        }
+      ],
+      email: guestEmail.trim(),
+    };
+    if (typeof guestPhone === 'string' && guestPhone.trim()) {
+      payload.phone = guestPhone.trim();
+    }
+
+    const apRes = await fetch(`${cfg.baseUrl}/api/checkout/session`, {
+      method: 'POST',
+      headers: {
+        'x-arifpay-key': cfg.apiKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    const apData = await apRes.json().catch(() => ({}));
+    if (!apRes.ok || apData?.error) {
+      return res.status(502).json({ error: apData?.msg || apData?.message || 'Failed to create ArifPay checkout session' });
+    }
+
+    const sessionId = apData?.data?.sessionId || apData?.sessionId;
+    const paymentUrl = apData?.data?.paymentUrl || apData?.paymentUrl;
+    if (!sessionId || !paymentUrl) {
+      return res.status(502).json({ error: 'Invalid response from ArifPay checkout API' });
+    }
+
+    return res.json({ success: true, sessionId, paymentUrl, mode: cfg.mode });
+  } catch (e: any) {
+    console.error('ArifPay initiate error:', e);
+    return res.status(500).json({ error: e.message || 'Failed to initiate ArifPay checkout' });
+  }
+});
+
+// Verify an ArifPay checkout session when the guest returns to successUrl
+router.post('/bookings/arifpay/verify', publicBookingLimiter, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return res.status(503).json({ error: 'Database not configured' });
+  }
+  const { reservationIds, guestEmail, sessionId } = req.body || {};
+  if (!Array.isArray(reservationIds) || reservationIds.length === 0 || !sessionId || typeof guestEmail !== 'string') {
+    return res.status(400).json({ error: 'reservationIds, guestEmail, and sessionId are required' });
+  }
+
+  try {
+    const { data: reservations, error: fetchError } = await scopeTenant(
+      supabaseAdmin
+        .from('reservations')
+        .select('id, property_id, total_amount, payments, notes, guest_email, status, channel, payment_status')
+        .in('id', reservationIds),
+      getRequestTenantId(req));
+
+    if (fetchError) throw fetchError;
+    if (!reservations || reservations.length !== reservationIds.length) {
+      return res.status(404).json({ error: 'Reservations not found' });
+    }
+    const email = guestEmail.trim().toLowerCase();
+    if (reservations.some((r: any) => String(r.guest_email || '').toLowerCase() !== email)) {
+      return res.status(403).json({ error: 'Email does not match reservation' });
+    }
+    if (reservations.every((r: any) => r.payment_status === 'Paid')) {
+      return res.json({ success: true, status: 'Confirmed', paymentStatus: 'Paid', alreadyPaid: true, roomAssignments: {} });
+    }
+
+    const cfg = await resolveArifpayConfig(reservations[0]?.property_id);
+    if (!cfg) {
+      return res.status(503).json({ error: 'ArifPay is not configured' });
+    }
+
+    const verification = await fetchArifpaySession(cfg.baseUrl, cfg.apiKey, String(sessionId));
+    if (!verification.paid) {
+      return res.status(402).json({ error: `ArifPay payment status is ${verification.statusText}. Please complete payment and try again.` });
+    }
+
+    const txId = String(verification.raw?.data?.transaction?.transactionId || verification.raw?.transactionId || sessionId);
+    const roomAssignments = await confirmPublicReservationsPayment(
+      req,
+      reservations,
+      'Arifpay',
+      { gateway: 'Arifpay', sessionId: String(sessionId), transactionRef: txId }
+    );
+
+    return res.json({ success: true, status: 'Confirmed', paymentStatus: 'Paid', roomAssignments });
+  } catch (e: any) {
+    console.error('ArifPay verify error:', e);
+    return res.status(500).json({ error: e.message || 'ArifPay verification failed' });
+  }
+});
+
+// ArifPay server-to-server webhook (notifyUrl) — always re-verifies via ArifPay session API
+router.post('/bookings/arifpay/webhook', async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return res.status(503).json({ error: 'Database not configured' });
+  }
+  const sessionId = String(req.body?.sessionId || req.body?.uuid || req.body?.data?.sessionId || '').trim();
+  const resParam = typeof req.query.res === 'string' ? req.query.res : '';
+  const reservationIds = resParam.split(',').map(s => s.trim()).filter(Boolean);
+
+  if (!sessionId || reservationIds.length === 0) {
+    return res.status(400).json({ error: 'Missing sessionId or reservation reference' });
+  }
+
+  try {
+    const { data: reservations } = await supabaseAdmin
+      .from('reservations')
+      .select('id, property_id, total_amount, payments, notes, guest_email, status, channel, payment_status')
+      .in('id', reservationIds);
+
+    if (!reservations || reservations.length === 0) {
+      return res.status(404).json({ error: 'Reservations not found' });
+    }
+    if (reservations.every((r: any) => r.payment_status === 'Paid')) {
+      return res.json({ received: true, alreadyPaid: true });
+    }
+
+    const cfg = await resolveArifpayConfig(reservations[0]?.property_id);
+    if (!cfg) return res.status(503).json({ error: 'ArifPay not configured' });
+
+    const verification = await fetchArifpaySession(cfg.baseUrl, cfg.apiKey, sessionId);
+    if (!verification.paid) {
+      return res.json({ received: true, paid: false, status: verification.statusText });
+    }
+
+    const txId = String(verification.raw?.data?.transaction?.transactionId || verification.raw?.transactionId || sessionId);
+    await confirmPublicReservationsPayment(
+      req,
+      reservations,
+      'Arifpay',
+      { gateway: 'Arifpay', sessionId, transactionRef: txId }
+    );
+
+    return res.json({ received: true, paid: true });
+  } catch (e: any) {
+    console.error('ArifPay webhook error:', e);
+    return res.status(500).json({ error: e.message || 'Webhook processing failed' });
+  }
+});
 
 // Public billing calculation endpoint (no auth required for public booking portal)
 router.get('/billing/calculate-breakdown', async (req, res) => {

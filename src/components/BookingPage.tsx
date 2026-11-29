@@ -429,6 +429,73 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
   const displayHotelName = settings?.tenant?.name || settings?.customHotelName || 'Hotel';
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const apStatus = params.get('arifpay');
+    if (!apStatus) return;
+
+    const rawPending = sessionStorage.getItem('seleda_arifpay_pending');
+    if (!rawPending) return;
+
+    let pending: any = null;
+    try { pending = JSON.parse(rawPending); } catch { return; }
+    if (!pending?.reservationIds?.length || !pending?.guestEmail) return;
+
+    if (pending.guestEmail) setGuestEmail(pending.guestEmail);
+    if (pending.guestName) setGuestName(pending.guestName);
+    if (pending.primaryContact) setPrimaryContact(pending.primaryContact);
+    if (pending.guestPhone) setGuestPhone(pending.guestPhone);
+    if (pending.guestNationality) setGuestNationality(pending.guestNationality);
+    if (pending.specialRequests) setSpecialRequests(pending.specialRequests);
+    if (pending.checkIn) setCheckIn(pending.checkIn);
+    if (pending.checkOut) setCheckOut(pending.checkOut);
+
+    setConfirmation({
+      reservationIds: pending.reservationIds,
+      totalAmount: pending.totalAmount || 0,
+      isGroupBooking: pending.isGroupBooking,
+      groupBookingId: pending.groupBookingId,
+      status: 'Waitlisted',
+    });
+
+    if (apStatus === 'cancel') {
+      setPaymentMethod('arifpay');
+      setPaymentError('ArifPay checkout was cancelled. You can retry or select another payment method.');
+      return;
+    }
+    if (apStatus === 'error') {
+      setPaymentMethod('arifpay');
+      setPaymentError('ArifPay checkout encountered an error. Please try again or select another payment method.');
+      return;
+    }
+    if (apStatus === 'success' && pending.sessionId) {
+      setPaymentMethod('arifpay');
+      setPaying(true);
+      fetch('/api/public/bookings/arifpay/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reservationIds: pending.reservationIds,
+          guestEmail: pending.guestEmail,
+          sessionId: pending.sessionId,
+        }),
+      })
+        .then(async (r) => ({ ok: r.ok, data: await r.json().catch(() => ({})) }))
+        .then(({ ok, data }) => {
+          if (!ok) {
+            setPaymentError(data?.error || 'Could not verify ArifPay payment yet. Please try again.');
+            return;
+          }
+          sessionStorage.removeItem('seleda_arifpay_pending');
+          setConfirmation((prev) => prev ? { ...prev, status: 'Confirmed' } : null);
+        })
+        .catch(() => {
+          setPaymentError('Network error while verifying ArifPay payment.');
+        })
+        .finally(() => setPaying(false));
+    }
+  }, []);
+
+  useEffect(() => {
     const loadSettingsAndProperties = async () => {
       try {
         const [settingsRes, propsRes] = await Promise.all([
@@ -976,11 +1043,49 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
         details.gateway = 'Chapa';
         paymentMethodLabel = 'Chapa';
       } else if (paymentMethod === 'arifpay') {
-        if (!paymentPhone && !paymentRef) {
-          throw new Error('Please enter your phone number or Arifpay transaction reference.');
+        if (!paymentRef.trim()) {
+          const returnUrl = `${window.location.origin}${window.location.pathname}${embedded ? '?section=booking' : ''}`;
+          const initRes = await fetch('/api/public/bookings/arifpay/initiate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              reservationIds: confirmation.reservationIds,
+              guestEmail,
+              guestPhone: paymentPhone || guestPhone,
+              returnUrl,
+            })
+          });
+          const initData = await initRes.json().catch(() => ({}));
+          if (!initRes.ok) {
+            throw new Error(initData.error || 'Failed to start ArifPay checkout');
+          }
+          if (initData.alreadyPaid) {
+            setConfirmation(prev => prev ? { ...prev, status: 'Confirmed' } : null);
+            return;
+          }
+          if (initData.paymentUrl) {
+            sessionStorage.setItem('seleda_arifpay_pending', JSON.stringify({
+              reservationIds: confirmation.reservationIds,
+              totalAmount: confirmation.totalAmount,
+              isGroupBooking: confirmation.isGroupBooking,
+              groupBookingId: confirmation.groupBookingId,
+              sessionId: initData.sessionId,
+              guestEmail,
+              guestName,
+              primaryContact,
+              guestPhone,
+              guestNationality,
+              specialRequests,
+              checkIn,
+              checkOut,
+            }));
+            window.location.href = initData.paymentUrl;
+            return;
+          }
+          throw new Error('ArifPay did not return a checkout URL');
         }
         if (paymentPhone) details.phoneNumber = paymentPhone;
-        if (paymentRef) details.transactionRef = paymentRef;
+        details.transactionRef = paymentRef.trim();
         details.gateway = 'Arifpay';
         paymentMethodLabel = 'Arifpay';
       }
