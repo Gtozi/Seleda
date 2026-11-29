@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { motion } from 'motion/react';
+import type { LandingConfig } from '../../config/landingConfig';
 
 export interface PublicSettings {
   customHotelName?: string;
@@ -28,6 +29,7 @@ export interface PublicSettings {
   policySections?: { id: string; title: string; content: string }[];
   cancellationGraceHours?: number;
   cancellationPenaltyPercent?: number;
+  landingConfig?: Partial<LandingConfig>;
   /** Resolved from the request subdomain by the server — the tenant this site belongs to. */
   tenant?: { id: string; name: string; code: string; logoUrl?: string | null } | null;
 }

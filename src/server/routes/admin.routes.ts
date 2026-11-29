@@ -23,6 +23,7 @@ import {
   resolveTenantPortalFlags,
 } from '../services/sharedServices';
 import { userApiSchema, roleApiSchema } from '../../schemas/userSchema';
+import { mergeLandingConfig } from '../../config/landingConfig';
 import { processBackupJob, startBackupWorker } from '../services/backupService';
 import { validatePassword } from '../../lib/passwordPolicy';
 import { dispatchEmail, dispatchSMS } from '../services/salesMessageDispatch';
@@ -2951,6 +2952,294 @@ router.post('/platform-password-reset-requests/:id/cancel', authenticate, requir
   } catch (error) {
     console.error('Error cancelling platform password reset request:', error);
     res.status(500).json({ error: 'Failed to cancel password reset request' });
+  }
+});
+
+// ── Public Website (www.seledabet.com) Management ───────────────────────
+// Super-admins on admin.seledabet.com manage landing page content, pricing,
+// contact details, and incoming ERP subscription leads from www.seledabet.com.
+
+router.get('/website/config', authenticate, requireSuperAdmin, async (_req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return res.status(503).json({ error: 'Database not configured' });
+  }
+  try {
+    const { data, error } = await supabaseAdmin
+      .from('global_settings')
+      .select('*')
+      .limit(1)
+      .maybeSingle();
+    if (error) return res.status(500).json({ error: error.message });
+
+    const rawLanding = (data?.landing_config && typeof data.landing_config === 'object')
+      ? data.landing_config
+      : {};
+    const config = mergeLandingConfig({
+      ...rawLanding,
+      contactEmail: rawLanding.contactEmail || data?.contact_email || undefined,
+      contactPhone: rawLanding.contactPhone || data?.contact_phone || undefined,
+      contactAddress: rawLanding.contactAddress || data?.custom_hotel_address || undefined,
+    });
+    res.json({
+      config,
+      erpName: data?.erp_name || 'SELEDA',
+      erpLogo: data?.erp_logo || data?.hotel_logo || '',
+      updatedAt: data?.updated_at || null,
+    });
+  } catch (error) {
+    console.error('Error fetching website config:', error);
+    res.status(500).json({ error: 'Failed to fetch website configuration' });
+  }
+});
+
+router.patch('/website/config', authenticate, requireSuperAdmin, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return res.status(503).json({ error: 'Database not configured' });
+  }
+  const incoming = req.body?.config ?? req.body;
+  if (!incoming || typeof incoming !== 'object') {
+    return res.status(400).json({ error: 'config object is required' });
+  }
+
+  try {
+    const normalized = mergeLandingConfig(incoming);
+    const updatePayload: Record<string, any> = {
+      landing_config: normalized,
+      contact_email: normalized.contactEmail,
+      contact_phone: normalized.contactPhone,
+      custom_hotel_address: normalized.contactAddress,
+      updated_at: new Date().toISOString(),
+      updated_by: req.user!.id,
+    };
+
+    const { data: existing } = await supabaseAdmin
+      .from('global_settings')
+      .select('id')
+      .limit(1)
+      .maybeSingle();
+
+    let result;
+    if (existing?.id) {
+      result = await supabaseAdmin
+        .from('global_settings')
+        .update(updatePayload)
+        .eq('id', existing.id)
+        .select('*')
+        .single();
+    } else {
+      result = await supabaseAdmin
+        .from('global_settings')
+        .insert({
+          id: crypto.randomUUID(),
+          ...updatePayload,
+          created_at: new Date().toISOString(),
+          created_by: req.user!.id,
+        })
+        .select('*')
+        .single();
+    }
+
+    if (result.error) {
+      return res.status(500).json({
+        error: result.error.message.includes('landing_config')
+          ? 'Database migration 656_landing_page_config.sql must be applied first.'
+          : result.error.message,
+      });
+    }
+
+    invalidateGlobalSettingsCache();
+    await writeAuditEvent({
+      req,
+      user: req.user!,
+      action: 'website.config_updated',
+      entityType: 'GlobalSettings',
+      entityId: result.data.id,
+      module: 'admin',
+      details: { planCount: normalized.plans.length, moduleCount: normalized.modules.length },
+    });
+
+    res.json({
+      success: true,
+      config: mergeLandingConfig(result.data.landing_config),
+      updatedAt: result.data.updated_at,
+    });
+  } catch (error) {
+    console.error('Error updating website config:', error);
+    res.status(500).json({ error: 'Failed to update website configuration' });
+  }
+});
+
+const LEAD_STAGES = new Set(['Prospect', 'Contacted', 'Qualified', 'Proposal', 'Won', 'Lost']);
+const LEAD_PRIORITIES = new Set(['Low', 'Medium', 'High']);
+
+router.get('/website/leads', authenticate, requireSuperAdmin, bypassTenantScope, async (_req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return res.status(503).json({ error: 'Database not configured' });
+  }
+  try {
+    const { data, error } = await supabaseAdmin
+      .from('sales_leads')
+      .select('*')
+      .is('tenant_id', null)
+      .eq('source', 'Website')
+      .order('created_at', { ascending: false })
+      .limit(200);
+    if (error) return res.status(500).json({ error: error.message });
+    res.json({ leads: data || [] });
+  } catch (error) {
+    console.error('Error fetching website leads:', error);
+    res.status(500).json({ error: 'Failed to fetch website subscription leads' });
+  }
+});
+
+router.patch('/website/leads/:id', authenticate, requireSuperAdmin, bypassTenantScope, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return res.status(503).json({ error: 'Database not configured' });
+  }
+  const { id } = req.params;
+  const { stage, priority, notes } = req.body || {};
+  const updates: Record<string, any> = { updated_at: new Date().toISOString() };
+
+  if (stage !== undefined) {
+    if (!LEAD_STAGES.has(stage)) return res.status(400).json({ error: 'Invalid stage' });
+    updates.stage = stage;
+  }
+  if (priority !== undefined) {
+    if (!LEAD_PRIORITIES.has(priority)) return res.status(400).json({ error: 'Invalid priority' });
+    updates.priority = priority;
+  }
+  if (notes !== undefined) {
+    updates.notes = typeof notes === 'string' ? notes.slice(0, 2000) : null;
+  }
+
+  try {
+    const { data, error } = await supabaseAdmin
+      .from('sales_leads')
+      .update(updates)
+      .eq('id', id)
+      .is('tenant_id', null)
+      .eq('source', 'Website')
+      .select('*')
+      .maybeSingle();
+    if (error) return res.status(500).json({ error: error.message });
+    if (!data) return res.status(404).json({ error: 'Lead not found' });
+
+    await writeAuditEvent({
+      req,
+      user: req.user!,
+      action: 'website.lead_updated',
+      entityType: 'SalesLead',
+      entityId: id,
+      module: 'admin',
+      details: { stage: updates.stage, priority: updates.priority },
+    });
+    res.json({ lead: data });
+  } catch (error) {
+    console.error('Error updating website lead:', error);
+    res.status(500).json({ error: 'Failed to update lead' });
+  }
+});
+
+router.delete('/website/leads/:id', authenticate, requireSuperAdmin, bypassTenantScope, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return res.status(503).json({ error: 'Database not configured' });
+  }
+  const { id } = req.params;
+  try {
+    const { error } = await supabaseAdmin
+      .from('sales_leads')
+      .delete()
+      .eq('id', id)
+      .is('tenant_id', null)
+      .eq('source', 'Website');
+    if (error) return res.status(500).json({ error: error.message });
+
+    await writeAuditEvent({
+      req,
+      user: req.user!,
+      action: 'website.lead_deleted',
+      entityType: 'SalesLead',
+      entityId: id,
+      module: 'admin',
+    });
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Error deleting website lead:', error);
+    res.status(500).json({ error: 'Failed to delete lead' });
+  }
+});
+
+router.post('/website/leads/:id/provision', authenticate, requireSuperAdmin, bypassTenantScope, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return res.status(503).json({ error: 'Database not configured' });
+  }
+  const { id } = req.params;
+  const { name, code, email, phone } = req.body || {};
+
+  try {
+    const { data: lead, error: leadErr } = await supabaseAdmin
+      .from('sales_leads')
+      .select('*')
+      .eq('id', id)
+      .is('tenant_id', null)
+      .eq('source', 'Website')
+      .maybeSingle();
+    if (leadErr) return res.status(500).json({ error: leadErr.message });
+    if (!lead) return res.status(404).json({ error: 'Lead not found' });
+
+    const tenantName = String(name || lead.company || lead.lead_name || '').trim();
+    const rawCode = String(code || '').trim().toLowerCase();
+    if (!tenantName || !rawCode) {
+      return res.status(400).json({ error: 'Tenant name and subdomain code are required' });
+    }
+    if (!isValidTenantCode(rawCode)) {
+      return res.status(400).json({
+        error: 'Invalid tenant code — use lowercase letters, numbers and hyphens only; reserved names like admin/www are not allowed',
+      });
+    }
+
+    const { data: tenant, error: tenantErr } = await supabaseAdmin
+      .from('tenants')
+      .insert({
+        name: tenantName,
+        code: rawCode,
+        legal_name: tenantName,
+        email: (email ?? lead.contact_email) || null,
+        phone: (phone ?? lead.contact_phone) || null,
+        status: 'Active',
+        settings: {},
+      })
+      .select()
+      .single();
+
+    if (tenantErr) {
+      if (tenantErr.code === '23505') {
+        return res.status(409).json({ error: 'Subdomain code already exists' });
+      }
+      return res.status(500).json({ error: tenantErr.message });
+    }
+
+    const { data: updatedLead } = await supabaseAdmin
+      .from('sales_leads')
+      .update({ stage: 'Won', updated_at: new Date().toISOString() })
+      .eq('id', id)
+      .select('*')
+      .single();
+
+    await writeAuditEvent({
+      req,
+      user: req.user!,
+      action: 'website.lead_provisioned',
+      entityType: 'tenant',
+      entityId: tenant.id,
+      module: 'admin',
+      details: { leadId: id, name: tenantName, code: rawCode },
+    });
+
+    res.status(201).json({ tenant, lead: updatedLead || { ...lead, stage: 'Won' } });
+  } catch (error) {
+    console.error('Error provisioning tenant from lead:', error);
+    res.status(500).json({ error: 'Failed to provision tenant' });
   }
 });
 

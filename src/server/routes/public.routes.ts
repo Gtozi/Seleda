@@ -219,7 +219,8 @@ router.get('/settings', async (req, res) => {
       bookingTermsAgreement: data.booking_terms_agreement || 'I agree to the hotel terms and conditions and cancellation policy.',
       bookingReadTermsText: data.booking_read_terms_text || 'Read terms',
       bookingConfirmButtonText: data.booking_confirm_button_text || 'Confirm booking',
-      bookingSecureBookingText: data.booking_secure_booking_text || 'Secure booking · No card required'
+      bookingSecureBookingText: data.booking_secure_booking_text || 'Secure booking · No card required',
+      landingConfig: data.landing_config || {}
     }
   });
 });
