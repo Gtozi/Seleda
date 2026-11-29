@@ -1701,6 +1701,14 @@ async function fetchChapaVerification(cfg: { baseUrl: string; apiKey: string; ve
   return { paid, amountMajor, currency, chapaRef, statusText: statusText || 'PENDING' };
 }
 
+function getPublicApiOrigin(req: any): string {
+  const host = String(req.get('host') || 'seledabet.com').trim();
+  const fwdProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  const isLocal = host.startsWith('localhost') || host.startsWith('127.0.0.1');
+  const proto = fwdProto === 'https' || (!isLocal && fwdProto !== 'http') ? 'https' : (req.protocol || 'http');
+  return `${proto}://${host}`;
+}
+
 async function fetchArifpaySession(baseUrl: string, apiKey: string, sessionId: string): Promise<{ paid: boolean; raw: any; statusText: string }> {
   const res = await fetch(`${baseUrl}/api/checkout/session/${encodeURIComponent(sessionId)}`, {
     method: 'GET',
@@ -1774,8 +1782,7 @@ router.post('/bookings/arifpay/initiate', publicBookingLimiter, async (req, res)
       return res.status(400).json({ error: 'Invalid reservation total amount' });
     }
 
-    const host = req.get('host');
-    const apiOrigin = `${req.protocol}://${host}`;
+    const apiOrigin = getPublicApiOrigin(req);
     const safeReturnBase = (typeof returnUrl === 'string' && returnUrl.startsWith('http'))
       ? returnUrl.split('?')[0]
       : `${apiOrigin}/public-portal`;
@@ -1987,8 +1994,7 @@ router.post('/bookings/chapa/initiate', publicBookingLimiter, async (req, res) =
       return res.status(400).json({ error: 'Invalid reservation total amount' });
     }
 
-    const host = req.get('host');
-    const apiOrigin = `${req.protocol}://${host}`;
+    const apiOrigin = getPublicApiOrigin(req);
     const safeReturnBase = (typeof returnUrl === 'string' && returnUrl.startsWith('http'))
       ? returnUrl.split('?')[0]
       : `${apiOrigin}/public-portal`;
