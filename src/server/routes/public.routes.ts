@@ -1,5 +1,5 @@
 import { Router, type Response } from 'express';
-import { createHash, randomUUID } from 'crypto';
+import { createHash, createHmac, randomUUID } from 'crypto';
 import { z } from 'zod';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 import { getTypeAvailability, getRoomImageUrl, autoAssignRoomsForPublicBookings, writeAuditEvent, resolveTenantPortalFlags } from '../services/sharedServices';
@@ -1595,38 +1595,43 @@ async function confirmPublicReservationsPayment(
   return roomAssignments;
 }
 
-// Resolve ArifPay API key + base URL per tenant/property from admin_payment_gateways or env
-async function resolveArifpayConfig(req: any, propertyId?: string | null): Promise<{ apiKey: string; baseUrl: string; mode: string } | null> {
+// Shared multi-tenant / per-property gateway lookup from admin_payment_gateways
+async function resolveGatewayRow(req: any, providerPattern: string, propertyId?: string | null): Promise<any | null> {
   const tid = getRequestTenantId(req);
   const propIds = await getTenantPropertyIds(req);
-  let gateway: any = null;
   try {
     const { data } = await supabaseAdmin!
       .from('admin_payment_gateways')
       .select('*')
-      .ilike('provider', '%arifpay%')
+      .ilike('provider', providerPattern)
       .eq('enabled', true);
 
-    if (Array.isArray(data) && data.length > 0) {
-      // Scope to this tenant's properties/tenant_id when on a tenant subdomain
-      const scoped = tid
-        ? data.filter((g: any) =>
-            (propertyId && g.property_id === propertyId) ||
-            (propIds && g.property_id && propIds.includes(g.property_id)) ||
-            (g.tenant_id && g.tenant_id === tid) ||
-            (!g.property_id && !g.tenant_id)
-          )
-        : data;
+    if (!Array.isArray(data) || data.length === 0) return null;
 
-      gateway =
-        (propertyId && scoped.find((g: any) => g.property_id === propertyId)) ||
-        (tid && scoped.find((g: any) => !g.property_id && g.tenant_id === tid)) ||
-        scoped.find((g: any) => !g.property_id && !g.tenant_id) ||
-        scoped[0] ||
-        null;
-    }
-  } catch { /* table may not exist yet */ }
+    const scoped = tid
+      ? data.filter((g: any) =>
+          (propertyId && g.property_id === propertyId) ||
+          (propIds && g.property_id && propIds.includes(g.property_id)) ||
+          (g.tenant_id && g.tenant_id === tid) ||
+          (!g.property_id && !g.tenant_id)
+        )
+      : data;
 
+    return (
+      (propertyId && scoped.find((g: any) => g.property_id === propertyId)) ||
+      (tid && scoped.find((g: any) => !g.property_id && g.tenant_id === tid)) ||
+      scoped.find((g: any) => !g.property_id && !g.tenant_id) ||
+      scoped[0] ||
+      null
+    );
+  } catch {
+    return null;
+  }
+}
+
+// Resolve ArifPay API key + base URL per tenant/property from admin_payment_gateways or env
+async function resolveArifpayConfig(req: any, propertyId?: string | null): Promise<{ apiKey: string; baseUrl: string; mode: string } | null> {
+  const gateway = await resolveGatewayRow(req, '%arifpay%', propertyId);
   const secretRef = typeof gateway?.secret_ref === 'string' ? gateway.secret_ref.trim() : '';
   const apiKey =
     (secretRef && process.env[secretRef]) ||
@@ -1638,6 +1643,47 @@ async function resolveArifpayConfig(req: any, propertyId?: string | null): Promi
   const mode = gateway?.mode === 'live' || (!gateway && process.env.ARIFPAY_MODE === 'live') ? 'live' : 'sandbox';
   const baseUrl = (process.env.ARIFPAY_BASE_URL || (mode === 'live' ? 'https://gateway.arifpay.net' : 'https://gateway.arifpay.org')).replace(/\/$/, '');
   return { apiKey, baseUrl, mode };
+}
+
+// Resolve Chapa v2 API key + base URL per tenant/property from admin_payment_gateways or env
+async function resolveChapaConfig(req: any, propertyId?: string | null): Promise<{ apiKey: string; baseUrl: string; currency: string; webhookSecret: string } | null> {
+  const gateway = await resolveGatewayRow(req, '%chapa%', propertyId);
+  const secretRef = typeof gateway?.secret_ref === 'string' ? gateway.secret_ref.trim() : '';
+  const apiKey =
+    (secretRef && process.env[secretRef]) ||
+    secretRef ||
+    process.env.CHAPA_SECRET_KEY ||
+    '';
+  if (!apiKey) return null;
+
+  const baseUrl = (process.env.CHAPA_BASE_URL || 'https://api.chapa.global/v2').replace(/\/$/, '');
+  const firstCurrency = Array.isArray(gateway?.currencies) && gateway.currencies.length > 0
+    ? String(gateway.currencies[0]).trim().toUpperCase()
+    : '';
+  const currency = firstCurrency || process.env.CHAPA_CURRENCY || 'ETB';
+  const webhookSecret = process.env.CHAPA_WEBHOOK_SECRET || '';
+  return { apiKey, baseUrl, currency, webhookSecret };
+}
+
+async function fetchChapaVerification(baseUrl: string, apiKey: string, paymentRef: string): Promise<{ paid: boolean; amountMinor: number; currency: string; chapaRef: string; statusText: string }> {
+  const res = await fetch(`${baseUrl}/payments/${encodeURIComponent(paymentRef)}/verify`, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.message || data?.error || `Chapa verification failed (${res.status})`);
+  }
+  const payload = data?.data || data;
+  const statusText = String(payload?.status || '').toUpperCase();
+  const paid = statusText === 'SUCCESS';
+  const amountMinor = Number(payload?.amount || 0);
+  const currency = String(payload?.currency || '').toUpperCase();
+  const chapaRef = String(payload?.chapa_reference || payload?.reference || paymentRef);
+  return { paid, amountMinor, currency, chapaRef, statusText: statusText || 'PENDING' };
 }
 
 async function fetchArifpaySession(baseUrl: string, apiKey: string, sessionId: string): Promise<{ paid: boolean; raw: any; statusText: string }> {
@@ -1869,6 +1915,241 @@ router.post('/bookings/arifpay/webhook', async (req, res) => {
     return res.json({ received: true, paid: true });
   } catch (e: any) {
     console.error('ArifPay webhook error:', e);
+    return res.status(500).json({ error: e.message || 'Webhook processing failed' });
+  }
+});
+
+// Initiate a Chapa v2 hosted checkout session (amounts in integer minor units)
+router.post('/bookings/chapa/initiate', publicBookingLimiter, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return res.status(503).json({ error: 'Database not configured' });
+  }
+  const { reservationIds, guestEmail, guestName, guestPhone, returnUrl } = req.body || {};
+  if (!Array.isArray(reservationIds) || reservationIds.length === 0 || reservationIds.length > 50 || !reservationIds.every((id: unknown) => typeof id === 'string')) {
+    return res.status(400).json({ error: 'reservationIds is required' });
+  }
+  if (typeof guestEmail !== 'string' || !guestEmail.trim()) {
+    return res.status(400).json({ error: 'guestEmail is required' });
+  }
+
+  try {
+    const { data: reservations, error: fetchError } = await scopeTenant(
+      supabaseAdmin
+        .from('reservations')
+        .select('id, property_id, room_type, total_amount, payments, notes, guest_email, guest_name, status, channel, payment_status')
+        .in('id', reservationIds),
+      getRequestTenantId(req));
+
+    if (fetchError) throw fetchError;
+    if (!reservations || reservations.length !== reservationIds.length) {
+      return res.status(404).json({ error: 'Reservations not found' });
+    }
+    const email = guestEmail.trim().toLowerCase();
+    if (reservations.some((r: any) => String(r.guest_email || '').toLowerCase() !== email)) {
+      return res.status(403).json({ error: 'Email does not match reservation' });
+    }
+    if (reservations.some((r: any) => r.channel !== 'Direct Website')) {
+      return res.status(403).json({ error: 'Reservation is not payable online' });
+    }
+    if (reservations.every((r: any) => r.payment_status === 'Paid')) {
+      return res.json({ success: true, alreadyPaid: true });
+    }
+    if (reservations.some((r: any) => !['Waitlisted', 'Pending', 'Reserved'].includes(r.status))) {
+      return res.status(409).json({ error: 'Reservation can no longer be paid online' });
+    }
+
+    const cfg = await resolveChapaConfig(req, reservations[0]?.property_id);
+    if (!cfg) {
+      return res.status(503).json({
+        error: 'Chapa is not configured yet. Set CHAPA_SECRET_KEY on the server or configure it in Admin → Payment Gateways.',
+        code: 'CHAPA_NOT_CONFIGURED'
+      });
+    }
+
+    const totalAmount = Math.round(reservations.reduce((s: number, r: any) => s + (Number(r.total_amount) || 0), 0) * 100) / 100;
+    const amountMinor = Math.round(totalAmount * 100);
+    if (amountMinor <= 0) {
+      return res.status(400).json({ error: 'Invalid reservation total amount' });
+    }
+
+    const host = req.get('host');
+    const apiOrigin = `${req.protocol}://${host}`;
+    const safeReturnBase = (typeof returnUrl === 'string' && returnUrl.startsWith('http'))
+      ? returnUrl.split('?')[0]
+      : `${apiOrigin}/public-portal`;
+    const sep = safeReturnBase.includes('?') ? '&' : '?';
+    const resQuery = encodeURIComponent(reservationIds.join(','));
+    const merchantReference = `CHAPA-${reservationIds[0]}-${Date.now()}`;
+
+    const fullName = String(guestName || reservations[0]?.guest_name || 'Guest').trim();
+    const parts = fullName.split(/\s+/);
+    const firstName = parts[0] || 'Guest';
+    const lastName = parts.slice(1).join(' ') || 'Guest';
+
+    const customer: Record<string, string> = {
+      email: guestEmail.trim(),
+      first_name: firstName,
+      last_name: lastName,
+    };
+    if (typeof guestPhone === 'string' && guestPhone.trim()) {
+      const digits = guestPhone.replace(/\D/g, '');
+      customer.phone_number = digits.startsWith('251') ? digits : `251${digits.replace(/^0+/, '')}`;
+    }
+
+    const payload = {
+      amount: amountMinor,
+      currency: cfg.currency,
+      merchant_reference: merchantReference,
+      customer,
+      callback_url: `${apiOrigin}/api/public/bookings/chapa/webhook?res=${resQuery}`,
+      return_url: `${safeReturnBase}${sep}chapa=success&ref=${encodeURIComponent(merchantReference)}`,
+    };
+
+    const chapaRes = await fetch(`${cfg.baseUrl}/payments/hosted`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cfg.apiKey}`,
+        'Content-Type': 'application/json',
+        'Idempotency-Key': randomUUID(),
+      },
+      body: JSON.stringify(payload),
+    });
+    const chapaData = await chapaRes.json().catch(() => ({}));
+    if (!chapaRes.ok || chapaData?.status === 'failed') {
+      const errMsg = chapaData?.message || (typeof chapaData?.error === 'string' ? chapaData.error : null) || 'Failed to create Chapa checkout session';
+      return res.status(502).json({ error: errMsg });
+    }
+
+    const checkoutUrl = chapaData?.data?.checkout_url || chapaData?.checkout_url;
+    if (!checkoutUrl) {
+      return res.status(502).json({ error: 'Invalid response from Chapa checkout API' });
+    }
+
+    return res.json({ success: true, checkoutUrl, merchantReference });
+  } catch (e: any) {
+    console.error('Chapa initiate error:', e);
+    return res.status(500).json({ error: e.message || 'Failed to initiate Chapa checkout' });
+  }
+});
+
+// Verify a Chapa v2 checkout session when the guest returns to return_url
+router.post('/bookings/chapa/verify', publicBookingLimiter, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return res.status(503).json({ error: 'Database not configured' });
+  }
+  const { reservationIds, guestEmail, reference } = req.body || {};
+  if (!Array.isArray(reservationIds) || reservationIds.length === 0 || !reference || typeof guestEmail !== 'string') {
+    return res.status(400).json({ error: 'reservationIds, guestEmail, and reference are required' });
+  }
+
+  try {
+    const { data: reservations, error: fetchError } = await scopeTenant(
+      supabaseAdmin
+        .from('reservations')
+        .select('id, property_id, total_amount, payments, notes, guest_email, status, channel, payment_status')
+        .in('id', reservationIds),
+      getRequestTenantId(req));
+
+    if (fetchError) throw fetchError;
+    if (!reservations || reservations.length !== reservationIds.length) {
+      return res.status(404).json({ error: 'Reservations not found' });
+    }
+    const email = guestEmail.trim().toLowerCase();
+    if (reservations.some((r: any) => String(r.guest_email || '').toLowerCase() !== email)) {
+      return res.status(403).json({ error: 'Email does not match reservation' });
+    }
+    if (reservations.every((r: any) => r.payment_status === 'Paid')) {
+      return res.json({ success: true, status: 'Confirmed', paymentStatus: 'Paid', alreadyPaid: true, roomAssignments: {} });
+    }
+
+    const cfg = await resolveChapaConfig(req, reservations[0]?.property_id);
+    if (!cfg) {
+      return res.status(503).json({ error: 'Chapa is not configured' });
+    }
+
+    const verification = await fetchChapaVerification(cfg.baseUrl, cfg.apiKey, String(reference));
+    if (!verification.paid) {
+      return res.status(402).json({ error: `Chapa payment status is ${verification.statusText}. Please complete payment and try again.` });
+    }
+
+    const expectedMinor = Math.round(reservations.reduce((s: number, r: any) => s + (Number(r.total_amount) || 0), 0) * 100);
+    if (verification.amountMinor > 0 && verification.amountMinor + 1 < expectedMinor) {
+      return res.status(400).json({ error: 'Verified Chapa amount does not match reservation total' });
+    }
+
+    const roomAssignments = await confirmPublicReservationsPayment(
+      req,
+      reservations,
+      'Chapa',
+      { gateway: 'Chapa', transactionRef: verification.chapaRef, merchantReference: String(reference) }
+    );
+
+    return res.json({ success: true, status: 'Confirmed', paymentStatus: 'Paid', roomAssignments });
+  } catch (e: any) {
+    console.error('Chapa verify error:', e);
+    return res.status(500).json({ error: e.message || 'Chapa verification failed' });
+  }
+});
+
+// Chapa v2 server-to-server webhook — validates signature (when secret set) & re-verifies via /verify
+router.post('/bookings/chapa/webhook', async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return res.status(503).json({ error: 'Database not configured' });
+  }
+  const reference = String(
+    req.body?.merchant_reference ||
+    req.body?.chapa_reference ||
+    req.body?.tx_ref ||
+    req.body?.data?.merchant_reference ||
+    req.body?.data?.chapa_reference ||
+    ''
+  ).trim();
+  const resParam = typeof req.query.res === 'string' ? req.query.res : '';
+  const reservationIds = resParam.split(',').map(s => s.trim()).filter(Boolean);
+
+  if (!reference || reservationIds.length === 0) {
+    return res.status(400).json({ error: 'Missing payment reference or reservation reference' });
+  }
+
+  try {
+    const { data: reservations } = await supabaseAdmin
+      .from('reservations')
+      .select('id, property_id, total_amount, payments, notes, guest_email, status, channel, payment_status')
+      .in('id', reservationIds);
+
+    if (!reservations || reservations.length === 0) {
+      return res.status(404).json({ error: 'Reservations not found' });
+    }
+    if (reservations.every((r: any) => r.payment_status === 'Paid')) {
+      return res.json({ received: true, alreadyPaid: true });
+    }
+
+    const cfg = await resolveChapaConfig(req, reservations[0]?.property_id);
+    if (!cfg) return res.status(503).json({ error: 'Chapa not configured' });
+
+    const sig = String(req.headers['x-chapa-signature'] || '').trim().toLowerCase();
+    if (cfg.webhookSecret && sig) {
+      const expectedSig = createHmac('sha256', cfg.webhookSecret).update(JSON.stringify(req.body || {})).digest('hex').toLowerCase();
+      if (sig !== expectedSig) {
+        return res.status(401).json({ error: 'Invalid Chapa webhook signature' });
+      }
+    }
+
+    const verification = await fetchChapaVerification(cfg.baseUrl, cfg.apiKey, reference);
+    if (!verification.paid) {
+      return res.json({ received: true, paid: false, status: verification.statusText });
+    }
+
+    await confirmPublicReservationsPayment(
+      req,
+      reservations,
+      'Chapa',
+      { gateway: 'Chapa', transactionRef: verification.chapaRef, merchantReference: reference }
+    );
+
+    return res.json({ received: true, paid: true });
+  } catch (e: any) {
+    console.error('Chapa webhook error:', e);
     return res.status(500).json({ error: e.message || 'Webhook processing failed' });
   }
 });

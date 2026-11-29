@@ -431,9 +431,13 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const apStatus = params.get('arifpay');
-    if (!apStatus) return;
+    const chapaStatus = params.get('chapa');
+    const gateway: 'arifpay' | 'chapa' | null = apStatus ? 'arifpay' : chapaStatus ? 'chapa' : null;
+    const status = apStatus || chapaStatus;
+    if (!gateway || !status) return;
 
-    const rawPending = sessionStorage.getItem('seleda_arifpay_pending');
+    const storageKey = gateway === 'arifpay' ? 'seleda_arifpay_pending' : 'seleda_chapa_pending';
+    const rawPending = sessionStorage.getItem(storageKey);
     if (!rawPending) return;
 
     let pending: any = null;
@@ -457,39 +461,44 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
       status: 'Waitlisted',
     });
 
-    if (apStatus === 'cancel') {
-      setPaymentMethod('arifpay');
-      setPaymentError('ArifPay checkout was cancelled. You can retry or select another payment method.');
+    const label = gateway === 'arifpay' ? 'ArifPay' : 'Chapa';
+    setPaymentMethod(gateway);
+
+    if (status === 'cancel') {
+      setPaymentError(`${label} checkout was cancelled. You can retry or select another payment method.`);
       return;
     }
-    if (apStatus === 'error') {
-      setPaymentMethod('arifpay');
-      setPaymentError('ArifPay checkout encountered an error. Please try again or select another payment method.');
+    if (status === 'error') {
+      setPaymentError(`${label} checkout encountered an error. Please try again or select another payment method.`);
       return;
     }
-    if (apStatus === 'success' && pending.sessionId) {
-      setPaymentMethod('arifpay');
+
+    const refToken = gateway === 'arifpay' ? pending.sessionId : (params.get('ref') || pending.merchantReference);
+    if (status === 'success' && refToken) {
       setPaying(true);
-      fetch('/api/public/bookings/arifpay/verify', {
+      const verifyUrl = gateway === 'arifpay'
+        ? '/api/public/bookings/arifpay/verify'
+        : '/api/public/bookings/chapa/verify';
+      const verifyBody = gateway === 'arifpay'
+        ? { reservationIds: pending.reservationIds, guestEmail: pending.guestEmail, sessionId: refToken }
+        : { reservationIds: pending.reservationIds, guestEmail: pending.guestEmail, reference: refToken };
+
+      fetch(verifyUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          reservationIds: pending.reservationIds,
-          guestEmail: pending.guestEmail,
-          sessionId: pending.sessionId,
-        }),
+        body: JSON.stringify(verifyBody),
       })
         .then(async (r) => ({ ok: r.ok, data: await r.json().catch(() => ({})) }))
         .then(({ ok, data }) => {
           if (!ok) {
-            setPaymentError(data?.error || 'Could not verify ArifPay payment yet. Please try again.');
+            setPaymentError(data?.error || `Could not verify ${label} payment yet. Please try again.`);
             return;
           }
-          sessionStorage.removeItem('seleda_arifpay_pending');
+          sessionStorage.removeItem(storageKey);
           setConfirmation((prev) => prev ? { ...prev, status: 'Confirmed' } : null);
         })
         .catch(() => {
-          setPaymentError('Network error while verifying ArifPay payment.');
+          setPaymentError(`Network error while verifying ${label} payment.`);
         })
         .finally(() => setPaying(false));
     }
@@ -1035,11 +1044,50 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
         details.phoneNumber = paymentPhone;
         paymentMethodLabel = 'Mobile Money (Telebirr)';
       } else if (paymentMethod === 'chapa') {
-        if (!paymentPhone && !paymentRef) {
-          throw new Error('Please enter your phone number or Chapa transaction reference.');
+        if (!paymentRef.trim()) {
+          const returnUrl = `${window.location.origin}${window.location.pathname}${embedded ? '?section=booking' : ''}`;
+          const initRes = await fetch('/api/public/bookings/chapa/initiate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              reservationIds: confirmation.reservationIds,
+              guestEmail,
+              guestName: guestName || primaryContact,
+              guestPhone: paymentPhone || guestPhone,
+              returnUrl,
+            })
+          });
+          const initData = await initRes.json().catch(() => ({}));
+          if (!initRes.ok) {
+            throw new Error(initData.error || 'Failed to start Chapa checkout');
+          }
+          if (initData.alreadyPaid) {
+            setConfirmation(prev => prev ? { ...prev, status: 'Confirmed' } : null);
+            return;
+          }
+          if (initData.checkoutUrl) {
+            sessionStorage.setItem('seleda_chapa_pending', JSON.stringify({
+              reservationIds: confirmation.reservationIds,
+              totalAmount: confirmation.totalAmount,
+              isGroupBooking: confirmation.isGroupBooking,
+              groupBookingId: confirmation.groupBookingId,
+              merchantReference: initData.merchantReference,
+              guestEmail,
+              guestName,
+              primaryContact,
+              guestPhone,
+              guestNationality,
+              specialRequests,
+              checkIn,
+              checkOut,
+            }));
+            window.location.href = initData.checkoutUrl;
+            return;
+          }
+          throw new Error('Chapa did not return a checkout URL');
         }
         if (paymentPhone) details.phoneNumber = paymentPhone;
-        if (paymentRef) details.transactionRef = paymentRef;
+        details.transactionRef = paymentRef.trim();
         details.gateway = 'Chapa';
         paymentMethodLabel = 'Chapa';
       } else if (paymentMethod === 'arifpay') {
