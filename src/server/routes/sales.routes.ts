@@ -1550,4 +1550,158 @@ router.delete('/testimonials/:id', authenticate, requirePermission('sales:write'
   return res.json({ success: true });
 });
 
+// =====================
+// Public Gallery Management (properties.metadata.galleryImages)
+// =====================
+const GALLERY_URL_RE = /^(https?:)?\/\/.+/i;
+
+router.get('/public-gallery', authenticate, async (_req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
+  const [{ data: props, error: propErr }, { data: roomTypes }] = await Promise.all([
+    supabaseAdmin.from('properties').select('id, property_name, metadata, is_active').eq('is_active', true).order('created_at'),
+    supabaseAdmin.from('room_types').select('id, name, property_id, image_url_1, image_url_2, image_url_3, display_order').eq('is_active', true).order('display_order'),
+  ]);
+  if (propErr) return res.status(500).json({ error: propErr.message });
+
+  const items: any[] = [];
+  const autoImages: any[] = [];
+  for (const p of props || []) {
+    const list = Array.isArray(p.metadata?.galleryImages) ? p.metadata.galleryImages : [];
+    for (const img of list) {
+      if (!img?.url) continue;
+      items.push({
+        id: img.id || randomUUID(),
+        propertyId: p.id,
+        propertyName: p.property_name,
+        url: img.url,
+        caption: img.caption || '',
+        category: img.category || 'Property',
+        displayOrder: Number(img.displayOrder) || 0,
+        isActive: img.isActive !== false,
+        createdAt: img.createdAt || null,
+      });
+    }
+    const cover = p.metadata?.imageUrl || p.metadata?.image_url;
+    if (typeof cover === 'string' && GALLERY_URL_RE.test(cover)) {
+      autoImages.push({ url: cover, caption: p.property_name, category: 'Property', source: 'Property Cover', propertyId: p.id, propertyName: p.property_name });
+    }
+  }
+  items.sort((a, b) => a.displayOrder - b.displayOrder);
+
+  const propNameMap = new Map((props || []).map((p: any) => [p.id, p.property_name]));
+  for (const rt of roomTypes || []) {
+    for (const u of [rt.image_url_1, rt.image_url_2, rt.image_url_3]) {
+      if (typeof u === 'string' && GALLERY_URL_RE.test(u)) {
+        autoImages.push({ url: u, caption: rt.name, category: 'Rooms', source: 'Room Type', propertyId: rt.property_id || null, propertyName: rt.property_id ? (propNameMap.get(rt.property_id) || '') : '' });
+      }
+    }
+  }
+
+  return res.json({
+    properties: (props || []).map((p: any) => ({ id: p.id, name: p.property_name })),
+    items,
+    autoImages,
+  });
+});
+
+router.post('/public-gallery', authenticate, requirePermission('sales:write'), async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
+  const { url, caption, category, propertyId, isActive, displayOrder } = req.body || {};
+  const cleanUrl = typeof url === 'string' ? url.trim() : '';
+  if (!cleanUrl || !GALLERY_URL_RE.test(cleanUrl)) {
+    return res.status(400).json({ error: 'A valid http(s) image URL is required' });
+  }
+
+  let targetPropQuery = supabaseAdmin.from('properties').select('id, property_name, metadata').eq('is_active', true);
+  targetPropQuery = propertyId ? targetPropQuery.eq('id', propertyId) : targetPropQuery.order('created_at').limit(1);
+  const { data: props, error: fetchErr } = await targetPropQuery;
+  if (fetchErr) return res.status(500).json({ error: fetchErr.message });
+  const prop = props?.[0];
+  if (!prop) return res.status(404).json({ error: 'Target property not found' });
+
+  const existingMeta = (prop.metadata && typeof prop.metadata === 'object') ? prop.metadata : {};
+  const currentList: any[] = Array.isArray(existingMeta.galleryImages) ? existingMeta.galleryImages : [];
+  const nextOrder = displayOrder !== undefined ? Number(displayOrder) : currentList.length;
+  const newItem = {
+    id: randomUUID(),
+    url: cleanUrl,
+    caption: typeof caption === 'string' ? caption.trim().slice(0, 200) : '',
+    category: typeof category === 'string' && category.trim() ? category.trim().slice(0, 60) : 'Property',
+    displayOrder: Number.isFinite(nextOrder) ? nextOrder : currentList.length,
+    isActive: isActive !== false,
+    createdAt: new Date().toISOString(),
+  };
+
+  const { error: updErr } = await supabaseAdmin
+    .from('properties')
+    .update({ metadata: { ...existingMeta, galleryImages: [...currentList, newItem] }, updated_at: new Date().toISOString() })
+    .eq('id', prop.id);
+  if (updErr) return res.status(500).json({ error: updErr.message });
+
+  return res.status(201).json({ item: { ...newItem, propertyId: prop.id, propertyName: prop.property_name } });
+});
+
+router.patch('/public-gallery/:id', authenticate, requirePermission('sales:write'), async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
+  const { id } = req.params;
+  const { url, caption, category, isActive, displayOrder } = req.body || {};
+  if (url !== undefined && (typeof url !== 'string' || !GALLERY_URL_RE.test(url.trim()))) {
+    return res.status(400).json({ error: 'A valid http(s) image URL is required' });
+  }
+
+  const { data: props, error: fetchErr } = await supabaseAdmin.from('properties').select('id, property_name, metadata');
+  if (fetchErr) return res.status(500).json({ error: fetchErr.message });
+
+  for (const prop of props || []) {
+    const existingMeta = (prop.metadata && typeof prop.metadata === 'object') ? prop.metadata : {};
+    const list: any[] = Array.isArray(existingMeta.galleryImages) ? existingMeta.galleryImages : [];
+    const idx = list.findIndex((x: any) => x?.id === id);
+    if (idx === -1) continue;
+
+    const updated = {
+      ...list[idx],
+      ...(url !== undefined ? { url: url.trim() } : {}),
+      ...(caption !== undefined ? { caption: String(caption).trim().slice(0, 200) } : {}),
+      ...(category !== undefined ? { category: String(category).trim().slice(0, 60) || 'Property' } : {}),
+      ...(isActive !== undefined ? { isActive: Boolean(isActive) } : {}),
+      ...(displayOrder !== undefined ? { displayOrder: Number(displayOrder) || 0 } : {}),
+    };
+    const nextList = [...list];
+    nextList[idx] = updated;
+
+    const { error: updErr } = await supabaseAdmin
+      .from('properties')
+      .update({ metadata: { ...existingMeta, galleryImages: nextList }, updated_at: new Date().toISOString() })
+      .eq('id', prop.id);
+    if (updErr) return res.status(500).json({ error: updErr.message });
+
+    return res.json({ item: { ...updated, propertyId: prop.id, propertyName: prop.property_name } });
+  }
+
+  return res.status(404).json({ error: 'Gallery item not found' });
+});
+
+router.delete('/public-gallery/:id', authenticate, requirePermission('sales:write'), async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
+  const { id } = req.params;
+  const { data: props, error: fetchErr } = await supabaseAdmin.from('properties').select('id, metadata');
+  if (fetchErr) return res.status(500).json({ error: fetchErr.message });
+
+  for (const prop of props || []) {
+    const existingMeta = (prop.metadata && typeof prop.metadata === 'object') ? prop.metadata : {};
+    const list: any[] = Array.isArray(existingMeta.galleryImages) ? existingMeta.galleryImages : [];
+    const nextList = list.filter((x: any) => x?.id !== id);
+    if (nextList.length === list.length) continue;
+
+    const { error: updErr } = await supabaseAdmin
+      .from('properties')
+      .update({ metadata: { ...existingMeta, galleryImages: nextList }, updated_at: new Date().toISOString() })
+      .eq('id', prop.id);
+    if (updErr) return res.status(500).json({ error: updErr.message });
+    return res.json({ success: true });
+  }
+
+  return res.status(404).json({ error: 'Gallery item not found' });
+});
+
 export default router;

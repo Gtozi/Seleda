@@ -285,12 +285,26 @@ router.get('/rooms', async (req, res) => {
   const season = getSeasonMultiplier(checkIn, (seasons || []) as SeasonRow[]);
   const rateOverrides = buildRateOverrideMap(overridesResult?.data as RateOverrideRow[] | undefined);
 
-  // Sum allotment blocks per room type across the stay range, mirroring the
-  // create_booking_atomic RPC so display availability == bookable availability.
-  const allotmentBlockByType = new Map<string, number>();
+  // Compute peak daily allotment block per room type across the stay range
+  // (sum across operators on the same stay_date, then max across dates).
+  const allotmentByTypeDate = new Map<string, Map<string, number>>();
   for (const a of (allotmentsResult?.data || [])) {
     const blocked = Math.max(0, (a.blocked_qty || 0) - (a.picked_up_qty || 0));
-    allotmentBlockByType.set(a.room_type_id, (allotmentBlockByType.get(a.room_type_id) || 0) + blocked);
+    if (blocked <= 0) continue;
+    let byDate = allotmentByTypeDate.get(a.room_type_id);
+    if (!byDate) {
+      byDate = new Map<string, number>();
+      allotmentByTypeDate.set(a.room_type_id, byDate);
+    }
+    byDate.set(a.stay_date, (byDate.get(a.stay_date) || 0) + blocked);
+  }
+  const allotmentBlockByType = new Map<string, number>();
+  for (const [rtId, byDate] of allotmentByTypeDate.entries()) {
+    let peak = 0;
+    for (const dayBlocked of byDate.values()) {
+      if (dayBlocked > peak) peak = dayBlocked;
+    }
+    allotmentBlockByType.set(rtId, peak);
   }
 
   const result = roomTypesList.map((rt: any) => {
@@ -884,7 +898,8 @@ router.get('/special-offers', async (req, res) => {
   });
 });
 
-// Public photo gallery (no auth) — room photos managed in room type setup, plus property photos.
+// Public photo gallery (no auth) — custom gallery photos managed in Sales -> Public Gallery,
+// plus room photos from room type setup and property cover photos.
 router.get('/gallery', async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) {
     return res.status(503).json({ error: 'Database not configured' });
@@ -897,14 +912,41 @@ router.get('/gallery', async (req, res) => {
   ]);
   if (error) return res.status(500).json({ error: error.message });
   const ok = (u: unknown): u is string => typeof u === 'string' && /^(https?:)?\/\//.test(u);
+  const seen = new Set<string>();
   const images: { url: string; caption: string; category: string }[] = [];
+  const pushImg = (url: string, caption: string, category: string) => {
+    if (seen.has(url)) return;
+    seen.add(url);
+    images.push({ url, caption, category });
+  };
+
+  // 1. Custom curated gallery images (from Sales -> Public Gallery, stored in properties.metadata.galleryImages)
+  const curated: Array<{ url: string; caption: string; category: string; displayOrder: number }> = [];
+  for (const p of props || []) {
+    const list = Array.isArray(p.metadata?.galleryImages) ? p.metadata.galleryImages : [];
+    for (const item of list) {
+      if (item && item.isActive !== false && ok(item.url)) {
+        curated.push({
+          url: item.url,
+          caption: String(item.caption || p.property_name || 'Gallery Photo'),
+          category: String(item.category || 'Property'),
+          displayOrder: Number(item.displayOrder) || 0,
+        });
+      }
+    }
+  }
+  curated.sort((a, b) => a.displayOrder - b.displayOrder);
+  for (const c of curated) pushImg(c.url, c.caption, c.category);
+
+  // 2. Property cover photos
   for (const p of props || []) {
     const u = p.metadata?.imageUrl || p.metadata?.image_url;
-    if (ok(u)) images.push({ url: u, caption: p.property_name, category: 'Property' });
+    if (ok(u)) pushImg(u, p.property_name, 'Property');
   }
+  // 3. Room type photos
   for (const rt of roomTypes || []) {
     for (const u of [rt.image_url_1, rt.image_url_2, rt.image_url_3]) {
-      if (ok(u)) images.push({ url: u, caption: rt.name, category: 'Rooms' });
+      if (ok(u)) pushImg(u, rt.name, 'Rooms');
     }
   }
   return res.json({ images });
@@ -1213,6 +1255,11 @@ router.post('/bookings', publicBookingLimiter, async (req, res) => {
         ? item.occupancies.map((o: any) => ({ adults: Number(o.adults) || 1, children: Number(o.children) || 0 }))
         : Array.from({ length: qty }, () => ({ adults: Number(item.adults) || 1, children: Number(item.children) || 0 }));
       enrichedItems.push({ roomTypeId, roomTypeName: roomType.name, propertyId: roomType.property_id || null, qty, rate, itemRoomTotal, adults: Number(item.adults) || 1, children: Number(item.children) || 0, occupancies });
+    }
+
+    const distinctProperties = new Set(enrichedItems.map(i => i.propertyId).filter(Boolean));
+    if (distinctProperties.size > 1) {
+      return res.status(400).json({ error: 'All rooms in a single booking must belong to the same property.' });
     }
 
     let packageTotal = 0;

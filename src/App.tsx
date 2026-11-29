@@ -149,6 +149,7 @@ import {
   CalendarPlus,
   FileWarning,
   Globe,
+  Image as ImageIcon,
   type LucideIcon
 } from 'lucide-react';
 
@@ -792,6 +793,7 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
         { id: 'gift-cards', label: 'Gift Cards', modId: 'sales_gift_cards', icon: Gift },
         { id: 'reputation', label: 'Reputation', modId: 'sales_reputation', icon: Star },
         { id: 'public-profile', label: 'Public Profile', modId: 'sales_reputation', icon: Globe },
+        { id: 'public-gallery', label: 'Public Gallery', modId: 'sales_reputation', icon: ImageIcon },
         { id: 'guest-feedback', label: 'Feedback', modId: 'sales_guest_feedback', icon: MessageSquare },
         { id: 'segmentation', label: 'Segmentation', modId: 'sales_segmentation', icon: PieChart },
         { id: 'communication', label: 'Communication', modId: 'sales_communication', icon: MessageSquare },

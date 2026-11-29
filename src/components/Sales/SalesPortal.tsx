@@ -25,6 +25,7 @@ import SalesConfiguration from './SalesConfiguration';
 import SalesStaffManagement from './SalesStaffManagement';
 import DepartmentRequisitionForm from '../Inventory/DepartmentRequisitionForm';
 import PropertyPublicProfile from '../Admin/modules/PropertyPublicProfile';
+import PublicGalleryManagement from './PublicGalleryManagement';
 
 const SalesPortal: React.FC<{ activeTab?: string }> = ({ activeTab = 'dashboard' }) => {
   return (
@@ -49,6 +50,7 @@ const SalesPortal: React.FC<{ activeTab?: string }> = ({ activeTab = 'dashboard'
         {activeTab === 'gift-cards' && <GiftCardsVouchers />}
         {activeTab === 'reputation' && <ReputationManagement />}
         {activeTab === 'public-profile' && <PropertyPublicProfile />}
+        {activeTab === 'public-gallery' && <PublicGalleryManagement />}
         {activeTab === 'guest-feedback' && <GuestFeedback />}
         {activeTab === 'segmentation' && <CustomerSegmentation />}
         {activeTab === 'communication' && <CommunicationCenter />}

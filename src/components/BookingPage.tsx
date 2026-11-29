@@ -311,7 +311,16 @@ const getCategoryMeta = (cat: string) => {
 
 export default function BookingPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [settings, setSettings] = useState<PublicSettings | null>(null);
-  const [properties, setProperties] = useState<Array<{ id: string; name: string; location?: string }>>([]);
+  const [properties, setProperties] = useState<Array<{
+    id: string;
+    name: string;
+    location?: string;
+    imageUrl?: string;
+    startingPrice?: number;
+    starRating?: number | null;
+    roomCount?: number;
+    type?: string;
+  }>>([]);
   const [selectedPropertyId, setSelectedPropertyId] = useState<string>(() => new URLSearchParams(window.location.search).get('propertyId') || '');
   const [rooms, setRooms] = useState<PublicRoom[]>([]);
   const [packages, setPackages] = useState<PublicPackage[]>([]);
@@ -524,6 +533,9 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
           const { properties: propsList } = await propsRes.json();
           if (Array.isArray(propsList)) {
             setProperties(propsList);
+            if (propsList.length === 1) {
+              setSelectedPropertyId(prev => prev || propsList[0].id);
+            }
           }
         }
       } catch (e) {
@@ -641,16 +653,36 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
     loadRatePlans();
   }, []);
 
+  const lockedPropertyId = useMemo(() => {
+    for (const item of selectedItems) {
+      const pid = rooms.find(r => r.type === item.roomType)?.propertyId;
+      if (pid) return pid;
+    }
+    return '';
+  }, [selectedItems, rooms]);
+
+  const visibleRooms = useMemo(() => {
+    if (!selectedPropertyId) return rooms;
+    return rooms.filter(r => !r.propertyId || r.propertyId === selectedPropertyId);
+  }, [rooms, selectedPropertyId]);
+
+  const propertyNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of properties) map.set(p.id, p.name);
+    return map;
+  }, [properties]);
+
   // Query which unified online payment gateway (Chapa / ArifPay) is active
   useEffect(() => {
-    const q = selectedPropertyId ? `?propertyId=${encodeURIComponent(selectedPropertyId)}` : '';
+    const effectivePropId = selectedPropertyId || lockedPropertyId;
+    const q = effectivePropId ? `?propertyId=${encodeURIComponent(effectivePropId)}` : '';
     fetch(`/api/public/bookings/payment-gateway${q}`)
       .then(r => (r.ok ? r.json() : null))
       .then(data => {
         if (data) setGatewayStatus({ configured: !!data.configured, provider: data.provider || null });
       })
       .catch(() => { /* ignore */ });
-  }, [selectedPropertyId]);
+  }, [selectedPropertyId, lockedPropertyId]);
 
   // Voucher redemption function
   const applyVoucher = async () => {
@@ -2304,34 +2336,109 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
             transition={{ delay: 0.2, duration: 0.5 }}
             className="rounded-3xl p-4 md:p-6 bg-white/95 backdrop-blur-xl border border-stone-200/70 shadow-2xl shadow-stone-900/20"
           >
-            {properties.length > 0 && (
-              <div className="mb-4 space-y-1.5">
-                <label className="text-[10px] font-bold uppercase tracking-widest text-stone-400 flex items-center gap-1.5">
-                  <Building size={12} /> Property
-                </label>
-                <select
-                  value={selectedPropertyId}
-                  onChange={e => {
-                    const nextPropId = e.target.value;
-                    setSelectedPropertyId(nextPropId);
-                    if (nextPropId) {
-                      setSelectedItems(prev => prev.filter(item => {
-                        const rm = rooms.find(r => r.type === item.roomType);
-                        return !rm?.propertyId || rm.propertyId === nextPropId;
-                      }));
-                    }
-                  }}
-                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-sm font-medium text-stone-900 focus:ring-2 focus:ring-amber-400 focus:border-amber-400 outline-none transition"
-                >
-                  <option value="">All Properties ({properties.length})</option>
-                  {properties.map(p => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}{p.location ? ` — ${p.location}` : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
+            {properties.length > 0 && (() => {
+              const handleSelectProperty = (nextPropId: string) => {
+                setSelectedPropertyId(nextPropId);
+                if (nextPropId) {
+                  setSelectedItems(prev => prev.filter(item => {
+                    const rm = rooms.find(r => r.type === item.roomType);
+                    return !rm?.propertyId || rm.propertyId === nextPropId;
+                  }));
+                }
+              };
+              return (
+                <div className="mb-5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[10px] font-bold uppercase tracking-widest text-stone-400 flex items-center gap-1.5">
+                      <Building size={12} /> {properties.length > 1 ? 'Choose Property' : 'Property'}
+                    </label>
+                    {properties.length > 1 && selectedPropertyId && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectProperty('')}
+                        className="text-[11px] font-semibold text-amber-600 hover:text-amber-700 transition cursor-pointer"
+                      >
+                        Show all ({properties.length})
+                      </button>
+                    )}
+                  </div>
+                  <div className={`grid gap-2.5 ${
+                    properties.length === 1
+                      ? 'grid-cols-1'
+                      : properties.length === 2
+                        ? 'grid-cols-1 sm:grid-cols-3'
+                        : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+                  }`}>
+                    {properties.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectProperty('')}
+                        className={`group p-3 rounded-2xl border text-left transition-all cursor-pointer flex items-center gap-3 ${
+                          selectedPropertyId === ''
+                            ? 'border-amber-500 bg-amber-50/70 ring-1 ring-amber-500 shadow-sm'
+                            : 'border-stone-200 bg-stone-50/70 hover:border-amber-300 hover:bg-white'
+                        }`}
+                      >
+                        <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                          selectedPropertyId === '' ? 'bg-amber-500 text-white' : 'bg-stone-200/80 text-stone-600 group-hover:bg-amber-100 group-hover:text-amber-700'
+                        }`}>
+                          <Globe size={18} />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-xs font-bold text-stone-900 truncate">All Properties</span>
+                            {selectedPropertyId === '' && <CheckCircle2 size={14} className="text-amber-600 shrink-0" />}
+                          </div>
+                          <span className="block text-[11px] text-stone-500 mt-0.5">{properties.length} locations available</span>
+                        </div>
+                      </button>
+                    )}
+                    {properties.map(p => {
+                      const active = selectedPropertyId === p.id;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => handleSelectProperty(p.id)}
+                          className={`group p-3 rounded-2xl border text-left transition-all cursor-pointer flex items-center gap-3 ${
+                            active
+                              ? 'border-amber-500 bg-amber-50/70 ring-1 ring-amber-500 shadow-sm'
+                              : 'border-stone-200 bg-stone-50/70 hover:border-amber-300 hover:bg-white'
+                          }`}
+                        >
+                          <div className="w-11 h-11 rounded-xl overflow-hidden bg-stone-200 shrink-0 flex items-center justify-center">
+                            {p.imageUrl ? (
+                              <img src={p.imageUrl} alt={p.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                            ) : (
+                              <Building size={18} className={active ? 'text-amber-600' : 'text-stone-500'} />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="text-xs font-bold text-stone-900 truncate">{p.name}</span>
+                              {active && <CheckCircle2 size={14} className="text-amber-600 shrink-0" />}
+                            </div>
+                            <div className="flex items-center gap-2 mt-0.5 text-[11px] text-stone-500">
+                              {p.location && (
+                                <span className="flex items-center gap-0.5 truncate">
+                                  <MapPin size={10} className="shrink-0 text-stone-400" />
+                                  <span className="truncate">{p.location}</span>
+                                </span>
+                              )}
+                              {p.startingPrice && p.startingPrice > 0 ? (
+                                <span className="ml-auto shrink-0 font-semibold text-amber-700">
+                                  From {formatPrice(p.startingPrice)}
+                                </span>
+                              ) : null}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-6">
               <div className="md:col-span-4 space-y-1.5">
@@ -2494,7 +2601,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                         </div>
                       ))}
                     </div>
-                  ) : (selectedPropertyId ? rooms.filter(r => r.propertyId === selectedPropertyId) : rooms).length === 0 ? (
+                  ) : visibleRooms.length === 0 ? (
                     <div className="text-center py-14 bg-white border border-stone-200 rounded-2xl">
                       <Bed size={40} className="mx-auto text-stone-300 mb-3" />
                       <p className="text-stone-500 font-medium">{settings?.bookingNoRoomsMessage || 'No rooms available for the selected dates.'}</p>
@@ -2503,26 +2610,35 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                   ) : (
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                       <AnimatePresence mode="popLayout">
-                        {(selectedPropertyId ? rooms.filter(r => r.propertyId === selectedPropertyId) : rooms).map((room, index) => {
+                        {visibleRooms.map((room, index) => {
                           const quantity = selectedItems.find(item => item.roomType === room.type)?.quantity || 0;
                           const soldOut = room.available === 0;
+                          const otherPropertyLocked = !!(lockedPropertyId && room.propertyId && room.propertyId !== lockedPropertyId);
                           const remaining = room.available - quantity;
+                          const roomPropertyName = room.propertyId ? propertyNameById.get(room.propertyId) : undefined;
                           return (
                             <motion.div
                               key={room.type}
                               initial={{ opacity: 0, y: 12 }}
                               animate={{ opacity: 1, y: 0 }}
                               transition={{ delay: index * 0.05 }}
-                              className={`group relative bg-white border rounded-3xl overflow-hidden transition-all cursor-pointer flex flex-col ${
-                                quantity > 0 ? 'border-amber-400 ring-1 ring-amber-400 shadow-lg shadow-amber-900/5' : 'border-stone-200 hover:border-amber-300 hover:shadow-md'
+                              className={`group relative bg-white border rounded-3xl overflow-hidden transition-all flex flex-col ${
+                                otherPropertyLocked ? 'opacity-65 cursor-not-allowed border-stone-200' : 'cursor-pointer'
+                              } ${
+                                quantity > 0 ? 'border-amber-400 ring-1 ring-amber-400 shadow-lg shadow-amber-900/5' : !otherPropertyLocked ? 'border-stone-200 hover:border-amber-300 hover:shadow-md' : ''
                               } ${soldOut ? 'opacity-60' : ''}`}
-                              onClick={() => !soldOut && quantity === 0 && setRoomQuantity(room.type, 1)}
+                              onClick={() => !soldOut && !otherPropertyLocked && quantity === 0 && setRoomQuantity(room.type, 1)}
                             >
                               <div className="relative w-full h-52 shrink-0">
                                 <img src={room.imageUrl} alt={room.title} loading="lazy" onError={e => { e.currentTarget.style.visibility = 'hidden'; }} className="w-full h-full object-cover bg-stone-100 group-hover:scale-[1.03] transition-transform duration-500" />
                                 {quantity > 0 && (
                                   <div className="absolute top-3 left-3 px-2.5 py-1 bg-amber-400 text-stone-900 text-[10px] font-bold uppercase tracking-wider rounded-full">
                                     {quantity} selected
+                                  </div>
+                                )}
+                                {roomPropertyName && properties.length > 1 && (
+                                  <div className="absolute top-3 right-3 px-2.5 py-1 bg-stone-900/80 backdrop-blur-sm text-white text-[10px] font-semibold rounded-full flex items-center gap-1">
+                                    <Building size={10} /> {roomPropertyName}
                                   </div>
                                 )}
                                 {soldOut && (
@@ -2577,11 +2693,11 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
 
                                   {quantity === 0 ? (
                                     <button
-                                      disabled={soldOut}
+                                      disabled={soldOut || otherPropertyLocked}
                                       onClick={(e) => { e.stopPropagation(); setRoomQuantity(room.type, 1); }}
                                       className="w-full px-5 py-2.5 bg-stone-900 disabled:bg-stone-300 text-white rounded-full text-sm font-semibold hover:bg-stone-800 transition flex items-center justify-center gap-2"
                                     >
-                                      Add room <Plus size={16} />
+                                      {otherPropertyLocked ? 'Different property selected' : <>Add room <Plus size={16} /></>}
                                     </button>
                                   ) : (
                                     <>

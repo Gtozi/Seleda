@@ -58,6 +58,23 @@ export function rangesOverlap(aIn: string, aOut: string, bIn: string, bOut: stri
   return aStart < bEnd && bStart < aEnd;
 }
 
+const NON_BLOCKING_STATUSES = new Set([
+  'Cancelled', 'Canceled', 'NoShow', 'No Show', 'CheckedOut', 'Checked Out',
+]);
+
+/**
+ * Returns true if a reservation holds/consumes room inventory.
+ * Active statuses (Confirmed, Reserved, Pending, Guaranteed, CheckedIn/InHouse)
+ * always block; Direct Website Waitlisted bookings also hold inventory until
+ * paid or cancelled.
+ */
+export function isBlockingReservation(res: any): boolean {
+  const status = String(res?.status || '').trim();
+  if (!status || NON_BLOCKING_STATUSES.has(status)) return false;
+  if (status === 'Waitlisted') return res?.channel === 'Direct Website';
+  return true;
+}
+
 export function getTypeAvailability(
   roomTypeId: string, checkInDate: string, checkOutDate: string,
   rooms: any[], reservations: any[], excludeReservationId?: string, requestedQuantity: number = 1
@@ -68,15 +85,42 @@ export function getTypeAvailability(
   const capacity = rooms.filter((r: any) =>
     r.room_type_id === roomTypeId && !UNSELLABLE_STATUSES.has(r.status)
   ).length;
-  const booked = reservations.filter((res: any) =>
+
+  const overlapping = reservations.filter((res: any) =>
     res.id !== excludeReservationId &&
     res.room_type_id === roomTypeId &&
-    (res.status === 'Confirmed' || res.status === 'CheckedIn' ||
-     (res.status === 'Waitlisted' && res.channel === 'Direct Website')) &&
+    isBlockingReservation(res) &&
     rangesOverlap(checkInDate, checkOutDate, res.check_in_date, res.check_out_date)
-  ).length;
-  const available = Math.max(0, capacity - booked);
-  return { roomTypeId, capacity, booked, available, can_book: available >= requestedQuantity };
+  );
+
+  // Compute peak concurrent occupancy per night across [checkInDate, checkOutDate)
+  // so sequential non-overlapping bookings (e.g. Dec 1-3 and Dec 3-5) do not
+  // double-count against capacity.
+  let maxBooked = 0;
+  const start = new Date(checkInDate);
+  const end = new Date(checkOutDate);
+  if (!isNaN(start.getTime()) && !isNaN(end.getTime()) && start < end) {
+    const cursor = new Date(start);
+    let guard = 0;
+    while (cursor < end && guard < 366) {
+      const nightStart = cursor.toISOString().slice(0, 10);
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+      const nightEnd = cursor.toISOString().slice(0, 10);
+      let nightCount = 0;
+      for (const res of overlapping) {
+        if (rangesOverlap(nightStart, nightEnd, res.check_in_date, res.check_out_date)) {
+          nightCount++;
+        }
+      }
+      if (nightCount > maxBooked) maxBooked = nightCount;
+      guard++;
+    }
+  } else {
+    maxBooked = overlapping.length;
+  }
+
+  const available = Math.max(0, capacity - maxBooked);
+  return { roomTypeId, capacity, booked: maxBooked, available, can_book: available >= requestedQuantity };
 }
 
 export function getRoomImageUrl(type: string): string {
@@ -91,28 +135,26 @@ export function getRoomImageUrl(type: string): string {
 }
 
 export function findAvailableRoomForReservation(
-  res: any, rooms: any[], reservations: any[], excludeRoomNumbers: Set<string> = new Set()
+  res: any, rooms: any[], reservations: any[], excludeRoomKeys: Set<string> = new Set()
 ): string | null {
-  // Only confirmed-consuming reservations block physical inventory;
-  // Cancelled/NoShow do not. Waitlisted bookings are overflow-tolerant
-  // except Direct Website public bookings.
-  const BLOCKING_STATUSES = new Set(['Confirmed', 'CheckedIn']);
-  const unavailableRoomNumbers = new Set([
-    ...reservations
+  const unavailableRoomNumbers = new Set<string>(
+    reservations
       .filter((r: any) =>
         r.id !== res.id && r.room_number && r.room_type_id === res.room_type_id &&
-        (BLOCKING_STATUSES.has(r.status) ||
-         (r.status === 'Waitlisted' && r.channel === 'Direct Website')) &&
+        isBlockingReservation(r) &&
         rangesOverlap(res.check_in_date, res.check_out_date, r.check_in_date, r.check_out_date)
       )
-      .map((r: any) => r.room_number),
-    ...excludeRoomNumbers
-  ]);
+      .map((r: any) => String(r.room_number))
+  );
   const UNSELLABLE_STATUSES = new Set(['Out of Order', 'Out of Service', 'Maintenance']);
+  const propKey = res.property_id || '';
   const candidates = rooms.filter((r: any) =>
     r.room_type_id === res.room_type_id &&
+    (!res.property_id || !r.property_id || r.property_id === res.property_id) &&
     !UNSELLABLE_STATUSES.has(r.status) &&
-    !unavailableRoomNumbers.has(r.number)
+    !unavailableRoomNumbers.has(String(r.number)) &&
+    !excludeRoomKeys.has(`${propKey}:${r.number}`) &&
+    !excludeRoomKeys.has(String(r.number))
   );
   if (candidates.length === 0) return null;
   // Prefer Vacant Clean, then by room number for deterministic assignment.
@@ -528,48 +570,61 @@ export async function autoAssignRoomsForPublicBookings(
   checkIn?: string,
   checkOut?: string
 ): Promise<Record<string, string>> {
-  let roomsList: any[];
-  let reservationsList: any[];
+  if (!reservationIds.length) return {};
 
-  if (checkIn && checkOut) {
-    const { data: overlapping } = await supabaseClient.from('reservations')
-      .select('*')
-      .lte('check_in_date', checkOut)
-      .gte('check_out_date', checkIn);
-    const { data: requested } = await supabaseClient.from('reservations')
-      .select('*')
-      .in('id', reservationIds);
-    const merged = new Map<string, any>();
-    for (const r of (overlapping || [])) merged.set(r.id, r);
-    for (const r of (requested || [])) merged.set(r.id, r);
-    reservationsList = Array.from(merged.values());
-    const { data: rooms } = await supabaseClient.from('rooms').select('*');
-    roomsList = rooms || [];
-  } else {
-    const [{ data: rooms }, { data: reservations }] = await Promise.all([
-      supabaseClient.from('rooms').select('*'),
-      supabaseClient.from('reservations').select('*').in('id', reservationIds)
-    ]);
-    roomsList = rooms || [];
-    reservationsList = reservations || [];
+  const { data: requested } = await supabaseClient.from('reservations')
+    .select('*')
+    .in('id', reservationIds);
+  const requestedList: any[] = requested || [];
+  if (!requestedList.length) return {};
+
+  // Derive date bounds from the target reservations when not explicitly passed,
+  // so we ALWAYS load overlapping reservations and never double-assign an occupied room.
+  let minCheckIn = checkIn;
+  let maxCheckOut = checkOut;
+  if (!minCheckIn || !maxCheckOut) {
+    for (const r of requestedList) {
+      if (r.check_in_date && (!minCheckIn || r.check_in_date < minCheckIn)) minCheckIn = r.check_in_date;
+      if (r.check_out_date && (!maxCheckOut || r.check_out_date > maxCheckOut)) maxCheckOut = r.check_out_date;
+    }
   }
+
+  let overlapping: any[] = [];
+  if (minCheckIn && maxCheckOut) {
+    const { data } = await supabaseClient.from('reservations')
+      .select('*')
+      .lt('check_in_date', maxCheckOut)
+      .gt('check_out_date', minCheckIn);
+    overlapping = data || [];
+  }
+
+  const merged = new Map<string, any>();
+  for (const r of overlapping) merged.set(r.id, r);
+  for (const r of requestedList) merged.set(r.id, r);
+  const reservationsList = Array.from(merged.values());
+
+  const { data: rooms } = await supabaseClient.from('rooms').select('*');
+  const roomsList: any[] = rooms || [];
+
   const assignedRooms: Record<string, string> = {};
-  const assignedRoomNumbers = new Set<string>();
+  const assignedRoomKeys = new Set<string>();
 
   for (const id of reservationIds) {
     const res = reservationsList.find((r: any) => r.id === id);
     if (!res) continue;
+    const propKey = res.property_id || '';
 
     if (res.room_number) {
       assignedRooms[id] = res.room_number;
-      assignedRoomNumbers.add(res.room_number);
+      assignedRoomKeys.add(`${propKey}:${res.room_number}`);
       continue;
     }
 
-    const roomNumber = findAvailableRoomForReservation(res, roomsList, reservationsList, assignedRoomNumbers);
+    const roomNumber = findAvailableRoomForReservation(res, roomsList, reservationsList, assignedRoomKeys);
     if (roomNumber) {
       assignedRooms[id] = roomNumber;
-      assignedRoomNumbers.add(roomNumber);
+      assignedRoomKeys.add(`${propKey}:${roomNumber}`);
+      res.room_number = roomNumber;
     }
   }
 

@@ -8,7 +8,7 @@ import { Suspense, lazy, useEffect, useState } from 'react';
 import { Link, useSearchParams, Navigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  Home, Building, Calendar, Users, UtensilsCrossed, Tag, MapPin,
+  Home, Image, Calendar, Users, UtensilsCrossed, Tag, MapPin,
   User, MessageSquare, HelpCircle, Menu, X, Phone, Mail
 } from 'lucide-react';
 import { usePublicSettings, SubTabsContext } from './shared';
@@ -45,7 +45,7 @@ const isModule = (v: string | null): v is ModuleType => !!v && (MODULES as strin
 const NAV_GROUPS: { id: string; label: string; icon: React.ReactNode; modules: { id: ModuleType; label: string }[] }[] = [
   { id: 'home', label: 'Home', icon: <Home size={18} />, modules: [{ id: 'home', label: 'Home' }] },
   { id: 'booking', label: 'Book Rooms', icon: <Calendar size={18} />, modules: [{ id: 'booking', label: 'Book Rooms' }] },
-  { id: 'stay', label: 'Stay', icon: <Building size={18} />, modules: [{ id: 'properties', label: 'Properties' }, { id: 'gallery', label: 'Gallery' }, { id: 'reviews', label: 'Reviews' }] },
+  { id: 'gallery', label: 'Gallery', icon: <Image size={18} />, modules: [{ id: 'gallery', label: 'Gallery' }, { id: 'properties', label: 'Properties' }, { id: 'reviews', label: 'Reviews' }] },
   { id: 'experience', label: 'Dine & Relax', icon: <UtensilsCrossed size={18} />, modules: [{ id: 'restaurant', label: 'Dining' }, { id: 'spa', label: 'Spa' }, { id: 'experiences', label: 'Experiences' }, { id: 'transportation', label: 'Transport' }] },
   { id: 'events', label: 'Events', icon: <Users size={18} />, modules: [{ id: 'meetings', label: 'Meetings' }, { id: 'weddings', label: 'Weddings' }] },
   { id: 'offers', label: 'Offers', icon: <Tag size={18} />, modules: [{ id: 'offers', label: 'Offers' }, { id: 'packages', label: 'Packages' }] },
