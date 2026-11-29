@@ -1307,8 +1307,8 @@ export default function App() {
     }
   }, [location.pathname, erpBrandName, publicSettings.erpFavicon, publicSettings.erpLogo, publicSettings.publicFavicon, publicSettings.hotelLogo]);
 
-  // The apex/www host serves no application UI at all — tenant portals live
-  // on <code>.seledabet.com subdomains and platform admin on admin.*.
+  // The apex/www host serves the public SELEDA ERP landing/pricing/subscribe page
+  // (plus /login so existing users can sign in and be redirected to their subdomain).
   const apexHost = !import.meta.env.DEV &&
     (window.location.hostname === BASE_DOMAIN || window.location.hostname === `www.${BASE_DOMAIN}`);
   const isStandaloneAdminRoute = location.pathname === '/admin' || location.pathname.startsWith('/admin/');
@@ -1320,7 +1320,12 @@ export default function App() {
     <ErrorBoundary onError={(error, errorInfo) => console.error('App Error:', error, errorInfo)}>
       <AppProviders enabled={erpDataEnabled}>
         {apexHost ? (
-          <div className="min-h-screen bg-slate-950" />
+          <Suspense fallback={<div className="min-h-screen bg-slate-950 flex items-center justify-center text-slate-300 text-sm">Loading…</div>}>
+            <Routes>
+              <Route path="/login" element={<MasterHotelERP onErpAuthChange={setErpAuthenticated} />} />
+              <Route path="*" element={<LandingPage />} />
+            </Routes>
+          </Suspense>
         ) : (
         <Routes>
           {/* Admin Portal - standalone route without ERP chrome */}

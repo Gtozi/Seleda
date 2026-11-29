@@ -825,10 +825,10 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
     
     return {
       ...pricing,
-      tax: feeBreakdown.vat_amount || 0,
-      serviceCharge: feeBreakdown.service_charge_total || 0,
-      additionalFees: feeBreakdown.non_vat_fees || 0,
-      total: feeBreakdown.total_amount || finalPricing.subtotal,
+      tax: feeBreakdown.vat_amount ?? feeBreakdown.tax ?? 0,
+      serviceCharge: feeBreakdown.service_charge_total ?? feeBreakdown.serviceCharge ?? 0,
+      additionalFees: feeBreakdown.non_vat_fees ?? feeBreakdown.additionalFees ?? 0,
+      total: feeBreakdown.total_amount ?? feeBreakdown.totalAmount ?? pricing.subtotal ?? pricing.total,
       addonDetails: (feeBreakdown.fee_breakdown || []).map((f: any) => ({
         name: f.name,
         amount: f.amount

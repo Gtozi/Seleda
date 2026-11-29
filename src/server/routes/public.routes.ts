@@ -2229,6 +2229,11 @@ router.get('/billing/calculate-breakdown', async (req, res) => {
         serviceCharge: fees.serviceCharge,
         additionalFees: fees.additionalFees,
         totalAmount: subtotal + fees.totalFees,
+        vat_amount: fees.tax,
+        service_charge_total: fees.serviceCharge,
+        non_vat_fees: fees.additionalFees,
+        total_amount: subtotal + fees.totalFees,
+        fee_breakdown: fees.additionalFeeDetails || [],
       });
     }
 
