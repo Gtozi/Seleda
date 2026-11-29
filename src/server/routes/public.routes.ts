@@ -1994,7 +1994,7 @@ router.post('/bookings/chapa/initiate', publicBookingLimiter, async (req, res) =
       : `${apiOrigin}/public-portal`;
     const sep = safeReturnBase.includes('?') ? '&' : '?';
     const resQuery = encodeURIComponent(reservationIds.join(','));
-    const merchantReference = `CHAPA-${reservationIds[0]}-${Date.now()}`;
+    const merchantReference = `CH-${randomUUID().replace(/-/g, '').slice(0, 16).toUpperCase()}`;
 
     const fullName = String(guestName || reservations[0]?.guest_name || 'Guest').trim();
     const parts = fullName.split(/\s+/);
@@ -2205,11 +2205,31 @@ router.get('/billing/calculate-breakdown', async (req, res) => {
           p_reservation_id: reservationId || null,
         });
 
-        if (error) return res.status(500).json({ error: error.message });
-        return res.json(data);
+        if (!error && data) return res.json(data);
+        console.warn('calculate_billing_breakdown RPC failed, using computeFees fallback:', error?.message);
       } catch (error: any) {
-        return res.status(500).json({ error: error.message });
+        console.warn('calculate_billing_breakdown RPC threw, using computeFees fallback:', error?.message);
       }
+
+      const settings = await getGlobalSettings();
+      const base = Number(baseAmount);
+      const disc = discountPercent ? Math.round(base * (Number(discountPercent) / 100)) : 0;
+      const subtotal = Math.max(0, base - disc);
+      const fees = computeFees(
+        subtotal,
+        ((settings as any)?.fee_components || []) as FeeComponent[],
+        (settings as any)?.tax_percent || 0,
+        (settings as any)?.service_charge_percent || 0,
+      );
+      return res.json({
+        baseAmount: base,
+        discountAmount: disc,
+        subtotal,
+        tax: fees.tax,
+        serviceCharge: fees.serviceCharge,
+        additionalFees: fees.additionalFees,
+        totalAmount: subtotal + fees.totalFees,
+      });
     }
 
     return res.status(503).json({ error: 'Database not configured' });
