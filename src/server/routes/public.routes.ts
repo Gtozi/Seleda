@@ -1645,8 +1645,9 @@ async function resolveArifpayConfig(req: any, propertyId?: string | null): Promi
   return { apiKey, baseUrl, mode };
 }
 
-// Resolve Chapa v2 API key + base URL per tenant/property from admin_payment_gateways or env
-async function resolveChapaConfig(req: any, propertyId?: string | null): Promise<{ apiKey: string; baseUrl: string; currency: string; webhookSecret: string } | null> {
+// Resolve Chapa API key + base URL per tenant/property from admin_payment_gateways or env
+// Supports both Chapa v2 (CHAPA_TEST_... -> api.chapa.global/v2) and Chapa v1 (CHASECK_... -> api.chapa.co/v1)
+async function resolveChapaConfig(req: any, propertyId?: string | null): Promise<{ apiKey: string; baseUrl: string; version: 'v1' | 'v2'; currency: string; webhookSecret: string } | null> {
   const gateway = await resolveGatewayRow(req, '%chapa%', propertyId);
   const secretRef = typeof gateway?.secret_ref === 'string' ? gateway.secret_ref.trim() : '';
   const apiKey =
@@ -1656,34 +1657,48 @@ async function resolveChapaConfig(req: any, propertyId?: string | null): Promise
     '';
   if (!apiKey) return null;
 
-  const baseUrl = (process.env.CHAPA_BASE_URL || 'https://api.chapa.global/v2').replace(/\/$/, '');
+  const isV1 = apiKey.startsWith('CHASECK') || process.env.CHAPA_API_VERSION === 'v1';
+  const version: 'v1' | 'v2' = isV1 ? 'v1' : 'v2';
+  const defaultBase = isV1 ? 'https://api.chapa.co/v1' : 'https://api.chapa.global/v2';
+  const baseUrl = (process.env.CHAPA_BASE_URL || defaultBase).replace(/\/$/, '');
   const firstCurrency = Array.isArray(gateway?.currencies) && gateway.currencies.length > 0
     ? String(gateway.currencies[0]).trim().toUpperCase()
     : '';
   const currency = firstCurrency || process.env.CHAPA_CURRENCY || 'ETB';
   const webhookSecret = process.env.CHAPA_WEBHOOK_SECRET || '';
-  return { apiKey, baseUrl, currency, webhookSecret };
+  return { apiKey, baseUrl, version, currency, webhookSecret };
 }
 
-async function fetchChapaVerification(baseUrl: string, apiKey: string, paymentRef: string): Promise<{ paid: boolean; amountMinor: number; currency: string; chapaRef: string; statusText: string }> {
-  const res = await fetch(`${baseUrl}/payments/${encodeURIComponent(paymentRef)}/verify`, {
+function formatChapaError(chapaData: any, fallback: string): string {
+  const msg = chapaData?.message ?? chapaData?.error ?? chapaData?.detail;
+  if (typeof msg === 'string' && msg.trim()) return msg;
+  if (msg && typeof msg === 'object') return JSON.stringify(msg);
+  return fallback;
+}
+
+async function fetchChapaVerification(cfg: { baseUrl: string; apiKey: string; version: 'v1' | 'v2' }, paymentRef: string): Promise<{ paid: boolean; amountMajor: number; currency: string; chapaRef: string; statusText: string }> {
+  const verifyPath = cfg.version === 'v1'
+    ? `/transaction/verify/${encodeURIComponent(paymentRef)}`
+    : `/payments/${encodeURIComponent(paymentRef)}/verify`;
+  const res = await fetch(`${cfg.baseUrl}${verifyPath}`, {
     method: 'GET',
     headers: {
-      Authorization: `Bearer ${apiKey}`,
+      Authorization: `Bearer ${cfg.apiKey}`,
       'Content-Type': 'application/json',
     },
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data?.message || data?.error || `Chapa verification failed (${res.status})`);
+    throw new Error(formatChapaError(data, `Chapa verification failed (${res.status})`));
   }
   const payload = data?.data || data;
-  const statusText = String(payload?.status || '').toUpperCase();
+  const statusText = String(payload?.status || data?.status || '').toUpperCase();
   const paid = statusText === 'SUCCESS';
-  const amountMinor = Number(payload?.amount || 0);
+  const rawAmt = Number(payload?.amount || 0);
+  const amountMajor = cfg.version === 'v2' ? rawAmt / 100 : rawAmt;
   const currency = String(payload?.currency || '').toUpperCase();
-  const chapaRef = String(payload?.chapa_reference || payload?.reference || paymentRef);
-  return { paid, amountMinor, currency, chapaRef, statusText: statusText || 'PENDING' };
+  const chapaRef = String(payload?.chapa_reference || payload?.reference || payload?.tx_ref || paymentRef);
+  return { paid, amountMajor, currency, chapaRef, statusText: statusText || 'PENDING' };
 }
 
 async function fetchArifpaySession(baseUrl: string, apiKey: string, sessionId: string): Promise<{ paid: boolean; raw: any; statusText: string }> {
@@ -1996,16 +2011,35 @@ router.post('/bookings/chapa/initiate', publicBookingLimiter, async (req, res) =
       customer.phone_number = digits.startsWith('251') ? digits : `251${digits.replace(/^0+/, '')}`;
     }
 
-    const payload = {
-      amount: amountMinor,
-      currency: cfg.currency,
-      merchant_reference: merchantReference,
-      customer,
-      callback_url: `${apiOrigin}/api/public/bookings/chapa/webhook?res=${resQuery}`,
-      return_url: `${safeReturnBase}${sep}chapa=success&ref=${encodeURIComponent(merchantReference)}`,
-    };
+    const callbackUrl = `${apiOrigin}/api/public/bookings/chapa/webhook?res=${resQuery}`;
+    const returnUrlFull = `${safeReturnBase}${sep}chapa=success&ref=${encodeURIComponent(merchantReference)}`;
 
-    const chapaRes = await fetch(`${cfg.baseUrl}/payments/hosted`, {
+    const endpoint = cfg.version === 'v1'
+      ? `${cfg.baseUrl}/transaction/initialize`
+      : `${cfg.baseUrl}/payments/hosted`;
+
+    const payload = cfg.version === 'v1'
+      ? {
+          amount: totalAmount.toFixed(2),
+          currency: cfg.currency,
+          email: customer.email,
+          first_name: firstName,
+          last_name: lastName,
+          ...(customer.phone_number ? { phone_number: customer.phone_number } : {}),
+          tx_ref: merchantReference,
+          callback_url: callbackUrl,
+          return_url: returnUrlFull,
+        }
+      : {
+          amount: amountMinor,
+          currency: cfg.currency,
+          merchant_reference: merchantReference,
+          customer,
+          callback_url: callbackUrl,
+          return_url: returnUrlFull,
+        };
+
+    const chapaRes = await fetch(endpoint, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${cfg.apiKey}`,
@@ -2016,12 +2050,13 @@ router.post('/bookings/chapa/initiate', publicBookingLimiter, async (req, res) =
     });
     const chapaData = await chapaRes.json().catch(() => ({}));
     if (!chapaRes.ok || chapaData?.status === 'failed') {
-      const errMsg = chapaData?.message || (typeof chapaData?.error === 'string' ? chapaData.error : null) || 'Failed to create Chapa checkout session';
-      return res.status(502).json({ error: errMsg });
+      console.error('Chapa initiate upstream error:', { status: chapaRes.status, version: cfg.version, data: chapaData });
+      return res.status(502).json({ error: formatChapaError(chapaData, `Failed to create Chapa checkout session (${chapaRes.status})`) });
     }
 
-    const checkoutUrl = chapaData?.data?.checkout_url || chapaData?.checkout_url;
+    const checkoutUrl = chapaData?.data?.checkout_url || chapaData?.checkout_url || chapaData?.data?.payment_url || chapaData?.payment_url;
     if (!checkoutUrl) {
+      console.error('Chapa initiate missing checkoutUrl:', chapaData);
       return res.status(502).json({ error: 'Invalid response from Chapa checkout API' });
     }
 
@@ -2067,13 +2102,13 @@ router.post('/bookings/chapa/verify', publicBookingLimiter, async (req, res) => 
       return res.status(503).json({ error: 'Chapa is not configured' });
     }
 
-    const verification = await fetchChapaVerification(cfg.baseUrl, cfg.apiKey, String(reference));
+    const verification = await fetchChapaVerification(cfg, String(reference));
     if (!verification.paid) {
       return res.status(402).json({ error: `Chapa payment status is ${verification.statusText}. Please complete payment and try again.` });
     }
 
-    const expectedMinor = Math.round(reservations.reduce((s: number, r: any) => s + (Number(r.total_amount) || 0), 0) * 100);
-    if (verification.amountMinor > 0 && verification.amountMinor + 1 < expectedMinor) {
+    const expectedMajor = Math.round(reservations.reduce((s: number, r: any) => s + (Number(r.total_amount) || 0), 0) * 100) / 100;
+    if (verification.amountMajor > 0 && verification.amountMajor + 0.02 < expectedMajor) {
       return res.status(400).json({ error: 'Verified Chapa amount does not match reservation total' });
     }
 
@@ -2135,7 +2170,7 @@ router.post('/bookings/chapa/webhook', async (req, res) => {
       }
     }
 
-    const verification = await fetchChapaVerification(cfg.baseUrl, cfg.apiKey, reference);
+    const verification = await fetchChapaVerification(cfg, reference);
     if (!verification.paid) {
       return res.json({ received: true, paid: false, status: verification.statusText });
     }
