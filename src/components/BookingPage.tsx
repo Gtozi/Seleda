@@ -57,6 +57,7 @@ import { ModuleHeader, HERO } from './PublicPortal/shared';
 
 interface PublicRoom {
   type: string;
+  propertyId?: string | null;
   title: string;
   description: string;
   rate: number;
@@ -306,6 +307,8 @@ const getCategoryMeta = (cat: string) => {
 
 export default function BookingPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [settings, setSettings] = useState<PublicSettings | null>(null);
+  const [properties, setProperties] = useState<Array<{ id: string; name: string; location?: string }>>([]);
+  const [selectedPropertyId, setSelectedPropertyId] = useState<string>(() => new URLSearchParams(window.location.search).get('propertyId') || '');
   const [rooms, setRooms] = useState<PublicRoom[]>([]);
   const [packages, setPackages] = useState<PublicPackage[]>([]);
   const [guestServices, setGuestServices] = useState<PublicGuestService[]>([]);
@@ -369,13 +372,14 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   // Payment gateway states
-  const [paymentMethod, setPaymentMethod] = useState<'card' | 'telebirr' | 'bank'>('bank');
+  const [paymentMethod, setPaymentMethod] = useState<'chapa' | 'arifpay' | 'telebirr' | 'bank' | 'card'>('chapa');
   const [paying, setPaying] = useState(false);
   const [paymentCardName, setPaymentCardName] = useState('');
   const [paymentCardNum, setPaymentCardNum] = useState('');
   const [paymentCardExpiry, setPaymentCardExpiry] = useState('');
   const [paymentCardCVC, setPaymentCardCVC] = useState('');
   const [paymentPhone, setPaymentPhone] = useState('');
+  const [paymentRef, setPaymentRef] = useState('');
   const [paymentError, setPaymentError] = useState('');
   const [showWaitlistedReceipt, setShowWaitlistedReceipt] = useState(false);
 
@@ -425,17 +429,27 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
   const displayHotelName = settings?.tenant?.name || settings?.customHotelName || 'Hotel';
 
   useEffect(() => {
-    const loadSettings = async () => {
+    const loadSettingsAndProperties = async () => {
       try {
-        const res = await fetch('/api/public/settings');
-        if (!res.ok) throw new Error('Failed to load settings');
-        const { settings } = await res.json();
-        setSettings(settings);
+        const [settingsRes, propsRes] = await Promise.all([
+          fetch('/api/public/settings'),
+          fetch('/api/public/properties')
+        ]);
+        if (settingsRes.ok) {
+          const { settings } = await settingsRes.json();
+          setSettings(settings);
+        }
+        if (propsRes.ok) {
+          const { properties: propsList } = await propsRes.json();
+          if (Array.isArray(propsList)) {
+            setProperties(propsList);
+          }
+        }
       } catch (e) {
         console.error(e);
       }
     };
-    loadSettings();
+    loadSettingsAndProperties();
   }, []);
 
   useEffect(() => {
@@ -939,17 +953,36 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
     setPaymentError('');
     try {
       const details: Record<string, string> = {};
+      let paymentMethodLabel = 'Direct Bank Transfer';
       if (paymentMethod === 'card') {
         if (!paymentCardNum || !paymentCardExpiry || !paymentCardCVC) {
           throw new Error('Please fill in all credit card details.');
         }
         details.cardholderName = paymentCardName;
         details.maskedCardNumber = `•••• •••• •••• ${paymentCardNum.slice(-4)}`;
+        paymentMethodLabel = 'Credit Card';
       } else if (paymentMethod === 'telebirr') {
         if (!paymentPhone) {
           throw new Error('Please enter your mobile wallet number.');
         }
         details.phoneNumber = paymentPhone;
+        paymentMethodLabel = 'Mobile Money (Telebirr)';
+      } else if (paymentMethod === 'chapa') {
+        if (!paymentPhone && !paymentRef) {
+          throw new Error('Please enter your phone number or Chapa transaction reference.');
+        }
+        if (paymentPhone) details.phoneNumber = paymentPhone;
+        if (paymentRef) details.transactionRef = paymentRef;
+        details.gateway = 'Chapa';
+        paymentMethodLabel = 'Chapa';
+      } else if (paymentMethod === 'arifpay') {
+        if (!paymentPhone && !paymentRef) {
+          throw new Error('Please enter your phone number or Arifpay transaction reference.');
+        }
+        if (paymentPhone) details.phoneNumber = paymentPhone;
+        if (paymentRef) details.transactionRef = paymentRef;
+        details.gateway = 'Arifpay';
+        paymentMethodLabel = 'Arifpay';
       }
       
       const res = await fetch('/api/public/bookings/confirm-payment', {
@@ -958,7 +991,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
         body: JSON.stringify({
           reservationIds: confirmation.reservationIds,
           guestEmail,
-          paymentMethod: paymentMethod === 'card' ? 'Credit Card' : paymentMethod === 'telebirr' ? 'Mobile Money (Telebirr)' : 'Direct Bank Transfer',
+          paymentMethod: paymentMethodLabel,
           paymentDetails: details
         })
       });
@@ -1070,47 +1103,81 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                   {/* Select Payment Method */}
                   <div className="space-y-2">
                     <label className="text-[10px] font-extrabold uppercase tracking-widest text-stone-400">Payment Method</label>
-                    <div className="grid grid-cols-1 gap-3 max-w-sm">
-                      {/* Commented out Credit Card & Telebirr methods for the time being
-                      <button
-                        type="button"
-                        onClick={() => { setPaymentMethod('card'); setPaymentError(''); }}
-                        className={`p-3.5 border rounded-xl flex flex-col items-center gap-2 transition-all cursor-pointer ${
-                          paymentMethod === 'card'
-                            ? 'border-amber-500 bg-amber-500/5 text-stone-900 shadow-sm ring-1 ring-amber-500'
-                            : 'border-stone-200 text-stone-500 hover:border-amber-400 hover:text-stone-700'
-                        }`}
-                      >
-                        <CreditCard size={18} />
-                        <span className="text-[11px] font-bold">Credit Card</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { setPaymentMethod('telebirr'); setPaymentError(''); }}
-                        className={`p-3.5 border rounded-xl flex flex-col items-center gap-2 transition-all cursor-pointer ${
-                          paymentMethod === 'telebirr'
-                            ? 'border-amber-500 bg-amber-500/5 text-stone-900 shadow-sm ring-1 ring-amber-500'
-                            : 'border-stone-200 text-stone-500 hover:border-amber-400 hover:text-stone-700'
-                        }`}
-                      >
-                        <Zap size={18} />
-                        <span className="text-[11px] font-bold">Telebirr</span>
-                      </button>
-                      */}
-                      <button
-                        type="button"
-                        onClick={() => { setPaymentMethod('bank'); setPaymentError(''); }}
-                        className={`p-3.5 border rounded-xl flex flex-row items-center justify-center gap-3 transition-all cursor-pointer ${
-                          paymentMethod === 'bank'
-                            ? 'border-amber-500 bg-amber-500/5 text-stone-900 shadow-sm ring-1 ring-amber-500'
-                            : 'border-stone-200 text-stone-500 hover:border-amber-400 hover:text-stone-700'
-                        }`}
-                      >
-                        <MapPin size={18} className="text-amber-500" />
-                        <span className="text-[11px] font-extrabold uppercase tracking-wider">Direct Bank Transfer</span>
-                      </button>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                      {[
+                        { id: 'chapa' as const, label: 'Chapa', sub: 'Cards, Telebirr, CBE', icon: Globe },
+                        { id: 'arifpay' as const, label: 'Arifpay', sub: 'Ethiopian Wallets & Banks', icon: ShieldCheck },
+                        { id: 'telebirr' as const, label: 'Telebirr', sub: 'Mobile Money', icon: Zap },
+                        { id: 'bank' as const, label: 'Bank Transfer', sub: 'CBE / Awash / Wire', icon: MapPin },
+                        { id: 'card' as const, label: 'Credit Card', sub: 'Visa / Mastercard', icon: CreditCard },
+                      ].map(m => {
+                        const Icon = m.icon;
+                        const active = paymentMethod === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => { setPaymentMethod(m.id); setPaymentError(''); }}
+                            className={`p-3 border rounded-xl flex flex-col items-start gap-1 transition-all cursor-pointer text-left ${
+                              active
+                                ? 'border-amber-500 bg-amber-500/5 text-stone-900 shadow-sm ring-1 ring-amber-500'
+                                : 'border-stone-200 text-stone-500 hover:border-amber-400 hover:text-stone-700'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2">
+                              <Icon size={16} className={active ? 'text-amber-500' : 'text-stone-400'} />
+                              <span className="text-xs font-bold">{m.label}</span>
+                            </div>
+                            <span className="text-[10px] text-stone-400 leading-tight">{m.sub}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
+
+                  {/* Chapa & Arifpay Gateway inputs */}
+                  {(paymentMethod === 'chapa' || paymentMethod === 'arifpay') && (
+                    <div className="space-y-4 bg-stone-50 p-4 border border-stone-200 rounded-2xl">
+                      <div className="flex items-center justify-between border-b border-stone-200/60 pb-2.5">
+                        <span className="text-xs font-bold text-stone-800">
+                          {paymentMethod === 'chapa' ? 'Chapa Checkout' : 'Arifpay Checkout'}
+                        </span>
+                        <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                          {paymentMethod === 'chapa' ? 'ETB / USD' : 'ETB'}
+                        </span>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-extrabold uppercase tracking-wider text-stone-500">Mobile Number (+251)</label>
+                        <div className="flex gap-2">
+                          <span className="px-3.5 py-2.5 bg-stone-200 border border-stone-300 rounded-xl text-xs font-bold text-stone-700 flex items-center shrink-0">
+                            +251
+                          </span>
+                          <input
+                            type="tel"
+                            value={paymentPhone}
+                            onChange={e => setPaymentPhone(e.target.value.replace(/\D/g, ''))}
+                            placeholder="911223344"
+                            className="w-full px-4 py-2.5 bg-white border border-stone-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-amber-400/30 focus:border-amber-400 transition font-bold text-stone-800"
+                          />
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-extrabold uppercase tracking-wider text-stone-500">
+                          Transaction Reference <span className="normal-case font-normal text-stone-400">(optional if paying via phone prompt)</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={paymentRef}
+                          onChange={e => setPaymentRef(e.target.value)}
+                          placeholder={paymentMethod === 'chapa' ? 'e.g. CHAPA-TX-123456' : 'e.g. ARIF-TX-123456'}
+                          className="w-full px-4 py-2.5 bg-white border border-stone-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-amber-400/30 focus:border-amber-400 transition font-mono font-semibold text-stone-800"
+                        />
+                      </div>
+                      <p className="text-[10px] text-stone-500 leading-relaxed">
+                        Confirming submits your {paymentMethod === 'chapa' ? 'Chapa' : 'Arifpay'} payment details for reservation <strong className="text-stone-700">{confirmation.reservationIds[0]}</strong>.
+                      </p>
+                    </div>
+                  )}
 
                   {/* Payment Card Details inputs */}
                   {paymentMethod === 'card' && (
@@ -2214,6 +2281,35 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
             transition={{ delay: 0.2, duration: 0.5 }}
             className="rounded-3xl p-4 md:p-6 bg-white/95 backdrop-blur-xl border border-stone-200/70 shadow-2xl shadow-stone-900/20"
           >
+            {properties.length > 0 && (
+              <div className="mb-4 space-y-1.5">
+                <label className="text-[10px] font-bold uppercase tracking-widest text-stone-400 flex items-center gap-1.5">
+                  <Building size={12} /> Property
+                </label>
+                <select
+                  value={selectedPropertyId}
+                  onChange={e => {
+                    const nextPropId = e.target.value;
+                    setSelectedPropertyId(nextPropId);
+                    if (nextPropId) {
+                      setSelectedItems(prev => prev.filter(item => {
+                        const rm = rooms.find(r => r.type === item.roomType);
+                        return !rm?.propertyId || rm.propertyId === nextPropId;
+                      }));
+                    }
+                  }}
+                  className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-sm font-medium text-stone-900 focus:ring-2 focus:ring-amber-400 focus:border-amber-400 outline-none transition"
+                >
+                  <option value="">All Properties ({properties.length})</option>
+                  {properties.map(p => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}{p.location ? ` — ${p.location}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-6">
               <div className="md:col-span-4 space-y-1.5">
                 <label className="text-[10px] font-bold uppercase tracking-widest text-stone-400 flex items-center gap-1.5">
@@ -2372,7 +2468,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                         </div>
                       ))}
                     </div>
-                  ) : rooms.length === 0 ? (
+                  ) : (selectedPropertyId ? rooms.filter(r => r.propertyId === selectedPropertyId) : rooms).length === 0 ? (
                     <div className="text-center py-14 bg-white border border-stone-200 rounded-2xl">
                       <Bed size={40} className="mx-auto text-stone-300 mb-3" />
                       <p className="text-stone-500 font-medium">{settings?.bookingNoRoomsMessage || 'No rooms available for the selected dates.'}</p>
@@ -2381,7 +2477,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                   ) : (
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                       <AnimatePresence mode="popLayout">
-                        {rooms.map((room, index) => {
+                        {(selectedPropertyId ? rooms.filter(r => r.propertyId === selectedPropertyId) : rooms).map((room, index) => {
                           const quantity = selectedItems.find(item => item.roomType === room.type)?.quantity || 0;
                           const soldOut = room.available === 0;
                           const remaining = room.available - quantity;

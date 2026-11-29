@@ -21,7 +21,6 @@ const KDSInstanceManagement = lazy(() => import('./components/FoodBeverage/KDSIn
 import { SideNavigation } from './components/Shared/SideNavigation';
 import { ErpLayout, ErpIndexRedirect } from './components/Shared/ErpLayout';
 import { DepartmentRoute } from './components/Shared/DepartmentRoute';
-import { DepartmentSwitcher } from './components/Shared/DepartmentSwitcher';
 import { TenantSwitcher } from './components/Shared/TenantSwitcher';
 import { SuperAdminPortal } from './components/Admin/SuperAdminPortal';
 import { DEPARTMENT_BY_KEY, DEPARTMENT_BY_SEGMENT, getDefaultErpPath, getDeptAccentClass, type DepartmentKey } from './config/departments';
@@ -1055,16 +1054,6 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
               <div>Operating Date: <strong className="text-indigo-600 font-mono">{currentSystemDate}</strong></div>
               <div className="text-[11px] text-slate-500 dark:text-slate-500 font-mono">Occ: {stats.occupancyRate}% | Rev: <span className="text-emerald-600">{formatAmount(stats.totalRevenue)}</span></div>
             </div>
-
-            {/* Department Switcher — Phase 4 */}
-            {currentUser && location.pathname.startsWith('/erp') && (
-              <DepartmentSwitcher
-                currentUser={currentUser}
-                activeSegment={erpPathMatch?.dept.urlSegment}
-                moduleToggles={moduleToggles}
-                hasModuleAccess={hasModuleAccess}
-              />
-            )}
 
             {/* Tenant Switcher — Super Admin Only */}
             {currentUser?.isSuperAdmin && currentUser?.availableTenants && currentUser.availableTenants.length > 1 && (

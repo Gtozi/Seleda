@@ -298,6 +298,7 @@ router.get('/rooms', async (req, res) => {
     const displayAvailable = Math.max(0, availability.available - allotmentBlock);
     return {
       type: rt.id,
+      propertyId: rt.property_id || null,
       title: rt.name,
       description: rt.description || `${rt.name} room`,
       rate: avgNightlyBase(rt.id, Number(rt.base_price) || 0, checkIn, checkOut, rateOverrides),
@@ -1210,7 +1211,7 @@ router.post('/bookings', publicBookingLimiter, async (req, res) => {
       const occupancies = Array.isArray(item.occupancies) && item.occupancies.length > 0
         ? item.occupancies.map((o: any) => ({ adults: Number(o.adults) || 1, children: Number(o.children) || 0 }))
         : Array.from({ length: qty }, () => ({ adults: Number(item.adults) || 1, children: Number(item.children) || 0 }));
-      enrichedItems.push({ roomTypeId, roomTypeName: roomType.name, qty, rate, itemRoomTotal, adults: Number(item.adults) || 1, children: Number(item.children) || 0, occupancies });
+      enrichedItems.push({ roomTypeId, roomTypeName: roomType.name, propertyId: roomType.property_id || null, qty, rate, itemRoomTotal, adults: Number(item.adults) || 1, children: Number(item.children) || 0, occupancies });
     }
 
     let packageTotal = 0;
@@ -1285,6 +1286,7 @@ router.post('/bookings', publicBookingLimiter, async (req, res) => {
       p_items:             enrichedItems.map(i => ({
         roomTypeName: i.roomTypeName,
         roomTypeId:   i.roomTypeId,
+        propertyId:   i.propertyId,
         qty:          i.qty,
         rate:         i.rate,
         adults:       i.adults,
@@ -1306,6 +1308,8 @@ router.post('/bookings', publicBookingLimiter, async (req, res) => {
       p_addon_amount:      additionalFees,
       p_channel:           'Direct Website',
       p_status:            'Waitlisted',
+      p_tenant_id:         tid || null,
+      p_property_id:       enrichedItems[0]?.propertyId || null,
     };
 
     const { data: rpcResult, error: rpcError } = await supabaseAdmin.rpc('create_booking_atomic', rpcPayload);
@@ -1490,11 +1494,11 @@ router.post('/bookings/confirm-payment', publicBookingLimiter, async (req, res) 
     if (typeof guestEmail !== 'string' || !guestEmail.trim()) {
       return res.status(400).json({ error: 'guestEmail is required to confirm payment' });
     }
-    const ALLOWED_METHODS = ['Credit Card', 'Mobile Money (Telebirr)', 'Direct Bank Transfer'];
+    const ALLOWED_METHODS = ['Credit Card', 'Mobile Money (Telebirr)', 'Direct Bank Transfer', 'Chapa', 'Arifpay'];
     const paymentMethod = ALLOWED_METHODS.includes(rawMethod) ? rawMethod : 'Credit Card';
     // Whitelist non-sensitive, short fields only — never persist raw card data.
     const paymentDetails: Record<string, string> = {};
-    for (const k of ['cardholderName', 'maskedCardNumber', 'phoneNumber', 'method']) {
+    for (const k of ['cardholderName', 'maskedCardNumber', 'phoneNumber', 'method', 'transactionRef', 'gateway']) {
       const v = rawDetails?.[k];
       if (typeof v === 'string' && v.length <= 64) paymentDetails[k] = v;
     }
