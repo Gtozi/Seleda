@@ -1595,8 +1595,10 @@ async function confirmPublicReservationsPayment(
   return roomAssignments;
 }
 
-// Resolve ArifPay API key + base URL from admin_payment_gateways or env
-async function resolveArifpayConfig(propertyId?: string | null): Promise<{ apiKey: string; baseUrl: string; mode: string } | null> {
+// Resolve ArifPay API key + base URL per tenant/property from admin_payment_gateways or env
+async function resolveArifpayConfig(req: any, propertyId?: string | null): Promise<{ apiKey: string; baseUrl: string; mode: string } | null> {
+  const tid = getRequestTenantId(req);
+  const propIds = await getTenantPropertyIds(req);
   let gateway: any = null;
   try {
     const { data } = await supabaseAdmin!
@@ -1604,16 +1606,36 @@ async function resolveArifpayConfig(propertyId?: string | null): Promise<{ apiKe
       .select('*')
       .ilike('provider', '%arifpay%')
       .eq('enabled', true);
+
     if (Array.isArray(data) && data.length > 0) {
-      gateway = data.find((g: any) => propertyId && g.property_id === propertyId) || data.find((g: any) => !g.property_id) || data[0];
+      // Scope to this tenant's properties/tenant_id when on a tenant subdomain
+      const scoped = tid
+        ? data.filter((g: any) =>
+            (propertyId && g.property_id === propertyId) ||
+            (propIds && g.property_id && propIds.includes(g.property_id)) ||
+            (g.tenant_id && g.tenant_id === tid) ||
+            (!g.property_id && !g.tenant_id)
+          )
+        : data;
+
+      gateway =
+        (propertyId && scoped.find((g: any) => g.property_id === propertyId)) ||
+        (tid && scoped.find((g: any) => !g.property_id && g.tenant_id === tid)) ||
+        scoped.find((g: any) => !g.property_id && !g.tenant_id) ||
+        scoped[0] ||
+        null;
     }
   } catch { /* table may not exist yet */ }
 
   const secretRef = typeof gateway?.secret_ref === 'string' ? gateway.secret_ref.trim() : '';
-  const apiKey = (secretRef && process.env[secretRef]) || process.env.ARIFPAY_API_KEY || '';
+  const apiKey =
+    (secretRef && process.env[secretRef]) ||
+    secretRef ||
+    process.env.ARIFPAY_API_KEY ||
+    '';
   if (!apiKey) return null;
 
-  const mode = gateway?.mode === 'live' || process.env.ARIFPAY_MODE === 'live' ? 'live' : 'sandbox';
+  const mode = gateway?.mode === 'live' || (!gateway && process.env.ARIFPAY_MODE === 'live') ? 'live' : 'sandbox';
   const baseUrl = (process.env.ARIFPAY_BASE_URL || (mode === 'live' ? 'https://gateway.arifpay.net' : 'https://gateway.arifpay.org')).replace(/\/$/, '');
   return { apiKey, baseUrl, mode };
 }
@@ -1678,7 +1700,7 @@ router.post('/bookings/arifpay/initiate', publicBookingLimiter, async (req, res)
       return res.status(409).json({ error: 'Reservation can no longer be paid online' });
     }
 
-    const cfg = await resolveArifpayConfig(reservations[0]?.property_id);
+    const cfg = await resolveArifpayConfig(req, reservations[0]?.property_id);
     if (!cfg) {
       return res.status(503).json({
         error: 'ArifPay is not configured yet. Set ARIFPAY_API_KEY on the server or configure it in Admin → Payment Gateways.',
@@ -1730,7 +1752,8 @@ router.post('/bookings/arifpay/initiate', publicBookingLimiter, async (req, res)
     });
     const apData = await apRes.json().catch(() => ({}));
     if (!apRes.ok || apData?.error) {
-      return res.status(502).json({ error: apData?.msg || apData?.message || 'Failed to create ArifPay checkout session' });
+      const errMsg = (typeof apData?.error === 'string' ? apData.error : null) || apData?.msg || apData?.message || 'Failed to create ArifPay checkout session';
+      return res.status(502).json({ error: errMsg });
     }
 
     const sessionId = apData?.data?.sessionId || apData?.sessionId;
@@ -1776,7 +1799,7 @@ router.post('/bookings/arifpay/verify', publicBookingLimiter, async (req, res) =
       return res.json({ success: true, status: 'Confirmed', paymentStatus: 'Paid', alreadyPaid: true, roomAssignments: {} });
     }
 
-    const cfg = await resolveArifpayConfig(reservations[0]?.property_id);
+    const cfg = await resolveArifpayConfig(req, reservations[0]?.property_id);
     if (!cfg) {
       return res.status(503).json({ error: 'ArifPay is not configured' });
     }
@@ -1827,7 +1850,7 @@ router.post('/bookings/arifpay/webhook', async (req, res) => {
       return res.json({ received: true, alreadyPaid: true });
     }
 
-    const cfg = await resolveArifpayConfig(reservations[0]?.property_id);
+    const cfg = await resolveArifpayConfig(req, reservations[0]?.property_id);
     if (!cfg) return res.status(503).json({ error: 'ArifPay not configured' });
 
     const verification = await fetchArifpaySession(cfg.baseUrl, cfg.apiKey, sessionId);
