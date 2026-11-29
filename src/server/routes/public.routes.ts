@@ -2017,12 +2017,16 @@ router.post('/bookings/chapa/initiate', publicBookingLimiter, async (req, res) =
       customer.phone_number = digits.startsWith('251') ? digits : `251${digits.replace(/^0+/, '')}`;
     }
 
-    const callbackUrl = `${apiOrigin}/api/public/bookings/chapa/webhook?res=${resQuery}`;
+    const callbackUrl = `${apiOrigin}/api/public/bookings/chapa/webhook/${resQuery}`;
     const returnUrlFull = `${safeReturnBase}${sep}chapa=success&ref=${encodeURIComponent(merchantReference)}`;
 
     const endpoint = cfg.version === 'v1'
       ? `${cfg.baseUrl}/transaction/initialize`
       : `${cfg.baseUrl}/payments/hosted`;
+
+    const v1Phone = customer.phone_number
+      ? `0${customer.phone_number.replace(/^251/, '').replace(/^0+/, '')}`
+      : undefined;
 
     const payload = cfg.version === 'v1'
       ? {
@@ -2031,7 +2035,7 @@ router.post('/bookings/chapa/initiate', publicBookingLimiter, async (req, res) =
           email: customer.email,
           first_name: firstName,
           last_name: lastName,
-          ...(customer.phone_number ? { phone_number: customer.phone_number } : {}),
+          ...(v1Phone && v1Phone.length === 10 ? { phone_number: v1Phone } : {}),
           tx_ref: merchantReference,
           callback_url: callbackUrl,
           return_url: returnUrlFull,
@@ -2045,18 +2049,22 @@ router.post('/bookings/chapa/initiate', publicBookingLimiter, async (req, res) =
           return_url: returnUrlFull,
         };
 
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${cfg.apiKey}`,
+      'Content-Type': 'application/json',
+    };
+    if (cfg.version === 'v2') {
+      headers['Idempotency-Key'] = randomUUID();
+    }
+
     const chapaRes = await fetch(endpoint, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${cfg.apiKey}`,
-        'Content-Type': 'application/json',
-        'Idempotency-Key': randomUUID(),
-      },
+      headers,
       body: JSON.stringify(payload),
     });
     const chapaData = await chapaRes.json().catch(() => ({}));
     if (!chapaRes.ok || chapaData?.status === 'failed') {
-      console.error('Chapa initiate upstream error:', { status: chapaRes.status, version: cfg.version, data: chapaData });
+      console.error('Chapa initiate upstream error:', { status: chapaRes.status, version: cfg.version, endpoint, payload, data: chapaData });
       return res.status(502).json({ error: formatChapaError(chapaData, `Failed to create Chapa checkout session (${chapaRes.status})`) });
     }
 
@@ -2132,8 +2140,8 @@ router.post('/bookings/chapa/verify', publicBookingLimiter, async (req, res) => 
   }
 });
 
-// Chapa v2 server-to-server webhook — validates signature (when secret set) & re-verifies via /verify
-router.post('/bookings/chapa/webhook', async (req, res) => {
+// Chapa server-to-server webhook — validates signature (when secret set) & re-verifies via /verify
+router.post(['/bookings/chapa/webhook', '/bookings/chapa/webhook/:res'], async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) {
     return res.status(503).json({ error: 'Database not configured' });
   }
@@ -2145,7 +2153,7 @@ router.post('/bookings/chapa/webhook', async (req, res) => {
     req.body?.data?.chapa_reference ||
     ''
   ).trim();
-  const resParam = typeof req.query.res === 'string' ? req.query.res : '';
+  const resParam = typeof req.params.res === 'string' ? req.params.res : (typeof req.query.res === 'string' ? req.query.res : '');
   const reservationIds = resParam.split(',').map(s => s.trim()).filter(Boolean);
 
   if (!reference || reservationIds.length === 0) {
