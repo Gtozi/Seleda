@@ -68,8 +68,8 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
     }, 500);
   };
 
-  const handleForgotPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleForgotPassword = async (e?: React.SyntheticEvent) => {
+    e?.preventDefault();
     setForgotError(null);
     setForgotMessage(null);
     if (!forgotIdentifier.trim()) {
@@ -203,23 +203,33 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
                       <span>{forgotMessage}</span>
                     </div>
                   )}
-                  <form onSubmit={handleForgotPassword} className="flex gap-2">
+                  <div className="flex gap-2">
                     <input
                       type="text"
                       value={forgotIdentifier}
                       onChange={(e) => setForgotIdentifier(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (!forgotLoading && !forgotMessage) {
+                            handleForgotPassword();
+                          }
+                        }
+                      }}
                       placeholder="Email or username"
                       disabled={forgotLoading || !!forgotMessage}
                       className="flex-1 px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-indigo-500 text-sm"
                     />
                     <button
-                      type="submit"
+                      type="button"
+                      onClick={handleForgotPassword}
                       disabled={forgotLoading || !!forgotMessage}
                       className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg transition disabled:opacity-50"
                     >
                       {forgotLoading ? 'Sending…' : 'Request reset'}
                     </button>
-                  </form>
+                  </div>
                 </div>
               )}
             </div>
