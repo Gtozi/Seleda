@@ -1670,10 +1670,15 @@ async function resolveChapaConfig(req: any, propertyId?: string | null): Promise
 }
 
 function formatChapaError(chapaData: any, fallback: string): string {
+  const details = chapaData?.error?.details;
+  const detailStr = details
+    ? (typeof details === 'string' ? details : JSON.stringify(details))
+    : '';
   const msg = chapaData?.message ?? chapaData?.error ?? chapaData?.detail;
-  if (typeof msg === 'string' && msg.trim()) return msg;
-  if (msg && typeof msg === 'object') return JSON.stringify(msg);
-  return fallback;
+  const base = typeof msg === 'string' && msg.trim()
+    ? msg
+    : (msg && typeof msg === 'object' ? JSON.stringify(msg) : fallback);
+  return detailStr ? `${base}: ${detailStr}` : base;
 }
 
 async function fetchChapaVerification(cfg: { baseUrl: string; apiKey: string; version: 'v1' | 'v2' }, paymentRef: string): Promise<{ paid: boolean; amountMajor: number; currency: string; chapaRef: string; statusText: string }> {
@@ -2064,7 +2069,7 @@ router.post('/bookings/chapa/initiate', publicBookingLimiter, async (req, res) =
     });
     const chapaData = await chapaRes.json().catch(() => ({}));
     if (!chapaRes.ok || chapaData?.status === 'failed') {
-      console.error('Chapa initiate upstream error:', { status: chapaRes.status, version: cfg.version, endpoint, payload, data: chapaData });
+      console.error('Chapa initiate upstream error:', JSON.stringify({ status: chapaRes.status, version: cfg.version, endpoint, payload, data: chapaData }));
       return res.status(502).json({ error: formatChapaError(chapaData, `Failed to create Chapa checkout session (${chapaRes.status})`) });
     }
 
