@@ -2264,4 +2264,56 @@ router.get('/pre-registration/:reservationId', async (req, res) => {
     res.json({ preRegistration: data });
   });
 
+// Public: ERP subscription / demo inquiry from www.seledabet.com
+router.post('/erp-subscribe', publicInquiryLimiter, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return res.status(503).json({ error: 'Database not configured' });
+  }
+  const {
+    companyName, contactName, email, phone, subdomain,
+    plan, billingCycle, propertyCount, notes,
+  } = req.body || {};
+
+  if (!companyName || !contactName || !email) {
+    return res.status(400).json({ error: 'companyName, contactName, and email are required' });
+  }
+  if (!z.string().email().safeParse(email).success) {
+    return res.status(400).json({ error: 'Please enter a valid email address' });
+  }
+
+  const summary = [
+    `Plan: ${plan || 'Growth'} (${billingCycle || 'annual'})`,
+    subdomain ? `Preferred subdomain: ${String(subdomain).toLowerCase().replace(/[^a-z0-9-]/g, '')}.seledabet.com` : null,
+    propertyCount ? `Properties: ${propertyCount}` : null,
+    notes ? `Notes: ${String(notes).slice(0, 500)}` : null,
+  ].filter(Boolean).join(' | ');
+
+  const lead = await createWebsiteLead({
+    leadName: `ERP Subscription — ${String(companyName).slice(0, 120)}`,
+    company: String(companyName).slice(0, 150),
+    contactPerson: String(contactName).slice(0, 120),
+    contactEmail: String(email).trim().slice(0, 150),
+    contactPhone: phone ? String(phone).slice(0, 40) : undefined,
+    notes: summary,
+    priority: 'High',
+    tenantId: null,
+  });
+
+  if (!lead.ok) {
+    return res.status(500).json({ error: 'Failed to submit subscription request. Please try again.' });
+  }
+
+  await writeAuditEvent({
+    req,
+    action: 'public.erp_subscription_requested',
+    entityType: 'SalesLead',
+    entityId: lead.id,
+    module: 'public_landing',
+    outcome: 'success',
+    details: { companyName, email, plan, billingCycle, subdomain, propertyCount },
+  });
+
+  return res.status(201).json({ success: true, referenceId: lead.id });
+});
+
 export default router;

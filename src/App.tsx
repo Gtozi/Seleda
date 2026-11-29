@@ -14,6 +14,7 @@ import GroupCheckInPrintModal from './components/FrontDesk/GroupCheckInPrintModa
 import { getVisibleAdminModules } from './components/Admin/adminModules';
 const GuestPortal = lazy(() => import('./components/GuestPortal/GuestPortal'));
 const PublicPortal = lazy(() => import('./components/PublicPortal/PublicPortal'));
+const LandingPage = lazy(() => import('./components/LandingPage'));
 const POSPortal = lazy(() => import('./components/POS/POSPortal'));
 import POSLoginPage, { fetchPOSOutlets, buildPOSUser } from './components/POS/POSLoginPage';
 const KitchenDisplayModule = lazy(() => import('./components/FoodBeverage/KitchenDisplayModule'));
@@ -1188,13 +1189,13 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
             } />
             <Route path="*" element={<ErpIndexRedirect currentUser={currentUser} />} />
           </Route>
-          {/* Root redirect: admin subdomain -> /admin, tenant subdomain -> public portal, apex -> empty */}
+          {/* Root redirect: admin subdomain -> /admin, tenant subdomain -> public portal, apex/www -> LandingPage */}
           <Route path="/" element={
             isAdminSubdomain
               ? <Navigate to="/admin" replace />
               : subdomainInfo.tenantCode
                 ? <Navigate to="/public-portal" replace />
-                : <div className="min-h-screen bg-slate-950" />
+                : <LandingPage />
           } />
           {/* Standalone KDS Display — accessible at /kds */}
           <Route
