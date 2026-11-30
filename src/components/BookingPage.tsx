@@ -1172,7 +1172,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKeyRef.current },
         body: JSON.stringify(requestBody)
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         idempotencyKeyRef.current = null;
         if (res.status === 409) {
@@ -1182,7 +1182,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
             .then(d => { if (d?.rooms) setRooms(d.rooms); })
             .catch(() => {});
         }
-        throw new Error(data.error || 'Booking failed');
+        throw new Error(data.details ? `${data.error || 'Booking failed'} (${data.details})` : (data.error || 'Booking failed'));
       }
       
       // Broadcast to admin dashboard tabs for immediate update
@@ -1368,7 +1368,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
   }
 
   if (confirmation) {
-    const isWaitlisted = confirmation.status === 'Waitlisted';
+    const isWaitlisted = confirmation.status === 'Waitlisted' || confirmation.status === 'Pending';
     
     // Format check-in / check-out nicely
     const checkInDate = new Date(checkIn);

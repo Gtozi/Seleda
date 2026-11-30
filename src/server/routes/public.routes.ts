@@ -1448,7 +1448,22 @@ router.post('/bookings', publicBookingLimiter, async (req, res) => {
       p_property_id:       enrichedItems[0]?.propertyId || null,
     };
 
-    const { data: rpcResult, error: rpcError } = await supabaseAdmin.rpc('create_booking_atomic', rpcPayload);
+    let { data: rpcResult, error: rpcError } = await supabaseAdmin.rpc('create_booking_atomic', rpcPayload);
+
+    // Some deployments enforce group_bookings.status IN ('Pending','Confirmed','Cancelled','Completed'),
+    // which rejects p_status = 'Waitlisted' on group bookings. Retry with 'Pending' if so.
+    let effectiveBookingStatus: 'Waitlisted' | 'Pending' = 'Waitlisted';
+    if (rpcError && !String(rpcError.message || '').includes('AVAILABILITY_ERROR:')) {
+      console.warn('create_booking_atomic failed with Waitlisted, retrying with Pending:', rpcError.message);
+      const retry = await supabaseAdmin.rpc('create_booking_atomic', { ...rpcPayload, p_status: 'Pending' });
+      if (!retry.error) {
+        rpcResult = retry.data;
+        rpcError = null;
+        effectiveBookingStatus = 'Pending';
+      } else {
+        rpcError = retry.error;
+      }
+    }
 
     if (rpcError) {
       const msg: string = rpcError.message || '';
@@ -1467,9 +1482,13 @@ router.post('/bookings', publicBookingLimiter, async (req, res) => {
     const guestId: string = guestIds[0] || result.guestId;
     const groupBookingId: string | null = result.groupId || null;
 
-    // Central workflows: reservation.created (non-blocking, errors are swallowed inside).
-    for (const rid of reservationIds) {
-      await startWorkflows('reservation.created', { entityType: 'reservation', entityId: rid, context: { nights, total: totalAmount, channel: 'public', guestEmail } });
+    // Central workflows: reservation.created (non-blocking, errors are swallowed).
+    try {
+      for (const rid of reservationIds) {
+        await startWorkflows('reservation.created', { entityType: 'reservation', entityId: rid, context: { nights, total: totalAmount, channel: 'public', guestEmail } });
+      }
+    } catch (wfErr) {
+      console.error('Non-blocking workflow error on public booking:', wfErr);
     }
 
     // ── Scope the reservations to their property (create_booking_atomic doesn't set it).
@@ -1497,7 +1516,12 @@ router.post('/bookings', publicBookingLimiter, async (req, res) => {
     }
 
     // ── Auto-assign rooms to the new public reservations (individual or group) ──
-    const roomAssignments: Record<string, string> = await autoAssignRoomsForPublicBookings(reservationIds, supabaseAdmin, checkIn, checkOut);
+    let roomAssignments: Record<string, string> = {};
+    try {
+      roomAssignments = await autoAssignRoomsForPublicBookings(reservationIds, supabaseAdmin, checkIn, checkOut);
+    } catch (assignErr) {
+      console.error('Non-blocking auto-assign error on public booking:', assignErr);
+    }
 
     // ── Airport shuttle requests (non-critical, outside atomic txn) ──
     const airportShuttleService = (guestServices || []).find((gs: any) => {
@@ -1612,7 +1636,7 @@ router.post('/bookings', publicBookingLimiter, async (req, res) => {
       ratePlan: { name: ratePlan.name, modifier: ratePlan.modifier },
       isGroupBooking,
       groupBookingId,
-      status: 'Waitlisted',
+      status: effectiveBookingStatus,
       idempotent: result.idempotent || false,
       roomAssignments,
     });
