@@ -36,8 +36,9 @@ export function requireModuleEnabled(moduleKey: string) {
         });
       }
       return next();
-    } catch {
-      return next();
+    } catch (error) {
+      console.error('[moduleGuard] Error checking module toggle:', error);
+      return res.status(503).json({ error: 'Unable to verify module availability' });
     }
   };
 }

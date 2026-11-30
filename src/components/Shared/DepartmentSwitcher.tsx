@@ -17,7 +17,7 @@ import { ChevronDown, Building2 } from 'lucide-react';
 import { DEPARTMENTS, type DepartmentConfig, type DepartmentKey, getDeptAccentColorVar } from '../../config/departments';
 import { getTabsForDepartment } from '../../config/departmentTabs';
 import { getVisibleAdminModules } from '../Admin/adminModules';
-import { canViewExecutivePortal } from '../../lib/permissions';
+import { canAccessTab, canViewExecutivePortal } from '../../lib/permissions';
 import type { User } from '../../types/erp';
 
 export interface DepartmentSwitcherProps {
@@ -50,6 +50,11 @@ export function getSwitchableDepartments(
 
     // User must have access to at least one tab in the department
     if (!currentUser) return false;
+
+    // Enforce department-level role access
+    if (!canAccessTab(currentUser, d.key) && !(d.key === 'executive' && canViewExecutivePortal(currentUser))) {
+      return false;
+    }
 
     // The Executive portal is gated by exec:view — moduleAccess alone is not a
     // reliable signal (an empty moduleAccess map means "unrestricted" for

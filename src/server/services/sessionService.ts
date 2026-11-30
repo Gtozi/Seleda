@@ -355,6 +355,7 @@ export async function getRequestUser(req: express.Request): Promise<User | null>
     if (!systemUser) return null;
 
     const user = mapSystemUserFromDb(systemUser);
+    (user as any).forcePasswordChange = systemUser.force_password_change === true;
 
     // Fetch tenant assignments for the user
     const tenantAssignments = await fetchUserTenants(user.id);

@@ -1,11 +1,12 @@
 import { Router } from 'express';
 import { authenticate, requireActiveAccount } from '../middleware/auth';
+import { rateLimit } from '../middleware/rateLimit';
 import { userCan, verifyTotp, generateMfaSecret } from '../authHelpers';
 import { getRequestUser } from '../services/sessionService';
 import { enrichUserWithDerivedPermissions, writeAuditEvent, hasSupabaseAdminConfig, supabaseAdmin, mapSystemUserFromDb } from '../services/sharedServices';
 import {
   authenticateUser, createSession, revokeRequestSession, clearSessionCookie,
-  fetchPasswordPolicy, IS_FALLBACK_MODE, switchTenant, getUserDefaultTenantId,
+  fetchPasswordPolicy, IS_FALLBACK_MODE, FALLBACK_PASSWORD, switchTenant, getUserDefaultTenantId,
 } from '../services/sessionService';
 import { validatePassword } from '../../lib/passwordPolicy';
 import bcrypt from 'bcryptjs';
@@ -15,6 +16,10 @@ import crypto from 'crypto';
 export { enrichUserWithDerivedPermissions };
 
 const router = Router();
+
+const authLoginLimiter = rateLimit({ windowMs: 10 * 60 * 1000, max: 20, message: 'Too many login attempts — please try again later' });
+const authResetLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 10, message: 'Too many password reset requests — please try again later' });
+const authMfaLimiter = rateLimit({ windowMs: 10 * 60 * 1000, max: 15, message: 'Too many MFA verification attempts — please try again later' });
 
 // Verify session
 router.get('/verify', async (req, res) => {
@@ -131,7 +136,7 @@ router.delete('/sessions/:sessionId', authenticate, async (req, res) => {
 });
 
 // Login
-router.post('/login', async (req, res) => {
+router.post('/login', authLoginLimiter, async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
   const auth = await authenticateUser(email, password, req);
@@ -224,7 +229,7 @@ router.post('/change-password', authenticate, async (req, res) => {
 });
 
 // Request password reset
-router.post('/request-reset', async (req, res) => {
+router.post('/request-reset', authResetLimiter, async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   if (!email) return res.status(400).json({ error: 'Email is required' });
 
@@ -252,7 +257,7 @@ router.post('/request-reset', async (req, res) => {
 // Resets, which generates a temporary password (force_password_change) and
 // optionally dispatches it via the configured email/SMS provider.
 // Always returns a generic success so the endpoint can't enumerate accounts.
-router.post('/forgot-password', async (req, res) => {
+router.post('/forgot-password', authResetLimiter, async (req, res) => {
   const generic = {
     success: true,
     message: 'If an account exists for that email or username, your administrator has been notified.',
@@ -442,7 +447,7 @@ async function notifyTenantAdminsOfResetRequest(
 }
 
 // Reset password
-router.post('/reset-password', async (req, res) => {
+router.post('/reset-password', authResetLimiter, async (req, res) => {
   const { token, newPassword } = req.body || {};
   if (!token || !newPassword) return res.status(400).json({ error: 'token and newPassword are required' });
   const policy = await fetchPasswordPolicy();
@@ -471,10 +476,19 @@ router.post('/reset-password', async (req, res) => {
 // MFA setup
 router.post('/mfa-setup', authenticate, async (req, res) => {
   const targetUserId = String(req.body?.userId || req.user!.id);
-  // Users can configure their own MFA; managing other users requires permission.
+  // Users can configure their own MFA after confirming their password; managing other users requires permission.
   if (targetUserId !== req.user!.id) {
     const allowed = await userCan(req.user ?? null, 'users:manage');
     if (!allowed) return res.status(403).json({ error: 'Insufficient privileges' });
+  } else if (hasSupabaseAdminConfig && supabaseAdmin) {
+    const currentPassword = String(req.body?.currentPassword || '');
+    if (!currentPassword) {
+      return res.status(400).json({ error: 'currentPassword is required to configure MFA' });
+    }
+    const { data: selfUser } = await supabaseAdmin.from('system_users').select('password_hash').eq('id', req.user!.id).maybeSingle();
+    if (!selfUser?.password_hash || !(await bcrypt.compare(currentPassword, selfUser.password_hash))) {
+      return res.status(401).json({ error: 'Current password is incorrect' });
+    }
   }
   const secret = generateMfaSecret();
   if (hasSupabaseAdminConfig && supabaseAdmin) {
@@ -491,7 +505,7 @@ router.post('/mfa-setup', authenticate, async (req, res) => {
 });
 
 // Verify MFA
-router.post('/verify-mfa', authenticate, async (req, res) => {
+router.post('/verify-mfa', authMfaLimiter, authenticate, async (req, res) => {
   const { code } = req.body || {};
   if (!code) return res.status(400).json({ error: 'MFA code is required' });
   if (hasSupabaseAdminConfig && supabaseAdmin) {
@@ -543,13 +557,14 @@ router.post('/verify-password', authenticate, async (req, res) => {
     await writeAuditEvent({ req, user: req.user, action: 'password.verify.success', module: 'auth' });
     return res.json({ success: true });
   }
-  // Development fallback: accept any non-empty password when database is not configured
-  if (IS_FALLBACK_MODE && password.length > 0) {
+  // Development fallback: verify against FALLBACK_PASSWORD when database is not configured
+  if (IS_FALLBACK_MODE) {
+    if (password !== FALLBACK_PASSWORD) {
+      await writeAuditEvent({ req, user: req.user, action: 'password.verify.failure', module: 'auth', outcome: 'failure', details: { mode: 'development-fallback' } });
+      return res.status(401).json({ error: 'Incorrect password' });
+    }
     await writeAuditEvent({ req, user: req.user, action: 'password.verify.success', module: 'auth', details: { mode: 'development-fallback' } });
     return res.json({ success: true });
-  }
-  if (IS_FALLBACK_MODE) {
-    return res.status(400).json({ error: 'Password is required' });
   }
 });
 

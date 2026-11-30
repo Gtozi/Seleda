@@ -3,8 +3,20 @@ import crypto from 'crypto';
 import { authenticate, requirePermission } from '../middleware/auth';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 import { autoAssignRoomsForPublicBookings } from '../services/sharedServices';
+import { maskApiKey } from '../../lib/crypto';
 
 const router = Router();
+
+function maskChannelCredentials(channel: any) {
+  if (!channel || typeof channel !== 'object') return channel;
+  const creds = channel.credentials;
+  if (!creds || typeof creds !== 'object' || Array.isArray(creds)) return channel;
+  const masked: Record<string, any> = {};
+  for (const [k, v] of Object.entries(creds)) {
+    masked[k] = typeof v === 'string' && v.length > 0 ? maskApiKey(v) : v;
+  }
+  return { ...channel, credentials: masked };
+}
 
 router.get('/', authenticate, async (_req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
@@ -13,7 +25,7 @@ router.get('/', authenticate, async (_req, res) => {
     .select('*')
     .order('channel_name');
   if (error) return res.status(500).json({ error: error.message });
-  res.json({ channels: data });
+  res.json({ channels: (data || []).map(maskChannelCredentials) });
 });
 
 // Create a channel connection. Body uses snake_case keys (admin ResourceManager
@@ -48,7 +60,7 @@ router.post('/', authenticate, requirePermission('settings:update'), async (req,
     settings,
   }).select('*').single();
   if (error) return res.status(500).json({ error: error.message });
-  res.status(201).json({ channel: data });
+  res.status(201).json({ channel: maskChannelCredentials(data) });
 });
 
 // Update channel connection (credentials, settings, active toggle)
@@ -68,7 +80,7 @@ router.patch('/:id', authenticate, requirePermission('settings:update'), async (
     .select('*')
     .single();
   if (error) return res.status(500).json({ error: error.message });
-  res.json({ channel: data });
+  res.json({ channel: maskChannelCredentials(data) });
 });
 
 // Get channel room mappings

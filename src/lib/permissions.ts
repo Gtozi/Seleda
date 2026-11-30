@@ -228,20 +228,20 @@ export const hasPermission = (
  */
 export const canAccessTab = (
   user: User | null,
-  tab: UserRole | 'settings' | 'admin' | 'pos'
+  tab: UserRole | string
 ): boolean => {
   if (!user) return false;
 
-  // Inactive or pending users cannot access any tabs
-  if (user.status === 'Inactive' || user.status === 'Pending') {
+  // Inactive, pending, suspended, or locked users cannot access any tabs
+  if (user.status === 'Inactive' || user.status === 'Pending' || user.status === 'Suspended' || user.status === 'Locked') {
     return false;
   }
 
   // Settings tab is accessible to all active users
   if (tab === 'settings') return true;
 
-  // Full access roles can access any tab
-  if (isFullAccessRole(user.role)) {
+  // Full access roles and super-admins can access any tab
+  if (user.isSuperAdmin || isFullAccessRole(user.role)) {
     return true;
   }
 
@@ -250,32 +250,71 @@ export const canAccessTab = (
   // allowedTabs is ignored to prevent database inconsistencies from granting cross-role access
   const roleToTabMap: Record<string, string[]> = {
     frontoffice: ['frontoffice'],
+    'front office manager': ['frontoffice'],
+    front_office_manager: ['frontoffice'],
+    fo_manager: ['frontoffice'],
     housekeeping: ['housekeeping'],
+    housekeeping_manager: ['housekeeping'],
+    hk_manager: ['housekeeping'],
     'f&b': ['f&b', 'pos'],
+    fb_manager: ['f&b', 'pos'],
+    'f&b_manager': ['f&b', 'pos'],
+    food_beverage_manager: ['f&b', 'pos'],
     maintenance: ['maintenance'],
+    maintenance_manager: ['maintenance'],
+    eng_manager: ['maintenance'],
+    engineering_manager: ['maintenance'],
     inventory: ['inventory'],
+    inventory_manager: ['inventory'],
+    stores_manager: ['inventory'],
     finance: ['finance'],
+    fin_manager: ['finance'],
+    finance_manager: ['finance'],
+    finance_controller: ['finance'],
+    finance_director: ['finance'],
+    cfo: ['finance'],
+    accountant: ['finance'],
+    auditor: ['finance'],
     hr: ['hr'],
+    hr_manager: ['hr'],
+    human_resources_manager: ['hr'],
     procurement: ['procurement'],
+    procurement_manager: ['procurement'],
     sales: ['sales'],
+    sales_manager: ['sales'],
+    sales_director: ['sales'],
     operations: ['operations', 'executive', 'pos'],
+    ops_manager: ['operations', 'executive', 'pos'],
+    operations_manager: ['operations', 'executive', 'pos'],
     pos: ['pos'],
     executive: ['executive', 'operations'],
     general_manager: ['executive', 'operations'],
+    'general manager': ['executive', 'operations'],
     gm: ['executive', 'operations'],
     owner: ['executive', 'operations'],
-    'front office manager': ['frontoffice'],
-    fb_manager: ['f&b', 'pos'],
-    fin_manager: ['finance'],
-    ops_manager: ['operations', 'executive', 'pos'],
+    director: ['executive', 'operations'],
+    managing_director: ['executive', 'operations'],
+    'managing director': ['executive', 'operations'],
+    exec: ['executive', 'operations'],
     concierge: ['concierge'],
     concierge_manager: ['concierge'],
     guest_services_manager: ['concierge'],
     spa: ['spa-wellness'],
+    spa_manager: ['spa-wellness'],
+    spa_director: ['spa-wellness'],
+    wellness_manager: ['spa-wellness'],
+    spa_receptionist: ['spa-wellness'],
+    spa_therapist: ['spa-wellness'],
     banquet: ['banquet-events'],
-    transportation: ['operations'],
+    banquet_manager: ['banquet-events'],
+    banquet_events_manager: ['banquet-events'],
+    transportation: ['transportation', 'operations'],
+    fleet_manager: ['transportation', 'operations'],
+    transportation_manager: ['transportation', 'operations'],
     revenue: ['revenue'],
-    security_manager: ['operations'],
+    revenue_manager: ['revenue'],
+    security_manager: ['security'],
+    security_officer: ['security'],
     guest: [],
   };
 
@@ -286,8 +325,14 @@ export const canAccessTab = (
 
   // For all standard non-full-access roles, enforce strict role-based access
   // allowedTabs cannot override role boundaries
-  const allowedTabsForRole = roleToTabMap[user.role];
-  return !!(allowedTabsForRole && allowedTabsForRole.includes(tab));
+  const roleKey = String(user.role || '').trim().toLowerCase();
+  const allowedTabsForRole = roleToTabMap[user.role] || roleToTabMap[roleKey];
+  if (allowedTabsForRole) {
+    return allowedTabsForRole.includes(tab);
+  }
+
+  // Fallback for any unmapped custom/database role: check server-derived allowedTabs
+  return !!(user.allowedTabs && Array.isArray(user.allowedTabs) && user.allowedTabs.includes(tab as any));
 };
 
 /**

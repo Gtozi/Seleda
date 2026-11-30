@@ -27,7 +27,8 @@ import {
   type DepartmentConfig,
 } from '../../config/departments';
 import { getTabsForDepartment, isTabEnabledByToggles, type TabConfig } from '../../config/departmentTabs';
-import { getVisibleAdminModules, adminModuleAliases } from '../Admin/adminModules';import { canViewExecutivePortal } from '../../lib/permissions';
+import { getVisibleAdminModules, adminModuleAliases } from '../Admin/adminModules';
+import { canAccessTab, canViewExecutivePortal } from '../../lib/permissions';
 import type { User } from '../../types/erp';
 
 // ── Props interface ───────────────────────────────────────────────────────
@@ -109,6 +110,11 @@ export function DepartmentRoute({ currentUser, moduleToggles, hasModuleAccess }:
 
   if (isModuleDisabled) {
     return <DeptNotice title="Module Unavailable" body="This department portal has been disabled by an administrator via Platform Controls. Please contact System Administration for access." />;
+  }
+
+  // Enforce department-level role access so e.g. Front Office cannot open Engineering/Finance/HR via direct URL
+  if (!canAccessTab(currentUser, deptKey) && !(deptKey === 'executive' && canViewExecutivePortal(currentUser))) {
+    return <DeptNotice title="Access Restricted" body="You do not have permission to access this department portal. Please contact System Administration if you believe this is an error." />;
   }
 
   // The Executive portal requires exec:view — the permissive moduleAccess

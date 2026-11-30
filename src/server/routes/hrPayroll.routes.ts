@@ -9,7 +9,7 @@
 
 import { Router } from 'express';
 import crypto from 'crypto';
-import { authenticate, requirePermission } from '../middleware/auth';
+import { authenticate, requireDepartment, requirePermission } from '../middleware/auth';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 import { cacheService } from '../services/cacheService';
 import { hrAudit, hrNotify } from '../services/hrNotifications';
@@ -23,7 +23,7 @@ function dbNotConfigured(res: any) {
 const CACHE_PREFIX = 'hr-payroll:';
 
 // ── Statistics ────────────────────────────────────────────────────────────
-router.get('/statistics/:propertyId', authenticate, async (req, res) => {
+router.get('/statistics/:propertyId', authenticate, requireDepartment('hr', 'finance', 'executive'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
   const { propertyId } = req.params;
 
@@ -64,7 +64,7 @@ router.get('/statistics/:propertyId', authenticate, async (req, res) => {
 });
 
 // ── Payroll Runs ──────────────────────────────────────────────────────────
-router.get('/runs/:propertyId', authenticate, async (req, res) => {
+router.get('/runs/:propertyId', authenticate, requireDepartment('hr', 'finance', 'executive'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
   const { propertyId } = req.params;
   const { status } = req.query as Record<string, string>;

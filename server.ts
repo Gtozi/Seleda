@@ -33,10 +33,10 @@ async function startServer() {
   // Caddy listens on $PORT (3000) and proxies to Express on 3001
   const PORT = Number(process.env.EXPRESS_PORT || process.env.PORT || 3000);
 
-  // Production guard: refuse to start if Supabase env vars are missing
+  // Production guard: refuse to start if Supabase env vars are missing or fallback auth is forced
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-  if (IS_PRODUCTION && (!supabaseUrl || !process.env.SUPABASE_SERVICE_ROLE_KEY)) {
-    console.error('[FATAL] SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required in production. Refusing to start.');
+  if (IS_PRODUCTION && (!supabaseUrl || !process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.FORCE_FALLBACK_AUTH === 'true')) {
+    console.error('[FATAL] Valid Supabase config is required and FORCE_FALLBACK_AUTH must be disabled in production. Refusing to start.');
     process.exit(1);
   }
 

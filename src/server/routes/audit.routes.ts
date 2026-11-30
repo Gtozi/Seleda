@@ -88,7 +88,7 @@ router.patch('/exceptions/:id/resolve', authenticate, requirePermission('audit:v
 });
 
 // Get audit events
-router.get('/events', authenticate, async (req, res) => {
+router.get('/events', authenticate, requirePermission('audit:view'), async (req, res) => {
   const limit = Math.min(Number(req.query.limit) || 500, 1000);
   if (hasSupabaseAdminConfig && supabaseAdmin) {
     let { data, error } = await supabaseAdmin

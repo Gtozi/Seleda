@@ -26,7 +26,7 @@ import { TenantSwitcher } from './components/Shared/TenantSwitcher';
 import { SuperAdminPortal } from './components/Admin/SuperAdminPortal';
 import { DEPARTMENT_BY_KEY, DEPARTMENT_BY_SEGMENT, getDefaultErpPath, getDeptAccentClass, type DepartmentKey } from './config/departments';
 import { isTabEnabledByToggles } from './config/departmentTabs';
-import { User } from './types/erp';
+import { User, isFullAccessRole } from './types/erp';
 import { supabase } from './lib/supabase';
 import { logout, verifySession } from './lib/auth';
 import { getSubdomainInfo, redirectToAppropriateSubdomain, BASE_DOMAIN } from './lib/subdomain';
@@ -520,9 +520,11 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
 
   // Helper: check if current user has read access to a sub-module
   const hasModuleAccess = (modId: string): boolean => {
-    if (!currentUser?.moduleAccess || Object.keys(currentUser.moduleAccess).length === 0) return true;
+    if (!currentUser) return false;
+    if (currentUser.isSuperAdmin || isFullAccessRole(currentUser.role)) return true;
+    if (!currentUser.moduleAccess || Object.keys(currentUser.moduleAccess).length === 0) return true;
     const access = currentUser.moduleAccess[modId];
-    if (access === undefined) return true;
+    if (access === undefined) return false;
     return typeof access === 'boolean' ? access : access?.read === true;
   };
 

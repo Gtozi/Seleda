@@ -1,8 +1,10 @@
 import { Router } from 'express';
-import { authenticate } from '../middleware/auth';
+import { authenticate, requireDepartment } from '../middleware/auth';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 
 const router = Router();
+
+router.use(authenticate, requireDepartment('sales', 'finance', 'revenue', 'frontoffice'));
 
 // ═══════════════════════════════════════════════════════════
 // B2B ROUTES — Tour Operators

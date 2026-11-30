@@ -112,7 +112,7 @@ export async function resolveTenant(req: Request, res: Response, next: NextFunct
       next();
     } catch (error) {
       console.error('[tenant] subdomain resolution failed:', error);
-      next();
+      return res.status(503).json({ error: 'Tenant resolution failed' });
     }
   });
 }

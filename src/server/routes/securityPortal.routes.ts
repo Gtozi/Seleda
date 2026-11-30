@@ -25,13 +25,23 @@
 
 import { Router } from 'express';
 import crypto from 'crypto';
-import { authenticate } from '../middleware/auth';
+import { authenticate, requireDepartment } from '../middleware/auth';
 import { rateLimit } from '../middleware/rateLimit';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 import { cacheService } from '../services/cacheService';
 import { writeAuditEvent } from '../services/sessionService';
 
 const router = Router();
+
+// Require authentication and security/operations department for all non-ingest endpoints
+const requireSecDept = requireDepartment('security', 'operations');
+router.use((req, res, next) => {
+  if (req.path.startsWith('/ingest')) return next();
+  return authenticate(req, res, (err?: any) => {
+    if (err) return next(err);
+    return requireSecDept(req, res, next);
+  });
+});
 
 function dbNotConfigured(res: any) {
   return res.status(503).json({ error: 'Database not configured' });

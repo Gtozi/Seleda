@@ -166,10 +166,12 @@ const TENANT_NULL_OK_TABLES = new Set([
 
 const PROPERTY_TABLES = new Set([
   'room_types', 'banquet_venues', 'transport_config_items',
+  'payroll_runs', 'sales_opportunities',
 ]);
 
 const PROPERTY_NULL_OK_TABLES = new Set([
   'spa_treatments', 'rms_promotions', 'rms_daily_rate_overrides', 'public_testimonials',
+  'usali_chart_of_accounts',
 ]);
 
 const OUTLET_TABLES = new Set([

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import crypto from 'crypto';
-import { authenticate, requirePermission } from '../middleware/auth';
+import { authenticate, requireDepartment, requirePermission } from '../middleware/auth';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 
 const router = Router();
@@ -8,7 +8,7 @@ const router = Router();
 // =====================
 // HR & Payroll API
 // =====================
-router.get('/employees', authenticate, async (_req, res) => {
+router.get('/employees', authenticate, requireDepartment('hr', 'finance', 'executive', 'operations'), async (_req, res) => {
   if (hasSupabaseAdminConfig && supabaseAdmin) {
     const { data, error } = await supabaseAdmin.from('employees').select('*').order('name');
     if (error) return res.status(500).json({ error: error.message });
@@ -35,7 +35,7 @@ router.get('/pension-rates', authenticate, async (_req, res) => {
   return res.status(503).json({ error: 'Database not configured' });
 });
 
-router.get('/payroll-runs', authenticate, async (_req, res) => {
+router.get('/payroll-runs', authenticate, requireDepartment('hr', 'finance', 'executive'), async (_req, res) => {
   if (hasSupabaseAdminConfig && supabaseAdmin) {
     const { data, error } = await supabaseAdmin.from('payroll_runs').select('*').order('created_at', { ascending: false });
     if (error) return res.status(500).json({ error: error.message });

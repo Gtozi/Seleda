@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { authenticate, requirePermission } from '../middleware/auth';
+import { authenticate, requireDepartment, requirePermission } from '../middleware/auth';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 import { writeAuditEvent } from '../services/sessionService';
 
@@ -12,7 +12,7 @@ function dbNotConfigured(res: any) {
 // ── Guest CRUD (uses supabaseAdmin to bypass RLS) ──────────────────
 
 // GET /api/guests — list all guests (raw DB rows, snake_case)
-router.get('/', authenticate, async (_req, res) => {
+router.get('/', authenticate, requireDepartment('frontoffice', 'concierge', 'sales', 'finance', 'operations', 'banquet-events', 'spa-wellness', 'revenue'), async (_req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
 
   try {
@@ -23,7 +23,8 @@ router.get('/', authenticate, async (_req, res) => {
 
     if (error) return res.status(500).json({ error: error.message });
 
-    return res.json({ guests: data || [] });
+    const sanitized = (data || []).map(({ password_hash: _ph, password_updated_at: _pu, force_password_change: _fpc, ...rest }: any) => rest);
+    return res.json({ guests: sanitized });
   } catch (error) {
     console.error('Guests fetch error:', error);
     return res.status(500).json({ error: 'Failed to fetch guests' });
@@ -31,7 +32,7 @@ router.get('/', authenticate, async (_req, res) => {
 });
 
 // POST /api/guests — upsert a guest (accepts snake_case from mapGuestToDb)
-router.post('/', authenticate, async (req, res) => {
+router.post('/', authenticate, requirePermission('reservation:create'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
 
   try {

@@ -16,6 +16,7 @@
 import { Router } from 'express';
 import { resolveTenant } from '../middleware/tenant';
 import { requireModuleEnabled } from '../middleware/moduleGuard';
+import { authenticate, requireDepartment } from '../middleware/auth';
 import { installTenantScopeFilter } from '../services/tenantScope';
 
 // Auto-scope every service-role query to the request's tenant (ALS context
@@ -190,8 +191,8 @@ apiRouter.use(resolveTenant);
 
 // ── B2B & Finance ────────────────────────────────────────────────────────
 apiRouter.use('/b2b', requireModuleEnabled('finance'), b2bRoutes);
-apiRouter.use('/finance', requireModuleEnabled('finance'), financeRoutes);
-apiRouter.use('/v1/finance', requireModuleEnabled('finance'), financeV1Routes);
+apiRouter.use('/finance', requireModuleEnabled('finance'), authenticate, requireDepartment('finance', 'executive'), financeRoutes);
+apiRouter.use('/v1/finance', requireModuleEnabled('finance'), authenticate, requireDepartment('finance', 'executive'), financeV1Routes);
 apiRouter.use('/finance/budgeting', requireModuleEnabled('finance'), budgetingRoutes);
 apiRouter.use('/finance/tax', requireModuleEnabled('finance'), taxRoutes);
 apiRouter.use('/finance/fpa', requireModuleEnabled('finance'), fpaRoutes);
@@ -250,12 +251,12 @@ apiRouter.use('/ops-portal', requireModuleEnabled('operations'), operationsDashb
 
 // ── Portals ──────────────────────────────────────────────────────────────
 apiRouter.use('/executive', requireModuleEnabled('executive'), executiveRoutes);
-apiRouter.use('/hk-portal', requireModuleEnabled('housekeeping'), housekeepingPortalRoutes);
-apiRouter.use('/eng-portal', requireModuleEnabled('maintenance'), engineeringPortalRoutes);
+apiRouter.use('/hk-portal', requireModuleEnabled('housekeeping'), authenticate, requireDepartment('housekeeping', 'operations'), housekeepingPortalRoutes);
+apiRouter.use('/eng-portal', requireModuleEnabled('maintenance'), authenticate, requireDepartment('maintenance', 'operations'), engineeringPortalRoutes);
 apiRouter.use('/sec-portal', requireModuleEnabled('security'), securityPortalRoutes);
-apiRouter.use('/fin-portal', requireModuleEnabled('finance'), financePortalRoutes);
+apiRouter.use('/fin-portal', requireModuleEnabled('finance'), authenticate, requireDepartment('finance', 'executive'), financePortalRoutes);
 apiRouter.use('/rms-portal', requireModuleEnabled('revenue'), rmsPortalRoutes);
-apiRouter.use('/uinv-portal', requireModuleEnabled('inventory'), unifiedInventoryPortalRoutes);
+apiRouter.use('/uinv-portal', requireModuleEnabled('inventory'), authenticate, requireDepartment('inventory', 'procurement', 'f&b', 'housekeeping', 'maintenance', 'finance', 'operations'), unifiedInventoryPortalRoutes);
 apiRouter.use('/hr-portal', requireModuleEnabled('hr'), hrPayrollPortalRoutes);
 apiRouter.use('/hr-portal/organization', hrOrganizationRoutes);
 apiRouter.use('/hr-portal/employees', hrEmployeesRoutes);
@@ -305,8 +306,8 @@ apiRouter.use('/transport/dashboard', transportDashboardRoutes);
 apiRouter.use('/transport/incidents', transportIncidentsRoutes);
 apiRouter.use('/transport/pricing', transportPricingRoutes);
 apiRouter.use('/notifications', notificationsRoutes);
-apiRouter.use('/proc-portal', requireModuleEnabled('procurement'), procurementPortalRoutes);
-apiRouter.use('/sales-events', requireModuleEnabled('sales'), salesEventsPortalRoutes);
+apiRouter.use('/proc-portal', requireModuleEnabled('procurement'), authenticate, requireDepartment('procurement', 'finance', 'inventory', 'operations'), procurementPortalRoutes);
+apiRouter.use('/sales-events', requireModuleEnabled('sales'), authenticate, requireDepartment('sales', 'banquet-events', 'revenue', 'operations'), salesEventsPortalRoutes);
 apiRouter.use('/guest-portal', guestMobilePortalRoutes);
 
 // ── Financial Accounting ─────────────────────────────────────────────────

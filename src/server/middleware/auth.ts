@@ -7,10 +7,11 @@
  */
 
 import { Request, Response, NextFunction } from 'express';
-import type { User } from '../../types/erp';
+import { isFullAccessRole, type User } from '../../types/erp';
 import { userCan, PermissionContext, setAuditContext, setSessionContext, clearAuditContext } from '../authHelpers';
 import { ensureStaffTenantScope } from '../services/tenantScope';
 import { getRequestUser, parseCookies, hashToken, SESSION_COOKIE } from '../services/sessionService';
+import { enrichUserWithDerivedPermissions } from '../services/sharedServices';
 
 // Extend Express Request type to include user
 declare global {
@@ -64,6 +65,9 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
     if (!user) {
       await clearAuditContext();
       return res.status(401).json({ error: 'Not authenticated' });
+    }
+    if ((user as any).forcePasswordChange && !req.originalUrl.startsWith('/api/auth/')) {
+      return res.status(403).json({ error: 'Password change required', code: 'PASSWORD_CHANGE_REQUIRED' });
     }
     req.user = user;
     if (!applyTenantSubdomainContext(req, res)) return;
@@ -179,4 +183,114 @@ export const authenticateWithPermission = (action: string) => {
  */
 export const authenticateWithRole = (...roles: string[]) => {
   return [authenticate, requireRole(...roles)];
+};
+
+const ROLE_TO_DEPARTMENTS: Record<string, string[]> = {
+  frontoffice: ['frontoffice'],
+  'front office manager': ['frontoffice'],
+  front_office_manager: ['frontoffice'],
+  fo_manager: ['frontoffice'],
+  housekeeping: ['housekeeping'],
+  housekeeping_manager: ['housekeeping'],
+  hk_manager: ['housekeeping'],
+  'f&b': ['f&b', 'pos'],
+  fb_manager: ['f&b', 'pos'],
+  'f&b_manager': ['f&b', 'pos'],
+  food_beverage_manager: ['f&b', 'pos'],
+  maintenance: ['maintenance'],
+  maintenance_manager: ['maintenance'],
+  eng_manager: ['maintenance'],
+  engineering_manager: ['maintenance'],
+  inventory: ['inventory'],
+  inventory_manager: ['inventory'],
+  stores_manager: ['inventory'],
+  finance: ['finance'],
+  fin_manager: ['finance'],
+  finance_manager: ['finance'],
+  finance_controller: ['finance'],
+  finance_director: ['finance'],
+  cfo: ['finance'],
+  accountant: ['finance'],
+  auditor: ['finance'],
+  hr: ['hr'],
+  hr_manager: ['hr'],
+  human_resources_manager: ['hr'],
+  procurement: ['procurement'],
+  procurement_manager: ['procurement'],
+  sales: ['sales'],
+  sales_manager: ['sales'],
+  sales_director: ['sales'],
+  operations: ['operations', 'executive', 'pos'],
+  ops_manager: ['operations', 'executive', 'pos'],
+  operations_manager: ['operations', 'executive', 'pos'],
+  pos: ['pos'],
+  concierge: ['concierge'],
+  concierge_manager: ['concierge'],
+  guest_services_manager: ['concierge'],
+  spa: ['spa-wellness'],
+  spa_manager: ['spa-wellness'],
+  spa_director: ['spa-wellness'],
+  wellness_manager: ['spa-wellness'],
+  spa_receptionist: ['spa-wellness'],
+  spa_therapist: ['spa-wellness'],
+  banquet: ['banquet-events'],
+  banquet_manager: ['banquet-events'],
+  banquet_events_manager: ['banquet-events'],
+  transportation: ['transportation', 'operations'],
+  fleet_manager: ['transportation', 'operations'],
+  transportation_manager: ['transportation', 'operations'],
+  revenue: ['revenue'],
+  revenue_manager: ['revenue'],
+  security_manager: ['security'],
+  security_officer: ['security'],
+  director: ['executive', 'operations'],
+  managing_director: ['executive', 'operations'],
+  'managing director': ['executive', 'operations'],
+  exec: ['executive', 'operations'],
+};
+
+/**
+ * Department-based authorization middleware.
+ * Ensures the authenticated user belongs to one of the allowed departments
+ * (or holds a full-access / super-admin role, or has a custom role granting
+ * access to one of the allowed departments).
+ */
+export const requireDepartment = (...allowedDepartments: string[]) => {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (!req.user) {
+        return res.status(401).json({ error: 'Not authenticated' });
+      }
+
+      if (req.user.isSuperAdmin || isFullAccessRole(req.user.role)) {
+        return next();
+      }
+
+      const roleKey = String(req.user.role || '').trim().toLowerCase();
+      if (roleKey === 'guest') {
+        return res.status(403).json({ error: 'Insufficient privileges' });
+      }
+
+      const mappedDepts = ROLE_TO_DEPARTMENTS[req.user.role] || ROLE_TO_DEPARTMENTS[roleKey];
+      if (mappedDepts && mappedDepts.some((d) => allowedDepartments.includes(d))) {
+        return next();
+      }
+
+      if (req.user.customRoleId || !mappedDepts) {
+        const enriched = await enrichUserWithDerivedPermissions(req.user);
+        const tabs = enriched.allowedTabs || [];
+        if (tabs.some((t) => allowedDepartments.includes(t))) {
+          return next();
+        }
+      }
+
+      return res.status(403).json({
+        error: 'Insufficient privileges for this department portal',
+        requiredDepartments: allowedDepartments,
+      });
+    } catch (error) {
+      console.error('Department authorization middleware error:', error);
+      return res.status(500).json({ error: 'Authorization error' });
+    }
+  };
 };
