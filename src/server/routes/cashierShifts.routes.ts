@@ -1,9 +1,11 @@
 import { Router } from 'express';
-import { authenticate } from '../middleware/auth';
+import { authenticate, requireDepartment } from '../middleware/auth';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 import { writeAuditEvent } from '../services/sharedServices';
 
 const router = Router();
+
+router.use(authenticate, requireDepartment('frontoffice', 'finance', 'f&b', 'pos', 'operations'));
 
 // ------------------------------------------------------------------
 // Cashier Shifts API — consolidated from the former Cashiering tab.

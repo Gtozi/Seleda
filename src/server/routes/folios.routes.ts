@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import crypto from 'crypto';
-import { authenticate } from '../middleware/auth';
+import { authenticate, requireDepartment } from '../middleware/auth';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 import { getGlobalSettings } from '../services/settingsService';
 
@@ -9,7 +9,7 @@ const router = Router();
 // Generate invoice for a folio and link payments
 // Supports partial invoicing: pass lineIds to invoice only specific charge lines.
 // When lineIds is omitted, invoices all non-voided, non-invoiced lines (backward compatible).
-router.post('/:folioId/generate-invoice', authenticate, async (req, res) => {
+router.post('/:folioId/generate-invoice', authenticate, requireDepartment('frontoffice', 'finance', 'operations'), async (req, res) => {
   const { folioId } = req.params;
   const { invoiceType, dueDate, notes, lineIds, preview } = req.body;
 

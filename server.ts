@@ -29,6 +29,10 @@ const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
 async function startServer() {
   const app = express();
+  app.disable('x-powered-by');
+  // Trust the first reverse proxy (Caddy/nginx) so req.ip reflects the real client IP
+  // for rate limiting, IP allowlists, device checks, and audit logs.
+  app.set('trust proxy', 1);
   // In production with Caddy proxy, use port 3001 for Express
   // Caddy listens on $PORT (3000) and proxies to Express on 3001
   const PORT = Number(process.env.EXPRESS_PORT || process.env.PORT || 3000);
@@ -44,6 +48,14 @@ async function startServer() {
   await ensureAuditEventsTable();
 
   app.use(express.json({ limit: '10mb' }));
+
+  // Baseline HTTP security headers
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
 
   // Global middleware to set session context for RLS policies
   app.use(async (req, res, next) => {

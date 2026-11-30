@@ -1,11 +1,13 @@
 import { Router } from 'express';
-import { authenticate } from '../middleware/auth';
+import { authenticate, requireDepartment } from '../middleware/auth';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 
 const router = Router();
 
+router.use(authenticate, requireDepartment('frontoffice', 'finance', 'operations'));
+
 // Void an invoice document
-router.patch('/:invoiceId/void', authenticate, async (req, res) => {
+router.patch('/:invoiceId/void', async (req, res) => {
   const { invoiceId } = req.params;
   const { reason } = req.body;
 
