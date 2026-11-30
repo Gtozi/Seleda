@@ -52,7 +52,9 @@ import {
   Globe,
   Landmark,
   Smartphone,
-  Lock
+  Lock,
+  X,
+  ExternalLink
 } from 'lucide-react';
 import TermsAndConditionsModal from './TermsAndConditionsModal';
 import AirportShuttleModal, { AirportShuttleDetails } from './AirportShuttleModal';
@@ -394,6 +396,12 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
   const [paymentRef, setPaymentRef] = useState('');
   const [paymentError, setPaymentError] = useState('');
   const [showWaitlistedReceipt, setShowWaitlistedReceipt] = useState(false);
+  const [paymentModal, setPaymentModal] = useState<{
+    url: string;
+    provider: 'chapa' | 'arifpay';
+    reference: string;
+  } | null>(null);
+  const [verifyingModal, setVerifyingModal] = useState(false);
 
   // Pre-registration state
   const [showPreRegForm, setShowPreRegForm] = useState(false);
@@ -447,6 +455,17 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
     const gateway: 'arifpay' | 'chapa' | null = apStatus ? 'arifpay' : chapaStatus ? 'chapa' : null;
     const status = apStatus || chapaStatus;
     if (!gateway || !status) return;
+
+    // If Chapa/ArifPay redirected back inside the checkout iframe, notify the parent modal and stop.
+    if (window.self !== window.top) {
+      try {
+        window.parent.postMessage(
+          { type: 'SELEDA_PAYMENT_RETURN', provider: gateway, status, ref: params.get('ref') || '' },
+          window.location.origin
+        );
+      } catch { /* ignore */ }
+      return;
+    }
 
     const storageKey = gateway === 'arifpay' ? 'seleda_arifpay_pending' : 'seleda_chapa_pending';
     const rawPending = sessionStorage.getItem(storageKey);
@@ -518,6 +537,78 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
         .finally(() => setPaying(false));
     }
   }, []);
+
+  const verifyModalPayment = useCallback(async (
+    provider: 'chapa' | 'arifpay',
+    reference: string,
+    silent = false,
+  ) => {
+    if (!confirmation || !reference) return;
+    if (!silent) {
+      setVerifyingModal(true);
+      setPaymentError('');
+    }
+    const label = provider === 'arifpay' ? 'ArifPay' : 'Chapa';
+    try {
+      const res = await fetch('/api/public/bookings/checkout/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider,
+          reservationIds: confirmation.reservationIds,
+          guestEmail,
+          reference,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (!silent) {
+          setPaymentError(data?.error || `Could not verify ${label} payment yet. Please complete checkout and try again.`);
+        }
+        return;
+      }
+      sessionStorage.removeItem(provider === 'arifpay' ? 'seleda_arifpay_pending' : 'seleda_chapa_pending');
+      setPaymentModal(null);
+      setConfirmation(prev => prev ? { ...prev, status: 'Confirmed' } : null);
+    } catch {
+      if (!silent) {
+        setPaymentError(`Network error while verifying ${label} payment.`);
+      }
+    } finally {
+      if (!silent) setVerifyingModal(false);
+    }
+  }, [confirmation, guestEmail]);
+
+  useEffect(() => {
+    if (!paymentModal) return;
+    const onMessage = (e: MessageEvent) => {
+      if (e.origin !== window.location.origin) return;
+      if (e.data?.type !== 'SELEDA_PAYMENT_RETURN') return;
+      const { provider, status, ref } = e.data as { provider: 'chapa' | 'arifpay'; status: string; ref?: string };
+      const label = provider === 'arifpay' ? 'ArifPay' : 'Chapa';
+      if (status === 'cancel') {
+        setPaymentModal(null);
+        setPaymentError(`${label} checkout was cancelled. You can retry or select another payment option.`);
+        return;
+      }
+      if (status === 'error') {
+        setPaymentModal(null);
+        setPaymentError(`${label} checkout encountered an error. Please try again.`);
+        return;
+      }
+      if (status === 'success') {
+        void verifyModalPayment(provider, ref || paymentModal.reference, false);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    const poll = setInterval(() => {
+      void verifyModalPayment(paymentModal.provider, paymentModal.reference, true);
+    }, 4000);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      clearInterval(poll);
+    };
+  }, [paymentModal, verifyModalPayment]);
 
   useEffect(() => {
     const loadSettingsAndProperties = async () => {
@@ -1168,7 +1259,11 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
           airportShuttleDetails,
           voucherDiscount,
         }));
-        window.location.href = initData.checkoutUrl;
+        setPaymentModal({
+          url: initData.checkoutUrl,
+          provider: initData.provider,
+          reference: initData.reference || '',
+        });
         return;
       }
       throw new Error('Payment gateway did not return a checkout URL');
@@ -1579,6 +1674,69 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
               </div>
             </div>
           </motion.div>
+
+          {/* In-Page Chapa / Gateway Payment Popup Modal */}
+          {paymentModal && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Secure Payment Checkout"
+              className="fixed inset-0 z-[80] bg-[#080d18]/90 backdrop-blur-md flex flex-col items-center justify-center p-3 sm:p-6"
+            >
+              <div className="relative w-full max-w-3xl flex flex-col items-center">
+                <button
+                  type="button"
+                  aria-label="Close payment window"
+                  onClick={() => setPaymentModal(null)}
+                  className="self-end mb-2.5 w-9 h-9 rounded-full border border-white/25 bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+
+                <div className="w-full rounded-2xl overflow-hidden bg-[#111827] border border-white/10 shadow-2xl">
+                  <div className="px-4 py-2.5 bg-[#0f172a] border-b border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 text-stone-200 font-semibold">
+                      <ShieldCheck size={15} className="text-emerald-400" />
+                      <span>{paymentModal.provider === 'arifpay' ? 'ArifPay Checkout' : 'Chapa Checkout'}</span>
+                      <span className="text-stone-400 font-normal">· {formatPrice(confirmation.totalAmount)}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => window.open(paymentModal.url, 'seleda_payment_popup', 'width=540,height=740,noopener')}
+                        className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-stone-200 text-[11px] font-medium flex items-center gap-1 transition cursor-pointer"
+                      >
+                        <ExternalLink size={12} /> Open in Window
+                      </button>
+                      <button
+                        type="button"
+                        disabled={verifyingModal}
+                        onClick={() => void verifyModalPayment(paymentModal.provider, paymentModal.reference, false)}
+                        className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-stone-950 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
+                      >
+                        {verifyingModal ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
+                        I&apos;ve Paid · Verify
+                      </button>
+                    </div>
+                  </div>
+
+                  <iframe
+                    src={paymentModal.url}
+                    title={paymentModal.provider === 'arifpay' ? 'ArifPay Checkout' : 'Chapa Checkout'}
+                    allow="payment *"
+                    className="w-full h-[540px] sm:h-[600px] bg-[#0f172a] border-0"
+                  />
+                </div>
+
+                <div className="mt-3 flex items-center gap-1.5 text-xs text-stone-300/80">
+                  <Lock size={12} />
+                  <span>
+                    Secured By <strong className="text-white">{paymentModal.provider === 'arifpay' ? 'ArifPay' : 'Chapa'}</strong>
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       );
     }
