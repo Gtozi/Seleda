@@ -1695,7 +1695,7 @@ async function resolveArifpayConfig(req: any, propertyId?: string | null): Promi
 
 // Resolve Chapa API key + base URL per tenant/property from admin_payment_gateways or env
 // Supports both Chapa v2 (CHAPA_TEST_... -> api.chapa.global/v2) and Chapa v1 (CHASECK_... -> api.chapa.co/v1)
-async function resolveChapaConfig(req: any, propertyId?: string | null): Promise<{ apiKey: string; baseUrl: string; version: 'v1' | 'v2'; currency: string; webhookSecret: string } | null> {
+async function resolveChapaConfig(req: any, propertyId?: string | null): Promise<{ apiKey: string; baseUrl: string; version: 'v1' | 'v2'; currency: string; currencies: string[]; webhookSecret: string } | null> {
   const gateway = await resolveGatewayRow(req, '%chapa%', propertyId);
   const secretRef = typeof gateway?.secret_ref === 'string' ? gateway.secret_ref.trim() : '';
   const apiKey =
@@ -1709,12 +1709,13 @@ async function resolveChapaConfig(req: any, propertyId?: string | null): Promise
   const version: 'v1' | 'v2' = isV1 ? 'v1' : 'v2';
   const defaultBase = isV1 ? 'https://api.chapa.co/v1' : 'https://api.chapa.global/v2';
   const baseUrl = (process.env.CHAPA_BASE_URL || defaultBase).replace(/\/$/, '');
-  const firstCurrency = Array.isArray(gateway?.currencies) && gateway.currencies.length > 0
-    ? String(gateway.currencies[0]).trim().toUpperCase()
-    : '';
-  const currency = firstCurrency || process.env.CHAPA_CURRENCY || 'ETB';
+  const configuredCurrencies = Array.isArray(gateway?.currencies)
+    ? gateway.currencies.map((c: unknown) => String(c).trim().toUpperCase()).filter(Boolean)
+    : [];
+  const currency = configuredCurrencies[0] || process.env.CHAPA_CURRENCY || 'ETB';
+  const currencies = configuredCurrencies.length ? configuredCurrencies : [currency];
   const webhookSecret = process.env.CHAPA_WEBHOOK_SECRET || '';
-  return { apiKey, baseUrl, version, currency, webhookSecret };
+  return { apiKey, baseUrl, version, currency, currencies, webhookSecret };
 }
 
 function formatChapaError(chapaData: any, fallback: string): string {
@@ -2297,12 +2298,14 @@ router.get('/bookings/payment-gateway', async (req, res) => {
     return res.status(503).json({ error: 'Database not configured' });
   }
   const propertyId = isUuid(req.query.propertyId) ? String(req.query.propertyId) : null;
-  const { provider, availableProviders } = await resolveActivePaymentGateway(req, propertyId);
+  const { provider, availableProviders, chapaCfg } = await resolveActivePaymentGateway(req, propertyId);
   return res.json({
     configured: provider !== null,
     provider,
     availableProviders,
     supportedChannels: ['card', 'wallet', 'bank'],
+    currencies: chapaCfg?.currencies || ['ETB'],
+    supportsInternational: availableProviders.includes('chapa'),
   });
 });
 
@@ -2310,7 +2313,7 @@ router.post('/bookings/checkout/initiate', publicBookingLimiter, async (req, res
   if (!hasSupabaseAdminConfig || !supabaseAdmin) {
     return res.status(503).json({ error: 'Database not configured' });
   }
-  const { reservationIds, guestEmail, guestName, guestPhone, returnUrl, paymentChannel, provider: requestedProvider } = req.body || {};
+  const { reservationIds, guestEmail, guestName, guestPhone, returnUrl, paymentChannel, guestType, currency: requestedCurrency, provider: requestedProvider } = req.body || {};
   if (!Array.isArray(reservationIds) || reservationIds.length === 0 || reservationIds.length > 50 || !reservationIds.every((id: unknown) => typeof id === 'string')) {
     return res.status(400).json({ error: 'reservationIds is required' });
   }
@@ -2344,7 +2347,8 @@ router.post('/bookings/checkout/initiate', publicBookingLimiter, async (req, res
       return res.status(409).json({ error: 'Reservation can no longer be paid online' });
     }
 
-    const { provider, chapaCfg, arifpayCfg } = await resolveActivePaymentGateway(req, reservations[0]?.property_id, requestedProvider);
+    const effectiveProviderHint = requestedProvider || (guestType === 'international' ? 'chapa' : undefined);
+    const { provider, chapaCfg, arifpayCfg } = await resolveActivePaymentGateway(req, reservations[0]?.property_id, effectiveProviderHint);
     if (!provider) {
       return res.status(503).json({
         error: 'Online payment gateway is not configured yet. Please configure Chapa or ArifPay in Admin → Payment Gateways, or use Manual Bank Transfer.',
@@ -2375,18 +2379,29 @@ router.post('/bookings/checkout/initiate', publicBookingLimiter, async (req, res
       const customer: Record<string, string> = { email: guestEmail.trim(), first_name: firstName, last_name: lastName };
       if (typeof guestPhone === 'string' && guestPhone.trim()) {
         const digits = guestPhone.replace(/\D/g, '');
-        customer.phone_number = digits.startsWith('251') ? digits : `251${digits.replace(/^0+/, '')}`;
+        if (guestType === 'international') {
+          if (digits.length >= 7) customer.phone_number = digits;
+        } else {
+          customer.phone_number = digits.startsWith('251') ? digits : `251${digits.replace(/^0+/, '')}`;
+        }
       }
+
+      const desiredCurrency = typeof requestedCurrency === 'string' ? requestedCurrency.trim().toUpperCase() : '';
+      const chapaCurrency = (desiredCurrency && chapaCfg.currencies.includes(desiredCurrency))
+        ? desiredCurrency
+        : (guestType === 'international' && chapaCfg.currencies.includes('USD') ? 'USD' : chapaCfg.currency);
 
       const callbackUrl = `${apiOrigin}/api/public/bookings/chapa/webhook/${resQuery}`;
       const returnUrlFull = `${safeReturnBase}${sep}chapa=success&ref=${encodeURIComponent(merchantReference)}`;
       const endpoint = chapaCfg.version === 'v1' ? `${chapaCfg.baseUrl}/transaction/initialize` : `${chapaCfg.baseUrl}/payments/hosted`;
-      const v1Phone = customer.phone_number ? `0${customer.phone_number.replace(/^251/, '').replace(/^0+/, '')}` : undefined;
+      const v1Phone = customer.phone_number && guestType !== 'international'
+        ? `0${customer.phone_number.replace(/^251/, '').replace(/^0+/, '')}`
+        : undefined;
 
       const payload = chapaCfg.version === 'v1'
         ? {
             amount: totalAmount.toFixed(2),
-            currency: chapaCfg.currency,
+            currency: chapaCurrency,
             email: customer.email,
             first_name: firstName,
             last_name: lastName,
@@ -2397,7 +2412,7 @@ router.post('/bookings/checkout/initiate', publicBookingLimiter, async (req, res
           }
         : {
             amount: amountMinor,
-            currency: chapaCfg.currency,
+            currency: chapaCurrency,
             merchant_reference: merchantReference,
             customer,
             callback_url: callbackUrl,

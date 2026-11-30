@@ -385,6 +385,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   // Unified Payment Gateway states (Chapa / ArifPay resolved server-side)
+  const [guestPaymentRegion, setGuestPaymentRegion] = useState<'local' | 'international'>('local');
   const [paymentChannel, setPaymentChannel] = useState<'card' | 'wallet' | 'bank'>('card');
   const [offlineBankMode, setOfflineBankMode] = useState(false);
   const [gatewayStatus, setGatewayStatus] = useState<{ configured: boolean; provider: 'chapa' | 'arifpay' | null } | null>(null);
@@ -1070,6 +1071,13 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
       }
       
       idempotencyKeyRef.current = null;
+      const nat = guestNationality.trim().toLowerCase();
+      if (nat && !nat.includes('ethiopia') && nat !== 'et' && nat !== 'eth') {
+        setGuestPaymentRegion('international');
+        setPaymentChannel('card');
+      } else {
+        setGuestPaymentRegion('local');
+      }
       setConfirmation({
         reservationIds: data.reservationIds,
         totalAmount: data.totalAmount,
@@ -1123,6 +1131,8 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
           guestName: guestName || primaryContact,
           guestPhone: paymentPhone || guestPhone,
           paymentChannel,
+          guestType: guestPaymentRegion,
+          currency: guestPaymentRegion === 'international' ? 'USD' : 'ETB',
           returnUrl,
         }),
       });
@@ -1270,22 +1280,58 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                 <form onSubmit={handleCompletePayment} className="space-y-6">
                   {!offlineBankMode ? (
                     <>
+                      {/* Guest Region Switcher: Local (ETB) vs International (USD / Global Cards) */}
+                      <div className="space-y-2">
+                        <label className="text-[10px] font-extrabold uppercase tracking-widest text-stone-400">Guest &amp; Currency</label>
+                        <div className="grid grid-cols-2 gap-2 p-1 bg-stone-100 rounded-2xl border border-stone-200/70">
+                          <button
+                            type="button"
+                            onClick={() => { setGuestPaymentRegion('local'); setPaymentError(''); }}
+                            className={`py-2 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                              guestPaymentRegion === 'local'
+                                ? 'bg-white text-stone-900 shadow-sm'
+                                : 'text-stone-500 hover:text-stone-800'
+                            }`}
+                          >
+                            <span>🇪🇹</span> Local (Ethiopia · ETB)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setGuestPaymentRegion('international'); setPaymentChannel('card'); setPaymentError(''); }}
+                            className={`py-2 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                              guestPaymentRegion === 'international'
+                                ? 'bg-white text-stone-900 shadow-sm'
+                                : 'text-stone-500 hover:text-stone-800'
+                            }`}
+                          >
+                            <Globe size={13} className="text-amber-600" /> International (USD / Card)
+                          </button>
+                        </div>
+                      </div>
+
                       {/* Unified Online Checkout Channels (Card / Mobile Wallet / Bank Transfer) */}
                       <div className="space-y-2.5">
                         <div className="flex items-center justify-between">
                           <label className="text-[10px] font-extrabold uppercase tracking-widest text-stone-400">Select Payment Option</label>
                           {gatewayStatus?.provider && (
                             <span className="text-[10px] font-semibold text-stone-400">
-                              Powered by {gatewayStatus.provider === 'arifpay' ? 'ArifPay' : 'Chapa'}
+                              Powered by {guestPaymentRegion === 'international' ? 'Chapa Global' : (gatewayStatus.provider === 'arifpay' ? 'ArifPay' : 'Chapa')}
                             </span>
                           )}
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                          {[
-                            { id: 'card' as const, label: 'Card', sub: 'Visa & Mastercard', icon: CreditCard },
-                            { id: 'wallet' as const, label: 'Mobile Wallet', sub: 'Telebirr, CBE Birr & more', icon: Smartphone },
-                            { id: 'bank' as const, label: 'Bank Transfer', sub: 'CBE, Awash, Abyssinia', icon: Landmark },
-                          ].map(ch => {
+                          {(guestPaymentRegion === 'international'
+                            ? [
+                                { id: 'card' as const, label: 'International Card', sub: 'Visa, Mastercard, Amex', icon: CreditCard },
+                                { id: 'wallet' as const, label: 'Digital Wallet', sub: 'Apple / Google / Global Pay', icon: Smartphone },
+                                { id: 'bank' as const, label: 'Bank / Wire', sub: 'Online Bank Transfer', icon: Landmark },
+                              ]
+                            : [
+                                { id: 'wallet' as const, label: 'Mobile Wallet', sub: 'Telebirr, CBE Birr, M-Pesa', icon: Smartphone },
+                                { id: 'bank' as const, label: 'Local Bank', sub: 'CBE, Awash, Abyssinia', icon: Landmark },
+                                { id: 'card' as const, label: 'Card', sub: 'Visa & Mastercard', icon: CreditCard },
+                              ]
+                          ).map(ch => {
                             const Icon = ch.icon;
                             const active = paymentChannel === ch.id;
                             return (
@@ -1319,29 +1365,42 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                       <div className="bg-stone-50/80 border border-stone-200/80 rounded-2xl p-4 space-y-3">
                         <div className="space-y-1.5">
                           <label className="text-[10px] font-extrabold uppercase tracking-wider text-stone-500 flex items-center justify-between">
-                            <span>Mobile Number {paymentChannel === 'wallet' ? '(for wallet prompt)' : '(optional)'}</span>
+                            <span>Mobile Number {guestPaymentRegion === 'local' && paymentChannel === 'wallet' ? '(for wallet prompt)' : '(optional)'}</span>
                             <span className="normal-case font-normal text-stone-400">Prefills checkout</span>
                           </label>
-                          <div className="flex gap-2">
-                            <span className="px-3.5 py-2.5 bg-stone-200/80 border border-stone-300/70 rounded-xl text-xs font-bold text-stone-700 flex items-center shrink-0">
-                              +251
-                            </span>
+                          {guestPaymentRegion === 'local' ? (
+                            <div className="flex gap-2">
+                              <span className="px-3.5 py-2.5 bg-stone-200/80 border border-stone-300/70 rounded-xl text-xs font-bold text-stone-700 flex items-center shrink-0">
+                                +251
+                              </span>
+                              <input
+                                type="tel"
+                                value={paymentPhone}
+                                onChange={e => setPaymentPhone(e.target.value.replace(/\D/g, ''))}
+                                placeholder={guestPhone ? guestPhone.replace(/^\+?251/, '') : '911223344'}
+                                className="w-full px-4 py-2.5 bg-white border border-stone-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-amber-400/30 focus:border-amber-400 transition font-semibold text-stone-800"
+                              />
+                            </div>
+                          ) : (
                             <input
                               type="tel"
                               value={paymentPhone}
-                              onChange={e => setPaymentPhone(e.target.value.replace(/\D/g, ''))}
-                              placeholder={guestPhone ? guestPhone.replace(/^\+?251/, '') : '911223344'}
+                              onChange={e => setPaymentPhone(e.target.value.replace(/[^\d+\s-]/g, ''))}
+                              placeholder={guestPhone || '+1 555 234 5678'}
                               className="w-full px-4 py-2.5 bg-white border border-stone-200 rounded-xl text-xs outline-none focus:ring-2 focus:ring-amber-400/30 focus:border-amber-400 transition font-semibold text-stone-800"
                             />
-                          </div>
+                          )}
                         </div>
                         <p className="text-[11px] text-stone-500 leading-relaxed">
                           You will be redirected to our secure hosted payment page to complete your{' '}
                           <strong className="text-stone-700">
-                            {paymentChannel === 'card' ? 'card' : paymentChannel === 'wallet' ? 'mobile wallet' : 'bank transfer'}
+                            {paymentChannel === 'card' ? (guestPaymentRegion === 'international' ? 'international card' : 'card') : paymentChannel === 'wallet' ? 'mobile wallet' : 'bank transfer'}
                           </strong>{' '}
-                          payment of <strong className="text-stone-900">{formatPrice(confirmation.totalAmount)}</strong> for reservation{' '}
-                          <strong className="text-stone-700 font-mono">{confirmation.reservationIds[0]}</strong>.
+                          payment of <strong className="text-stone-900">{formatPrice(confirmation.totalAmount)}</strong>
+                          {guestPaymentRegion === 'local' && settings?.exchangeRate && settings.exchangeRate > 1
+                            ? ` (≈ ETB ${Math.round(confirmation.totalAmount * settings.exchangeRate).toLocaleString()})`
+                            : ''}{' '}
+                          for reservation <strong className="text-stone-700 font-mono">{confirmation.reservationIds[0]}</strong>.
                         </p>
                       </div>
                     </>
