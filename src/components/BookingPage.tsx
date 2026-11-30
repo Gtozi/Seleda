@@ -820,25 +820,55 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
     return { adults: safeAdults, children: safeChildren };
   }, [rooms]);
 
-  const setRoomQuantity = useCallback((roomType: string, quantity: number) => {
+  const setRoomQuantity = useCallback(async (roomType: string, quantity: number) => {
     if (quantity <= 0) {
+      setError('');
       setSelectedItems(prev => prev.filter(item => item.roomType !== roomType));
-    } else {
-      setSelectedItems(prev => {
-        const existing = prev.find(item => item.roomType === roomType);
-        const defaultOcc = clampOccupancy(roomType, adults, children);
-        if (!existing) {
-          const occupancies: RoomOccupancy[] = Array.from({ length: quantity }, () => ({ ...defaultOcc }));
-          return [...prev, { roomType, quantity, occupancies }];
-        }
-        const currentOccs = existing.occupancies || [];
-        const newOccs: RoomOccupancy[] = Array.from({ length: quantity }, (_, i) =>
-          currentOccs[i] || { ...defaultOcc }
-        );
-        return prev.map(item => item.roomType === roomType ? { ...item, quantity, occupancies: newOccs } : item);
-      });
+      return;
     }
-  }, [adults, children, clampOccupancy]);
+
+    setError('');
+    setSelectedItems(prev => {
+      const existing = prev.find(item => item.roomType === roomType);
+      const defaultOcc = clampOccupancy(roomType, adults, children);
+      if (!existing) {
+        const occupancies: RoomOccupancy[] = Array.from({ length: quantity }, () => ({ ...defaultOcc }));
+        return [...prev, { roomType, quantity, occupancies }];
+      }
+      const currentOccs = existing.occupancies || [];
+      const newOccs: RoomOccupancy[] = Array.from({ length: quantity }, (_, i) =>
+        currentOccs[i] || { ...defaultOcc }
+      );
+      return prev.map(item => item.roomType === roomType ? { ...item, quantity, occupancies: newOccs } : item);
+    });
+
+    try {
+      const res = await fetch('/api/public/rooms/check-availability', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ checkIn, checkOut, items: [{ roomType, quantity }] }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.available === false) {
+        const liveAvail = typeof data.availableCount === 'number' ? Math.max(0, data.availableCount) : 0;
+        setRooms(prev => prev.map(r => r.type === roomType ? { ...r, available: liveAvail } : r));
+        setSelectedItems(prev => {
+          if (liveAvail <= 0) return prev.filter(item => item.roomType !== roomType);
+          return prev.map(item => {
+            if (item.roomType !== roomType) return item;
+            const capped = Math.min(item.quantity, liveAvail);
+            return { ...item, quantity: capped, occupancies: (item.occupancies || []).slice(0, capped) };
+          });
+        });
+        setError(data.error || `${liveAvail} room(s) available, requested ${quantity}`);
+      } else if (data.availabilityByType && typeof data.availabilityByType[roomType] === 'number') {
+        const liveAvail = data.availabilityByType[roomType];
+        setRooms(prev => prev.map(r => r.type === roomType ? { ...r, available: liveAvail } : r));
+      }
+    } catch {
+      /* ignore transient network errors during optimistic selection */
+    }
+  }, [adults, children, clampOccupancy, checkIn, checkOut]);
 
   const setRoomOccupancy = useCallback((roomType: string, roomIndex: number, field: 'adults' | 'children', value: number) => {
     setSelectedItems(prev => prev.map(item => {
@@ -1145,6 +1175,13 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
       const data = await res.json();
       if (!res.ok) {
         idempotencyKeyRef.current = null;
+        if (res.status === 409) {
+          setCurrentStep(1);
+          fetch(`/api/public/rooms?checkIn=${encodeURIComponent(checkIn)}&checkOut=${encodeURIComponent(checkOut)}`)
+            .then(r => (r.ok ? r.json() : null))
+            .then(d => { if (d?.rooms) setRooms(d.rooms); })
+            .catch(() => {});
+        }
         throw new Error(data.error || 'Booking failed');
       }
       
@@ -1163,24 +1200,94 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
       
       idempotencyKeyRef.current = null;
       const nat = guestNationality.trim().toLowerCase();
-      if (nat && !nat.includes('ethiopia') && nat !== 'et' && nat !== 'eth') {
-        setGuestPaymentRegion('international');
-        setPaymentChannel('card');
-      } else {
-        setGuestPaymentRegion('local');
-      }
-      setConfirmation({
+      const detectedRegion: 'local' | 'international' =
+        nat && !nat.includes('ethiopia') && nat !== 'et' && nat !== 'eth' ? 'international' : 'local';
+      const detectedChannel: 'card' | 'wallet' | 'bank' = detectedRegion === 'international' ? 'card' : paymentChannel;
+      setGuestPaymentRegion(detectedRegion);
+      setPaymentChannel(detectedChannel);
+
+      const newConfirmation = {
         reservationIds: data.reservationIds,
         totalAmount: data.totalAmount,
         isGroupBooking: data.isGroupBooking,
         groupBookingId: data.groupBookingId,
-        status: data.status
-      });
+        status: data.status,
+      };
+      setConfirmation(newConfirmation);
+
+      // Immediately open the Chapa / Payment Gateway popup when it's time to pay
+      try {
+        await openGatewayPopup(newConfirmation, detectedRegion, detectedChannel);
+      } catch (payErr: any) {
+        setPaymentError(payErr?.message || 'Could not open payment gateway. Please retry below.');
+      }
     } catch (e: any) {
       setError(e.message || 'Booking failed');
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const openGatewayPopup = async (
+    targetConfirmation: { reservationIds: string[]; totalAmount: number; isGroupBooking?: boolean; groupBookingId?: string | null },
+    region: 'local' | 'international',
+    channel: 'card' | 'wallet' | 'bank',
+  ) => {
+    const returnUrl = `${window.location.origin}${window.location.pathname}${embedded ? '?section=booking' : ''}`;
+    const initRes = await fetch('/api/public/bookings/checkout/initiate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        reservationIds: targetConfirmation.reservationIds,
+        guestEmail,
+        guestName: guestName || primaryContact,
+        guestPhone: paymentPhone || guestPhone,
+        paymentChannel: channel,
+        guestType: region,
+        currency: region === 'international' ? 'USD' : 'ETB',
+        returnUrl,
+      }),
+    });
+    const initData = await initRes.json().catch(() => ({}));
+    if (!initRes.ok) {
+      throw new Error(initData.error || 'Failed to start online checkout');
+    }
+    if (initData.alreadyPaid) {
+      setConfirmation(prev => prev ? { ...prev, status: 'Confirmed' } : null);
+      return;
+    }
+    if (initData.checkoutUrl && (initData.provider === 'chapa' || initData.provider === 'arifpay')) {
+      const storageKey = initData.provider === 'arifpay' ? 'seleda_arifpay_pending' : 'seleda_chapa_pending';
+      sessionStorage.setItem(storageKey, JSON.stringify({
+        reservationIds: targetConfirmation.reservationIds,
+        totalAmount: targetConfirmation.totalAmount,
+        isGroupBooking: targetConfirmation.isGroupBooking,
+        groupBookingId: targetConfirmation.groupBookingId,
+        merchantReference: initData.provider === 'chapa' ? initData.reference : undefined,
+        sessionId: initData.provider === 'arifpay' ? initData.reference : undefined,
+        paymentChannel: channel,
+        guestEmail,
+        guestName,
+        primaryContact,
+        guestPhone,
+        guestNationality,
+        specialRequests,
+        checkIn,
+        checkOut,
+        selectedItems,
+        selectedPackageQuantities,
+        selectedGuestServiceQuantities,
+        airportShuttleDetails,
+        voucherDiscount,
+      }));
+      setPaymentModal({
+        url: initData.checkoutUrl,
+        provider: initData.provider,
+        reference: initData.reference || '',
+      });
+      return;
+    }
+    throw new Error('Payment gateway did not return a checkout URL');
   };
 
   const handleCompletePayment = async (e: React.FormEvent) => {
@@ -1211,62 +1318,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
         return;
       }
 
-      // Unified Online Checkout API (backend routes to Chapa or ArifPay)
-      const returnUrl = `${window.location.origin}${window.location.pathname}${embedded ? '?section=booking' : ''}`;
-      const initRes = await fetch('/api/public/bookings/checkout/initiate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          reservationIds: confirmation.reservationIds,
-          guestEmail,
-          guestName: guestName || primaryContact,
-          guestPhone: paymentPhone || guestPhone,
-          paymentChannel,
-          guestType: guestPaymentRegion,
-          currency: guestPaymentRegion === 'international' ? 'USD' : 'ETB',
-          returnUrl,
-        }),
-      });
-      const initData = await initRes.json().catch(() => ({}));
-      if (!initRes.ok) {
-        throw new Error(initData.error || 'Failed to start online checkout');
-      }
-      if (initData.alreadyPaid) {
-        setConfirmation(prev => prev ? { ...prev, status: 'Confirmed' } : null);
-        return;
-      }
-      if (initData.checkoutUrl && (initData.provider === 'chapa' || initData.provider === 'arifpay')) {
-        const storageKey = initData.provider === 'arifpay' ? 'seleda_arifpay_pending' : 'seleda_chapa_pending';
-        sessionStorage.setItem(storageKey, JSON.stringify({
-          reservationIds: confirmation.reservationIds,
-          totalAmount: confirmation.totalAmount,
-          isGroupBooking: confirmation.isGroupBooking,
-          groupBookingId: confirmation.groupBookingId,
-          merchantReference: initData.provider === 'chapa' ? initData.reference : undefined,
-          sessionId: initData.provider === 'arifpay' ? initData.reference : undefined,
-          paymentChannel,
-          guestEmail,
-          guestName,
-          primaryContact,
-          guestPhone,
-          guestNationality,
-          specialRequests,
-          checkIn,
-          checkOut,
-          selectedItems,
-          selectedPackageQuantities,
-          selectedGuestServiceQuantities,
-          airportShuttleDetails,
-          voucherDiscount,
-        }));
-        setPaymentModal({
-          url: initData.checkoutUrl,
-          provider: initData.provider,
-          reference: initData.reference || '',
-        });
-        return;
-      }
-      throw new Error('Payment gateway did not return a checkout URL');
+      await openGatewayPopup(confirmation, guestPaymentRegion, paymentChannel);
     } catch (e: any) {
       setPaymentError(e.message || 'Payment processing failed');
     } finally {

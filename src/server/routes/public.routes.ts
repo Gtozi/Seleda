@@ -265,10 +265,17 @@ router.get('/rooms', async (req, res) => {
     allotmentsQ.in('room_type_id', roomTypeIds.length ? roomTypeIds : ['00000000-0000-0000-0000-000000000000']);
   }
 
+  const roomsQ = roomTypeIds !== null
+    ? supabaseAdmin.from('rooms').select('*').in('room_type_id', roomTypeIds.length ? roomTypeIds : ['00000000-0000-0000-0000-000000000000'])
+    : supabaseAdmin.from('rooms').select('*');
+  const reservationsQ = roomTypeIds !== null
+    ? supabaseAdmin.from('reservations').select('*').in('room_type_id', roomTypeIds.length ? roomTypeIds : ['00000000-0000-0000-0000-000000000000']).lt('check_in_date', checkOut).gt('check_out_date', checkIn)
+    : supabaseAdmin.from('reservations').select('*').lt('check_in_date', checkOut).gt('check_out_date', checkIn);
+
   const [{ data: roomTypes, error: rtError }, { data: rooms, error: roomsError }, { data: reservations, error: resError }, { data: seasons }, allotmentsResult, overridesResult] = await Promise.all([
     scopeProperty(supabaseAdmin.from('room_types').select('*').eq('is_active', true), propIds),
-    scopeTenant(supabaseAdmin.from('rooms').select('*'), tid),
-    scopeTenant(supabaseAdmin.from('reservations').select('*').lt('check_in_date', checkOut).gt('check_out_date', checkIn), tid),
+    roomsQ,
+    reservationsQ,
     scopeTenant(supabaseAdmin.from('seasons').select('*'), tid),
     allotmentsQ,
     // RMS daily rate overrides — tolerate error on older schemas. NULL
@@ -333,6 +340,80 @@ router.get('/rooms', async (req, res) => {
   }).filter((rt: any) => rt.available > 0).sort((a: any, b: any) => a.displayOrder - b.displayOrder);
 
   return res.json({ rooms: result, season });
+});
+
+// Live room availability check (called when selecting rooms in Step 1)
+router.post('/rooms/check-availability', async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return res.status(503).json({ error: 'Database not configured' });
+  }
+  const { checkIn, checkOut, items } = req.body || {};
+  if (!checkIn || !checkOut || !Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ error: 'checkIn, checkOut, and items are required' });
+  }
+
+  const propIds = await getTenantPropertyIds(req);
+  const roomTypeIds = await getTenantRoomTypeIds(req);
+  const requestedIds = items.map((i: any) => i.roomType).filter((id: unknown): id is string => typeof id === 'string');
+  const scopedIds = roomTypeIds !== null
+    ? requestedIds.filter((id: string) => roomTypeIds.includes(id))
+    : requestedIds;
+
+  if (scopedIds.length === 0) {
+    return res.status(404).json({ available: false, error: 'Selected room type is not available.' });
+  }
+
+  const [{ data: roomTypes }, { data: rooms }, { data: reservations }, { data: allotments }] = await Promise.all([
+    scopeProperty(supabaseAdmin.from('room_types').select('id, name, is_active').in('id', scopedIds), propIds),
+    supabaseAdmin.from('rooms').select('*').in('room_type_id', scopedIds),
+    supabaseAdmin.from('reservations').select('*').in('room_type_id', scopedIds).lt('check_in_date', checkOut).gt('check_out_date', checkIn),
+    supabaseAdmin.from('allotments').select('room_type_id, stay_date, blocked_qty, picked_up_qty, is_released').in('room_type_id', scopedIds).gte('stay_date', checkIn).lt('stay_date', checkOut).eq('is_released', false),
+  ]);
+
+  const rtList = roomTypes || [];
+  const roomsList = rooms || [];
+  const reservationsList = reservations || [];
+
+  const allotmentByTypeDate = new Map<string, Map<string, number>>();
+  for (const a of (allotments || [])) {
+    const blocked = Math.max(0, (a.blocked_qty || 0) - (a.picked_up_qty || 0));
+    if (blocked <= 0) continue;
+    let byDate = allotmentByTypeDate.get(a.room_type_id);
+    if (!byDate) {
+      byDate = new Map<string, number>();
+      allotmentByTypeDate.set(a.room_type_id, byDate);
+    }
+    byDate.set(a.stay_date, (byDate.get(a.stay_date) || 0) + blocked);
+  }
+
+  const availabilityByType: Record<string, number> = {};
+  for (const item of items) {
+    const rt = rtList.find((r: any) => r.id === item.roomType);
+    const qty = Math.max(1, Number(item.quantity) || 1);
+    if (!rt || rt.is_active === false) {
+      return res.status(409).json({ available: false, error: `0 room(s) available, requested ${qty}`, availabilityByType });
+    }
+    const avail = getTypeAvailability(rt.id, checkIn, checkOut, roomsList, reservationsList, undefined, qty);
+    let peakAllotment = 0;
+    const byDate = allotmentByTypeDate.get(rt.id);
+    if (byDate) {
+      for (const v of byDate.values()) if (v > peakAllotment) peakAllotment = v;
+    }
+    const effectiveAvailable = Math.max(0, avail.available - peakAllotment);
+    availabilityByType[rt.id] = effectiveAvailable;
+    if (effectiveAvailable < qty) {
+      return res.status(409).json({
+        available: false,
+        roomType: rt.id,
+        roomTitle: rt.name,
+        availableCount: effectiveAvailable,
+        error: `${effectiveAvailable} room(s) available for ${rt.name}, requested ${qty}`,
+        availabilityByType,
+      });
+    }
+  }
+
+  return res.json({ available: true, availabilityByType });
 });
 
 // Public rate plans (no auth)
@@ -1168,10 +1249,17 @@ router.post('/bookings', publicBookingLimiter, async (req, res) => {
       allotmentsQ.in('room_type_id', roomTypeIds.length ? roomTypeIds : ['00000000-0000-0000-0000-000000000000']);
     }
 
+    const roomsQ = roomTypeIds !== null
+      ? supabaseAdmin.from('rooms').select('*').in('room_type_id', roomTypeIds.length ? roomTypeIds : ['00000000-0000-0000-0000-000000000000'])
+      : supabaseAdmin.from('rooms').select('*');
+    const reservationsQ = roomTypeIds !== null
+      ? supabaseAdmin.from('reservations').select('*').in('room_type_id', roomTypeIds.length ? roomTypeIds : ['00000000-0000-0000-0000-000000000000']).lt('check_in_date', checkOut).gt('check_out_date', checkIn)
+      : supabaseAdmin.from('reservations').select('*').lt('check_in_date', checkOut).gt('check_out_date', checkIn);
+
     const [{ data: roomTypes }, { data: rooms }, { data: reservations }, { data: packages }, { data: guestServices }, { data: allotments }, { data: seasons }, { data: ratePlans }, { data: rateOverrideRows }] = await Promise.all([
       scopeProperty(supabaseAdmin.from('room_types').select('*'), propIds),
-      scopeTenant(supabaseAdmin.from('rooms').select('*'), tid),
-      scopeTenant(supabaseAdmin.from('reservations').select('*').lt('check_in_date', checkOut).gt('check_out_date', checkIn), tid),
+      roomsQ,
+      reservationsQ,
       scopeTenant(supabaseAdmin.from('packages').select('*'), tid),
       scopeTenant(supabaseAdmin.from('guest_services').select('*'), tid),
       allotmentsQ ? allotmentsQ : Promise.resolve({ data: [] }),
