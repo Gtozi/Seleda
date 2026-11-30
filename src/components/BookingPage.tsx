@@ -653,10 +653,32 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
         const roomsData = await roomsRes.json();
         const pkgData = await pkgRes.json();
         const gsData = await gsRes.json();
-        setRooms(roomsData.rooms || []);
+        const freshRooms: PublicRoom[] = roomsData.rooms || [];
+        setRooms(freshRooms);
         setSeasons(roomsData.seasons || []);
         setPackages(pkgData.packages || []);
         setGuestServices(gsData.guestServices || []);
+
+        // Reconcile any already-selected rooms against the newly loaded dates' availability
+        setSelectedItems(prev => {
+          if (prev.length === 0) return prev;
+          let adjustedMsg = '';
+          const next = prev.flatMap(item => {
+            const rm = freshRooms.find(r => r.type === item.roomType);
+            const avail = rm ? rm.available : 0;
+            if (avail <= 0) {
+              adjustedMsg = adjustedMsg || `0 room(s) available for ${rm?.title || 'selected room'}, requested ${item.quantity}`;
+              return [];
+            }
+            if (item.quantity > avail) {
+              adjustedMsg = adjustedMsg || `${avail} room(s) available for ${rm?.title || 'selected room'}, requested ${item.quantity}`;
+              return [{ ...item, quantity: avail, occupancies: (item.occupancies || []).slice(0, avail) }];
+            }
+            return [item];
+          });
+          if (adjustedMsg) setError(adjustedMsg);
+          return next;
+        });
       } catch (e: any) {
         setError(e.message || 'Failed to load catalog');
       } finally {
@@ -1061,13 +1083,65 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
     return true;
   }, [canProceedToStep2, selectedGuestServices, airportShuttleDetails]);
 
-  const nextStep = useCallback(() => {
+  const [checkingAvailability, setCheckingAvailability] = useState(false);
+
+  const verifyStep1Availability = useCallback(async (): Promise<boolean> => {
+    if (selectedItems.length === 0) return false;
+    setCheckingAvailability(true);
+    setError('');
+    try {
+      const res = await fetch('/api/public/rooms/check-availability', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          checkIn,
+          checkOut,
+          items: selectedItems.map(i => ({ roomType: i.roomType, quantity: i.quantity })),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.available === false) {
+        if (data.availabilityByType) {
+          setRooms(prev => prev.map(r => (
+            typeof data.availabilityByType[r.type] === 'number'
+              ? { ...r, available: data.availabilityByType[r.type] }
+              : r
+          )));
+        }
+        if (data.roomType && typeof data.availableCount === 'number') {
+          const liveAvail = Math.max(0, data.availableCount);
+          setRooms(prev => prev.map(r => r.type === data.roomType ? { ...r, available: liveAvail } : r));
+          setSelectedItems(prev => {
+            if (liveAvail <= 0) return prev.filter(item => item.roomType !== data.roomType);
+            return prev.map(item => {
+              if (item.roomType !== data.roomType) return item;
+              const capped = Math.min(item.quantity, liveAvail);
+              return { ...item, quantity: capped, occupancies: (item.occupancies || []).slice(0, capped) };
+            });
+          });
+        }
+        setError(data.error || 'Selected room quantity is no longer available for these dates.');
+        return false;
+      }
+      return true;
+    } catch {
+      return true;
+    } finally {
+      setCheckingAvailability(false);
+    }
+  }, [selectedItems, checkIn, checkOut]);
+
+  const nextStep = useCallback(async () => {
     if (currentStep < totalSteps) {
-      if (currentStep === 1 && !canProceedToStep2) return;
+      if (currentStep === 1) {
+        if (!canProceedToStep2) return;
+        const ok = await verifyStep1Availability();
+        if (!ok) return;
+      }
       if (currentStep === 2 && !canProceedToStep3) return;
       setCurrentStep(prev => prev + 1);
     }
-  }, [currentStep, canProceedToStep2, canProceedToStep3]);
+  }, [currentStep, canProceedToStep2, canProceedToStep3, verifyStep1Availability]);
 
   const prevStep = useCallback(() => {
     if (currentStep > 1) {
@@ -1075,13 +1149,17 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
     }
   }, [currentStep]);
 
-  const goToStep = useCallback((step: number) => {
+  const goToStep = useCallback(async (step: number) => {
     if (step >= 1 && step <= totalSteps) {
       if (step === 2 && !canProceedToStep2) return;
       if (step === 3 && !canProceedToStep3) return;
+      if (currentStep === 1 && step > 1) {
+        const ok = await verifyStep1Availability();
+        if (!ok) return;
+      }
       setCurrentStep(step);
     }
-  }, [canProceedToStep2, canProceedToStep3]);
+  }, [currentStep, canProceedToStep2, canProceedToStep3, verifyStep1Availability]);
 
   useEffect(() => {
     if (currentStep > 1) document.getElementById('booking-main')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -3884,10 +3962,10 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
             </div>
             <button
               onClick={nextStep}
-              disabled={!canProceedToStep2}
+              disabled={!canProceedToStep2 || checkingAvailability}
               className="w-full md:w-auto px-6 py-3 bg-stone-900 disabled:bg-stone-300 text-white rounded-full font-semibold text-sm hover:bg-stone-800 transition flex items-center justify-center gap-2"
             >
-              Continue <ChevronRight size={18} />
+              {checkingAvailability ? <><Loader2 size={16} className="animate-spin" /> Checking...</> : <>Continue <ChevronRight size={18} /></>}
             </button>
           </div>
         </div>
