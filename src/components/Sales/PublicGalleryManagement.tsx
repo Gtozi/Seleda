@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Image as ImageIcon, Plus, Trash2, Eye, EyeOff, ArrowUp, ArrowDown, Edit3, Check, X, ExternalLink, Building2, Loader2, Sparkles } from 'lucide-react';
-import { getAuthHeaders } from '../../lib/auth';
 
 interface GalleryItem {
   id: string;
@@ -46,7 +45,7 @@ const PublicGalleryManagement: React.FC = () => {
     setLoading(true);
     setError('');
     try {
-      const res = await fetch('/api/sales/public-gallery', { headers: getAuthHeaders() });
+      const res = await fetch('/api/sales/public-gallery', { credentials: 'include' });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Failed to load public gallery');
       setProperties(data.properties || []);
@@ -86,7 +85,8 @@ const PublicGalleryManagement: React.FC = () => {
       const method = editingId ? 'PATCH' : 'POST';
       const res = await fetch(endpoint, {
         method,
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({
           url: url.trim(),
           caption: caption.trim(),
@@ -110,7 +110,8 @@ const PublicGalleryManagement: React.FC = () => {
     try {
       const res = await fetch(`/api/sales/public-gallery/${item.id}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({ isActive: !item.isActive }),
       });
       if (!res.ok) throw new Error('Failed to update visibility');
@@ -129,12 +130,14 @@ const PublicGalleryManagement: React.FC = () => {
       await Promise.all([
         fetch(`/api/sales/public-gallery/${a.id}`, {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
           body: JSON.stringify({ displayOrder: b.displayOrder }),
         }),
         fetch(`/api/sales/public-gallery/${b.id}`, {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
           body: JSON.stringify({ displayOrder: a.displayOrder }),
         }),
       ]);
@@ -148,7 +151,7 @@ const PublicGalleryManagement: React.FC = () => {
     try {
       const res = await fetch(`/api/sales/public-gallery/${id}`, {
         method: 'DELETE',
-        headers: getAuthHeaders(),
+        credentials: 'include',
       });
       if (!res.ok) throw new Error('Failed to delete photo');
       setItems(prev => prev.filter(i => i.id !== id));
