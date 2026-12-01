@@ -452,13 +452,23 @@ export const SystemProvider: React.FC<{ enabled?: boolean; children: React.React
   const addCustomRole = useCallback((role: Omit<CustomRole, 'id'>) => {
     const newRole: CustomRole = { ...role, id: `ROLE-${Date.now()}` };
     setCustomRoles(prev => [...prev, newRole]);
-    // Step 3.5: Use API endpoint instead of direct Supabase
     fetch('/api/admin/roles', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
       body: JSON.stringify(newRole)
-    }).catch(console.error);
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          console.error('Failed to create role:', err.error || res.status);
+          setCustomRoles(prev => prev.filter(r => r.id !== newRole.id));
+        }
+      })
+      .catch((err) => {
+        console.error('Failed to create role:', err);
+        setCustomRoles(prev => prev.filter(r => r.id !== newRole.id));
+      });
   }, []);
 
   const updateCustomRole = useCallback((id: string, updates: Partial<CustomRole>) => {

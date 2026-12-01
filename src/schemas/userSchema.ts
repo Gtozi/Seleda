@@ -22,14 +22,24 @@ export type UserApiInput = z.infer<typeof userApiSchema>;
 export const roleApiSchema = z.object({
   id: idSchema.optional(),
   name: z.string().min(1, 'Role name is required'),
+  displayName: z.string().optional(),
   description: z.string().optional(),
+  category: z.string().optional(),
+  department: z.string().optional().nullable(),
+  roleLabel: z.string().optional().nullable(),
+  parentRoleId: z.string().optional().nullable(),
   is_superuser: z.boolean().default(false),
   is_active: z.boolean().default(true),
+  isSystemRole: z.boolean().optional(),
   permissions: z.union([
     z.record(z.string(), z.array(z.string())),
     z.array(z.string()),
   ]).optional(),
-  moduleAccess: z.record(z.string(), z.any()).optional(),
+  rbacPermissionCodes: z.array(z.string()).optional(),
+  moduleAccess: z.union([
+    z.record(z.string(), z.any()),
+    z.array(z.any()),
+  ]).optional(),
 });
 
 export type RoleApiInput = z.infer<typeof roleApiSchema>;

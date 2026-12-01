@@ -1627,30 +1627,54 @@ router.patch('/users/:id', authenticate, requirePermission('users:manage'), asyn
 
 // ── Roles ──────────────────────────────────────────────────────
 
+const ROLE_SELECT = 'id, name, display_name, description, is_superuser, is_system, is_active, category, department, role_label, parent_role_id, module_access, permissions, role_permissions ( permissions ( code ) )';
+
 router.get('/roles', authenticate, requirePermission('roles:manage'), async (req, res) => {
-  if (hasSupabaseAdminConfig && supabaseAdmin) {
-    let query = supabaseAdmin
-      .from('roles')
-      .select('id, name, display_name, description, is_superuser, is_system, is_active, category, department, role_label, parent_role_id, module_access, permissions, role_permissions ( permissions ( code ) )')
-      .order('name');
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return res.status(503).json({ error: 'Database not configured' });
+  }
+  const tenantId = resolveScopedTenantId(req);
+  const runQuery = (withTenantCol: boolean) => {
+    const selectCols = withTenantCol ? `${ROLE_SELECT}, tenant_id` : ROLE_SELECT;
+    let query = supabaseAdmin!.from('roles').select(selectCols).order('name');
     if (!req.user?.isSuperAdmin) {
       query = query.eq('is_superuser', false);
     }
-    const { data, error } = await query;
-    if (error) return res.status(500).json({ error: error.message });
-    const roles = (data || []).map((r: any) => ({
-      id: r.id, name: r.name, display_name: r.display_name || r.name,
+    if (withTenantCol && tenantId) {
+      query = query.or(`tenant_id.is.null,tenant_id.eq.${tenantId}`);
+    }
+    return query;
+  };
+
+  let { data, error } = await runQuery(true);
+  if (error && (error.code === '42703' || error.message?.includes('tenant_id'))) {
+    ({ data, error } = await runQuery(false));
+  }
+  if (error) return res.status(500).json({ error: error.message });
+
+  const roles = (data || []).map((r: any) => {
+    const isSystem = Boolean(r.is_system || r.is_superuser);
+    return {
+      id: r.id,
+      name: r.name,
+      display_name: r.display_name || r.name,
+      displayName: r.display_name || r.name,
       description: r.description || '',
-      isSystem: r.is_system || false, isSuperuser: r.is_superuser || false,
-      isActive: r.is_active !== false, category: r.category || 'custom',
-      department: r.department || null, roleLabel: r.role_label || null,
-      parentRoleId: r.parent_role_id || null, moduleAccess: r.module_access || [],
+      isSystem,
+      isSuperuser: r.is_superuser || false,
+      isActive: r.is_active !== false,
+      source: isSystem ? 'server' : 'custom',
+      category: r.category || 'custom',
+      department: r.department || null,
+      roleLabel: r.role_label || null,
+      parentRoleId: r.parent_role_id || null,
+      tenantId: r.tenant_id || null,
+      moduleAccess: r.module_access || {},
       permissions: r.permissions || {},
       rbacPermissionCodes: (r.role_permissions || []).map((rp: any) => rp.permissions?.code).filter(Boolean),
-    }));
-    return res.json({ roles });
-  }
-  return res.status(503).json({ error: 'Database not configured' });
+    };
+  });
+  return res.json({ roles });
 });
 
 router.post('/roles', authenticate, requirePermission('roles:manage'), async (req, res) => {
@@ -1659,27 +1683,66 @@ router.post('/roles', authenticate, requirePermission('roles:manage'), async (re
     return res.status(400).json({ error: 'Validation failed', details: validation.error.flatten() });
   }
   const body = validation.data;
-  if (hasSupabaseAdminConfig && supabaseAdmin) {
-    if (!req.user?.isSuperAdmin && body.is_superuser) {
-      return res.status(403).json({ error: 'Only Super Admin can create superuser roles' });
-    }
-    const roleId = body.id || `ROLE-${Date.now()}`;
-    const { data, error } = await supabaseAdmin.from('roles').upsert({
-      id: roleId, name: body.name, display_name: body.name, description: body.description || '',
-      is_superuser: body.is_superuser || false, is_active: body.is_active !== false,
-      category: (req.body as any).category || 'custom',
-      department: (req.body as any).department || null, role_label: (req.body as any).roleLabel || null,
-      parent_role_id: (req.body as any).parentRoleId || null,
-      module_access: (req.body as any).moduleAccess || [], permissions: (req.body as any).permissions || {},
-    }).select().single();
-    if (error) return res.status(500).json({ error: error.message });
-    if ((req.body as any).rbacPermissionCodes !== undefined) {
-      try { await syncRolePermissions(roleId, (req.body as any).rbacPermissionCodes, supabaseAdmin); } catch {}
-    }
-    await writeAuditEvent({ req, user: req.user!, action: 'role.created', entityType: 'Role', entityId: roleId, module: 'admin', details: { name: body.name } });
-    return res.json({ success: true, role: data });
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return res.status(503).json({ error: 'Database not configured' });
   }
-  return res.status(503).json({ error: 'Database not configured' });
+
+  if (!req.user?.isSuperAdmin && (body.is_superuser || body.isSystemRole)) {
+    return res.status(403).json({ error: 'Only Super Admin can create system or superuser roles' });
+  }
+
+  const tenantId = resolveScopedTenantId(req);
+  const roleId = body.id || `ROLE-${Date.now()}`;
+  const displayName = (body.displayName || '').trim() || body.name;
+  const baseRow: Record<string, any> = {
+    id: roleId,
+    name: body.name.trim(),
+    display_name: displayName,
+    description: body.description || '',
+    is_superuser: body.is_superuser || false,
+    is_system: req.user?.isSuperAdmin ? Boolean(body.isSystemRole) : false,
+    is_active: body.is_active !== false,
+    category: body.category || 'custom',
+    department: body.department || null,
+    role_label: body.roleLabel || null,
+    parent_role_id: body.parentRoleId || null,
+    module_access: body.moduleAccess || {},
+    permissions: body.permissions || {},
+  };
+
+  let { data, error } = await supabaseAdmin
+    .from('roles')
+    .insert(tenantId ? { ...baseRow, tenant_id: tenantId } : baseRow)
+    .select()
+    .single();
+
+  if (error && tenantId && (error.code === '42703' || error.message?.includes('tenant_id'))) {
+    ({ data, error } = await supabaseAdmin.from('roles').insert(baseRow).select().single());
+  }
+  if (error) {
+    if (error.code === '23505') {
+      return res.status(409).json({ error: 'A role with this name or ID already exists' });
+    }
+    return res.status(500).json({ error: error.message });
+  }
+
+  const permCodes = Array.isArray(body.rbacPermissionCodes)
+    ? body.rbacPermissionCodes
+    : Array.isArray(body.permissions)
+      ? body.permissions
+      : body.permissions && typeof body.permissions === 'object'
+        ? (Object.values(body.permissions).flat() as string[])
+        : undefined;
+
+  if (permCodes !== undefined) {
+    const syncErr = await syncRolePermissions(roleId, permCodes, supabaseAdmin);
+    if (syncErr) {
+      return res.status(500).json({ error: `Role created, but failed to sync permissions: ${syncErr}` });
+    }
+  }
+
+  await writeAuditEvent({ req, user: req.user!, action: 'role.created', entityType: 'Role', entityId: roleId, module: 'admin', details: { name: body.name, displayName, tenantId } });
+  return res.status(201).json({ success: true, role: data });
 });
 
 router.patch('/roles/:id', authenticate, requirePermission('roles:manage'), async (req, res) => {
@@ -1690,61 +1753,109 @@ router.patch('/roles/:id', authenticate, requirePermission('roles:manage'), asyn
     return res.status(400).json({ error: 'Validation failed', details: validation.error.flatten() });
   }
   const updates = validation.data;
-  if (hasSupabaseAdminConfig && supabaseAdmin) {
-    if (!req.user?.isSuperAdmin) {
-      const { data: existingRole } = await supabaseAdmin.from('roles').select('is_superuser, is_system').eq('id', roleId).maybeSingle();
-      if (existingRole?.is_superuser || existingRole?.is_system || updates.is_superuser) {
-        return res.status(403).json({ error: 'System and superuser roles are managed by Super Admin' });
-      }
-    }
-    const payload: any = {};
-    if (updates.name !== undefined) payload.name = updates.name;
-    if (updates.name !== undefined) payload.display_name = updates.name;
-    if (updates.description !== undefined) payload.description = updates.description;
-    if (req.body.department !== undefined) payload.department = req.body.department || null;
-    if (req.body.roleLabel !== undefined) payload.role_label = req.body.roleLabel || null;
-    if (req.body.parentRoleId !== undefined) payload.parent_role_id = req.body.parentRoleId || null;
-    if (req.body.category !== undefined) payload.category = req.body.category;
-    if (req.body.moduleAccess !== undefined) payload.module_access = req.body.moduleAccess;
-    if (req.body.permissions !== undefined) payload.permissions = req.body.permissions;
-    if (updates.is_superuser !== undefined) payload.is_superuser = updates.is_superuser;
-    if (updates.is_active !== undefined) payload.is_active = updates.is_active;
-    const { data, error } = await supabaseAdmin.from('roles').update(payload).eq('id', roleId).select().single();
-    if (error) return res.status(500).json({ error: error.message });
-    if (req.body.rbacPermissionCodes !== undefined || req.body.permissions !== undefined) {
-      try {
-        let permCodes: string[];
-        if (req.body.rbacPermissionCodes !== undefined) {
-          permCodes = req.body.rbacPermissionCodes;
-        } else {
-          const permObj = req.body.permissions || {};
-          permCodes = Array.isArray(permObj) ? permObj : Object.values(permObj).flat() as string[];
-        }
-        await syncRolePermissions(roleId, permCodes, supabaseAdmin);
-      } catch (syncErr) { console.error('Role permission sync error:', syncErr); }
-    }
-    await writeAuditEvent({ req, user: req.user!, action: 'role.updated', entityType: 'Role', entityId: roleId, module: 'admin', details: { updates: Object.keys(payload) } });
-    return res.json({ success: true, role: data });
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return res.status(503).json({ error: 'Database not configured' });
   }
-  return res.status(503).json({ error: 'Database not configured' });
+
+  const tenantId = resolveScopedTenantId(req);
+  let { data: existingRole, error: fetchErr } = await supabaseAdmin
+    .from('roles')
+    .select('id, is_superuser, is_system, tenant_id')
+    .eq('id', roleId)
+    .maybeSingle();
+
+  if (fetchErr && (fetchErr.code === '42703' || fetchErr.message?.includes('tenant_id'))) {
+    ({ data: existingRole, error: fetchErr } = await supabaseAdmin
+      .from('roles')
+      .select('id, is_superuser, is_system')
+      .eq('id', roleId)
+      .maybeSingle() as any);
+  }
+  if (fetchErr) return res.status(500).json({ error: fetchErr.message });
+  if (!existingRole) return res.status(404).json({ error: 'Role not found' });
+
+  if (!req.user?.isSuperAdmin) {
+    if (existingRole.is_superuser || existingRole.is_system || updates.is_superuser) {
+      return res.status(403).json({ error: 'System and superuser roles are managed by Super Admin' });
+    }
+    if (tenantId && existingRole.tenant_id !== undefined && existingRole.tenant_id !== tenantId) {
+      return res.status(403).json({ error: 'Cannot modify a role belonging to another tenant' });
+    }
+  }
+
+  const payload: any = {};
+  if (updates.name !== undefined) payload.name = updates.name.trim();
+  if (updates.displayName !== undefined) {
+    payload.display_name = updates.displayName.trim() || updates.name?.trim();
+  } else if (updates.name !== undefined && req.body.display_name !== undefined) {
+    payload.display_name = String(req.body.display_name).trim() || updates.name.trim();
+  }
+  if (updates.description !== undefined) payload.description = updates.description;
+  if (updates.department !== undefined) payload.department = updates.department || null;
+  if (updates.roleLabel !== undefined) payload.role_label = updates.roleLabel || null;
+  if (updates.parentRoleId !== undefined) payload.parent_role_id = updates.parentRoleId || null;
+  if (updates.category !== undefined) payload.category = updates.category;
+  if (updates.moduleAccess !== undefined) payload.module_access = updates.moduleAccess;
+  if (updates.permissions !== undefined) payload.permissions = updates.permissions;
+  if (updates.is_superuser !== undefined) payload.is_superuser = updates.is_superuser;
+  if (updates.is_active !== undefined) payload.is_active = updates.is_active;
+
+  const { data, error } = await supabaseAdmin.from('roles').update(payload).eq('id', roleId).select().single();
+  if (error) return res.status(500).json({ error: error.message });
+
+  if (updates.rbacPermissionCodes !== undefined || updates.permissions !== undefined) {
+    const permCodes: string[] = updates.rbacPermissionCodes !== undefined
+      ? updates.rbacPermissionCodes
+      : Array.isArray(updates.permissions)
+        ? updates.permissions
+        : (Object.values(updates.permissions || {}).flat() as string[]);
+    const syncErr = await syncRolePermissions(roleId, permCodes, supabaseAdmin);
+    if (syncErr) {
+      return res.status(500).json({ error: `Role updated, but failed to sync permissions: ${syncErr}` });
+    }
+  }
+
+  await writeAuditEvent({ req, user: req.user!, action: 'role.updated', entityType: 'Role', entityId: roleId, module: 'admin', details: { updates: Object.keys(payload) } });
+  return res.json({ success: true, role: data });
 });
 
 router.delete('/roles/:id', authenticate, requirePermission('roles:manage'), async (req, res) => {
   const roleId = req.params.id;
-  if (hasSupabaseAdminConfig && supabaseAdmin) {
-    if (!req.user?.isSuperAdmin) {
-      const { data: existingRole } = await supabaseAdmin.from('roles').select('is_superuser, is_system').eq('id', roleId).maybeSingle();
-      if (existingRole?.is_superuser || existingRole?.is_system) {
-        return res.status(403).json({ error: 'System and superuser roles cannot be deleted by tenant admins' });
-      }
-    }
-    await supabaseAdmin.from('role_permissions').delete().eq('role_id', roleId);
-    const { error } = await supabaseAdmin.from('roles').delete().eq('id', roleId);
-    if (error) return res.status(500).json({ error: error.message });
-    await writeAuditEvent({ req, user: req.user!, action: 'role.deleted', entityType: 'Role', entityId: roleId, module: 'admin' });
-    return res.json({ success: true });
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return res.status(503).json({ error: 'Database not configured' });
   }
-  return res.status(503).json({ error: 'Database not configured' });
+
+  const tenantId = resolveScopedTenantId(req);
+  let { data: existingRole, error: fetchErr } = await supabaseAdmin
+    .from('roles')
+    .select('id, is_superuser, is_system, tenant_id')
+    .eq('id', roleId)
+    .maybeSingle();
+
+  if (fetchErr && (fetchErr.code === '42703' || fetchErr.message?.includes('tenant_id'))) {
+    ({ data: existingRole, error: fetchErr } = await supabaseAdmin
+      .from('roles')
+      .select('id, is_superuser, is_system')
+      .eq('id', roleId)
+      .maybeSingle() as any);
+  }
+  if (fetchErr) return res.status(500).json({ error: fetchErr.message });
+  if (!existingRole) return res.status(404).json({ error: 'Role not found' });
+
+  if (!req.user?.isSuperAdmin) {
+    if (existingRole.is_superuser || existingRole.is_system) {
+      return res.status(403).json({ error: 'System and superuser roles cannot be deleted by tenant admins' });
+    }
+    if (tenantId && existingRole.tenant_id !== undefined && existingRole.tenant_id !== tenantId) {
+      return res.status(403).json({ error: 'Cannot delete a role belonging to another tenant' });
+    }
+  }
+
+  await supabaseAdmin.from('role_permissions').delete().eq('role_id', roleId);
+  const { error } = await supabaseAdmin.from('roles').delete().eq('id', roleId);
+  if (error) return res.status(500).json({ error: error.message });
+  await writeAuditEvent({ req, user: req.user!, action: 'role.deleted', entityType: 'Role', entityId: roleId, module: 'admin' });
+  return res.json({ success: true });
 });
 
 // ── Permissions ──────────────────────────────────────────────
@@ -1757,13 +1868,27 @@ router.get('/permissions', authenticate, requirePermission('roles:manage'), asyn
 });
 
 // Sync custom role permissions to the roles/role_permissions tables for RBAC
-async function syncRolePermissions(roleId: string, permissionCodes: string[], supa: any) {
-  await supa.from('role_permissions').delete().eq('role_id', roleId);
-  if (!permissionCodes || permissionCodes.length === 0) return;
-  const { data: perms } = await supa.from('permissions').select('id, code').in('code', permissionCodes);
-  if (!perms) return;
-  const rpRows = perms.map((p: any) => ({ role_id: roleId, permission_id: p.id }));
-  if (rpRows.length > 0) await supa.from('role_permissions').insert(rpRows);
+async function syncRolePermissions(roleId: string, permissionCodes: string[], supa: any): Promise<string | null> {
+  const uniqueCodes = Array.from(new Set((permissionCodes || []).filter(Boolean)));
+  let rpRows: { role_id: string; permission_id: string }[] = [];
+
+  if (uniqueCodes.length > 0) {
+    const { data: perms, error: lookupErr } = await supa
+      .from('permissions')
+      .select('id, code')
+      .in('code', uniqueCodes);
+    if (lookupErr) return lookupErr.message;
+    rpRows = (perms || []).map((p: any) => ({ role_id: roleId, permission_id: p.id }));
+  }
+
+  const { error: delErr } = await supa.from('role_permissions').delete().eq('role_id', roleId);
+  if (delErr) return delErr.message;
+
+  if (rpRows.length > 0) {
+    const { error: insErr } = await supa.from('role_permissions').insert(rpRows);
+    if (insErr) return insErr.message;
+  }
+  return null;
 }
 
 // ── User Role Assignments ────────────────────────────────────────

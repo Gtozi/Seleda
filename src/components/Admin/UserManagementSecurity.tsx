@@ -725,15 +725,22 @@ function RoleCard({ role, onDelete, onEdit, registry }: { role: any; onDelete: (
   const [expanded, setExpanded] = useState(false);
   const isSystem = role.is_system_role || role.isSystem || role.source === 'server';
   const isSuperuser = role.is_superuser || role.isSuperuser;
-  const moduleAccess: Record<string, any> = role.module_access || {};
+  const moduleAccess: Record<string, any> = role.moduleAccess || role.module_access || {};
   const enabledModules = Object.entries(moduleAccess).filter(([, v]) => {
     if (typeof v === 'boolean') return v;
     if (v && typeof v === 'object') return v.read || v.edit;
     return false;
   }).map(([k]) => k);
+  const rbacCodes: string[] = Array.isArray(role.rbacPermissionCodes)
+    ? role.rbacPermissionCodes
+    : Array.isArray(role.rbacPermissions)
+      ? role.rbacPermissions
+      : [];
   const permList: string[] = Array.isArray(role.permissions) ? role.permissions : [];
   const permObj: Record<string, string[]> = (!Array.isArray(role.permissions) && role.permissions) ? role.permissions : {};
-  const permCount = permList.length + Object.values(permObj).reduce((sum: number, actions: any) => sum + (Array.isArray(actions) ? actions.length : 0), 0);
+  const permCount = rbacCodes.length > 0
+    ? rbacCodes.length
+    : permList.length + Object.values(permObj).reduce((sum: number, actions: any) => sum + (Array.isArray(actions) ? actions.length : 0), 0);
   const iconColor = DEPT_ICON_COLORS[role.department] || 'bg-indigo-100 text-indigo-600';
 
   return (
@@ -1934,20 +1941,22 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, loading, r
   loading: boolean;
   registry?: any;
 }) {
-  const existingPerms: string[] = Array.isArray(role.rbacPermissions)
-    ? role.rbacPermissions
-    : (Array.isArray(role.permissions)
-      ? role.permissions
-      : Object.values(role.permissions || {}).flat() as string[]);
+  const existingPerms: string[] = Array.isArray(role.rbacPermissionCodes)
+    ? role.rbacPermissionCodes
+    : Array.isArray(role.rbacPermissions)
+      ? role.rbacPermissions
+      : (Array.isArray(role.permissions)
+        ? role.permissions
+        : Object.values(role.permissions || {}).flat() as string[]);
   const [selectedPerms, setSelectedPerms] = useState<Set<string>>(new Set(existingPerms));
   const [formData, setFormData] = useState({
     name: role.name || '',
-    displayName: role.display_name || role.name || '',
+    displayName: role.displayName || role.display_name || role.name || '',
     description: role.description || '',
-    roleLabel: role.role_label || '',
+    roleLabel: role.roleLabel || role.role_label || '',
     department: role.department || '',
-    isActive: role.is_active !== false,
-    moduleAccess: role.module_access || {},
+    isActive: role.isActive !== undefined ? role.isActive : role.is_active !== false,
+    moduleAccess: role.moduleAccess || role.module_access || {},
   });
 
   const filteredPermissions = useMemo(() => {
@@ -2006,6 +2015,7 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, loading, r
     e.preventDefault();
     onUpdateRole(role.id, {
       name: formData.name,
+      displayName: formData.displayName,
       description: formData.description,
       roleLabel: formData.roleLabel || undefined,
       department: formData.department || undefined,
