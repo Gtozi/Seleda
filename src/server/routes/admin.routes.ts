@@ -1499,10 +1499,11 @@ router.post('/users', authenticate, requirePermission('users:manage'), async (re
       avatar_initials: body.full_name?.slice(0, 2).toUpperCase() || 'U',
       status: body.is_active ? 'Active' : 'Inactive',
       linked_employee_id: null, username: body.username || null,
-      mobile_number: null, department: body.department || null,
+      mobile_number: body.mobile_number || null, department: body.department || null,
       custom_role_id: customRoleId, security_settings: {}, data_restrictions: {},
       allowed_tabs: body.allowed_tabs || [], allowed_settings: body.allowed_settings || {},
-      permission_matrix: {}, password_hash: newHash, force_password_change: true,
+      permission_matrix: {}, password_hash: newHash,
+      force_password_change: generatedPassword ? true : (body.force_password_change ?? true),
       auth_user_id: authUserId,
     }).select().single();
     if (error) return res.status(500).json({ error: error.message });
@@ -1609,6 +1610,7 @@ router.patch('/users/:id', authenticate, requirePermission('users:manage'), asyn
       }
     }
     if (updates.username !== undefined) payload.username = updates.username || null;
+    if (updates.mobile_number !== undefined) payload.mobile_number = updates.mobile_number || null;
     if (updates.department !== undefined) payload.department = updates.department || null;
     if (updates.allowed_tabs !== undefined) payload.allowed_tabs = updates.allowed_tabs;
     if (updates.allowed_settings !== undefined) payload.allowed_settings = updates.allowed_settings;

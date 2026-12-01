@@ -7,6 +7,7 @@
  */
 
 import React, { useState, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Shield, Users, Key, FileSearch, Lock, Smartphone,
   Save, CheckCircle2, AlertTriangle, Search,
@@ -60,12 +61,31 @@ function resolveSecurityTab(activeModule?: string, initialTab: SecurityTab = 'us
   return initialTab;
 }
 
+const VALID_TABS: ReadonlySet<SecurityTab> = new Set(['users', 'rbac', 'audit', 'security_settings', 'password_resets', 'identity']);
+
 export default function UserManagementSecurity({ initialTab = 'users', activeModule }: { initialTab?: SecurityTab; activeModule?: string } = {}) {
-  const [activeTab, setActiveTab] = useState<SecurityTab>(() => resolveSecurityTab(activeModule, initialTab));
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlTab = searchParams.get('tab') as SecurityTab | null;
+  const [activeTab, setActiveTab] = useState<SecurityTab>(() =>
+    urlTab && VALID_TABS.has(urlTab) ? urlTab : resolveSecurityTab(activeModule, initialTab)
+  );
 
   React.useEffect(() => {
-    if (activeModule) setActiveTab(resolveSecurityTab(activeModule, initialTab));
-  }, [activeModule, initialTab]);
+    if (urlTab && VALID_TABS.has(urlTab)) {
+      setActiveTab(urlTab);
+    } else if (activeModule) {
+      setActiveTab(resolveSecurityTab(activeModule, initialTab));
+    }
+  }, [urlTab, activeModule, initialTab]);
+
+  const handleTabChange = (tab: SecurityTab) => {
+    setActiveTab(tab);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set('tab', tab);
+      return next;
+    }, { replace: true });
+  };
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -75,7 +95,7 @@ export default function UserManagementSecurity({ initialTab = 'users', activeMod
         icon={Shield}
       />
       <div>
-        <AdminSubTabBar tabs={TAB_META} activeTab={activeTab} onChange={setActiveTab} />
+        <AdminSubTabBar tabs={TAB_META} activeTab={activeTab} onChange={handleTabChange} />
       </div>
 
       <div>
@@ -107,6 +127,7 @@ function getDeptInfo(deptId: string) {
 
 function UserProfilesModule() {
   const { systemUsers, deleteSystemUser } = useERP();
+  const [users, setUsers] = useState<any[]>(systemUsers);
   const [searchTerm, setSearchTerm] = useState('');
   const [deptFilter, setDeptFilter] = useState<string>('all');
   const [showAddUserModal, setShowAddUserModal] = useState(false);
@@ -115,7 +136,23 @@ function UserProfilesModule() {
   const [loading, setLoading] = useState(false);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  const filteredUsers = systemUsers.filter(u => {
+  React.useEffect(() => {
+    setUsers(systemUsers);
+  }, [systemUsers]);
+
+  const refreshUsers = async () => {
+    try {
+      const res = await fetch('/api/admin/users', { credentials: 'include' });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.users)) setUsers(data.users);
+      }
+    } catch (e) {
+      console.error('Failed to refresh users:', e);
+    }
+  };
+
+  const filteredUsers = users.filter(u => {
     const matchesSearch = u.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
       u.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
       (u.department && u.department.toLowerCase().includes(searchTerm.toLowerCase()));
@@ -123,9 +160,9 @@ function UserProfilesModule() {
     return matchesSearch && matchesDept;
   });
 
-  const activeCount = systemUsers.filter(u => u.status === 'Active').length;
-  const pendingCount = systemUsers.filter(u => u.status === 'Pending').length;
-  const inactiveCount = systemUsers.filter(u => u.status === 'Inactive' || u.status === 'Suspended' || u.status === 'Locked').length;
+  const activeCount = users.filter(u => u.status === 'Active').length;
+  const pendingCount = users.filter(u => u.status === 'Pending').length;
+  const inactiveCount = users.filter(u => u.status === 'Inactive' || u.status === 'Suspended' || u.status === 'Locked').length;
 
   const handleAddUser = async (userData: any) => {
     setLoading(true);
@@ -145,7 +182,9 @@ function UserProfilesModule() {
           role: systemRole,
           custom_role_id: userData.customRoleId || null,
           username: username.length >= 3 ? username : undefined,
+          mobile_number: userData.phone ? String(userData.phone).trim() : null,
           department: userData.department || undefined,
+          force_password_change: Boolean(userData.forcePasswordChange),
           is_active: true,
         }),
       });
@@ -156,7 +195,7 @@ function UserProfilesModule() {
         }
         setNotification({ type: 'success', message: 'User created successfully' });
         setShowAddUserModal(false);
-        window.location.reload();
+        await refreshUsers();
       } else {
         setNotification({ type: 'error', message: result.error || 'Failed to create user' });
       }
@@ -187,6 +226,7 @@ function UserProfilesModule() {
         email: userData.email,
         role: systemRole,
         custom_role_id: hasCustomRole ? userData.customRoleId : null,
+        mobile_number: userData.phone ? String(userData.phone).trim() : null,
         is_active: userData.status !== 'Inactive' && userData.status !== 'Locked' && userData.status !== 'Suspended',
       };
       if (userData.department) payload.department = userData.department;
@@ -213,7 +253,7 @@ function UserProfilesModule() {
         setNotification({ type: 'success', message: 'User updated successfully' });
         setShowEditUserModal(false);
         setEditingUser(null);
-        setTimeout(() => window.location.reload(), 800);
+        await refreshUsers();
       } else {
         setNotification({ type: 'error', message: result.error || 'Failed to update user' });
       }
@@ -247,7 +287,7 @@ function UserProfilesModule() {
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard title="Total Users" value={systemUsers.length} icon={UserCircle2} tone="accent" />
+        <StatCard title="Total Users" value={users.length} icon={UserCircle2} tone="accent" />
         <StatCard title="Active" value={activeCount} icon={UserCheck} tone="success" />
         <StatCard title="Pending" value={pendingCount} icon={Clock} tone="warning" />
         <StatCard title="Inactive / Locked" value={inactiveCount} icon={UserX} tone="danger" />
@@ -279,7 +319,7 @@ function UserProfilesModule() {
             All Departments
           </button>
           {DEPARTMENTS.map((dept) => {
-            const count = systemUsers.filter(u => u.department === dept.id).length;
+            const count = users.filter(u => u.department === dept.id).length;
             return (
               <button
                 key={dept.id}
@@ -296,7 +336,7 @@ function UserProfilesModule() {
         </div>
       </SectionCard>
 
-      <SectionCard title="Users" subtitle={`${filteredUsers.length} of ${systemUsers.length}`} icon={Users} tone="accent" pad="none">
+      <SectionCard title="Users" subtitle={`${filteredUsers.length} of ${users.length}`} icon={Users} tone="accent" pad="none">
         <div className="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-2xl card-shadow overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -375,9 +415,10 @@ function UserProfilesModule() {
                         <Edit2 size={14} />
                       </button>
                       <button
-                        onClick={() => {
+                        onClick={async () => {
                           if (confirm(`Are you sure you want to delete ${user.name}?`)) {
-                            deleteSystemUser(user.id);
+                            await deleteSystemUser(user.id);
+                            await refreshUsers();
                           }
                         }}
                         className="p-1.5 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-900/20 text-rose-500 transition"
@@ -437,6 +478,7 @@ function RBACModule() {
   const [allRoles, setAllRoles] = useState<any[]>([]);
   const [allPermissions, setAllPermissions] = useState<any[]>([]);
   const [showAddRoleModal, setShowAddRoleModal] = useState(false);
+  const [addRoleDept, setAddRoleDept] = useState<string>('');
   const [editingRole, setEditingRole] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -486,7 +528,7 @@ function RBACModule() {
     fetchPermissions();
   }, []);
 
-  const handleUpdateRole = async (roleId: string, roleData: any) => {
+  const handleUpdateRole = async (roleId: string, roleData: any): Promise<string | null> => {
     setLoading(true);
     try {
       const response = await fetch(`/api/admin/roles/${roleId}`, {
@@ -500,17 +542,22 @@ function RBACModule() {
         setNotification({ type: 'success', message: 'Role updated successfully' });
         setEditingRole(null);
         fetchRoles();
+        return null;
       } else {
-        setNotification({ type: 'error', message: result.error || 'Failed to update role' });
+        const msg = result.error || 'Failed to update role';
+        setNotification({ type: 'error', message: msg });
+        return msg;
       }
     } catch (error) {
-      setNotification({ type: 'error', message: 'Network error occurred' });
+      const msg = 'Network error occurred';
+      setNotification({ type: 'error', message: msg });
+      return msg;
     } finally {
       setLoading(false);
     }
   };
 
-  const handleAddRole = async (roleData: any) => {
+  const handleAddRole = async (roleData: any): Promise<string | null> => {
     setLoading(true);
     try {
       const response = await fetch('/api/admin/roles', {
@@ -523,12 +570,18 @@ function RBACModule() {
       if (response.ok) {
         setNotification({ type: 'success', message: 'Role created successfully' });
         setShowAddRoleModal(false);
+        setAddRoleDept('');
         fetchRoles();
+        return null;
       } else {
-        setNotification({ type: 'error', message: result.error || 'Failed to create role' });
+        const msg = result.error || 'Failed to create role';
+        setNotification({ type: 'error', message: msg });
+        return msg;
       }
     } catch (error) {
-      setNotification({ type: 'error', message: 'Network error occurred' });
+      const msg = 'Network error occurred';
+      setNotification({ type: 'error', message: msg });
+      return msg;
     } finally {
       setLoading(false);
     }
@@ -600,7 +653,13 @@ function RBACModule() {
         subtitle="Manage system roles and permissions across all departments"
         icon={Key}
         actions={
-          <button onClick={() => setShowAddRoleModal(true)} className={button.primary}>
+          <button
+            onClick={() => {
+              setAddRoleDept(selectedDepartment !== 'all' ? selectedDepartment : '');
+              setShowAddRoleModal(true);
+            }}
+            className={button.primary}
+          >
             <Plus size={16} /> Add Role
           </button>
         }
@@ -646,7 +705,13 @@ function RBACModule() {
         return (
           <>
             {hasUngrouped && (
-              <SectionCard title="System Roles" subtitle={`${ungroupedRoles.length} role${ungroupedRoles.length !== 1 ? 's' : ''}`} icon={Shield} tone="warning" pad="none">
+              <SectionCard
+                title={ungroupedRoles.some(r => r.source === 'custom') ? 'System & General Roles' : 'System Roles'}
+                subtitle={`${ungroupedRoles.length} role${ungroupedRoles.length !== 1 ? 's' : ''}`}
+                icon={Shield}
+                tone="warning"
+                pad="none"
+              >
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                   {ungroupedRoles.map((role) => (
                     <RoleCard key={role.id} role={role} onDelete={handleDeleteRole} onEdit={(r: any) => setEditingRole(r)} registry={registry} />
@@ -663,7 +728,10 @@ function RBACModule() {
                     <div className="bg-slate-50 dark:bg-slate-900/40 border border-dashed border-gray-200 dark:border-slate-700 rounded-2xl p-6 text-center">
                       <p className="text-sm text-gray-500 dark:text-gray-400">No roles defined for {dept.label} yet.</p>
                       <button
-                        onClick={() => setShowAddRoleModal(true)}
+                        onClick={() => {
+                          setAddRoleDept(dept.id);
+                          setShowAddRoleModal(true);
+                        }}
                         className="mt-2 text-xs font-bold text-[var(--color-accent-operations)] hover:underline"
                       >
                         + Create the first role
@@ -685,11 +753,12 @@ function RBACModule() {
 
       {showAddRoleModal && (
         <AddRoleModal 
-          onClose={() => setShowAddRoleModal(false)}
+          onClose={() => { setShowAddRoleModal(false); setAddRoleDept(''); }}
           onAddRole={handleAddRole}
           loading={loading}
           registry={registry}
           allPermissions={allPermissions}
+          initialDepartment={addRoleDept}
         />
       )}
       {editingRole && (
@@ -751,7 +820,7 @@ function RoleCard({ role, onDelete, onEdit, registry }: { role: any; onDelete: (
             <Key size={18} />
           </div>
           <div>
-            <h4 className="text-sm font-bold text-slate-900">{role.display_name || role.name}</h4>
+            <h4 className="text-sm font-bold text-slate-900 dark:text-white">{role.displayName || role.display_name || role.name}</h4>
             <p className="text-[10px] text-slate-400 font-mono">{role.name}</p>
           </div>
         </div>
@@ -792,13 +861,13 @@ function RoleCard({ role, onDelete, onEdit, registry }: { role: any; onDelete: (
             Superuser
           </span>
         )}
-        {role.role_label && (
-          <span className="px-2 py-0.5 rounded text-[8px] font-black uppercase bg-indigo-50 text-indigo-600">
-            {role.role_label}
+        {(role.roleLabel || role.role_label) && (
+          <span className="px-2 py-0.5 rounded text-[8px] font-black uppercase bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+            {role.roleLabel || role.role_label}
           </span>
         )}
         {permCount > 0 && (
-          <span className="px-2 py-0.5 rounded text-[8px] font-black uppercase bg-slate-100 text-slate-500">
+          <span className="px-2 py-0.5 rounded text-[8px] font-black uppercase bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300">
             {permCount} perms
           </span>
         )}
@@ -812,11 +881,11 @@ function RoleCard({ role, onDelete, onEdit, registry }: { role: any; onDelete: (
             {enabledModules.map((modId) => {
               const deptModules = role.department && getDynamicDepartmentModuleAccess(registry)[role.department] ? getDynamicDepartmentModuleAccess(registry)[role.department] : [];
               const mod = deptModules.find((m: any) => m.id === modId) || GENERIC_MODULE_ACCESS.find((m: any) => m.id === modId);
-              const access = role.module_access?.[modId];
+              const access = moduleAccess?.[modId];
               const isRead = typeof access === 'boolean' ? access : access?.read;
               const isEdit = typeof access === 'object' ? access?.edit : false;
               return (
-                <span key={modId} className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[9px] font-bold flex items-center gap-1 border border-emerald-100">
+                <span key={modId} className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[9px] font-bold flex items-center gap-1 border border-emerald-100 dark:border-emerald-500/20">
                   {mod?.icon || '📦'} {mod?.label || modId}
                   {isEdit && <span className="text-[8px] bg-indigo-500 text-white px-1 rounded">RW</span>}
                   {isRead && !isEdit && <span className="text-[8px] bg-slate-400 text-white px-1 rounded">R</span>}
@@ -831,7 +900,7 @@ function RoleCard({ role, onDelete, onEdit, registry }: { role: any; onDelete: (
       {permCount > 0 && (
         <button
           onClick={() => setExpanded(!expanded)}
-          className="text-[10px] font-bold text-indigo-600 hover:text-indigo-700 flex items-center gap-1 transition"
+          className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 flex items-center gap-1 transition"
         >
           {expanded ? 'Hide' : 'Show'} permissions ({permCount})
           <ChevronRight size={10} className={expanded ? 'rotate-90 transition' : 'transition'} />
@@ -840,12 +909,24 @@ function RoleCard({ role, onDelete, onEdit, registry }: { role: any; onDelete: (
 
       {expanded && permCount > 0 && (
         <div className="mt-3 space-y-2 max-h-48 overflow-y-auto pr-2">
+          {rbacCodes.length > 0 && (
+            <div className="bg-slate-50 dark:bg-slate-900/50 rounded-lg p-2.5 border border-slate-100 dark:border-slate-700">
+              <p className="text-[10px] font-black text-slate-600 dark:text-slate-300 uppercase mb-1.5">RBAC Permissions</p>
+              <div className="flex gap-1 flex-wrap">
+                {rbacCodes.map((code) => (
+                  <span key={code} className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[9px] font-bold border border-slate-200 dark:border-slate-700 font-mono">
+                    {code}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
           {permList.length > 0 && (
-            <div className="bg-slate-50 rounded-lg p-2.5 border border-slate-100">
-              <p className="text-[10px] font-black text-slate-600 uppercase mb-1.5">Permissions</p>
+            <div className="bg-slate-50 dark:bg-slate-900/50 rounded-lg p-2.5 border border-slate-100 dark:border-slate-700">
+              <p className="text-[10px] font-black text-slate-600 dark:text-slate-300 uppercase mb-1.5">Permissions</p>
               <div className="flex gap-1 flex-wrap">
                 {permList.map((code) => (
-                  <span key={code} className="px-1.5 py-0.5 rounded bg-white text-slate-600 text-[9px] font-bold border border-slate-200 font-mono">
+                  <span key={code} className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[9px] font-bold border border-slate-200 dark:border-slate-700 font-mono">
                     {code}
                   </span>
                 ))}
@@ -873,12 +954,44 @@ function RoleCard({ role, onDelete, onEdit, registry }: { role: any; onDelete: (
 // ---------- AUDIT LOGS ----------
 function AuditLogsModule() {
   const { structuredAuditLogs, systemUsers } = useERP();
+  const [liveLogs, setLiveLogs] = useState<SystemAuditLog[]>(structuredAuditLogs);
+  const [refreshing, setRefreshing] = useState(false);
   const [activeFilter, setActiveFilter] = useState<'All' | 'Critical' | 'High' | 'Medium' | 'Low'>('All');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedEvent, setSelectedEvent] = useState<any | null>(null);
 
+  React.useEffect(() => {
+    setLiveLogs(structuredAuditLogs);
+  }, [structuredAuditLogs]);
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      const res = await fetch('/api/audit/events?limit=500', { credentials: 'include' });
+      if (res.ok) {
+        const rows = await res.json();
+        if (Array.isArray(rows)) {
+          setLiveLogs(rows.map((r: any) => ({
+            id: r.id,
+            timestamp: r.created_at || r.timestamp || '',
+            userId: r.user_id || '',
+            userName: r.user_name || r.actor_name || r.user_email || 'Unknown',
+            action: r.action || '',
+            module: r.module || 'System',
+            details: r.details || '',
+            ipAddress: r.ip_address || '',
+          })));
+        }
+      }
+    } catch (e) {
+      console.error('Failed to refresh audit logs:', e);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   const auditEvents = useMemo(() => {
-    return structuredAuditLogs.map((log: SystemAuditLog) => ({
+    return liveLogs.map((log: SystemAuditLog) => ({
       id: log.id,
       time: log.timestamp ? log.timestamp.replace('T', ' ').substring(0, 19) : '',
       user: log.userName || 'Unknown',
@@ -888,16 +1001,40 @@ function AuditLogsModule() {
       details: log.details || '',
       ip: log.ipAddress || '—',
     }));
-  }, [structuredAuditLogs]);
+  }, [liveLogs]);
 
   const filtered = auditEvents.filter(e => {
     const matchesFilter = activeFilter === 'All' || e.severity === activeFilter;
+    const detailsText = typeof e.details === 'object' ? JSON.stringify(e.details) : String(e.details);
     const matchesSearch = !searchTerm ||
       e.user.toLowerCase().includes(searchTerm.toLowerCase()) ||
       e.action.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      e.details.toLowerCase().includes(searchTerm.toLowerCase());
+      detailsText.toLowerCase().includes(searchTerm.toLowerCase());
     return matchesFilter && matchesSearch;
   });
+
+  const handleExportCsv = () => {
+    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const header = ['Timestamp', 'User', 'Action', 'Module', 'Severity', 'IP', 'Details'].join(',');
+    const rows = filtered.map((e) =>
+      [
+        esc(e.time),
+        esc(e.user),
+        esc(e.action),
+        esc(e.module),
+        esc(e.severity),
+        esc(e.ip),
+        esc(typeof e.details === 'object' ? JSON.stringify(e.details) : e.details),
+      ].join(',')
+    );
+    const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `audit-logs-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const criticalCount = auditEvents.filter(e => e.severity === 'Critical').length;
   const highCount = auditEvents.filter(e => e.severity === 'High').length;
@@ -913,8 +1050,8 @@ function AuditLogsModule() {
         subtitle="System security and activity monitoring"
         icon={FileSearch}
         actions={
-          <button className={button.secondary} onClick={() => window.location.reload()}>
-            <RefreshCw size={16} /> Refresh
+          <button className={button.secondary} onClick={handleRefresh} disabled={refreshing}>
+            <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} /> {refreshing ? 'Refreshing...' : 'Refresh'}
           </button>
         }
       />
@@ -944,7 +1081,7 @@ function AuditLogsModule() {
             <input type="text" placeholder="Search audit log..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)}
               className="pl-9 pr-4 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none w-48 focus:w-64 transition-all focus:ring-1 focus:ring-[var(--color-accent-operations)]" />
           </div>
-          <button className={button.secondary}>
+          <button type="button" onClick={handleExportCsv} className={button.secondary}>
             <Download size={14} /> Export
           </button>
         </div>
@@ -1126,8 +1263,8 @@ function SecuritySettingsModule() {
       />
 
       {saveStatus === 'success' && (
-        <div className="p-4 rounded-xl text-sm font-bold flex items-center gap-2 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-100 dark:border-emerald-500/20">
-          <CheckCircle2 size={16} /> Security settings saved successfully
+        <div className="p-4 rounded-xl text-sm font-bold flex items-center gap-2 bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-500/20">
+          <CheckCircle2 size={16} /> Security policy change submitted for executive approval.
         </div>
       )}
 
@@ -1361,7 +1498,7 @@ function AddUserModal({ onClose, onAddUser, loading }: { onClose: () => void; on
                       <React.Fragment key={dept.id}>
                         {deptRoles.map((r: any) => (
                           <option key={r.id} value={`custom_${r.id}`}>
-                            {dept.icon} {r.role_label || r.display_name} ({dept.label})
+                            {dept.icon} {r.roleLabel || r.role_label || r.displayName || r.display_name} ({dept.label})
                           </option>
                         ))}
                       </React.Fragment>
@@ -1370,7 +1507,7 @@ function AddUserModal({ onClose, onAddUser, loading }: { onClose: () => void; on
                   {customRoles.filter((r: any) => !r.department).length > 0 && (
                     customRoles.filter((r: any) => !r.department).map((r: any) => (
                       <option key={r.id} value={`custom_${r.id}`}>
-                        {r.role_label || r.display_name} (General)
+                        {r.roleLabel || r.role_label || r.displayName || r.display_name} (General)
                       </option>
                     ))
                   )}
@@ -1493,16 +1630,16 @@ function EditUserModal({ user, onClose, onUpdateUser, loading }: { user: any; on
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-2xl w-full max-w-md shadow-2xl max-h-[90vh] overflow-y-auto">
-        <div className="sticky top-0 bg-white px-6 py-4 border-b border-slate-100 flex justify-between items-center z-10">
+      <div className="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-2xl w-full max-w-md shadow-2xl max-h-[90vh] overflow-y-auto">
+        <div className="sticky top-0 bg-white dark:bg-slate-800 px-6 py-4 border-b border-slate-100 dark:border-slate-700 flex justify-between items-center z-10">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-indigo-50 flex items-center justify-center">
-              <Edit2 size={16} className="text-indigo-600" />
+            <div className="w-8 h-8 rounded-xl bg-indigo-50 dark:bg-indigo-900/30 flex items-center justify-center">
+              <Edit2 size={16} className="text-indigo-600 dark:text-indigo-400" />
             </div>
-            <h3 className="text-base font-black text-slate-900">Edit User</h3>
+            <h3 className="text-base font-black text-slate-900 dark:text-white">Edit User</h3>
           </div>
-          <button onClick={onClose} className="p-2 hover:bg-slate-100 rounded-lg transition">
-            <X size={18} className="text-slate-500" />
+          <button onClick={onClose} className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition">
+            <X size={18} className="text-slate-500 dark:text-slate-400" />
           </button>
         </div>
 
@@ -1578,7 +1715,7 @@ function EditUserModal({ user, onClose, onUpdateUser, loading }: { user: any; on
                       <React.Fragment key={dept.id}>
                         {deptRoles.map((r: any) => (
                           <option key={r.id} value={`custom_${r.id}`}>
-                            {dept.icon} {r.role_label || r.display_name} ({dept.label})
+                            {dept.icon} {r.roleLabel || r.role_label || r.displayName || r.display_name} ({dept.label})
                           </option>
                         ))}
                       </React.Fragment>
@@ -1587,7 +1724,7 @@ function EditUserModal({ user, onClose, onUpdateUser, loading }: { user: any; on
                   {customRoles.filter((r: any) => !r.department).length > 0 && (
                     customRoles.filter((r: any) => !r.department).map((r: any) => (
                       <option key={r.id} value={`custom_${r.id}`}>
-                        {r.role_label || r.display_name} (General)
+                        {r.roleLabel || r.role_label || r.displayName || r.display_name} (General)
                       </option>
                     ))
                   )}
@@ -1659,16 +1796,38 @@ function EditUserModal({ user, onClose, onUpdateUser, loading }: { user: any; on
 }
 
 // ---------- ADD ROLE MODAL ----------
-function AddRoleModal({ onClose, onAddRole, loading, registry, allPermissions }: { onClose: () => void; onAddRole: (roleData: any) => void; loading: boolean; registry?: any; allPermissions?: any[] }) {
+const DEPT_CATEGORY_MAP: Record<string, string> = {
+  fnb: 'food_beverage', frontoffice: 'front_office', housekeeping: 'housekeeping',
+  engineering: 'engineering', finance: 'finance', hr: 'hr', inventory: 'inventory',
+  sales: 'sales', procurement: 'sales', operations: 'operations',
+};
+
+const slugifyRoleName = (display: string, dept?: string) => {
+  const base = display.toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  if (!base) return '';
+  return dept && !base.startsWith(`${dept}_`) ? `${dept}_${base}` : base;
+};
+
+function AddRoleModal({ onClose, onAddRole, loading, registry, allPermissions, initialDepartment = '' }: {
+  onClose: () => void;
+  onAddRole: (roleData: any) => Promise<string | null> | void;
+  loading: boolean;
+  registry?: any;
+  allPermissions?: any[];
+  initialDepartment?: string;
+}) {
   const [selectedPerms, setSelectedPerms] = useState<Set<string>>(new Set());
+  const [permSearch, setPermSearch] = useState('');
+  const [nameTouched, setNameTouched] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     name: '',
     displayName: '',
     description: '',
     roleLabel: '',
-    department: '' as string,
-    category: 'custom' as const,
-    moduleAccess: {} as Record<string, any>, // Support both boolean and ModuleAccessLevel
+    department: initialDepartment,
+    category: (DEPT_CATEGORY_MAP[initialDepartment] || 'custom') as string,
+    moduleAccess: {} as Record<string, any>,
     isSystemRole: false
   });
 
@@ -1684,21 +1843,24 @@ function AddRoleModal({ onClose, onAddRole, loading, registry, allPermissions }:
   };
 
   const handleDepartmentChange = (deptId: string) => {
-    const catMap: Record<string, string> = {
-      fnb: 'food_beverage', frontoffice: 'front_office', housekeeping: 'housekeeping',
-      engineering: 'engineering', finance: 'finance', hr: 'hr', inventory: 'inventory',
-      sales: 'sales', procurement: 'sales', operations: 'operations'
-    };
     setFormData(prev => ({
       ...prev,
       department: deptId,
-      category: (catMap[deptId] || 'custom') as any,
+      category: DEPT_CATEGORY_MAP[deptId] || 'custom',
+      name: !nameTouched && prev.displayName ? slugifyRoleName(prev.displayName, deptId) : prev.name,
     }));
   };
 
   const filteredPermissions = useMemo(() => {
-    return filterPermissionsByDepartment(allPermissions || [], formData.department, registry);
-  }, [allPermissions, formData.department, registry]);
+    const deptPerms = filterPermissionsByDepartment(allPermissions || [], formData.department, registry);
+    const q = permSearch.trim().toLowerCase();
+    if (!q) return deptPerms;
+    return deptPerms.filter((p: any) =>
+      String(p.code || '').toLowerCase().includes(q) ||
+      String(p.module || '').toLowerCase().includes(q) ||
+      String(p.description || '').toLowerCase().includes(q)
+    );
+  }, [allPermissions, formData.department, registry, permSearch]);
 
   const permissionsByModule = useMemo(() => {
     const grouped: Record<string, any[]> = {};
@@ -1719,7 +1881,7 @@ function AddRoleModal({ onClose, onAddRole, loading, registry, allPermissions }:
     });
   };
 
-  const toggleModule = (module: string, perms: any[]) => {
+  const toggleModule = (_module: string, perms: any[]) => {
     const allCodes = perms.map(p => p.code);
     const allSelected = allCodes.every(c => selectedPerms.has(c));
     setSelectedPerms(prev => {
@@ -1733,9 +1895,18 @@ function AddRoleModal({ onClose, onAddRole, loading, registry, allPermissions }:
     });
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const selectAllFiltered = () => {
+    setSelectedPerms(prev => {
+      const next = new Set(prev);
+      filteredPermissions.forEach((p: any) => next.add(p.code));
+      return next;
+    });
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    onAddRole({
+    setFormError(null);
+    const err = await onAddRole({
       name: formData.name,
       displayName: formData.displayName,
       description: formData.description,
@@ -1746,6 +1917,7 @@ function AddRoleModal({ onClose, onAddRole, loading, registry, allPermissions }:
       rbacPermissionCodes: Array.from(selectedPerms),
       isSystemRole: formData.isSystemRole
     });
+    if (typeof err === 'string' && err) setFormError(err);
   };
 
   return (
@@ -1764,6 +1936,12 @@ function AddRoleModal({ onClose, onAddRole, loading, registry, allPermissions }:
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-5">
+          {formError && (
+            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 text-xs font-bold text-rose-700 dark:text-rose-300 flex items-center gap-2">
+              <AlertTriangle size={14} className="shrink-0" />
+              <span>{formError}</span>
+            </div>
+          )}
           <div>
             <label className="block text-[10px] font-mono uppercase text-slate-400 font-black tracking-widest mb-2">Department</label>
             <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
@@ -1787,25 +1965,35 @@ function AddRoleModal({ onClose, onAddRole, loading, registry, allPermissions }:
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-[10px] font-mono uppercase text-slate-400 font-black tracking-widest mb-2">Role Name (Internal)</label>
-              <input
-                type="text"
-                required
-                value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-300 outline-none font-mono transition"
-                placeholder="fb_waiter"
-              />
-            </div>
-            <div>
               <label className="block text-[10px] font-mono uppercase text-slate-400 font-black tracking-widest mb-2">Display Name</label>
               <input
                 type="text"
                 required
                 value={formData.displayName}
-                onChange={(e) => setFormData({ ...formData, displayName: e.target.value })}
-                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-300 outline-none transition"
+                onChange={(e) => {
+                  const displayName = e.target.value;
+                  setFormData(prev => ({
+                    ...prev,
+                    displayName,
+                    name: nameTouched ? prev.name : slugifyRoleName(displayName, prev.department),
+                  }));
+                }}
+                className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-300 outline-none transition"
                 placeholder="Waiter"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-mono uppercase text-slate-400 font-black tracking-widest mb-2">Role Name (Internal)</label>
+              <input
+                type="text"
+                required
+                value={formData.name}
+                onChange={(e) => {
+                  setNameTouched(true);
+                  setFormData({ ...formData, name: e.target.value });
+                }}
+                className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-300 outline-none font-mono transition"
+                placeholder="fnb_waiter"
               />
             </div>
           </div>
@@ -1839,15 +2027,45 @@ function AddRoleModal({ onClose, onAddRole, loading, registry, allPermissions }:
 
           {/* RBAC Permissions */}
           <div>
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <label className="block text-[10px] font-mono uppercase text-slate-400 font-black tracking-widest">
                 RBAC Permissions ({selectedPerms.size} selected)
               </label>
-              {formData.department && (
-                <span className="text-[9px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">
-                  Filtered: {DEPARTMENTS.find(d => d.id === formData.department)?.label || formData.department}
-                </span>
-              )}
+              <div className="flex items-center gap-2">
+                {formData.department && (
+                  <span className="text-[9px] font-bold text-indigo-600 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-500/15 px-2 py-0.5 rounded-full">
+                    Filtered: {DEPARTMENTS.find(d => d.id === formData.department)?.label || formData.department}
+                  </span>
+                )}
+                {filteredPermissions.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={selectAllFiltered}
+                    className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                  >
+                    Select all
+                  </button>
+                )}
+                {selectedPerms.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPerms(new Set())}
+                    className="text-[10px] font-bold text-slate-500 hover:text-rose-600"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="relative mb-3">
+              <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={permSearch}
+                onChange={(e) => setPermSearch(e.target.value)}
+                placeholder="Filter permissions by code or module..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white outline-none focus:border-indigo-400"
+              />
             </div>
             <div className="space-y-3 max-h-64 overflow-y-auto pr-2">
               {Object.entries(permissionsByModule).map(([module, perms]) => {
@@ -1910,7 +2128,7 @@ function AddRoleModal({ onClose, onAddRole, loading, registry, allPermissions }:
             </div>
           </div>
 
-          <div className="flex gap-3 pt-2 sticky bottom-0 bg-white -mx-6 px-6 py-3 border-t border-slate-100">
+          <div className="flex gap-3 pt-2 sticky bottom-0 bg-white dark:bg-slate-800 -mx-6 px-6 py-3 border-t border-slate-100 dark:border-slate-700">
             <button
               type="button"
               onClick={onClose}
@@ -1937,7 +2155,7 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, loading, r
   role: any;
   allPermissions: any[];
   onClose: () => void;
-  onUpdateRole: (roleId: string, roleData: any) => void;
+  onUpdateRole: (roleId: string, roleData: any) => Promise<string | null> | void;
   loading: boolean;
   registry?: any;
 }) {
@@ -1949,6 +2167,8 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, loading, r
         ? role.permissions
         : Object.values(role.permissions || {}).flat() as string[]);
   const [selectedPerms, setSelectedPerms] = useState<Set<string>>(new Set(existingPerms));
+  const [permSearch, setPermSearch] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     name: role.name || '',
     displayName: role.displayName || role.display_name || role.name || '',
@@ -1960,8 +2180,23 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, loading, r
   });
 
   const filteredPermissions = useMemo(() => {
-    return filterPermissionsByDepartment(allPermissions, formData.department, registry);
-  }, [allPermissions, formData.department, registry]);
+    const deptPerms = filterPermissionsByDepartment(allPermissions, formData.department, registry);
+    const q = permSearch.trim().toLowerCase();
+    if (!q) return deptPerms;
+    return deptPerms.filter((p: any) =>
+      String(p.code || '').toLowerCase().includes(q) ||
+      String(p.module || '').toLowerCase().includes(q) ||
+      String(p.description || '').toLowerCase().includes(q)
+    );
+  }, [allPermissions, formData.department, registry, permSearch]);
+
+  const selectAllFiltered = () => {
+    setSelectedPerms(prev => {
+      const next = new Set(prev);
+      filteredPermissions.forEach((p: any) => next.add(p.code));
+      return next;
+    });
+  };
 
   const permissionsByModule = useMemo(() => {
     const grouped: Record<string, any[]> = {};
@@ -2011,18 +2246,21 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, loading, r
     });
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    onUpdateRole(role.id, {
+    setFormError(null);
+    const err = await onUpdateRole(role.id, {
       name: formData.name,
       displayName: formData.displayName,
       description: formData.description,
       roleLabel: formData.roleLabel || undefined,
       department: formData.department || undefined,
+      category: DEPT_CATEGORY_MAP[formData.department] || role.category || 'custom',
       rbacPermissionCodes: Array.from(selectedPerms),
       moduleAccess: formData.moduleAccess,
       is_active: formData.isActive,
     });
+    if (typeof err === 'string' && err) setFormError(err);
   };
 
   return (
@@ -2041,6 +2279,12 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, loading, r
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-5">
+          {formError && (
+            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 text-xs font-bold text-rose-700 dark:text-rose-300 flex items-center gap-2">
+              <AlertTriangle size={14} className="shrink-0" />
+              <span>{formError}</span>
+            </div>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-[10px] font-mono uppercase text-slate-400 font-black tracking-widest mb-2">Role Name (Internal)</label>
@@ -2125,15 +2369,45 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, loading, r
 
           {/* RBAC Permissions */}
           <div>
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <label className="block text-[10px] font-mono uppercase text-slate-400 font-black tracking-widest">
                 RBAC Permissions ({selectedPerms.size} selected)
               </label>
-              {formData.department && (
-                <span className="text-[9px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">
-                  Filtered: {DEPARTMENTS.find(d => d.id === formData.department)?.label || formData.department}
-                </span>
-              )}
+              <div className="flex items-center gap-2">
+                {formData.department && (
+                  <span className="text-[9px] font-bold text-indigo-600 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-500/15 px-2 py-0.5 rounded-full">
+                    Filtered: {DEPARTMENTS.find(d => d.id === formData.department)?.label || formData.department}
+                  </span>
+                )}
+                {filteredPermissions.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={selectAllFiltered}
+                    className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                  >
+                    Select all
+                  </button>
+                )}
+                {selectedPerms.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPerms(new Set())}
+                    className="text-[10px] font-bold text-slate-500 hover:text-rose-600"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="relative mb-3">
+              <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={permSearch}
+                onChange={(e) => setPermSearch(e.target.value)}
+                placeholder="Filter permissions by code or module..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white outline-none focus:border-indigo-400"
+              />
             </div>
             <div className="space-y-3 max-h-64 overflow-y-auto pr-2">
               {Object.entries(permissionsByModule).map(([module, perms]) => {
@@ -2196,7 +2470,7 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, loading, r
             </div>
           </div>
 
-          <div className="flex gap-3 pt-2 sticky bottom-0 bg-white -mx-6 px-6 py-3 border-t border-slate-100">
+          <div className="flex gap-3 pt-2 sticky bottom-0 bg-white dark:bg-slate-800 -mx-6 px-6 py-3 border-t border-slate-100 dark:border-slate-700">
             <button
               type="button"
               onClick={onClose}

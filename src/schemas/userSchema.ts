@@ -10,6 +10,8 @@ export const userApiSchema = z.object({
   role: z.string().min(1, 'Role is required').default('guest'),
   custom_role_id: z.string().optional().nullable(),
   department: z.string().optional(),
+  mobile_number: z.string().optional().nullable(),
+  force_password_change: z.boolean().optional(),
   is_active: z.boolean().default(true),
   allowed_tabs: z.array(z.string()).optional(),
   allowed_settings: z.record(z.string(), z.boolean()).optional(),
