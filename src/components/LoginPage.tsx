@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { 
   Building2, 
   Key, 
@@ -13,20 +14,35 @@ import {
   Eye, 
   EyeOff, 
   CheckCircle2, 
-  AlertCircle
+  AlertCircle,
+  Sparkles
 } from 'lucide-react';
 import { User } from '../types/erp';
 import { login, forgotPassword } from '../lib/auth';
 import { loginSchema } from '../schemas/validationSchemas';
 import { usePublicSettings } from './PublicPortal/shared';
+import { isDemoMode, exitDemoMode } from '../lib/demoMode';
 import { z } from 'zod';
 
 
 interface LoginPageProps {
   onLoginSuccess: (user: User, forcePasswordChange?: boolean) => void;
+  onDemoLogin?: () => void;
 }
 
-export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
+export default function LoginPage({ onLoginSuccess, onDemoLogin }: LoginPageProps) {
+  const [searchParams] = useSearchParams();
+  const demoActive = isDemoMode();
+  const demoTriggeredRef = useRef(false);
+
+  // /login?demo=1 — landing-page "Try Demo" CTAs land here and jump straight
+  // into the interactive demo (no credentials required).
+  useEffect(() => {
+    if (searchParams.get('demo') === '1' && onDemoLogin && !demoTriggeredRef.current) {
+      demoTriggeredRef.current = true;
+      onDemoLogin();
+    }
+  }, [searchParams, onDemoLogin]);
   const publicSettings = usePublicSettings();
   const brandLogo = publicSettings.erpLogo || '';
   const brandTitle = publicSettings.erpName || 'SELEDA';
@@ -257,6 +273,34 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
               )}
             </button>
           </form>
+
+          {onDemoLogin && (
+            <div className="mt-5 pt-5 border-t border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={onDemoLogin}
+                className="w-full py-3 bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white font-sans font-semibold text-sm rounded-xl transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer smooth-transition border border-slate-700 dark:border-slate-600"
+              >
+                <Sparkles size={16} className="text-amber-400" />
+                <span>Try Interactive Demo</span>
+              </button>
+              <p className="mt-2.5 text-center text-[11px] text-slate-400 dark:text-slate-500 font-sans">
+                No account needed — explore every department with sample data. Nothing is saved.
+              </p>
+            </div>
+          )}
+
+          {demoActive && (
+            <div className="mt-4 text-center">
+              <button
+                type="button"
+                onClick={() => { exitDemoMode(); window.location.assign('/'); }}
+                className="text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 underline transition"
+              >
+                Exit demo mode
+              </button>
+            </div>
+          )}
         </div>
 
       </div>

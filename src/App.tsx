@@ -22,6 +22,8 @@ const KDSInstanceManagement = lazy(() => import('./components/FoodBeverage/KDSIn
 import { SideNavigation } from './components/Shared/SideNavigation';
 import { ErpLayout, ErpIndexRedirect } from './components/Shared/ErpLayout';
 import { DepartmentRoute } from './components/Shared/DepartmentRoute';
+import { DepartmentSwitcher } from './components/Shared/DepartmentSwitcher';
+import { isDemoMode, enterDemoMode, exitDemoMode, createDemoUser } from './lib/demoMode';
 import { TenantSwitcher } from './components/Shared/TenantSwitcher';
 import { SuperAdminPortal } from './components/Admin/SuperAdminPortal';
 import { DEPARTMENT_BY_KEY, DEPARTMENT_BY_SEGMENT, getDefaultErpPath, getDeptAccentClass, type DepartmentKey } from './config/departments';
@@ -157,8 +159,8 @@ function POSLoginRoute({ onLoginSuccess }: { onLoginSuccess: (user: any) => void
   return <POSLoginPage onLoginSuccess={onLoginSuccess} />;
 }
 
-function LoginRoute({ onLoginSuccess }: { onLoginSuccess: (user: User, forcePasswordChange?: boolean) => void }) {
-  return <LoginPage onLoginSuccess={onLoginSuccess} />;
+function LoginRoute({ onLoginSuccess, onDemoLogin }: { onLoginSuccess: (user: User, forcePasswordChange?: boolean) => void; onDemoLogin?: () => void }) {
+  return <LoginPage onLoginSuccess={onLoginSuccess} onDemoLogin={onDemoLogin} />;
 }
 
 /** The booking engine now lives inside the public portal; keep old /booking links working. */
@@ -272,8 +274,39 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
 
   const { systemUsers, syncUserProfile } = useERP();
   const sessionVerifiedRef = useRef(false);
+  const demoUserSetRef = useRef(false);
+
+  const applyDemoUser = React.useCallback(() => {
+    const demoUser = createDemoUser();
+    setCurrentUser(demoUser);
+    syncUserProfile({
+      id: demoUser.id,
+      name: demoUser.name,
+      email: demoUser.email,
+      role: demoUser.role,
+      roleDescription: demoUser.roleDescription,
+      avatar: demoUser.avatarInitials,
+      lastLogin: demoUser.lastLogin || new Date().toISOString(),
+      department: demoUser.department,
+      status: demoUser.status,
+    });
+  }, [syncUserProfile]);
 
   React.useEffect(() => {
+    // Interactive demo: no server session exists — the client-side mocks
+    // (see lib/demoMode.ts) serve all data, so we inject the demo user
+    // directly instead of calling verifySession.
+    if (isDemoMode()) {
+      enterDemoMode();
+      sessionVerifiedRef.current = true;
+      if (!demoUserSetRef.current) {
+        demoUserSetRef.current = true;
+        applyDemoUser();
+      }
+      if (!sessionChecked) setSessionChecked(true);
+      return;
+    }
+    demoUserSetRef.current = false;
     if (sessionVerifiedRef.current) return;
     const path = location.pathname;
     const skipVerify = path === '/'
@@ -470,7 +503,30 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
     refreshAllData();
   };
 
+  const handleDemoLogin = () => {
+    enterDemoMode();
+    sessionVerifiedRef.current = true;
+    demoUserSetRef.current = true;
+    setSessionChecked(true);
+    applyDemoUser();
+    const redirect = new URLSearchParams(location.search).get('redirect');
+    navigate(redirect && redirect.startsWith('/') && !redirect.startsWith('//') ? redirect : '/erp/frontoffice');
+    refreshAllData();
+  };
+
+  const handleExitDemo = () => {
+    exitDemoMode();
+    demoUserSetRef.current = false;
+    sessionVerifiedRef.current = false;
+    setCurrentUser(null);
+    navigate('/login');
+  };
+
   const handleLogout = async () => {
+    if (isDemoMode()) {
+      handleExitDemo();
+      return;
+    }
     await logout();
     setCurrentUser(null);
   };
@@ -1119,6 +1175,28 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
       {/* MAIN CONTENT AREA — wrapped in the active department's accent class
           on ERP routes so portal buttons adopt the department's signature color */}
       <div className={`flex-1 flex flex-col min-w-0 ${isErpRoute ? activeAccentClass : ''}`}>
+        {/* Demo-mode banner: explains the sandbox and offers the department
+            switcher so prospects can jump between portals. */}
+        {isDemoMode() && currentUser && (
+          <div className="sticky top-0 z-40 flex items-center gap-3 px-4 py-2 bg-amber-400 text-slate-950 text-xs font-sans font-semibold border-b border-amber-500 shadow-sm">
+            <Sparkles size={14} className="shrink-0" />
+            <span className="truncate">Interactive demo — sample data only, nothing is saved.</span>
+            <div className="ml-auto flex items-center gap-2 shrink-0">
+              <DepartmentSwitcher
+                currentUser={currentUser}
+                activeSegment={DEPARTMENT_BY_KEY[activeDept]?.urlSegment}
+                moduleToggles={moduleToggles}
+                hasModuleAccess={hasModuleAccess}
+              />
+              <button
+                onClick={handleExitDemo}
+                className="px-2.5 py-1 rounded-lg bg-slate-950/10 hover:bg-slate-950/20 text-[11px] font-bold transition cursor-pointer"
+              >
+                Exit demo
+              </button>
+            </div>
+          </div>
+        )}
         {/* RENDER CHOSEN COMPONENT PORTALS */}
         <Suspense fallback={<div className="flex-1 flex items-center justify-center min-h-[40vh] text-sm text-stone-400">Loading…</div>}>
         <Routes>
@@ -1128,7 +1206,7 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
               !sessionChecked ? (
                 <div className="flex-1 flex items-center justify-center bg-slate-950 text-slate-300 text-sm">Verifying secure session...</div>
               ) : (
-                <LoginRoute onLoginSuccess={handleLoginSuccess} />
+                <LoginRoute onLoginSuccess={handleLoginSuccess} onDemoLogin={handleDemoLogin} />
               )
             } 
           />
@@ -1318,12 +1396,15 @@ export default function App() {
   const isStandaloneAdminRoute = location.pathname === '/admin' || location.pathname.startsWith('/admin/');
   const isPublicRoute = ['/public-portal', '/booking', '/guest', '/guest-portal', '/pos/login']
     .some(p => location.pathname === p || location.pathname.startsWith(`${p}/`));
-  const erpDataEnabled = erpAuthenticated && !apexHost && !isStandaloneAdminRoute && !isPublicRoute;
+  const erpDataEnabled = erpAuthenticated && (!apexHost || isDemoMode()) && !isStandaloneAdminRoute && !isPublicRoute;
+  // Interactive demo runs entirely client-side, so it is allowed to render
+  // the full ERP shell even on the apex marketing domain.
+  const demoActive = isDemoMode();
 
   return (
     <ErrorBoundary onError={(error, errorInfo) => console.error('App Error:', error, errorInfo)}>
       <AppProviders enabled={erpDataEnabled}>
-        {apexHost ? (
+        {apexHost && !demoActive ? (
           <Suspense fallback={<div className="min-h-screen bg-slate-950 flex items-center justify-center text-slate-300 text-sm">Loading…</div>}>
             <Routes>
               <Route path="/login" element={<MasterHotelERP onErpAuthChange={setErpAuthenticated} />} />

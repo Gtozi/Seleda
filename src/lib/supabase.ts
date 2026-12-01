@@ -25,8 +25,18 @@ if (!isKeyConfigured) {
   );
 }
 
-// Set up the Supabase Client. If config is missing, create a mock client structure to avoid crashing.
-export const supabase = isKeyConfigured
+// Interactive demo mode (src/lib/demoMode.ts) swaps the data layer for an
+// in-memory mock by populating these hooks — works for both the real client
+// and the unconfigured fallback proxy below.
+export const demoHooks: {
+  enabled: boolean;
+  from?: (table: string) => any;
+  channel?: (name: string) => any;
+  auth?: any;
+  rpc?: (...args: any[]) => Promise<{ data: any; error: any }>;
+} = { enabled: false };
+
+const realSupabase = isKeyConfigured
   ? createClient(supabaseUrl, supabaseAnonKey, {
       auth: {
         persistSession: true,
@@ -62,6 +72,22 @@ export const supabase = isKeyConfigured
         },
       }
     ) as ReturnType<typeof createClient>);
+
+// Demo-aware wrapper: when demoHooks.enabled is set (interactive demo mode),
+// `from` / `channel` / `auth` / `rpc` resolve to the in-memory mock instead of
+// the real client. All other properties delegate to the real client.
+export const supabase = new Proxy(realSupabase, {
+  get(target, prop) {
+    if (demoHooks.enabled) {
+      if (prop === 'from' && demoHooks.from) return demoHooks.from;
+      if (prop === 'channel' && demoHooks.channel) return demoHooks.channel;
+      if (prop === 'auth' && demoHooks.auth) return demoHooks.auth;
+      if (prop === 'rpc' && demoHooks.rpc) return demoHooks.rpc;
+    }
+    const value = Reflect.get(target, prop);
+    return typeof value === 'function' ? value.bind(target) : value;
+  },
+}) as ReturnType<typeof createClient>;
 
 export const hasSupabaseConfig = isKeyConfigured;
 export const hasUserCustomKeys = Boolean(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY);

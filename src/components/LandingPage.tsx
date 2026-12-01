@@ -178,6 +178,12 @@ export default function LandingPage() {
                 {config.signInLabel}
               </Link>
             )}
+            <Link
+              to="/login?demo=1"
+              className="px-3.5 py-2 text-xs sm:text-sm font-semibold text-amber-300 hover:text-amber-200 border border-amber-400/40 hover:border-amber-300/70 rounded-xl transition flex items-center gap-1.5"
+            >
+              <Sparkles size={14} /> Try Demo
+            </Link>
             <a
               href={config.subscribeEnabled ? '#subscribe' : '#contact'}
               className="px-4 py-2 text-xs sm:text-sm font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-xl transition shadow-lg shadow-amber-500/20"
@@ -215,6 +221,12 @@ export default function LandingPage() {
             >
               {config.heroSecondaryCta}
             </a>
+            <Link
+              to="/login?demo=1"
+              className="px-6 py-3.5 bg-transparent hover:bg-amber-400/10 text-amber-300 border border-amber-400/40 font-semibold text-sm rounded-xl transition flex items-center gap-2"
+            >
+              <Sparkles size={16} /> Try Live Demo
+            </Link>
           </div>
 
           {config.heroStats.length > 0 && (
