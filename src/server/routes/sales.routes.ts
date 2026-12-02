@@ -3,6 +3,13 @@ import { randomUUID } from 'crypto';
 import { authenticate, requirePermission } from '../middleware/auth';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 import { dispatchEmail, dispatchSMS } from '../services/salesMessageDispatch';
+import { getGlobalSettings, invalidateGlobalSettingsCache } from '../services/settingsService';
+import { mergeTenantErpSettings } from './settings.routes';
+import { invalidateTenantCache } from '../middleware/tenant';
+import { isAdminSubdomain } from '../middleware/subdomain';
+import { invalidateTenantScopeCache } from '../services/tenantScope';
+import { writeAuditEvent } from '../services/sessionService';
+import { filterKnownColumns } from '../services/sharedServices';
 
 const router = Router();
 
@@ -1702,6 +1709,254 @@ router.delete('/public-gallery/:id', authenticate, requirePermission('sales:writ
   }
 
   return res.status(404).json({ error: 'Gallery item not found' });
+});
+
+// =====================
+// Subdomain Public Page & Property Public Profile (Sales-accessible)
+// =====================
+const PUBLIC_PAGE_FIELD_MAP: Record<string, string> = {
+  heroImageUrl: 'hero_image_url',
+  hotelLogo: 'hotel_logo',
+  publicFavicon: 'public_favicon',
+  customHotelName: 'custom_hotel_name',
+  customHotelAddress: 'custom_hotel_address',
+  publicTagline: 'public_tagline',
+  contactPhone: 'contact_phone',
+  contactEmail: 'contact_email',
+  bookingHeroTitle: 'booking_hero_title',
+  bookingHeroDescription: 'booking_hero_description',
+  bookingHeaderSubtitle: 'booking_header_subtitle',
+  bookingTerms: 'booking_terms',
+};
+const IMAGE_FIELD_KEYS = new Set(['heroImageUrl', 'hotelLogo', 'publicFavicon']);
+const IMAGE_VALUE_RE = /^(https?:\/\/|data:image\/[a-zA-Z0-9.+-]+;base64,)/i;
+
+function resolveSalesTenantId(req: any): string | null {
+  if (req.user?.isSuperAdmin && isAdminSubdomain(req)) return null;
+  return req.tenant?.id || req.user?.activeTenantId || null;
+}
+
+function formatPublicPageSettings(merged: Record<string, any>, tenantSettings?: Record<string, any> | null) {
+  return {
+    heroImageUrl: merged.hero_image_url || '',
+    hotelLogo: merged.hotel_logo || tenantSettings?.logoUrl || '',
+    publicFavicon: merged.public_favicon || '',
+    customHotelName: merged.custom_hotel_name || '',
+    customHotelAddress: merged.custom_hotel_address || '',
+    publicTagline: merged.public_tagline || '',
+    contactPhone: merged.contact_phone || '',
+    contactEmail: merged.contact_email || '',
+    bookingHeroTitle: merged.booking_hero_title || 'Find your perfect stay',
+    bookingHeroDescription: merged.booking_hero_description || 'Book directly with us for the best available rates, personalized service, and instant confirmation.',
+    bookingHeaderSubtitle: merged.booking_header_subtitle || 'Direct Reservations',
+    bookingTerms: merged.booking_terms || '',
+  };
+}
+
+router.get('/public-page', authenticate, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
+
+  const tenantId = resolveSalesTenantId(req);
+  const [rawGlobal, propsResult, tenantResult] = await Promise.all([
+    getGlobalSettings(),
+    supabaseAdmin
+      .from('properties')
+      .select('id, property_name, property_code, property_type, star_rating, contact_email, contact_phone, address, metadata')
+      .eq('is_active', true)
+      .order('property_name'),
+    tenantId
+      ? supabaseAdmin.from('tenants').select('id, name, code, settings').eq('id', tenantId).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+  ]);
+
+  if (propsResult.error) return res.status(500).json({ error: propsResult.error.message });
+  if (tenantResult.error) return res.status(500).json({ error: tenantResult.error.message });
+
+  const tenantRow = tenantResult.data as any;
+  const tenantSettings = tenantRow?.settings || (req.tenant?.id === tenantId ? req.tenant?.settings : null) || null;
+  const merged = mergeTenantErpSettings(rawGlobal || {}, tenantSettings);
+
+  return res.json({
+    settings: formatPublicPageSettings(merged, tenantSettings),
+    tenant: tenantRow ? { id: tenantRow.id, name: tenantRow.name, code: tenantRow.code } : null,
+    properties: propsResult.data || [],
+  });
+});
+
+router.patch('/public-page', authenticate, requirePermission('sales:write'), async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
+
+  const body = req.body || {};
+  const updates: Record<string, string> = {};
+
+  for (const [camelKey, snakeKey] of Object.entries(PUBLIC_PAGE_FIELD_MAP)) {
+    if (body[camelKey] === undefined) continue;
+    const val = typeof body[camelKey] === 'string' ? body[camelKey].trim() : '';
+    if (IMAGE_FIELD_KEYS.has(camelKey) && val && !IMAGE_VALUE_RE.test(val)) {
+      return res.status(400).json({ error: `${camelKey} must be a valid http(s) URL or uploaded image` });
+    }
+    updates[snakeKey] = val;
+  }
+
+  if (Object.keys(updates).length === 0) {
+    return res.status(400).json({ error: 'No valid public page fields provided' });
+  }
+
+  const tenantId = resolveSalesTenantId(req);
+
+  if (tenantId) {
+    const [{ data: tenantRow, error: fetchErr }, rawGlobal] = await Promise.all([
+      supabaseAdmin.from('tenants').select('id, settings').eq('id', tenantId).maybeSingle(),
+      getGlobalSettings(),
+    ]);
+    if (fetchErr) return res.status(500).json({ error: fetchErr.message });
+    if (!tenantRow) return res.status(404).json({ error: 'Tenant not found' });
+
+    const currentSettings: Record<string, any> = tenantRow.settings || {};
+    const nextErpSettings: Record<string, any> = {
+      ...(currentSettings.erpSettings || {}),
+      ...updates,
+    };
+    const updatedSettings = {
+      ...currentSettings,
+      erpSettings: nextErpSettings,
+    };
+
+    const { error: updErr } = await supabaseAdmin
+      .from('tenants')
+      .update({ settings: updatedSettings, updated_at: new Date().toISOString() })
+      .eq('id', tenantId);
+    if (updErr) return res.status(500).json({ error: updErr.message });
+
+    invalidateTenantCache();
+    invalidateTenantScopeCache(tenantId);
+
+    await writeAuditEvent({
+      req,
+      user: req.user!,
+      action: 'sales.public_page_updated',
+      entityType: 'Tenant',
+      entityId: tenantId,
+      module: 'sales',
+      details: { updatedFields: Object.keys(updates) },
+    });
+
+    const merged = mergeTenantErpSettings(rawGlobal || {}, updatedSettings);
+    return res.json({ success: true, settings: formatPublicPageSettings(merged, updatedSettings) });
+  }
+
+  const filtered = await filterKnownColumns(updates);
+  if (Object.keys(filtered).length === 0) {
+    return res.status(400).json({ error: 'No valid public page columns provided' });
+  }
+
+  const { data: existing } = await supabaseAdmin.from('global_settings').select('id').maybeSingle();
+  const nowIso = new Date().toISOString();
+  if (existing) {
+    const { data, error } = await supabaseAdmin
+      .from('global_settings')
+      .update({ ...filtered, updated_at: nowIso, updated_by: req.user!.id })
+      .eq('id', existing.id)
+      .select('*')
+      .single();
+    if (error) return res.status(500).json({ error: error.message });
+    invalidateGlobalSettingsCache();
+    await writeAuditEvent({
+      req,
+      user: req.user!,
+      action: 'sales.public_page_updated',
+      entityType: 'GlobalSettings',
+      entityId: existing.id,
+      module: 'sales',
+      details: { updatedFields: Object.keys(filtered) },
+    });
+    return res.json({ success: true, settings: formatPublicPageSettings(data || {}, null) });
+  }
+
+  const newId = randomUUID();
+  const { data, error } = await supabaseAdmin
+    .from('global_settings')
+    .insert({ id: newId, ...filtered, created_at: nowIso, updated_at: nowIso, created_by: req.user!.id, updated_by: req.user!.id })
+    .select('*')
+    .single();
+  if (error) return res.status(500).json({ error: error.message });
+  invalidateGlobalSettingsCache();
+  await writeAuditEvent({
+    req,
+    user: req.user!,
+    action: 'sales.public_page_updated',
+    entityType: 'GlobalSettings',
+    entityId: newId,
+    module: 'sales',
+    details: { updatedFields: Object.keys(filtered) },
+  });
+  return res.json({ success: true, settings: formatPublicPageSettings(data || {}, null) });
+});
+
+router.patch('/public-profile/properties/:id', authenticate, requirePermission('sales:write'), async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
+
+  const { id } = req.params;
+  const body = req.body || {};
+  const updates: Record<string, any> = {};
+
+  if (body.contact_phone !== undefined) updates.contact_phone = typeof body.contact_phone === 'string' && body.contact_phone.trim() ? body.contact_phone.trim() : null;
+  if (body.contact_email !== undefined) updates.contact_email = typeof body.contact_email === 'string' && body.contact_email.trim() ? body.contact_email.trim() : null;
+  if (body.star_rating !== undefined) {
+    const star = Number(body.star_rating);
+    if (!Number.isInteger(star) || star < 1 || star > 5) {
+      return res.status(400).json({ error: 'star_rating must be an integer between 1 and 5' });
+    }
+    updates.star_rating = star;
+  }
+
+  if (body.address && typeof body.address === 'object' && !Array.isArray(body.address)) {
+    const { data: existing } = await supabaseAdmin.from('properties').select('address').eq('id', id).maybeSingle();
+    updates.address = {
+      ...(existing?.address || {}),
+      ...(body.address.street !== undefined ? { street: String(body.address.street).trim() } : {}),
+      ...(body.address.city !== undefined ? { city: String(body.address.city).trim() } : {}),
+      ...(body.address.country !== undefined ? { country: String(body.address.country).trim() } : {}),
+    };
+  }
+
+  if (body.metadata && typeof body.metadata === 'object' && !Array.isArray(body.metadata)) {
+    const PUBLIC_KEYS = ['description', 'imageUrl', 'amenities', 'facilities', 'website'];
+    const patch: Record<string, any> = {};
+    for (const k of PUBLIC_KEYS) {
+      if (body.metadata[k] !== undefined) patch[k] = body.metadata[k];
+    }
+    if (patch.imageUrl && (typeof patch.imageUrl !== 'string' || !IMAGE_VALUE_RE.test(patch.imageUrl.trim()))) {
+      return res.status(400).json({ error: 'Property imageUrl must be a valid http(s) URL or uploaded image' });
+    }
+    const { data: existing } = await supabaseAdmin.from('properties').select('metadata').eq('id', id).maybeSingle();
+    updates.metadata = { ...(existing?.metadata || {}), ...patch };
+  }
+
+  if (Object.keys(updates).length === 0) {
+    return res.status(400).json({ error: 'Nothing to update' });
+  }
+
+  updates.updated_at = new Date().toISOString();
+  const { data, error } = await supabaseAdmin
+    .from('properties')
+    .update(updates)
+    .eq('id', id)
+    .select('id, property_name, property_code, property_type, star_rating, contact_email, contact_phone, address, metadata')
+    .single();
+  if (error) return res.status(500).json({ error: error.message });
+
+  await writeAuditEvent({
+    req,
+    user: req.user!,
+    action: 'sales.property_public_profile_updated',
+    entityType: 'Property',
+    entityId: id,
+    module: 'sales',
+    details: { updatedFields: Object.keys(updates) },
+  });
+
+  return res.json({ property: data });
 });
 
 export default router;

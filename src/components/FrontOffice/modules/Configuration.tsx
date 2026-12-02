@@ -42,7 +42,7 @@ import type { Room, RoomStatus } from '../../../types/erp';
 import RoomTypeManager from '../../Admin/MasterData/RoomTypeManager';
 import AttributeManager from '../../Admin/MasterData/AttributeManager';
 
-type ConfigSection = 'general' | 'property' | 'rooms' | 'attributes' | 'night_audit' | 'policies' | 'payment' | 'notifications' | 'integrations';
+type ConfigSection = 'general' | 'rooms' | 'attributes' | 'night_audit' | 'policies' | 'payment' | 'notifications' | 'integrations';
 
 interface HotelSettings {
   name: string;
@@ -68,7 +68,8 @@ interface PolicyConfig {
 
 const Configuration = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeTab = (searchParams.get('view') as ConfigSection) || 'general';
+  const rawView = searchParams.get('view');
+  const activeTab: ConfigSection = rawView && rawView !== 'property' ? (rawView as ConfigSection) : 'general';
   const setActiveTab = (tab: ConfigSection) => {
     const next = new URLSearchParams(searchParams);
     next.set('view', tab);
@@ -318,7 +319,6 @@ const Configuration = () => {
       {/* Tabs */}
       <div className="flex flex-wrap gap-2">
         <TabButton id="general" label="General" icon={Settings} />
-        <TabButton id="property" label="Property" icon={Building2} />
         <TabButton id="rooms" label="Rooms" icon={Building2} />
         <TabButton id="attributes" label="Room Types & Attributes" icon={Sliders} />
         <TabButton id="night_audit" label="Night Audit" icon={Moon} />
@@ -386,78 +386,6 @@ const Configuration = () => {
                 <option value="en">English</option>
                 <option value="am">Amharic</option>
               </select>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Property Tab */}
-      {activeTab === 'property' && (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
-          <h3 className="font-semibold text-slate-900 mb-6">Property Information</h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="md:col-span-2">
-              <label className="block text-sm font-medium text-slate-700 mb-2">Address</label>
-              <input
-                type="text"
-                value={hotelSettings.address}
-                onChange={(e) => handleSettingChange('address', e.target.value)}
-                className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-2">City</label>
-              <input
-                type="text"
-                value={hotelSettings.city}
-                onChange={(e) => handleSettingChange('city', e.target.value)}
-                className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-2">Country</label>
-              <input
-                type="text"
-                value={hotelSettings.country}
-                onChange={(e) => handleSettingChange('country', e.target.value)}
-                className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-2">Phone</label>
-              <div className="relative">
-                <Phone className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-                <input
-                  type="text"
-                  value={hotelSettings.phone}
-                  onChange={(e) => handleSettingChange('phone', e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                />
-              </div>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-2">Email</label>
-              <div className="relative">
-                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-                <input
-                  type="email"
-                  value={hotelSettings.email}
-                  onChange={(e) => handleSettingChange('email', e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                />
-              </div>
-            </div>
-            <div className="md:col-span-2">
-              <label className="block text-sm font-medium text-slate-700 mb-2">Website</label>
-              <div className="relative">
-                <Globe className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-                <input
-                  type="url"
-                  value={hotelSettings.website}
-                  onChange={(e) => handleSettingChange('website', e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                />
-              </div>
             </div>
           </div>
         </div>

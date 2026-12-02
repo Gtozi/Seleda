@@ -6,12 +6,11 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Globe, Save, ExternalLink, Image as ImageIcon, Building2, Loader2, CheckCircle2, AlertTriangle, Phone, Mail, MapPin, Star, RefreshCw, Upload } from 'lucide-react';
+import { Globe, Save, ExternalLink, Image as ImageIcon, Building2, Loader2, CheckCircle2, AlertTriangle, Phone, Mail, MapPin, Star, RefreshCw, Upload, LayoutTemplate } from 'lucide-react';
 import StatCard from '../../FrontOffice/StatCard';
 import { PageHeader, SectionCard, Badge } from '../../FrontOffice/ui';
 import { card, button } from '../../FrontOffice/brandTheme';
 import { adminAuthHeaders } from '../shared/ResourceManager';
-import { useERP } from '../../../context/ERPContext';
 
 interface PropertyRow {
   id: string;
@@ -59,21 +58,47 @@ const authHeaders = adminAuthHeaders;
 const inputCls = 'w-full bg-slate-50 dark:bg-slate-950 border border-gray-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[var(--color-accent-operations)]';
 const labelCls = 'text-xs font-medium text-gray-600 dark:text-gray-400 block mb-1.5';
 
-const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
-  <div><label className={labelCls}>{label}</label>{children}</div>
+const Field: React.FC<{ label: string; className?: string; children: React.ReactNode }> = ({ label, className, children }) => (
+  <div className={className}><label className={labelCls}>{label}</label>{children}</div>
 );
 
+interface PublicPageDraft {
+  heroImageUrl: string;
+  hotelLogo: string;
+  publicFavicon: string;
+  customHotelName: string;
+  customHotelAddress: string;
+  publicTagline: string;
+  contactPhone: string;
+  contactEmail: string;
+  bookingHeroTitle: string;
+  bookingHeroDescription: string;
+  bookingHeaderSubtitle: string;
+  bookingTerms: string;
+}
+
+const EMPTY_PUBLIC_PAGE: PublicPageDraft = {
+  heroImageUrl: '',
+  hotelLogo: '',
+  publicFavicon: '',
+  customHotelName: '',
+  customHotelAddress: '',
+  publicTagline: '',
+  contactPhone: '',
+  contactEmail: '',
+  bookingHeroTitle: 'Find your perfect stay',
+  bookingHeroDescription: '',
+  bookingHeaderSubtitle: 'Direct Reservations',
+  bookingTerms: '',
+};
+
+const IMAGE_VALUE_RE = /^(https?:\/\/|data:image\/[a-zA-Z0-9.+-]+;base64,)/i;
+
 const PropertyPublicProfile: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
-  const { globalHotelSettings, submitGlobalSettingsChange } = useERP();
-  const [logoDraft, setLogoDraft] = useState(globalHotelSettings.hotelLogo || '');
-  const [faviconDraft, setFaviconDraft] = useState(globalHotelSettings.publicFavicon || '');
-  const [logoSaved, setLogoSaved] = useState(false);
-  useEffect(() => {
-    setLogoDraft(globalHotelSettings.hotelLogo || '');
-  }, [globalHotelSettings.hotelLogo]);
-  useEffect(() => {
-    setFaviconDraft(globalHotelSettings.publicFavicon || '');
-  }, [globalHotelSettings.publicFavicon]);
+  const [pageInitial, setPageInitial] = useState<PublicPageDraft>(EMPTY_PUBLIC_PAGE);
+  const [pageDraft, setPageDraft] = useState<PublicPageDraft>(EMPTY_PUBLIC_PAGE);
+  const [tenantInfo, setTenantInfo] = useState<{ id: string; name: string; code: string } | null>(null);
+  const [savingPage, setSavingPage] = useState(false);
 
   const [properties, setProperties] = useState<PropertyRow[]>([]);
   const [selectedId, setSelectedId] = useState<string>('');
@@ -85,26 +110,82 @@ const PropertyPublicProfile: React.FC<{ embedded?: boolean }> = ({ embedded }) =
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/admin/properties', { headers: authHeaders() });
+      const res = await fetch('/api/sales/public-page', { credentials: 'include', headers: authHeaders() });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || 'Failed to load properties');
+      if (!res.ok) throw new Error(json.error || 'Failed to load public page settings');
+      if (json.settings) {
+        const nextPage: PublicPageDraft = { ...EMPTY_PUBLIC_PAGE, ...json.settings };
+        setPageInitial(nextPage);
+        setPageDraft(nextPage);
+      }
+      setTenantInfo(json.tenant || null);
       const list: PropertyRow[] = json.properties || [];
       setProperties(list);
       setSelectedId(prev => prev || list[0]?.id || '');
     } catch (e: any) {
-      setMessage({ type: 'error', text: e.message || 'Failed to load properties' });
+      setMessage({ type: 'error', text: e.message || 'Failed to load public page settings' });
     } finally {
       setLoading(false);
     }
   }, []);
   useEffect(() => { load(); }, [load]);
 
+  const setPageField = (k: keyof PublicPageDraft) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+    setPageDraft(p => ({ ...p, [k]: e.target.value }));
+
+  const pageDirty = JSON.stringify(pageInitial) !== JSON.stringify(pageDraft);
+  const heroOk = !pageDraft.heroImageUrl || IMAGE_VALUE_RE.test(pageDraft.heroImageUrl.trim());
+
+  const handleImageUpload = (field: 'heroImageUrl' | 'hotelLogo' | 'publicFavicon') => (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 3 * 1024 * 1024) {
+      setMessage({ type: 'error', text: 'Image must be smaller than 3 MB (or paste an image URL instead).' });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (typeof reader.result === 'string') {
+        setPageDraft(p => ({ ...p, [field]: reader.result as string }));
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const savePublicPage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!heroOk) {
+      setMessage({ type: 'error', text: 'Hero image URL must start with http://, https://, or be an uploaded image' });
+      return;
+    }
+    setSavingPage(true);
+    setMessage(null);
+    try {
+      const res = await fetch('/api/sales/public-page', {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: authHeaders(),
+        body: JSON.stringify(pageDraft),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Failed to save public page');
+      const saved: PublicPageDraft = { ...EMPTY_PUBLIC_PAGE, ...(json.settings || pageDraft) };
+      setPageInitial(saved);
+      setPageDraft(saved);
+      setMessage({ type: 'ok', text: 'Subdomain public page saved — changes are live on the public website.' });
+    } catch (err: any) {
+      setMessage({ type: 'error', text: err.message || 'Failed to save public page' });
+    } finally {
+      setSavingPage(false);
+    }
+  };
+
   const selected = useMemo(() => properties.find(p => p.id === selectedId) || null, [properties, selectedId]);
-  useEffect(() => { setDraft(selected ? toDraft(selected) : null); setMessage(null); }, [selected]);
+  useEffect(() => { setDraft(selected ? toDraft(selected) : null); }, [selected]);
 
   const set = (k: keyof Draft) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setDraft(d => (d ? { ...d, [k]: e.target.value } : d));
   const dirty = !!(selected && draft && JSON.stringify(toDraft(selected)) !== JSON.stringify(draft));
-  const imageOk = !draft?.imageUrl || /^https?:\/\//i.test(draft.imageUrl);
+  const imageOk = !draft?.imageUrl || IMAGE_VALUE_RE.test(draft.imageUrl.trim());
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -114,8 +195,9 @@ const PropertyPublicProfile: React.FC<{ embedded?: boolean }> = ({ embedded }) =
     setMessage(null);
     try {
       const star = Number(draft.star_rating);
-      const res = await fetch(`/api/admin/properties/${selected.id}`, {
+      const res = await fetch(`/api/sales/public-profile/properties/${selected.id}`, {
         method: 'PATCH',
+        credentials: 'include',
         headers: authHeaders(),
         body: JSON.stringify({
           contact_phone: draft.contact_phone.trim() || null,
@@ -166,8 +248,8 @@ const PropertyPublicProfile: React.FC<{ embedded?: boolean }> = ({ embedded }) =
         </div>
       ) : (
         <PageHeader
-          title="Property Public Profile"
-          subtitle="Manage public website photo, description, amenities, and contacts."
+          title="Subdomain Public Page & Profile"
+          subtitle={tenantInfo ? `Manage public website hero, branding, and property profiles for ${tenantInfo.name} (${tenantInfo.code})` : 'Manage public website hero, branding, and property profiles.'}
           icon={Globe}
           actions={profileActions}
         />
@@ -183,63 +265,76 @@ const PropertyPublicProfile: React.FC<{ embedded?: boolean }> = ({ embedded }) =
       )}
 
       <SectionCard
-        title="Subdomain Logo & Website Icon"
-        subtitle="Displayed on the public website, public page webicon (favicon), and guest portal / guest login"
-        icon={ImageIcon}
+        title="Subdomain Public Page & Hero"
+        subtitle={tenantInfo ? `Customize the public landing page for ${tenantInfo.code}` : 'Customize the public landing page, hero banner, branding, and contact details'}
+        icon={LayoutTemplate}
         tone="accent"
-        pad="md"
+        pad="lg"
         actions={
           <button
             type="button"
-            onClick={() => {
-              submitGlobalSettingsChange('Subdomain Branding', 'Update subdomain logo and website icon', 'global-setting', {
-                hotelLogo: logoDraft.trim(),
-                publicFavicon: faviconDraft.trim(),
-              });
-              setLogoSaved(true);
-              setTimeout(() => setLogoSaved(false), 2500);
-            }}
+            disabled={!pageDirty || savingPage || !heroOk}
+            onClick={savePublicPage}
             className={button.primary}
           >
-            {logoSaved ? <CheckCircle2 size={14} /> : <Save size={14} />}
-            {logoSaved ? 'Saved' : 'Save Branding'}
+            {savingPage ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+            {savingPage ? 'Saving…' : 'Save Public Page'}
           </button>
         }
       >
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div className="space-y-2">
-            <label className={labelCls}>Subdomain Logo</label>
-            <div className="flex items-center gap-4">
-              <div className="w-16 h-16 rounded-xl border border-gray-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex items-center justify-center overflow-hidden shrink-0">
-                {logoDraft ? (
-                  <img src={logoDraft} alt="Subdomain logo" className="w-full h-full object-contain p-1" />
+        <form onSubmit={savePublicPage} className="space-y-6">
+          {/* Hero Image + Live Banner Preview */}
+          <div className="grid grid-cols-1 lg:grid-cols-[1.2fr_1fr] gap-6 items-start">
+            <div className="space-y-2">
+              <label className={labelCls}>Hero Banner Preview</label>
+              <div className="relative aspect-[16/9] rounded-2xl overflow-hidden bg-stone-900 border border-gray-200 dark:border-slate-700">
+                {pageDraft.heroImageUrl && heroOk ? (
+                  <img
+                    src={pageDraft.heroImageUrl}
+                    alt="Hero banner preview"
+                    className="absolute inset-0 w-full h-full object-cover"
+                    onError={e => { (e.currentTarget as HTMLImageElement).style.visibility = 'hidden'; }}
+                  />
                 ) : (
-                  <Building2 size={24} className="text-slate-400" />
+                  <div className="absolute inset-0 flex flex-col items-center justify-center text-stone-400 gap-2">
+                    <ImageIcon size={32} />
+                    <span className="text-xs">Default hero image will be used</span>
+                  </div>
                 )}
+                <div className="absolute inset-0 bg-gradient-to-t from-stone-950/80 via-stone-950/35 to-stone-950/20" />
+                <div className="relative h-full flex flex-col justify-end p-5 text-white">
+                  <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-amber-300 mb-1">
+                    {pageDraft.bookingHeaderSubtitle || 'Direct Reservations'}
+                  </span>
+                  <h3 className="text-lg sm:text-xl font-bold leading-tight line-clamp-2">
+                    {pageDraft.bookingHeroTitle && pageDraft.bookingHeroTitle !== 'Find your perfect stay'
+                      ? pageDraft.bookingHeroTitle
+                      : `Welcome to ${pageDraft.customHotelName || tenantInfo?.name || 'Our Hotel'}`}
+                  </h3>
+                  <p className="text-xs text-white/85 mt-1 line-clamp-2">
+                    {pageDraft.publicTagline || pageDraft.bookingHeroDescription || 'Book direct for the best available rates and personalised service.'}
+                  </p>
+                </div>
               </div>
-              <div className="flex-1 space-y-2 min-w-0">
-                <div className="flex items-center gap-2">
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className={labelCls}>Hero Image</label>
+                <div className="flex items-center gap-2 mb-2">
                   <label className="px-3 py-1.5 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 rounded-lg text-xs font-medium cursor-pointer hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors inline-flex items-center gap-1.5">
-                    <Upload size={13} /> Upload Image
+                    <Upload size={13} /> Upload Hero Image
                     <input
                       type="file"
                       accept="image/*"
                       className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        const reader = new FileReader();
-                        reader.onloadend = () => {
-                          if (typeof reader.result === 'string') setLogoDraft(reader.result);
-                        };
-                        reader.readAsDataURL(file);
-                      }}
+                      onChange={handleImageUpload('heroImageUrl')}
                     />
                   </label>
-                  {logoDraft && (
+                  {pageDraft.heroImageUrl && (
                     <button
                       type="button"
-                      onClick={() => setLogoDraft('')}
+                      onClick={() => setPageDraft(p => ({ ...p, heroImageUrl: '' }))}
                       className="px-2.5 py-1.5 text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-lg transition-colors cursor-pointer"
                     >
                       Remove
@@ -248,65 +343,158 @@ const PropertyPublicProfile: React.FC<{ embedded?: boolean }> = ({ embedded }) =
                 </div>
                 <input
                   type="url"
-                  value={logoDraft.startsWith('data:') ? '' : logoDraft}
-                  onChange={(e) => setLogoDraft(e.target.value)}
-                  placeholder={logoDraft.startsWith('data:') ? 'Uploaded image (paste URL to replace)' : 'https://... or upload an image'}
+                  value={pageDraft.heroImageUrl.startsWith('data:') ? '' : pageDraft.heroImageUrl}
+                  onChange={setPageField('heroImageUrl')}
+                  placeholder={pageDraft.heroImageUrl.startsWith('data:') ? 'Uploaded hero image (paste URL to replace)' : 'https://... or upload an image'}
                   className={inputCls}
                 />
+                {!heroOk && <span className="text-xs text-rose-600 mt-1 block">Must start with http:// or https://</span>}
               </div>
+
+              <Field label="Hero Headline">
+                <input
+                  value={pageDraft.bookingHeroTitle}
+                  onChange={setPageField('bookingHeroTitle')}
+                  placeholder="Find your perfect stay"
+                  className={inputCls}
+                />
+              </Field>
+
+              <Field label="Hero Eyebrow / Badge">
+                <input
+                  value={pageDraft.bookingHeaderSubtitle}
+                  onChange={setPageField('bookingHeaderSubtitle')}
+                  placeholder="Direct Reservations"
+                  className={inputCls}
+                />
+              </Field>
             </div>
           </div>
 
-          <div className="space-y-2">
-            <label className={labelCls}>Website Icon (Favicon)</label>
-            <div className="flex items-center gap-4">
-              <div className="w-16 h-16 rounded-xl border border-gray-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex items-center justify-center overflow-hidden shrink-0">
-                {faviconDraft ? (
-                  <img src={faviconDraft} alt="Website icon" className="w-full h-full object-contain p-1" />
-                ) : (
-                  <Globe size={24} className="text-slate-400" />
-                )}
-              </div>
-              <div className="flex-1 space-y-2 min-w-0">
-                <div className="flex items-center gap-2">
-                  <label className="px-3 py-1.5 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 rounded-lg text-xs font-medium cursor-pointer hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors inline-flex items-center gap-1.5">
-                    <Upload size={13} /> Upload Icon
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        const reader = new FileReader();
-                        reader.onloadend = () => {
-                          if (typeof reader.result === 'string') setFaviconDraft(reader.result);
-                        };
-                        reader.readAsDataURL(file);
-                      }}
-                    />
-                  </label>
-                  {faviconDraft && (
-                    <button
-                      type="button"
-                      onClick={() => setFaviconDraft('')}
-                      className="px-2.5 py-1.5 text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-lg transition-colors cursor-pointer"
-                    >
-                      Remove
-                    </button>
+          {/* Public Copy, Identity & Contacts */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <Field label="Public Hotel / Brand Name">
+              <input
+                value={pageDraft.customHotelName}
+                onChange={setPageField('customHotelName')}
+                placeholder={tenantInfo?.name || 'Hotel display name'}
+                className={inputCls}
+              />
+            </Field>
+            <Field label="Public Tagline">
+              <input
+                value={pageDraft.publicTagline}
+                onChange={setPageField('publicTagline')}
+                placeholder="Short welcoming subtitle shown on the home hero"
+                className={inputCls}
+              />
+            </Field>
+            <Field label="Booking Hero Description" className="md:col-span-2">
+              <textarea
+                rows={2}
+                value={pageDraft.bookingHeroDescription}
+                onChange={setPageField('bookingHeroDescription')}
+                placeholder="Book directly with us for the best available rates, personalized service, and instant confirmation."
+                className={inputCls}
+              />
+            </Field>
+            <Field label="Public Phone">
+              <input value={pageDraft.contactPhone} onChange={setPageField('contactPhone')} placeholder="+251 ..." className={inputCls} />
+            </Field>
+            <Field label="Public Email">
+              <input type="email" value={pageDraft.contactEmail} onChange={setPageField('contactEmail')} placeholder="reservations@..." className={inputCls} />
+            </Field>
+            <Field label="Public Address" className="md:col-span-2">
+              <input value={pageDraft.customHotelAddress} onChange={setPageField('customHotelAddress')} placeholder="Street, City, Country" className={inputCls} />
+            </Field>
+            <Field label="Booking Terms & Conditions" className="md:col-span-2">
+              <textarea
+                rows={3}
+                value={pageDraft.bookingTerms}
+                onChange={setPageField('bookingTerms')}
+                placeholder="Terms and conditions shown to guests before confirming a booking"
+                className={inputCls}
+              />
+            </Field>
+          </div>
+
+          {/* Subdomain Logo & Favicon */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-gray-200 dark:border-slate-700">
+            <div className="space-y-2">
+              <label className={labelCls}>Subdomain Logo</label>
+              <div className="flex items-center gap-4">
+                <div className="w-16 h-16 rounded-xl border border-gray-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex items-center justify-center overflow-hidden shrink-0">
+                  {pageDraft.hotelLogo ? (
+                    <img src={pageDraft.hotelLogo} alt="Subdomain logo" className="w-full h-full object-contain p-1" />
+                  ) : (
+                    <Building2 size={24} className="text-slate-400" />
                   )}
                 </div>
-                <input
-                  type="url"
-                  value={faviconDraft.startsWith('data:') ? '' : faviconDraft}
-                  onChange={(e) => setFaviconDraft(e.target.value)}
-                  placeholder={faviconDraft.startsWith('data:') ? 'Uploaded icon (paste URL to replace)' : 'https://... or upload an icon (falls back to logo)'}
-                  className={inputCls}
-                />
+                <div className="flex-1 space-y-2 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <label className="px-3 py-1.5 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 rounded-lg text-xs font-medium cursor-pointer hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors inline-flex items-center gap-1.5">
+                      <Upload size={13} /> Upload Image
+                      <input type="file" accept="image/*" className="hidden" onChange={handleImageUpload('hotelLogo')} />
+                    </label>
+                    {pageDraft.hotelLogo && (
+                      <button
+                        type="button"
+                        onClick={() => setPageDraft(p => ({ ...p, hotelLogo: '' }))}
+                        className="px-2.5 py-1.5 text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-lg transition-colors cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="url"
+                    value={pageDraft.hotelLogo.startsWith('data:') ? '' : pageDraft.hotelLogo}
+                    onChange={setPageField('hotelLogo')}
+                    placeholder={pageDraft.hotelLogo.startsWith('data:') ? 'Uploaded image (paste URL to replace)' : 'https://... or upload an image'}
+                    className={inputCls}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className={labelCls}>Website Icon (Favicon)</label>
+              <div className="flex items-center gap-4">
+                <div className="w-16 h-16 rounded-xl border border-gray-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex items-center justify-center overflow-hidden shrink-0">
+                  {pageDraft.publicFavicon ? (
+                    <img src={pageDraft.publicFavicon} alt="Website icon" className="w-full h-full object-contain p-1" />
+                  ) : (
+                    <Globe size={24} className="text-slate-400" />
+                  )}
+                </div>
+                <div className="flex-1 space-y-2 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <label className="px-3 py-1.5 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 rounded-lg text-xs font-medium cursor-pointer hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors inline-flex items-center gap-1.5">
+                      <Upload size={13} /> Upload Icon
+                      <input type="file" accept="image/*" className="hidden" onChange={handleImageUpload('publicFavicon')} />
+                    </label>
+                    {pageDraft.publicFavicon && (
+                      <button
+                        type="button"
+                        onClick={() => setPageDraft(p => ({ ...p, publicFavicon: '' }))}
+                        className="px-2.5 py-1.5 text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-lg transition-colors cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="url"
+                    value={pageDraft.publicFavicon.startsWith('data:') ? '' : pageDraft.publicFavicon}
+                    onChange={setPageField('publicFavicon')}
+                    placeholder={pageDraft.publicFavicon.startsWith('data:') ? 'Uploaded icon (paste URL to replace)' : 'https://... or upload an icon (falls back to logo)'}
+                    className={inputCls}
+                  />
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        </form>
       </SectionCard>
 
       {loading ? (

@@ -5,6 +5,7 @@ import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 import { getTypeAvailability, getRoomImageUrl, autoAssignRoomsForPublicBookings, writeAuditEvent, resolveTenantPortalFlags } from '../services/sharedServices';
 import { computeFees, getSeasonMultiplier, getRatePlanModifier, getEffectiveNightlyRate, type FeeComponent, type SeasonRow, type RatePlanRow } from '../../utils/pricing';
 import { getGlobalSettings } from '../services/settingsService';
+import { mergeTenantErpSettings } from './settings.routes';
 import { getRequestTenantId, getTenantPropertyIds, getTenantRoomTypeIds, scopeTenant, scopeProperty, tenantOwnsProperty } from '../services/tenantScope';
 import { nextSpaId, timeToMin } from '../services/spaService';
 import { rateLimit } from '../middleware/rateLimit';
@@ -148,13 +149,14 @@ router.get('/settings', async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) {
     return res.status(503).json({ error: 'Database not configured' });
   }
-  const data = await getGlobalSettings();
-  if (!data) return res.json({ settings: {} });
+  const rawData = await getGlobalSettings();
+  if (!rawData) return res.json({ settings: {} });
 
   // Tenant subdomains (<tenant>.seledabet.com): req.tenant is resolved by the
-  // resolveTenant middleware — overlay that tenant's portal/module flags
-  // onto global_settings so publicBookingEnabled / guestPortalEnabled apply per tenant.
-  const flags = resolveTenantPortalFlags(data, req.tenant?.settings);
+  // resolveTenant middleware — overlay that tenant's erpSettings (hero image,
+  // branding, tagline, etc.) and portal/module flags onto global_settings.
+  const data = mergeTenantErpSettings(rawData, req.tenant?.settings);
+  const flags = resolveTenantPortalFlags(rawData, req.tenant?.settings);
   const moduleToggles = flags.effectiveModuleToggles;
 
   const feeComponents = data.fee_components || [];
