@@ -3,8 +3,9 @@
  * Experience packages, upsells, and guest service add-ons
  */
 
-import { useState } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { supabase } from '../../../lib/supabase';
 import {
   Package,
   Plus,
@@ -95,99 +96,106 @@ const PackagesAddons = () => {
     featured: false
   });
 
-  const [packages] = useState<Package[]>([
-    {
-      id: 'PKG-001',
-      name: 'Romantic Getaway',
-      description: 'A perfect romantic escape with champagne, rose petals, and a candlelit dinner',
-      category: 'romance',
-      status: 'active',
-      price: 250,
-      priceType: 'flat',
-      duration: 'Per stay',
-      inclusions: ['Champagne on arrival', 'Rose petal turndown', 'Candlelit dinner for 2', 'Late checkout (2 PM)', 'Com breakfast in bed'],
-      restrictions: ['Minimum 2-night stay', 'Subject to availability'],
-      availability: { startDate: '2026-01-01', minStay: 2, maxGuests: 2 },
-      featured: true,
-      bookingCount: 45,
-      averageRating: 4.8,
-    },
-    {
-      id: 'PKG-002',
-      name: 'Spa Retreat',
-      description: 'Rejuvenate with our luxury spa package including treatments and wellness activities',
-      category: 'wellness',
-      status: 'active',
-      price: 180,
-      priceType: 'per_person',
-      duration: 'Per person',
-      inclusions: ['60-minute massage', 'Facial treatment', 'Access to spa facilities', 'Healthy lunch', 'Yoga session'],
-      restrictions: ['Age 18+ only'],
-      availability: { startDate: '2026-01-01' },
-      featured: true,
-      bookingCount: 32,
-      averageRating: 4.9,
-    },
-    {
-      id: 'PKG-003',
-      name: 'City Explorer',
-      description: 'Discover the city with guided tours and exclusive local experiences',
-      category: 'excursion',
-      status: 'active',
-      price: 120,
-      priceType: 'per_person',
-      duration: 'Per day',
-      inclusions: ['Guided city tour', 'Museum tickets', 'Local lunch', 'Transportation', 'Local guide'],
-      restrictions: ['Minimum 2 guests', 'Weather dependent'],
-      availability: { startDate: '2026-01-01', maxGuests: 8 },
-      featured: false,
-      bookingCount: 18,
-      averageRating: 4.6,
-    },
-    {
-      id: 'PKG-004',
-      name: 'Family Fun Package',
-      description: 'Entertainment and activities for the whole family',
-      category: 'family',
-      status: 'seasonal',
-      price: 300,
-      priceType: 'flat',
-      duration: 'Per stay',
-      inclusions: ['Kids club access', 'Family dinner', 'Pool toys', 'Game room access', 'Welcome snacks'],
-      restrictions: ['Summer season only', 'Maximum 2 adults, 3 children'],
-      availability: { startDate: '2026-06-01', endDate: '2026-08-31' },
-      featured: false,
-      bookingCount: 12,
-      averageRating: 4.5,
-    },
-    {
-      id: 'PKG-005',
-      name: 'Business Executive',
-      description: 'Everything the business traveler needs for a productive stay',
-      category: 'business',
-      status: 'active',
-      price: 150,
-      priceType: 'flat',
-      duration: 'Per stay',
-      inclusions: ['High-speed internet upgrade', 'Meeting room access (2 hours)', 'Express check-in/out', 'Laundry service', 'Daily newspaper'],
-      restrictions: ['Valid ID required'],
-      availability: { startDate: '2026-01-01' },
-      featured: false,
-      bookingCount: 28,
-      averageRating: 4.4,
-    },
-  ]);
+  const [addonForm, setAddonForm] = useState({
+    name: '',
+    description: '',
+    category: 'other' as PackageCategory,
+    price: '',
+    priceType: 'flat_rate' as AddonType,
+  });
 
-  const [addons] = useState<Addon[]>([
-    { id: 'ADD-001', name: 'Airport Transfer', description: 'Private airport transfer to/from hotel', category: 'transport', price: 45, priceType: 'flat', available: true, bookingCount: 67 },
-    { id: 'ADD-002', name: 'Early Check-in', description: 'Check in from 10 AM instead of 3 PM', category: 'other', price: 30, priceType: 'flat', available: true, bookingCount: 45 },
-    { id: 'ADD-003', name: 'Late Check-out', description: 'Check out at 2 PM instead of 11 AM', category: 'other', price: 35, priceType: 'flat', available: true, bookingCount: 52 },
-    { id: 'ADD-004', name: 'Breakfast Buffet', description: 'Daily breakfast buffet for all guests', category: 'dining', price: 25, priceType: 'per_person', available: true, bookingCount: 89 },
-    { id: 'ADD-005', name: 'Room Upgrade', description: 'Upgrade to superior room category', category: 'other', price: 75, priceType: 'per_night', available: true, bookingCount: 23 },
-    { id: 'ADD-006', name: 'Parking', description: 'Secure on-site parking for duration of stay', category: 'transport', price: 15, priceType: 'per_night', available: true, bookingCount: 78 },
-    { id: 'ADD-007', name: 'Pet Friendly', description: 'Allow pets in room (pet fee applies)', category: 'other', price: 50, priceType: 'flat', available: true, bookingCount: 15 },
-    { id: 'ADD-008', name: 'Welcome Fruit Basket', description: 'Fresh fruit basket on arrival', category: 'dining', price: 20, priceType: 'flat', available: true, bookingCount: 34 },
-  ]);
+  const [packages, setPackages] = useState<Package[]>([]);
+  const [addons, setAddons] = useState<Addon[]>([]);
+  const [packageBookings, setPackageBookings] = useState<{ id: string; packageName: string; guestName: string; roomNumber: string; date: string; amount: number; status: string }[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  const fetchPackagesData = useCallback(async () => {
+    if (!supabase) { setLoading(false); return; }
+    setLoading(true);
+    try {
+      const [pkgRes, resRes] = await Promise.all([
+        supabase.from('packages').select('*').order('created_at', { ascending: false }),
+        supabase.from('reservations').select('id, guest_name, room_number, check_in_date, total_amount, status, package_id').not('package_id', 'is', null).order('created_at', { ascending: false }).limit(50),
+      ]);
+
+      const rows = pkgRes.data || [];
+      const bookingCounts = new Map<string, number>();
+      (resRes.data || []).forEach((r: any) => {
+        if (r.package_id) bookingCounts.set(r.package_id, (bookingCounts.get(r.package_id) || 0) + 1);
+      });
+
+      const pkgById = new Map<string, any>();
+      rows.forEach((p: any) => pkgById.set(p.id, p));
+
+      const mappedPackages: Package[] = [];
+      const mappedAddons: Addon[] = [];
+
+      for (const row of rows) {
+        const isAddon = String(row.type || '').toLowerCase() === 'addon' || String(row.id || '').startsWith('add_');
+        if (isAddon) {
+          mappedAddons.push({
+            id: row.id,
+            name: row.name,
+            description: row.description || '',
+            category: (row.applicable_room_types?.[0] as PackageCategory) || 'other',
+            price: Number(row.price) || 0,
+            priceType: row.charge_frequency === 'daily' ? 'per_night' : 'flat_rate',
+            available: true,
+            bookingCount: bookingCounts.get(row.id) || 0,
+          });
+        } else {
+          mappedPackages.push({
+            id: row.id,
+            name: row.name,
+            description: row.description || '',
+            category: (['dining', 'wellness', 'excursion', 'romance', 'family', 'business', 'transport'].includes(row.type) ? row.type : 'other') as PackageCategory,
+            status: 'active',
+            price: Number(row.price) || 0,
+            priceType: row.charge_frequency === 'daily' ? 'per_night' : 'flat',
+            duration: row.charge_frequency === 'daily' ? 'Per night' : 'Per stay',
+            inclusions: Array.isArray(row.amenities) ? row.amenities : [],
+            restrictions: Array.isArray(row.applicable_room_types) ? row.applicable_room_types : [],
+            availability: { startDate: (row.created_at || new Date().toISOString()).slice(0, 10) },
+            featured: false,
+            bookingCount: bookingCounts.get(row.id) || 0,
+            averageRating: 0,
+          });
+        }
+      }
+
+      setPackages(mappedPackages);
+      setAddons(mappedAddons);
+      setPackageBookings((resRes.data || []).map((r: any) => {
+        const pkg = pkgById.get(r.package_id);
+        return {
+          id: r.id,
+          packageName: pkg?.name || r.package_id,
+          guestName: r.guest_name || 'Guest',
+          roomNumber: r.room_number || 'TBA',
+          date: (r.check_in_date || '').slice(0, 10),
+          amount: Number(pkg?.price ?? r.total_amount ?? 0),
+          status: r.status || 'Confirmed',
+        };
+      }));
+    } catch (err) {
+      console.error('Failed to load packages & add-ons:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchPackagesData();
+  }, [fetchPackagesData]);
+
+  const stats = useMemo(() => {
+    const totalBookings = packageBookings.length;
+    const totalRevenue = packageBookings.reduce((s, b) => s + b.amount, 0);
+    const topPkg = [...packages].sort((a, b) => b.bookingCount - a.bookingCount)[0] || null;
+    const topAddon = [...addons].sort((a, b) => b.bookingCount - a.bookingCount)[0] || null;
+    return { totalBookings, totalRevenue, topPkg, topAddon };
+  }, [packages, addons, packageBookings]);
 
   const filteredPackages = packages.filter(pkg => {
     if (!searchQuery) return true;
@@ -233,23 +241,68 @@ const PackagesAddons = () => {
     }
   };
 
-  const handlePackageSubmit = () => {
-    setShowPackageModal(false);
-    setPackageForm({
-      name: '',
-      description: '',
-      category: 'dining',
-      price: '',
-      priceType: 'flat',
-      duration: '',
-      inclusions: '',
-      restrictions: '',
-      featured: false
-    });
+  const handlePackageSubmit = async () => {
+    if (!supabase || !packageForm.name.trim()) return;
+    setSaving(true);
+    try {
+      const id = `pkg_${Date.now()}`;
+      const { error } = await supabase.from('packages').insert({
+        id,
+        name: packageForm.name.trim(),
+        description: packageForm.description.trim() || null,
+        price: Number(packageForm.price) || 0,
+        type: packageForm.category,
+        charge_frequency: packageForm.priceType === 'per_night' ? 'daily' : 'once',
+        amenities: packageForm.inclusions.split(',').map((s) => s.trim()).filter(Boolean),
+        applicable_room_types: packageForm.restrictions.split(',').map((s) => s.trim()).filter(Boolean),
+      });
+      if (error) throw error;
+      setShowPackageModal(false);
+      setPackageForm({
+        name: '',
+        description: '',
+        category: 'dining',
+        price: '',
+        priceType: 'flat',
+        duration: '',
+        inclusions: '',
+        restrictions: '',
+        featured: false
+      });
+      await fetchPackagesData();
+    } catch (err) {
+      console.error('Failed to create package:', err);
+      alert('Failed to create package. Please try again.');
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleAddonSubmit = () => {
-    setShowAddonModal(false);
+  const handleAddonSubmit = async () => {
+    if (!supabase || !addonForm.name.trim()) return;
+    setSaving(true);
+    try {
+      const id = `add_${Date.now()}`;
+      const { error } = await supabase.from('packages').insert({
+        id,
+        name: addonForm.name.trim(),
+        description: addonForm.description.trim() || null,
+        price: Number(addonForm.price) || 0,
+        type: 'addon',
+        charge_frequency: addonForm.priceType === 'per_night' ? 'daily' : 'once',
+        applicable_room_types: [addonForm.category],
+        amenities: [],
+      });
+      if (error) throw error;
+      setShowAddonModal(false);
+      setAddonForm({ name: '', description: '', category: 'other', price: '', priceType: 'flat_rate' });
+      await fetchPackagesData();
+    } catch (err) {
+      console.error('Failed to create add-on:', err);
+      alert('Failed to create add-on. Please try again.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const TabButton = ({ id, label, icon: Icon }: { id: typeof activeTab; label: string; icon: any }) => (
@@ -282,18 +335,23 @@ const PackagesAddons = () => {
             <Plus size={16} />
             New Package
           </button>
-          <button className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer">
-            <RefreshCw size={18} />
+          <button
+            onClick={fetchPackagesData}
+            disabled={loading}
+            className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
+            title="Refresh"
+          >
+            <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
           </button>
         </div>
       </div>
 
       {/* Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard label="Active Packages" value="5" icon={Package} variant="primary" />
-        <StatCard label="Available Add-ons" value="8" icon={Sparkles} variant="rooms" />
-        <StatCard label="Bookings This Month" value="142" icon={Calendar} variant="revenue" />
-        <StatCard label="Revenue" value="$8,450" icon={DollarSign} variant="revenue" />
+        <StatCard label="Active Packages" value={String(packages.length)} icon={Package} variant="primary" />
+        <StatCard label="Available Add-ons" value={String(addons.length)} icon={Sparkles} variant="rooms" />
+        <StatCard label="Package Bookings" value={String(stats.totalBookings)} icon={Calendar} variant="revenue" />
+        <StatCard label="Revenue" value={`$${stats.totalRevenue.toLocaleString()}`} icon={DollarSign} variant="revenue" />
       </div>
 
       {/* Tabs */}
@@ -454,44 +512,26 @@ const PackagesAddons = () => {
       {activeTab === 'bookings' && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
           <h3 className="font-semibold text-slate-900 mb-6">Package & Add-on Bookings</h3>
-          <div className="space-y-3">
-            <div className="p-4 border border-slate-200 rounded-lg">
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="font-medium text-slate-900">Romantic Getaway</div>
-                  <div className="text-sm text-slate-500">John Smith · Room 301 · Jul 29, 2026</div>
+          {packageBookings.length === 0 ? (
+            <p className="text-sm text-slate-500 text-center py-8">No reservations with attached packages found.</p>
+          ) : (
+            <div className="space-y-3">
+              {packageBookings.map((b) => (
+                <div key={b.id} className="p-4 border border-slate-200 rounded-lg">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="font-medium text-slate-900">{b.packageName}</div>
+                      <div className="text-sm text-slate-500">{b.guestName} · Room {b.roomNumber} · {b.date}</div>
+                    </div>
+                    <div className="text-right">
+                      <div className="font-medium text-slate-900">${b.amount.toFixed(2)}</div>
+                      <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 text-xs font-semibold rounded">{b.status}</span>
+                    </div>
+                  </div>
                 </div>
-                <div className="text-right">
-                  <div className="font-medium text-slate-900">$250.00</div>
-                  <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 text-xs font-semibold rounded">Confirmed</span>
-                </div>
-              </div>
+              ))}
             </div>
-            <div className="p-4 border border-slate-200 rounded-lg">
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="font-medium text-slate-900">Airport Transfer</div>
-                  <div className="text-sm text-slate-500">Sarah Johnson · Room 205 · Jul 30, 2026</div>
-                </div>
-                <div className="text-right">
-                  <div className="font-medium text-slate-900">$45.00</div>
-                  <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 text-xs font-semibold rounded">Confirmed</span>
-                </div>
-              </div>
-            </div>
-            <div className="p-4 border border-slate-200 rounded-lg">
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="font-medium text-slate-900">Spa Retreat</div>
-                  <div className="text-sm text-slate-500">Michael Chen · Room 412 · Jul 29, 2026</div>
-                </div>
-                <div className="text-right">
-                  <div className="font-medium text-slate-900">$360.00</div>
-                  <span className="px-2 py-0.5 bg-amber-100 text-amber-700 text-xs font-semibold rounded">Pending</span>
-                </div>
-              </div>
-            </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -502,33 +542,22 @@ const PackagesAddons = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             <div className="p-4 bg-slate-50 rounded-lg">
               <p className="text-xs text-slate-500 uppercase tracking-wider">Top Package</p>
-              <p className="text-lg font-bold text-slate-900 mt-1">Romantic Getaway</p>
-              <p className="text-sm text-slate-500">45 bookings · $11,250 revenue</p>
+              <p className="text-lg font-bold text-slate-900 mt-1">{stats.topPkg ? stats.topPkg.name : '—'}</p>
+              <p className="text-sm text-slate-500">
+                {stats.topPkg ? `${stats.topPkg.bookingCount} bookings · $${(stats.topPkg.bookingCount * stats.topPkg.price).toLocaleString()}` : 'No package bookings yet'}
+              </p>
             </div>
             <div className="p-4 bg-slate-50 rounded-lg">
               <p className="text-xs text-slate-500 uppercase tracking-wider">Top Add-on</p>
-              <p className="text-lg font-bold text-slate-900 mt-1">Breakfast Buffet</p>
-              <p className="text-sm text-slate-500">89 bookings · $2,225 revenue</p>
+              <p className="text-lg font-bold text-slate-900 mt-1">{stats.topAddon ? stats.topAddon.name : '—'}</p>
+              <p className="text-sm text-slate-500">
+                {stats.topAddon ? `${stats.topAddon.bookingCount} bookings · $${(stats.topAddon.bookingCount * stats.topAddon.price).toLocaleString()}` : 'No add-on bookings yet'}
+              </p>
             </div>
             <div className="p-4 bg-slate-50 rounded-lg">
-              <p className="text-xs text-slate-500 uppercase tracking-wider">Avg Package Rating</p>
-              <p className="text-2xl font-bold text-slate-900 mt-1">4.6/5</p>
-              <p className="text-sm text-slate-500">Based on 127 reviews</p>
-            </div>
-            <div className="p-4 bg-slate-50 rounded-lg">
-              <p className="text-xs text-slate-500 uppercase tracking-wider">Monthly Revenue</p>
-              <p className="text-2xl font-bold text-slate-900 mt-1">$8,450</p>
-              <p className="text-sm text-slate-500">+12% from last month</p>
-            </div>
-            <div className="p-4 bg-slate-50 rounded-lg">
-              <p className="text-xs text-slate-500 uppercase tracking-wider">Conversion Rate</p>
-              <p className="text-2xl font-bold text-slate-900 mt-1">28%</p>
-              <p className="text-sm text-slate-500">Guests who add packages</p>
-            </div>
-            <div className="p-4 bg-slate-50 rounded-lg">
-              <p className="text-xs text-slate-500 uppercase tracking-wider">Most Popular Category</p>
-              <p className="text-2xl font-bold text-slate-900 mt-1">Dining</p>
-              <p className="text-sm text-slate-500">35% of all bookings</p>
+              <p className="text-xs text-slate-500 uppercase tracking-wider">Total Revenue</p>
+              <p className="text-2xl font-bold text-slate-900 mt-1">${stats.totalRevenue.toLocaleString()}</p>
+              <p className="text-sm text-slate-500">{stats.totalBookings} total package reservations</p>
             </div>
           </div>
         </div>
@@ -672,11 +701,74 @@ const PackagesAddons = () => {
               </button>
             </div>
             <div className="p-6 space-y-4">
-              <p className="text-sm text-slate-500">Add-on creation form placeholder.</p>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Add-on Name *</label>
+                <input
+                  type="text"
+                  value={addonForm.name}
+                  onChange={(e) => setAddonForm({ ...addonForm, name: e.target.value })}
+                  placeholder="e.g., Airport Transfer"
+                  className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Category</label>
+                  <select
+                    value={addonForm.category}
+                    onChange={(e) => setAddonForm({ ...addonForm, category: e.target.value as PackageCategory })}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                  >
+                    <option value="other">Other</option>
+                    <option value="dining">Dining</option>
+                    <option value="transport">Transport</option>
+                    <option value="wellness">Wellness</option>
+                    <option value="excursion">Excursion</option>
+                    <option value="business">Business</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Price ($) *</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={addonForm.price}
+                    onChange={(e) => setAddonForm({ ...addonForm, price: e.target.value })}
+                    placeholder="45.00"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Pricing Type</label>
+                <select
+                  value={addonForm.priceType}
+                  onChange={(e) => setAddonForm({ ...addonForm, priceType: e.target.value as AddonType })}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                >
+                  <option value="flat_rate">Flat Rate (Once)</option>
+                  <option value="per_night">Per Night (Daily)</option>
+                  <option value="per_person">Per Person</option>
+                  <option value="per_room">Per Room</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Description</label>
+                <textarea
+                  rows={2}
+                  value={addonForm.description}
+                  onChange={(e) => setAddonForm({ ...addonForm, description: e.target.value })}
+                  placeholder="Describe what is included..."
+                  className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                />
+              </div>
             </div>
             <div className="flex items-center justify-end gap-3 p-6 border-t border-slate-200">
               <button onClick={() => setShowAddonModal(false)} className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg text-sm font-medium cursor-pointer">Cancel</button>
-              <button onClick={handleAddonSubmit} className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 transition-colors cursor-pointer">Create Add-on</button>
+              <button onClick={handleAddonSubmit} disabled={saving || !addonForm.name.trim()} className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 transition-colors cursor-pointer disabled:opacity-50">
+                {saving ? 'Creating...' : 'Create Add-on'}
+              </button>
             </div>
           </div>
         </div>

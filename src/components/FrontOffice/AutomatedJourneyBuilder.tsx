@@ -3,7 +3,8 @@
  * Create and manage automated guest communication journeys
  */
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import { supabase } from '../../lib/supabase';
 import {
   Mail,
   Smartphone,
@@ -64,92 +65,51 @@ const AutomatedJourneyBuilder = () => {
   const [selectedJourney, setSelectedJourney] = useState<AutomatedJourney | null>(null);
   const [showBuilder, setShowBuilder] = useState(false);
 
-  // Mock data
-  const journeyTemplates: AutomatedJourney[] = useMemo(() => [
-    {
-      id: 'J1',
-      name: 'Pre-Arrival Welcome',
-      description: 'Welcome guests before arrival with check-in information',
-      segment: 'all',
-      active: true,
-      steps: [
-        {
-          id: 'S1',
-          order: 1,
-          triggerEvent: 'pre_arrival',
-          channel: 'email',
-          delayHours: 48,
-          subject: 'Welcome to SELEDA - Your Stay Details',
-          template: 'Dear {{guest_name}}, We look forward to welcoming you on {{check_in_date}}...',
-          personalizationRules: [
-            { field: 'guest_name', type: 'guest_name', defaultValue: 'Guest' },
-            { field: 'check_in_date', type: 'check_in_date', defaultValue: 'your arrival date' },
-          ],
-          active: true,
-        },
-        {
-          id: 'S2',
-          order: 2,
-          triggerEvent: 'pre_arrival',
-          channel: 'whatsapp',
-          delayHours: 24,
-          template: 'Hi {{guest_name}}! Just a reminder that check-in is at {{check_in_time}}...',
-          personalizationRules: [
-            { field: 'guest_name', type: 'guest_name', defaultValue: 'Guest' },
-            { field: 'check_in_time', type: 'custom', defaultValue: '3:00 PM' },
-          ],
-          active: true,
-        },
-      ],
-      stats: { sent: 245, opened: 198, clicked: 87, converted: 45 },
-    },
-    {
-      id: 'J2',
-      name: 'Post-Stay Feedback',
-      description: 'Request feedback after guest checkout',
-      segment: 'all',
-      active: true,
-      steps: [
-        {
-          id: 'S3',
-          order: 1,
-          triggerEvent: 'post_stay',
-          channel: 'email',
-          delayHours: 24,
-          subject: 'How was your stay at SELEDA?',
-          template: 'Dear {{guest_name}}, Thank you for staying with us...',
-          personalizationRules: [
-            { field: 'guest_name', type: 'guest_name', defaultValue: 'Guest' },
-          ],
-          active: true,
-        },
-      ],
-      stats: { sent: 189, opened: 156, clicked: 98, converted: 67 },
-    },
-    {
-      id: 'J3',
-      name: 'VIP Welcome',
-      description: 'Special welcome for VIP guests',
-      segment: 'vip',
-      active: false,
-      steps: [
-        {
-          id: 'S4',
-          order: 1,
-          triggerEvent: 'booking_confirmed',
-          channel: 'email',
-          delayHours: 0,
-          subject: 'Exclusive Welcome - VIP Guest',
-          template: 'Dear {{guest_name}}, As a valued VIP guest...',
-          personalizationRules: [
-            { field: 'guest_name', type: 'guest_name', defaultValue: 'VIP Guest' },
-          ],
-          active: true,
-        },
-      ],
-      stats: { sent: 0, opened: 0, clicked: 0, converted: 0 },
-    },
-  ], []);
+  const [journeyTemplates, setJourneyTemplates] = useState<AutomatedJourney[]>([]);
+
+  const fetchJourneys = useCallback(async () => {
+    if (!supabase) return;
+    try {
+      const [tplRes, commRes] = await Promise.all([
+        supabase.from('communication_templates').select('*').order('created_at', { ascending: false }),
+        supabase.from('guest_communications').select('id, status, type'),
+      ]);
+      const comms = commRes.data || [];
+      const sentCount = comms.length;
+      const readCount = comms.filter((c: any) => c.status === 'read' || c.status === 'replied').length;
+      const repliedCount = comms.filter((c: any) => c.status === 'replied').length;
+
+      setJourneyTemplates((tplRes.data || []).map((t: any) => ({
+        id: t.id,
+        name: t.name,
+        description: t.description || '',
+        segment: (['all', 'vip', 'corporate', 'returning', 'first_time'].includes(t.category) ? t.category : 'all') as any,
+        active: t.active !== false,
+        steps: [
+          {
+            id: `${t.id}-step-1`,
+            order: 1,
+            triggerEvent: (['booking_confirmed', 'pre_arrival', 'check_in', 'during_stay', 'check_out', 'post_stay'].includes(t.category) ? t.category : 'pre_arrival') as any,
+            channel: (Array.isArray(t.channels) && t.channels[0]) || 'email',
+            delayHours: 24,
+            subject: t.subject_template || '',
+            template: t.content_template || '',
+            personalizationRules: [
+              { field: 'guest_name', type: 'guest_name', defaultValue: 'Guest' },
+            ],
+            active: t.active !== false,
+          },
+        ],
+        stats: { sent: sentCount, opened: readCount, clicked: repliedCount, converted: repliedCount },
+      })));
+    } catch (err) {
+      console.error('Failed to load automated journeys:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchJourneys();
+  }, [fetchJourneys]);
 
   const getChannelIcon = (channel: string) => {
     switch (channel) {

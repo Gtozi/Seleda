@@ -14,6 +14,8 @@ import { CORE_ADMIN_MODULES } from './adminModules';
 import { PUBLIC_PORTAL_MODULES, GUEST_PORTAL_MODULES } from '../../config/portalModules';
 import PasswordResetRequests from './PasswordResetRequests';
 import { WebsiteManagementTab } from './WebsiteManagementTab';
+import WebhookManager from '../Platform/WebhookManager';
+import CrossPropertyReservation from '../Platform/CrossPropertyReservation';
 
 const ROLE_OPTIONS: readonly { value: string; label: string }[] = [
   { value: 'admin', label: 'Admin (full access)' },
@@ -183,7 +185,7 @@ export const SuperAdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onLo
   const [health, setHealth] = useState<PlatformHealth | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'overview' | 'tenants' | 'users' | 'portal' | 'website' | 'settings' | 'password_resets'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'tenants' | 'users' | 'portal' | 'website' | 'webhooks' | 'cross_property' | 'settings' | 'password_resets'>('overview');
 
   // Redirect non-super-admins
   useEffect(() => {
@@ -278,6 +280,8 @@ export const SuperAdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onLo
             { id: 'users', label: 'Users', icon: Users },
             { id: 'portal', label: 'Portal Management', icon: Shield },
             { id: 'website', label: 'Website (www)', icon: Globe },
+            { id: 'webhooks', label: 'Webhooks', icon: Database },
+            { id: 'cross_property', label: 'Cross-Property', icon: Building2 },
             { id: 'settings', label: 'Settings', icon: Settings },
             { id: 'password_resets', label: 'Password Resets', icon: KeyRound },
           ].map((tab) => (
@@ -309,6 +313,8 @@ export const SuperAdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onLo
         {activeTab === 'users' && <UsersTab tenants={tenants} onUsersChanged={fetchTenants} />}
         {activeTab === 'portal' && <PortalManagementTab tenants={tenants} />}
         {activeTab === 'website' && <WebsiteManagementTab onTenantsChanged={fetchTenants} />}
+        {activeTab === 'webhooks' && <WebhookManager />}
+        {activeTab === 'cross_property' && <CrossPropertyReservation />}
         {activeTab === 'settings' && <SettingsTab />}
         {activeTab === 'password_resets' && <PasswordResetRequests apiPath="/api/admin/platform-password-reset-requests" />}
       </main>

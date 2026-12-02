@@ -3,7 +3,9 @@
  * Comprehensive room search, availability check, and booking functionality
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { supabase } from '../../../lib/supabase';
 import {
   Calendar,
   Users,
@@ -88,7 +90,9 @@ const RoomBookingEngineModule: React.FC<RoomBookingEngineModuleProps> = () => {
     groupCode: ''
   });
 
+  const navigate = useNavigate();
   const [searchResults, setSearchResults] = useState<RoomType[]>([]);
+  const [livePackages, setLivePackages] = useState<Package[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [selectedRoom, setSelectedRoom] = useState<RoomType | null>(null);
@@ -102,103 +106,71 @@ const RoomBookingEngineModule: React.FC<RoomBookingEngineModuleProps> = () => {
     roomType: [] as string[]
   };
 
-  const mockRoomTypes: RoomType[] = [
-    {
-      id: '1',
-      title: 'Standard Room',
-      description: 'Comfortable and well-appointed room with modern amenities',
-      rate: 150,
-      baseRate: 150,
-      capacity: 2,
-      available: 5,
-      features: ['Free WiFi', 'Air Conditioning', 'Flat-screen TV', 'Coffee Maker'],
-      imageUrl: 'https://images.unsplash.com/photo-1631049307264-da0ec9d70304?auto=format&fit=crop&q=80&w=600',
-      imageUrl2: 'https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&q=80&w=600',
-      imageUrl3: 'https://images.unsplash.com/photo-1584132967334-10e028bd69f7?auto=format&fit=crop&q=80&w=600',
-      roomSizeSqm: 28,
-      bedConfiguration: '1 Queen Bed',
-      displayOrder: 1,
-      totalRooms: 20,
-      isActive: true,
-      cancellationPolicy: 'Free cancellation up to 24 hours before check-in',
-      amenities: ['WiFi', 'Air Conditioning', 'TV', 'Coffee Maker', 'Hair Dryer', 'Safe']
-    },
-    {
-      id: '2',
-      title: 'Deluxe Room',
-      description: 'Spacious room with premium amenities and city views',
-      rate: 220,
-      baseRate: 220,
-      capacity: 2,
-      available: 3,
-      features: ['Free WiFi', 'Air Conditioning', 'Flat-screen TV', 'Coffee Maker', 'Balcony', 'City View'],
-      imageUrl: 'https://images.unsplash.com/photo-1611892440504-42a792e24d32?auto=format&fit=crop&q=80&w=600',
-      imageUrl2: 'https://images.unsplash.com/photo-1566665797739-1674de7a421a?auto=format&fit=crop&q=80&w=600',
-      roomSizeSqm: 35,
-      bedConfiguration: '1 King Bed',
-      displayOrder: 2,
-      totalRooms: 15,
-      isActive: true,
-      cancellationPolicy: 'Free cancellation up to 48 hours before check-in',
-      amenities: ['WiFi', 'Air Conditioning', 'TV', 'Coffee Maker', 'Balcony', 'Mini Bar', 'Safe']
-    },
-    {
-      id: '3',
-      title: 'Suite',
-      description: 'Luxurious suite with separate living area and premium amenities',
-      rate: 350,
-      baseRate: 350,
-      capacity: 4,
-      available: 2,
-      features: ['Free WiFi', 'Air Conditioning', 'Flat-screen TV', 'Coffee Maker', 'Living Room', 'Kitchenette', 'Premium View'],
-      imageUrl: 'https://images.unsplash.com/photo-1582719508461-905c673771fd?auto=format&fit=crop&q=80&w=600',
-      imageUrl2: 'https://images.unsplash.com/photo-1591088398332-8a7791972843?auto=format&fit=crop&q=80&w=600',
-      roomSizeSqm: 55,
-      bedConfiguration: '1 King Bed + Sofa Bed',
-      displayOrder: 3,
-      totalRooms: 8,
-      isActive: true,
-      cancellationPolicy: 'Free cancellation up to 72 hours before check-in',
-      amenities: ['WiFi', 'Air Conditioning', 'TV', 'Coffee Maker', 'Living Room', 'Kitchenette', 'Mini Bar', 'Safe', 'Jacuzzi']
-    },
-    {
-      id: '4',
-      title: 'Family Room',
-      description: 'Spacious room perfect for families with children',
-      rate: 280,
-      baseRate: 280,
-      capacity: 4,
-      available: 4,
-      features: ['Free WiFi', 'Air Conditioning', 'Flat-screen TV', 'Coffee Maker', 'Kids Amenities', 'Connecting Rooms Available'],
-      imageUrl: 'https://images.unsplash.com/photo-1566665797739-1674de7a421a?auto=format&fit=crop&q=80&w=600',
-      roomSizeSqm: 45,
-      bedConfiguration: '2 Queen Beds',
-      displayOrder: 4,
-      totalRooms: 10,
-      isActive: true,
-      cancellationPolicy: 'Free cancellation up to 48 hours before check-in',
-      amenities: ['WiFi', 'Air Conditioning', 'TV', 'Coffee Maker', 'Kids Amenities', 'Safe', 'Microwave']
-    }
-  ];
+  const loadLiveInventory = useCallback(async () => {
+    if (!supabase) return;
+    setIsLoading(true);
+    try {
+      const [rtRes, roomsRes, pkgRes] = await Promise.all([
+        supabase.from('room_types').select('*').order('display_order', { ascending: true }),
+        supabase.from('rooms').select('id, type, room_type_id, status'),
+        supabase.from('packages').select('id, name, description, price, charge_frequency'),
+      ]);
 
-  const mockPackages: Package[] = [
-    { id: '1', name: 'Bed & Breakfast', description: 'Includes daily breakfast', price: 25, chargeFrequency: 'daily' },
-    { id: '2', name: 'Half Board', description: 'Includes breakfast and dinner', price: 45, chargeFrequency: 'daily' },
-    { id: '3', name: 'Full Board', description: 'Includes all meals', price: 65, chargeFrequency: 'daily' },
-    { id: '4', name: 'Romantic Package', description: 'Champagne, flowers, and late checkout', price: 100, chargeFrequency: 'once' }
-  ];
+      const rooms = roomsRes.data || [];
+      const mappedRooms: RoomType[] = (rtRes.data || []).map((rt: any) => {
+        const matchingRooms = rooms.filter(
+          (rm: any) => rm.room_type_id === rt.id || String(rm.type || '').toLowerCase() === String(rt.name || '').toLowerCase()
+        );
+        const availableCount = matchingRooms.filter(
+          (rm: any) => !['occupied', 'out of order', 'maintenance'].includes(String(rm.status || '').toLowerCase())
+        ).length;
+        const rate = Number(rt.base_price ?? rt.rate ?? 0);
+        return {
+          id: rt.id,
+          title: rt.name || rt.title || 'Room',
+          description: rt.description || '',
+          rate,
+          baseRate: rate,
+          capacity: Number(rt.max_occupancy ?? rt.capacity ?? 2),
+          available: availableCount || Number(rt.total_rooms ?? 0),
+          features: Array.isArray(rt.amenities) ? rt.amenities : [],
+          imageUrl: rt.image_url || 'https://images.unsplash.com/photo-1631049307264-da0ec9d70304?auto=format&fit=crop&q=80&w=600',
+          imageUrl2: rt.image_url_2 || null,
+          imageUrl3: rt.image_url_3 || null,
+          roomSizeSqm: rt.size_sqm || undefined,
+          bedConfiguration: rt.bed_configuration || undefined,
+          displayOrder: rt.display_order || 0,
+          totalRooms: matchingRooms.length || rt.total_rooms || 0,
+          isActive: rt.is_active !== false,
+          cancellationPolicy: rt.cancellation_policy || 'Free cancellation up to 24 hours before check-in',
+          amenities: Array.isArray(rt.amenities) ? rt.amenities : [],
+        };
+      }).filter((r: RoomType) =>
+        r.isActive !== false &&
+        r.capacity >= (searchParams.adults + searchParams.children)
+      );
+
+      setSearchResults(mappedRooms);
+      setLivePackages((pkgRes.data || []).map((p: any) => ({
+        id: p.id,
+        name: p.name,
+        description: p.description || '',
+        price: Number(p.price) || 0,
+        chargeFrequency: p.charge_frequency === 'daily' ? 'daily' : 'once',
+      })));
+    } catch (err) {
+      console.error('Failed to load room booking inventory:', err);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [searchParams.adults, searchParams.children]);
 
   useEffect(() => {
-    // Load initial mock data
-    setSearchResults(mockRoomTypes);
-  }, []);
+    loadLiveInventory();
+  }, [loadLiveInventory]);
 
   const handleSearch = async () => {
-    setIsLoading(true);
-    // Simulate API call
-    await new Promise(resolve => setTimeout(resolve, 1000));
-    setSearchResults(mockRoomTypes);
-    setIsLoading(false);
+    await loadLiveInventory();
   };
 
   const handleRoomSelect = (room: RoomType) => {
@@ -629,7 +601,7 @@ const RoomBookingEngineModule: React.FC<RoomBookingEngineModuleProps> = () => {
                 <div className="mb-6">
                   <h3 className="text-lg font-semibold text-stone-900 dark:text-white mb-3">Enhance Your Stay</h3>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {mockPackages.map((pkg) => (
+                    {livePackages.map((pkg) => (
                       <div
                         key={pkg.id}
                         className="border border-stone-200 dark:border-stone-700 rounded-lg p-4 hover:border-indigo-300 dark:hover:border-indigo-600 transition-colors cursor-pointer"
@@ -651,7 +623,10 @@ const RoomBookingEngineModule: React.FC<RoomBookingEngineModuleProps> = () => {
 
                 {/* Action Buttons */}
                 <div className="flex gap-3">
-                  <button className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-3 rounded-full font-semibold transition-colors">
+                  <button
+                    onClick={() => navigate(`/booking?roomType=${encodeURIComponent(selectedRoom.title)}${searchParams.checkIn ? `&checkIn=${searchParams.checkIn}` : ''}${searchParams.checkOut ? `&checkOut=${searchParams.checkOut}` : ''}`)}
+                    className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-3 rounded-full font-semibold transition-colors"
+                  >
                     Proceed to Booking
                   </button>
                   <button

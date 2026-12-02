@@ -3,8 +3,9 @@
  * Room moves, stay extensions, early departures, and occupancy management
  */
 
-import { useState } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { supabase } from '../../../lib/supabase';
 import {
   Calendar,
   RefreshCw,
@@ -62,117 +63,102 @@ const StayManagement = () => {
   const [newCheckOut, setNewCheckOut] = useState('');
   const [newRoomNumber, setNewRoomNumber] = useState('');
   const [newNotes, setNewNotes] = useState('');
+  const [stays, setStays] = useState<StayRecord[]>([]);
+  const [availableRooms, setAvailableRooms] = useState<{ id: string; number: string; type: string; floor: string; status: string }[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
 
-  const [stays] = useState<StayRecord[]>([
-    {
-      id: 'STY-001',
-      guestName: 'John Smith',
-      reservationId: 'RES-001',
-      roomNumber: '301',
-      roomType: 'Deluxe King',
-      originalCheckIn: '2026-07-29',
-      originalCheckOut: '2026-08-02',
-      currentCheckOut: '2026-08-02',
-      originalNights: 4,
-      currentNights: 4,
-      adults: 2,
-      children: 0,
-      status: 'active',
-      lastAction: 'Check-in',
-      lastActionDate: '2026-07-29',
-      notes: 'Quiet room requested',
-      ratePerNight: 145,
-      folioBalance: 480,
-    },
-    {
-      id: 'STY-002',
-      guestName: 'Sarah Johnson',
-      reservationId: 'RES-002',
-      roomNumber: '205',
-      roomType: 'Standard Twin',
-      originalCheckIn: '2026-07-28',
-      originalCheckOut: '2026-07-30',
-      currentCheckOut: '2026-08-01',
-      originalNights: 2,
-      currentNights: 4,
-      adults: 1,
-      children: 1,
-      status: 'extended',
-      lastAction: 'Extended stay',
-      lastActionDate: '2026-07-29',
-      notes: 'Guest extended for business meetings',
-      ratePerNight: 120,
-      folioBalance: 260,
-    },
-    {
-      id: 'STY-003',
-      guestName: 'Michael Chen',
-      reservationId: 'RES-003',
-      roomNumber: '412',
-      roomType: 'Executive Suite',
-      originalCheckIn: '2026-07-25',
-      originalCheckOut: '2026-08-05',
-      currentCheckOut: '2026-08-05',
-      originalNights: 11,
-      currentNights: 11,
-      adults: 2,
-      children: 0,
-      status: 'room-moved',
-      lastAction: 'Room move',
-      lastActionDate: '2026-07-27',
-      notes: 'Moved from 410 due to AC issue',
-      ratePerNight: 220,
-      folioBalance: 1540,
-    },
-    {
-      id: 'STY-004',
-      guestName: 'Emma Wilson',
-      reservationId: 'RES-004',
-      roomNumber: '118',
-      roomType: 'Standard Queen',
-      originalCheckIn: '2026-07-30',
-      originalCheckOut: '2026-08-03',
-      currentCheckOut: '2026-07-31',
-      originalNights: 4,
-      currentNights: 1,
-      adults: 1,
-      children: 0,
-      status: 'shortened',
-      lastAction: 'Early departure',
-      lastActionDate: '2026-07-31',
-      notes: 'Family emergency',
-      ratePerNight: 110,
-      folioBalance: 110,
-    },
-    {
-      id: 'STY-005',
-      guestName: 'Robert Brown',
-      reservationId: 'RES-005',
-      roomNumber: '320',
-      roomType: 'Deluxe Twin',
-      originalCheckIn: '2026-07-31',
-      originalCheckOut: '2026-08-04',
-      currentCheckOut: '2026-08-04',
-      originalNights: 4,
-      currentNights: 4,
-      adults: 2,
-      children: 1,
-      status: 'due-in',
-      lastAction: 'Reservation created',
-      lastActionDate: '2026-07-20',
-      notes: 'Late arrival after 22:00',
-      ratePerNight: 135,
-      folioBalance: 0,
-    },
-  ]);
+  const fetchStaysAndRooms = useCallback(async () => {
+    if (!supabase) { setLoading(false); return; }
+    setLoading(true);
+    try {
+      const today = new Date().toISOString().split('T')[0];
+      const [resRes, roomsRes, foliosRes] = await Promise.all([
+        supabase
+          .from('reservations')
+          .select('id, guest_name, room_number, room_type, check_in_date, check_out_date, adults, children, status, rate, total_amount, deposit_amount, notes, updated_at, created_at')
+          .in('status', ['CheckedIn', 'InHouse', 'Confirmed', 'Reserved', 'CheckedOut'])
+          .order('check_in_date', { ascending: false })
+          .limit(100),
+        supabase
+          .from('rooms')
+          .select('id, number, type, floor, status')
+          .in('status', ['Clean', 'Inspected', 'Ready', 'Vacant', 'Available'])
+          .order('number'),
+        supabase
+          .from('folios')
+          .select('reservation_id, balance'),
+      ]);
 
-  const [availableRooms] = useState([
-    { number: '302', type: 'Deluxe King', floor: '3', status: 'ready' },
-    { number: '303', type: 'Deluxe King', floor: '3', status: 'ready' },
-    { number: '206', type: 'Standard Twin', floor: '2', status: 'ready' },
-    { number: '413', type: 'Executive Suite', floor: '4', status: 'ready' },
-    { number: '119', type: 'Standard Queen', floor: '1', status: 'ready' },
-  ]);
+      const folioByRes = new Map<string, number>();
+      (foliosRes.data || []).forEach((f: any) => {
+        if (f.reservation_id) folioByRes.set(f.reservation_id, Number(f.balance) || 0);
+      });
+
+      const mappedStays: StayRecord[] = (resRes.data || []).map((r: any) => {
+        const ci = (r.check_in_date || '').slice(0, 10);
+        const co = (r.check_out_date || '').slice(0, 10);
+        const nights = Math.max(1, Math.round((new Date(co).getTime() - new Date(ci).getTime()) / 86400000) || 1);
+        let status: StayStatus = 'active';
+        const rawStatus = String(r.status || '').toLowerCase();
+        if (rawStatus === 'checkedout') status = 'checked-out';
+        else if (co === today && (rawStatus === 'checkedin' || rawStatus === 'inhouse')) status = 'due-out';
+        else if (ci === today && (rawStatus === 'confirmed' || rawStatus === 'reserved')) status = 'due-in';
+        else if ((r.notes || '').toLowerCase().includes('room moved')) status = 'room-moved';
+        else if ((r.notes || '').toLowerCase().includes('extended')) status = 'extended';
+        else if ((r.notes || '').toLowerCase().includes('early departure')) status = 'shortened';
+
+        const balance = folioByRes.has(r.id)
+          ? folioByRes.get(r.id)!
+          : Math.max(0, (Number(r.total_amount) || 0) - (Number(r.deposit_amount) || 0));
+
+        return {
+          id: r.id,
+          guestName: r.guest_name || 'Guest',
+          reservationId: r.id,
+          roomNumber: r.room_number || 'Unassigned',
+          roomType: r.room_type || 'Standard',
+          originalCheckIn: ci,
+          originalCheckOut: co,
+          currentCheckOut: co,
+          originalNights: nights,
+          currentNights: nights,
+          adults: r.adults || 1,
+          children: r.children || 0,
+          status,
+          lastAction: r.status || 'Active',
+          lastActionDate: (r.updated_at || r.created_at || today).slice(0, 10),
+          notes: r.notes || '',
+          ratePerNight: Number(r.rate) || 0,
+          folioBalance: balance,
+        };
+      });
+
+      setStays(mappedStays);
+      setAvailableRooms((roomsRes.data || []).map((rm: any) => ({
+        id: rm.id,
+        number: rm.number,
+        type: rm.type || 'Standard',
+        floor: String(rm.floor || '1'),
+        status: rm.status || 'Ready',
+      })));
+    } catch (err) {
+      console.error('Failed to load stays:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchStaysAndRooms();
+  }, [fetchStaysAndRooms]);
+
+  const stayStats = useMemo(() => ({
+    active: stays.filter(s => s.status !== 'checked-out').length,
+    dueOut: stays.filter(s => s.status === 'due-out').length,
+    extended: stays.filter(s => s.status === 'extended').length,
+    roomMoved: stays.filter(s => s.status === 'room-moved').length,
+  }), [stays]);
 
   const filteredStays = stays.filter(stay => {
     if (!searchQuery) return true;
@@ -212,9 +198,62 @@ const StayManagement = () => {
     setActionMode('none');
   };
 
-  const handleActionSubmit = () => {
-    // Placeholder for action submission - would integrate with backend
-    closeAction();
+  const handleActionSubmit = async () => {
+    if (!selectedStay || !supabase) {
+      closeAction();
+      return;
+    }
+    setSaving(true);
+    try {
+      const updates: Record<string, any> = { updated_at: new Date().toISOString() };
+      const notePrefix =
+        actionMode === 'extend'
+          ? `[Extended to ${newCheckOut}]`
+          : actionMode === 'room-move'
+          ? `[Room Moved ${selectedStay.roomNumber} -> ${newRoomNumber}]`
+          : actionMode === 'early-departure'
+          ? `[Early Departure ${newCheckOut}]`
+          : `[Amended]`;
+
+      if (actionMode === 'extend' || actionMode === 'early-departure' || actionMode === 'amend') {
+        if (newCheckOut) {
+          updates.check_out_date = newCheckOut;
+          const nights = Math.max(
+            1,
+            Math.round((new Date(newCheckOut).getTime() - new Date(selectedStay.originalCheckIn).getTime()) / 86400000) || 1
+          );
+          if (selectedStay.ratePerNight > 0) {
+            updates.total_amount = nights * selectedStay.ratePerNight;
+          }
+        }
+      }
+
+      if ((actionMode === 'room-move' || actionMode === 'amend') && newRoomNumber && newRoomNumber !== selectedStay.roomNumber) {
+        updates.room_number = newRoomNumber;
+        const targetRoom = availableRooms.find((r) => r.number === newRoomNumber);
+        if (targetRoom) updates.room_type = targetRoom.type;
+        if (selectedStay.roomNumber && selectedStay.roomNumber !== 'Unassigned') {
+          await supabase.from('rooms').update({ status: 'Dirty' }).eq('number', selectedStay.roomNumber);
+        }
+        await supabase.from('rooms').update({ status: 'Occupied' }).eq('number', newRoomNumber);
+      }
+
+      updates.notes = [selectedStay.notes, `${notePrefix} ${newNotes}`.trim()].filter(Boolean).join(' | ');
+
+      const { error } = await supabase
+        .from('reservations')
+        .update(updates)
+        .eq('id', selectedStay.reservationId);
+      if (error) throw error;
+
+      closeAction();
+      await fetchStaysAndRooms();
+    } catch (err) {
+      console.error('Failed to update stay:', err);
+      alert('Failed to save stay changes. Please try again.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const TabButton = ({ id, label, icon: Icon }: { id: typeof activeTab; label: string; icon: any }) => (
@@ -244,18 +283,23 @@ const StayManagement = () => {
             <Plus size={16} />
             New Action
           </button>
-          <button className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer">
-            <RefreshCw size={18} />
+          <button
+            onClick={fetchStaysAndRooms}
+            disabled={loading}
+            className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
+            title="Refresh stays"
+          >
+            <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
           </button>
         </div>
       </div>
 
       {/* Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard label="Active Stays" value="128" icon={BedDouble} variant="rooms" />
-        <StatCard label="Due Out Today" value="24" icon={LogOut} variant="alert" />
-        <StatCard label="Extensions" value="8" icon={Clock} variant="primary" />
-        <StatCard label="Room Moves" value="3" icon={ArrowRightLeft} variant="primary" />
+        <StatCard label="Active Stays" value={String(stayStats.active)} icon={BedDouble} variant="rooms" />
+        <StatCard label="Due Out Today" value={String(stayStats.dueOut)} icon={LogOut} variant="alert" />
+        <StatCard label="Extensions" value={String(stayStats.extended)} icon={Clock} variant="primary" />
+        <StatCard label="Room Moves" value={String(stayStats.roomMoved)} icon={ArrowRightLeft} variant="primary" />
       </div>
 
       {/* Tabs */}
@@ -560,9 +604,9 @@ const StayManagement = () => {
             </div>
             <div className="flex items-center justify-end gap-3 p-6 border-t border-slate-200">
               <button onClick={closeAction} className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg text-sm font-medium cursor-pointer">Cancel</button>
-              <button onClick={handleActionSubmit} className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 transition-colors cursor-pointer">
+              <button onClick={handleActionSubmit} disabled={saving} className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 transition-colors cursor-pointer disabled:opacity-50">
                 <Save size={16} />
-                Save Changes
+                {saving ? 'Saving...' : 'Save Changes'}
               </button>
             </div>
           </div>

@@ -622,6 +622,10 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
         { id: 'guest-requests', label: 'Guest Requests', modId: 'fo_guest_requests', icon: BellIcon },
         { id: 'lost-found', label: 'Lost & Found', modId: 'fo_lost_found', icon: Search },
         { id: 'communication-center', label: 'Comms', modId: 'fo_communication', icon: MessageSquare },
+        { id: 'guest-comms-hub', label: 'Omnichannel Hub', modId: 'fo_communication', icon: MessageSquare },
+        { id: 'automated-journeys', label: 'Guest Journeys', modId: 'fo_communication', icon: Sparkles },
+        { id: 'upselling-engine', label: 'Upselling Engine', modId: 'fo_reservations', icon: TrendingUp },
+        { id: 'cross-property', label: 'Cross-Property', modId: 'fo_reservations', icon: Globe },
         { id: 'requisitions', label: 'Requisitions', modId: 'fo_requisitions', icon: ClipboardList },
         { id: 'inventory-consumption', label: 'Inventory Consumption', modId: 'fo_inventory_consumption', icon: Package },
         { id: 'reports', label: 'Reports', modId: 'fo_reports', icon: FileBarChart },
@@ -659,6 +663,7 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
         { id: 'production-coordination', label: 'Production Coordination', modId: 'fb_production_coordination', icon: Layers },
         { id: 'banquet-fb', label: 'Banquet F&B', modId: 'fb_banquet_fb', icon: PartyPopper },
         { id: 'room-service', label: 'Room Service', modId: 'fb_room_service', icon: HandPlatter },
+        { id: 'guest-meals', label: 'Guest Meals', modId: 'fb_service_operations', icon: Utensils },
         { id: 'inventory-coordination', label: 'Inventory', modId: 'fb_inventory_coordination', icon: Package },
         { id: 'guest-experience', label: 'Guest Experience', modId: 'fb_guest_experience', icon: Users },
         { id: 'staff-operations', label: 'F&B Staff Operations', modId: 'fb_staff_operations', icon: IdCard },
@@ -987,6 +992,7 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
       { id: 'alerts-exceptions', label: 'Alerts & Exceptions', modId: activeDept === 'executive' ? 'exec_alerts_exceptions' : 'ops_alerts_exceptions', icon: AlertCircle },
       { id: 'approvals', label: 'Approvals', modId: activeDept === 'executive' ? 'exec_approvals' : 'ops_approvals', icon: CheckSquare },
       { id: 'reports-center', label: 'Reports Center', modId: activeDept === 'executive' ? 'exec_reports_center' : 'ops_reports_center', icon: FileBarChart },
+      { id: 'custom-reports', label: 'Custom Reports', modId: activeDept === 'executive' ? 'exec_reports_center' : 'ops_reports_center', icon: FileText },
       { id: 'configuration', label: 'Configuration', modId: activeDept === 'executive' ? 'exec_configuration' : 'ops_configuration', icon: Settings },
     ];
     subNavConfig.executive = execOpsSubNav;

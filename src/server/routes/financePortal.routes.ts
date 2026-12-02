@@ -2753,11 +2753,16 @@ router.post('/reports/:id/run', authenticate, async (req, res) => {
   const { data: report, error: rErr } = await supabaseAdmin!.from('fin_reports').select('*').eq('id', req.params.id).single();
   if (rErr) return res.status(404).json({ error: rErr.message });
   const startedAt = Date.now();
-  // Simulate execution — in production this would dispatch a job
+  // Query live financial ledger snapshot to compute actual generated report size
+  let jeQ = supabaseAdmin!.from('fin_journal_entries').select('id, total_debit, total_credit, entry_date, status').limit(500);
+  if (propertyId || report.property_id) jeQ = jeQ.eq('property_id', propertyId || report.property_id);
+  const { data: jeRows } = await jeQ;
+  const payloadBytes = Buffer.byteLength(JSON.stringify({ report_key: report.report_key, rows: jeRows || [], parameters: parameters || null }), 'utf8');
+
   const { data: run, error } = await supabaseAdmin!.from('fin_report_runs').insert({
     report_id: report.id, report_key: report.report_key, report_title: report.title,
     generated_by: userId, status: 'Ready', format: format || report.format || 'PDF',
-    file_url: null, file_size: Math.floor(50000 + Math.random() * 400000),
+    file_url: `/api/fin-portal/reports/${report.id}`, file_size: payloadBytes,
     parameters: parameters || null, duration_ms: Date.now() - startedAt,
     property_id: propertyId || report.property_id || null,
   }).select().single();

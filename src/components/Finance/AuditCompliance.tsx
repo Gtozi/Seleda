@@ -630,18 +630,8 @@ const AuditCompliance = () => {
   );
 
   // ── User Activity tab ─────────────────────────────────────────────────
-  // Mock session duration & login status derived from log action (real data
-  // not available in audit_logs table). Login events are "Success" unless the
-  // details mention "failed"; session duration is estimated for login events.
-  const getSessionDuration = (log: AuditLogFE): string => {
-    if (log.action?.toLowerCase() !== 'login') return '—';
-    // Derive a pseudo-stable duration from the log id hash so it's consistent per row
-    const hash = (log.id || '').split('').reduce((s, c) => s + c.charCodeAt(0), 0);
-    const minutes = (hash % 120) + 5;
-    const h = Math.floor(minutes / 60);
-    const m = minutes % 60;
-    return h > 0 ? `${h}h ${m}m` : `${m}m`;
-  };
+  // Session duration is not recorded in audit_logs; show '—' honestly.
+  const getSessionDuration = (_log: AuditLogFE): string => '—';
 
   const getLoginStatus = (log: AuditLogFE): 'Success' | 'Failed' | '—' => {
     const act = log.action?.toLowerCase() || '';

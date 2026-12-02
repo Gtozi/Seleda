@@ -81,6 +81,18 @@ export default function POSOutletManagement({ embedded }: { embedded?: boolean }
   // Outlet Registry framework data
   const [glMappings, setGlMappings] = useState<any[]>([]);
   const [showGLMappingModal, setShowGLMappingModal] = useState(false);
+  const [editingGLMapping, setEditingGLMapping] = useState<any | null>(null);
+  const [glMappingSaving, setGlMappingSaving] = useState(false);
+  const [glMappingForm, setGlMappingForm] = useState({
+    name: '',
+    description: '',
+    revenue_account_code: '',
+    cogs_account_code: '',
+    vat_account_code: '2020',
+    service_charge_account_code: '',
+    cash_account_code: '1010',
+    ar_account_code: '1100',
+  });
   const [editingOutlet, setEditingOutlet] = useState<POSOutlet | null>(null);
 
   // Shift reconciliation state
@@ -768,7 +780,20 @@ export default function POSOutletManagement({ embedded }: { embedded?: boolean }
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">GL Mappings</h3>
             <button
-              onClick={() => setShowGLMappingModal(true)}
+              onClick={() => {
+                setEditingGLMapping(null);
+                setGlMappingForm({
+                  name: '',
+                  description: '',
+                  revenue_account_code: '',
+                  cogs_account_code: '',
+                  vat_account_code: '2020',
+                  service_charge_account_code: '',
+                  cash_account_code: '1010',
+                  ar_account_code: '1100',
+                });
+                setShowGLMappingModal(true);
+              }}
               className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold transition-all flex items-center gap-1"
             >
               <Plus size={14} />
@@ -783,12 +808,65 @@ export default function POSOutletManagement({ embedded }: { embedded?: boolean }
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {glMappings.map((mapping: any) => (
-                <div key={mapping.id} className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4">
-                  <h4 className="text-sm font-bold text-slate-900 dark:text-white mb-2">{mapping.name}</h4>
-                  <div className="space-y-1 text-xs text-slate-500">
-                    <p>Sales Account: {mapping.sales_account || '—'}</p>
-                    <p>Tax Account: {mapping.tax_account || '—'}</p>
-                    <p>Cash Account: {mapping.cash_account || '—'}</p>
+                <div key={mapping.id} className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-bold text-slate-900 dark:text-white">{mapping.name}</h4>
+                      {mapping.description && <p className="text-xs text-slate-400">{mapping.description}</p>}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => {
+                          setEditingGLMapping(mapping);
+                          setGlMappingForm({
+                            name: mapping.name || '',
+                            description: mapping.description || '',
+                            revenue_account_code: mapping.revenue_account_code || '',
+                            cogs_account_code: mapping.cogs_account_code || '',
+                            vat_account_code: mapping.vat_account_code || '2020',
+                            service_charge_account_code: mapping.service_charge_account_code || '',
+                            cash_account_code: mapping.cash_account_code || '1010',
+                            ar_account_code: mapping.ar_account_code || '1100',
+                          });
+                          setShowGLMappingModal(true);
+                        }}
+                        className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg"
+                        title="Edit GL Mapping"
+                      >
+                        <Settings size={14} />
+                      </button>
+                      <button
+                        onClick={async () => {
+                          if (!confirm(`Delete GL mapping "${mapping.name}"?`)) return;
+                          try {
+                            const token = localStorage.getItem('auth_token');
+                            const res = await fetch(`/api/pos/gl-mappings/${mapping.id}`, {
+                              method: 'DELETE',
+                              headers: { Authorization: `Bearer ${token}` },
+                            });
+                            if (!res.ok) {
+                              const err = await res.json().catch(() => ({}));
+                              throw new Error(err.error || 'Failed to delete GL mapping');
+                            }
+                            addNotification(`GL mapping "${mapping.name}" deleted`, 'success', 'F&B');
+                            fetchGLMappings();
+                          } catch (err: any) {
+                            addNotification(err.message || 'Failed to delete GL mapping', 'warning', 'F&B');
+                          }
+                        }}
+                        className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg"
+                        title="Delete GL Mapping"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="space-y-1 text-xs text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-100 dark:border-slate-700">
+                    <p>Revenue Account: <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">{mapping.revenue_account_code || mapping.sales_account || '—'}</span></p>
+                    <p>COGS Account: <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">{mapping.cogs_account_code || '—'}</span></p>
+                    <p>VAT Account: <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">{mapping.vat_account_code || mapping.tax_account || '—'}</span></p>
+                    <p>Cash Account: <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">{mapping.cash_account_code || mapping.cash_account || '—'}</span></p>
+                    <p>AR Account: <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">{mapping.ar_account_code || '—'}</span></p>
                   </div>
                 </div>
               ))}
@@ -798,16 +876,159 @@ export default function POSOutletManagement({ embedded }: { embedded?: boolean }
       )}
 
 
-      {/* GL Mapping Modal Placeholder */}
+      {/* GL Mapping Modal */}
       {showGLMappingModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white dark:bg-slate-800 rounded-2xl max-w-md w-full p-6">
+          <div className="bg-white dark:bg-slate-800 rounded-2xl max-w-lg w-full p-6">
             <div className="flex justify-between items-center mb-4">
-              <h3 className="text-lg font-bold text-slate-900 dark:text-white">Add GL Mapping</h3>
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                {editingGLMapping ? 'Edit GL Mapping' : 'Add GL Mapping'}
+              </h3>
               <button onClick={() => setShowGLMappingModal(false)} className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg"><X size={20} /></button>
             </div>
-            <p className="text-sm text-slate-500 mb-4">GL mapping form will be available in the next phase.</p>
-            <button onClick={() => setShowGLMappingModal(false)} className="w-full py-2 bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl font-bold text-sm">Close</button>
+            <form
+              onSubmit={async (e: FormEvent) => {
+                e.preventDefault();
+                if (!glMappingForm.name.trim() || !glMappingForm.revenue_account_code.trim()) {
+                  addNotification('Name and Revenue Account Code are required', 'warning', 'F&B');
+                  return;
+                }
+                setGlMappingSaving(true);
+                try {
+                  const token = localStorage.getItem('auth_token');
+                  const url = editingGLMapping
+                    ? `/api/pos/gl-mappings/${editingGLMapping.id}`
+                    : '/api/pos/gl-mappings';
+                  const method = editingGLMapping ? 'PUT' : 'POST';
+                  const res = await fetch(url, {
+                    method,
+                    headers: {
+                      Authorization: `Bearer ${token}`,
+                      'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify(glMappingForm),
+                  });
+                  if (!res.ok) {
+                    const err = await res.json().catch(() => ({}));
+                    throw new Error(err.error || 'Failed to save GL mapping');
+                  }
+                  addNotification(
+                    `GL mapping "${glMappingForm.name}" ${editingGLMapping ? 'updated' : 'created'}`,
+                    'success',
+                    'F&B'
+                  );
+                  setShowGLMappingModal(false);
+                  fetchGLMappings();
+                } catch (err: any) {
+                  addNotification(err.message || 'Failed to save GL mapping', 'warning', 'F&B');
+                } finally {
+                  setGlMappingSaving(false);
+                }
+              }}
+              className="space-y-3"
+            >
+              <div>
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Mapping Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={glMappingForm.name}
+                  onChange={(e) => setGlMappingForm((f) => ({ ...f, name: e.target.value }))}
+                  placeholder="e.g., Main Restaurant GL"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Description</label>
+                <input
+                  type="text"
+                  value={glMappingForm.description}
+                  onChange={(e) => setGlMappingForm((f) => ({ ...f, description: e.target.value }))}
+                  placeholder="Optional description"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Revenue Account Code *</label>
+                  <input
+                    type="text"
+                    required
+                    value={glMappingForm.revenue_account_code}
+                    onChange={(e) => setGlMappingForm((f) => ({ ...f, revenue_account_code: e.target.value }))}
+                    placeholder="4010"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">COGS Account Code</label>
+                  <input
+                    type="text"
+                    value={glMappingForm.cogs_account_code}
+                    onChange={(e) => setGlMappingForm((f) => ({ ...f, cogs_account_code: e.target.value }))}
+                    placeholder="5010"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">VAT Account Code</label>
+                  <input
+                    type="text"
+                    value={glMappingForm.vat_account_code}
+                    onChange={(e) => setGlMappingForm((f) => ({ ...f, vat_account_code: e.target.value }))}
+                    placeholder="2020"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Service Charge Account</label>
+                  <input
+                    type="text"
+                    value={glMappingForm.service_charge_account_code}
+                    onChange={(e) => setGlMappingForm((f) => ({ ...f, service_charge_account_code: e.target.value }))}
+                    placeholder="2030"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">Cash Account Code</label>
+                  <input
+                    type="text"
+                    value={glMappingForm.cash_account_code}
+                    onChange={(e) => setGlMappingForm((f) => ({ ...f, cash_account_code: e.target.value }))}
+                    placeholder="1010"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1">AR Account Code</label>
+                  <input
+                    type="text"
+                    value={glMappingForm.ar_account_code}
+                    onChange={(e) => setGlMappingForm((f) => ({ ...f, ar_account_code: e.target.value }))}
+                    placeholder="1100"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-mono"
+                  />
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setShowGLMappingModal(false)}
+                  className="px-4 py-2 bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl font-bold text-sm"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={glMappingSaving}
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-sm flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Save size={14} />
+                  {glMappingSaving ? 'Saving...' : editingGLMapping ? 'Update Mapping' : 'Create Mapping'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

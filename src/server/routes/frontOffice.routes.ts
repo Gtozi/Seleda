@@ -1032,8 +1032,8 @@ router.post('/reservations', authenticate, requirePermission('front_office:manag
     const reservationData: any = {
       id: reservationId,
       guest_id: guest_id || null,
-      guest_name: guest_name || 'Guest Name',
-      guest_email: guest_email || 'guest@example.com',
+      guest_name: guest_name || 'Guest',
+      guest_email: guest_email || '',
       guest_phone: guest_phone || '',
       guest_status: guest_status || 'Regular',
       room_type: rooms?.[0]?.roomType || 'Standard',

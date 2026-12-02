@@ -101,8 +101,14 @@ function isStaffEligibleForShift(staff: StaffMember, shift: ShiftRequirement): b
     return false;
   }
 
-  // Check availability (simplified - would need day-of-week matching)
-  // This is a placeholder for more complex availability checking
+  // Check availability against staff.availability (day-of-week + shift hours)
+  if (Array.isArray(staff.availability) && staff.availability.length > 0) {
+    const shiftDay = new Date(shift.date).getDay();
+    const daySlot = staff.availability.find((a) => a.dayOfWeek === shiftDay);
+    if (!daySlot || !daySlot.available) return false;
+    if (daySlot.startTime && shift.startTime < daySlot.startTime) return false;
+    if (daySlot.endTime && shift.endTime > daySlot.endTime) return false;
+  }
   return true;
 }
 

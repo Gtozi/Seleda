@@ -5,8 +5,8 @@
  * messages through the configured provider. Falls back to a no-op log
  * when no provider is configured so the UI flow still works in development.
  *
- * Email providers supported: smtp (via nodemailer), resend, sendgrid (stub)
- * SMS providers supported: twilio, africastalking (stub)
+ * Email providers supported: smtp (via nodemailer), resend, sendgrid
+ * SMS providers supported: twilio, africastalking
  */
 
 export interface EmailDispatchResult {

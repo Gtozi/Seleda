@@ -58,6 +58,7 @@ import AlertsExceptions from './ExecutiveBI/modules/AlertsExceptions';
 import ApprovalsCenter from './ExecutiveBI/modules/ApprovalsCenter';
 import ReportsCenter from './ExecutiveBI/modules/ReportsCenter';
 import Configuration from './ExecutiveBI/modules/Configuration';
+import CustomReportBuilder from '../Analytics/CustomReportBuilder';
 
 type EBIModule = 
   | 'executive-dashboard'
@@ -82,6 +83,7 @@ type EBIModule =
   | 'alerts-exceptions'
   | 'approvals'
   | 'reports-center'
+  | 'custom-reports'
   | 'configuration';
 
 interface ModuleConfig {
@@ -279,6 +281,14 @@ const MODULES: ModuleConfig[] = [
     category: 'management',
     priority: 'high'
   },
+  {
+    id: 'custom-reports',
+    label: 'Custom Report Builder',
+    icon: Sliders,
+    description: 'Build & save custom live reports',
+    category: 'management',
+    priority: 'medium'
+  },
   { 
     id: 'configuration', 
     label: 'Configuration', 
@@ -322,6 +332,7 @@ const ExecutiveBusinessIntelligencePortal = ({ activeTab }: { activeTab?: string
         {activeModule === 'alerts-exceptions' && <AlertsExceptions />}
         {activeModule === 'approvals' && <ApprovalsCenter />}
         {activeModule === 'reports-center' && <ReportsCenter />}
+        {activeModule === 'custom-reports' && <CustomReportBuilder />}
         {activeModule === 'configuration' && <Configuration />}
       </div>
     </div>

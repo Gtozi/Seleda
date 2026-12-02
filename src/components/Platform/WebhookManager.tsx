@@ -3,7 +3,8 @@
  * Manage webhook subscriptions, event tracking, and delivery monitoring
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { supabase } from '../../lib/supabase';
 import {
   Webhook,
   Activity,
@@ -65,106 +66,43 @@ const availableEvents = [
   'housekeeping.task_completed'
 ];
 
-const mockSubscriptions: WebhookSubscription[] = [
-  {
-    subscriptionId: 'wh_001',
-    name: 'CRM Integration',
-    endpoint: 'https://crm.example.com/webhook',
-    events: ['reservation.created', 'reservation.updated', 'guest.created'],
-    secret: 'whsec_xxxxxxxxxxxx',
-    active: true,
-    lastTriggered: '2026-06-20T14:32:00Z',
-    lastSuccess: '2026-06-20T14:32:00Z',
-    lastFailure: '2026-06-18T09:15:00Z',
-    totalDeliveries: 1524,
-    successRate: 98.5,
-    retryAttempts: 3,
-    createdAt: '2026-01-10'
-  },
-  {
-    subscriptionId: 'wh_002',
-    name: 'Accounting System',
-    endpoint: 'https://accounting.example.com/api/webhooks',
-    events: ['payment.completed', 'payment.failed', 'reservation.checked_out'],
-    secret: 'whsec_yyyyyyyyyyyy',
-    active: true,
-    lastTriggered: '2026-06-20T15:45:00Z',
-    lastSuccess: '2026-06-20T15:45:00Z',
-    totalDeliveries: 892,
-    successRate: 99.2,
-    retryAttempts: 5,
-    createdAt: '2026-02-15'
-  },
-  {
-    subscriptionId: 'wh_003',
-    name: 'Analytics Pipeline',
-    endpoint: 'https://analytics.example.com/ingest',
-    events: ['reservation.created', 'reservation.updated', 'reservation.cancelled'],
-    secret: 'whsec_zzzzzzzzzzzz',
-    active: false,
-    lastTriggered: '2026-06-15T10:20:00Z',
-    totalDeliveries: 456,
-    successRate: 95.0,
-    retryAttempts: 3,
-    createdAt: '2026-03-20'
-  }
-];
-
-const mockEvents: WebhookEvent[] = [
-  {
-    eventId: 'evt_001',
-    subscriptionId: 'wh_001',
-    eventType: 'reservation.created',
-    payload: { reservationId: 'RES-12345', guestId: 'GUEST-001', checkIn: '2026-06-25' },
-    status: 'success',
-    statusCode: 200,
-    attempt: 1,
-    maxAttempts: 3,
-    timestamp: '2026-06-20T14:32:00Z',
-    responseTime: 124
-  },
-  {
-    eventId: 'evt_002',
-    subscriptionId: 'wh_002',
-    eventType: 'payment.completed',
-    payload: { paymentId: 'PAY-67890', amount: 450.00, currency: 'USD' },
-    status: 'success',
-    statusCode: 200,
-    attempt: 1,
-    maxAttempts: 5,
-    timestamp: '2026-06-20T15:45:00Z',
-    responseTime: 89
-  },
-  {
-    eventId: 'evt_003',
-    subscriptionId: 'wh_001',
-    eventType: 'guest.created',
-    payload: { guestId: 'GUEST-002', name: 'John Smith', email: 'john@example.com' },
-    status: 'failed',
-    statusCode: 500,
-    attempt: 3,
-    maxAttempts: 3,
-    timestamp: '2026-06-20T16:10:00Z',
-    responseTime: 2340
-  },
-  {
-    eventId: 'evt_004',
-    subscriptionId: 'wh_002',
-    eventType: 'reservation.checked_out',
-    payload: { reservationId: 'RES-54321', folioTotal: 1250.00 },
-    status: 'success',
-    statusCode: 200,
-    attempt: 1,
-    maxAttempts: 5,
-    timestamp: '2026-06-20T17:30:00Z',
-    responseTime: 156
-  }
-];
-
 export default function WebhookManager() {
   const [activeTab, setActiveTab] = useState<'subscriptions' | 'events'>('subscriptions');
   const [selectedSubscription, setSelectedSubscription] = useState<WebhookSubscription | null>(null);
   const [showEventDetails, setShowEventDetails] = useState<WebhookEvent | null>(null);
+  const [subscriptions, setSubscriptions] = useState<WebhookSubscription[]>([]);
+  const [events, setEvents] = useState<WebhookEvent[]>([]);
+
+  const fetchWebhooks = useCallback(async () => {
+    if (!supabase) return;
+    try {
+      const [subRes, logRes] = await Promise.all([
+        supabase.from('system_settings').select('value').eq('key', 'platform_webhooks').maybeSingle(),
+        supabase.from('webhook_log').select('*').order('created_at', { ascending: false }).limit(50),
+      ]);
+      const subs = Array.isArray(subRes.data?.value) ? subRes.data.value : [];
+      setSubscriptions(subs);
+      setEvents((logRes.data || []).map((l: any) => ({
+        eventId: l.id,
+        subscriptionId: l.channel_id || l.source || 'channel',
+        eventType: l.event_type || 'webhook.event',
+        payload: l.payload || {},
+        status: l.status === 'processed' || l.status === 'success' ? 'success' : l.status === 'failed' ? 'failed' : 'pending',
+        statusCode: l.http_status || (l.status === 'failed' ? 500 : 200),
+        attempt: l.retry_count || 1,
+        maxAttempts: 3,
+        timestamp: l.created_at || new Date().toISOString(),
+        responseTime: l.processing_time_ms || 0,
+        errorMessage: l.error_message || undefined,
+      })));
+    } catch (err) {
+      console.error('Failed to load webhooks:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchWebhooks();
+  }, [fetchWebhooks]);
 
   const getStatusIcon = (status: string) => {
     switch (status) {
@@ -197,12 +135,23 @@ export default function WebhookManager() {
     }
   };
 
-  const toggleSubscriptionStatus = (subscriptionId: string) => {
-    console.log('Toggle subscription:', subscriptionId);
+  const toggleSubscriptionStatus = async (subscriptionId: string) => {
+    if (!supabase) return;
+    const next = subscriptions.map((s) =>
+      s.subscriptionId === subscriptionId ? { ...s, active: !s.active } : s
+    );
+    setSubscriptions(next);
+    await supabase.from('system_settings').upsert({ key: 'platform_webhooks', value: next }, { onConflict: 'key' });
   };
 
-  const testWebhook = (subscriptionId: string) => {
-    console.log('Test webhook:', subscriptionId);
+  const testWebhook = async (subscriptionId: string) => {
+    if (!supabase) return;
+    await supabase.from('webhook_log').insert({
+      event_type: 'webhook.test',
+      payload: { subscriptionId, triggeredAt: new Date().toISOString() },
+      status: 'processed',
+    });
+    await fetchWebhooks();
   };
 
   return (
@@ -226,7 +175,7 @@ export default function WebhookManager() {
             <span className="text-xs font-bold text-emerald-500">Active</span>
           </div>
           <div className="text-2xl font-black text-slate-900 dark:text-white">
-            {mockSubscriptions.filter(s => s.active).length}
+            {subscriptions.filter(s => s.active).length}
           </div>
           <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">Subscriptions</div>
         </div>
@@ -235,7 +184,7 @@ export default function WebhookManager() {
             <Activity size={20} className="text-blue-500" />
             <span className="text-xs font-bold text-emerald-500">Today</span>
           </div>
-          <div className="text-2xl font-black text-slate-900 dark:text-white">{mockEvents.length}</div>
+          <div className="text-2xl font-black text-slate-900 dark:text-white">{events.length}</div>
           <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">Events Delivered</div>
         </div>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-3xs">
@@ -288,7 +237,7 @@ export default function WebhookManager() {
           <div className="p-6">
             <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-4">Webhook Subscriptions</h3>
             <div className="space-y-3">
-              {mockSubscriptions.map((subscription) => (
+              {subscriptions.map((subscription) => (
                 <div
                   key={subscription.subscriptionId}
                   className="p-4 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl hover:border-purple-500 transition-all"
@@ -378,7 +327,7 @@ export default function WebhookManager() {
               </div>
             </div>
             <div className="space-y-2">
-              {mockEvents.map((event) => (
+              {events.map((event) => (
                 <div
                   key={event.eventId}
                   className="p-4 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl hover:border-purple-500 transition-all cursor-pointer"

@@ -197,15 +197,13 @@ export default function FinanceDashboard() {
   const totalAr = useMemo(() => arAging.reduce((sum, b) => sum + (b.amount || 0), 0), [arAging]);
   const maxAr = useMemo(() => Math.max(...arAging.map(b => b.amount || 0), 1), [arAging]);
 
-  // AP aging — falls back to mock buckets when the backend has no data so the
-  // widget always renders the spec-required Accounts Payable Aging KPI.
   const apAgingBuckets = useMemo(() => {
     if (apAging.length > 0) return apAging;
     return [
-      { range: '0-30', amount: 42000 },
-      { range: '31-60', amount: 18500 },
-      { range: '61-90', amount: 9200 },
-      { range: '90+', amount: 4300 },
+      { range: '0-30', amount: 0 },
+      { range: '31-60', amount: 0 },
+      { range: '61-90', amount: 0 },
+      { range: '90+', amount: 0 },
     ];
   }, [apAging]);
   const totalAp = useMemo(() => apAgingBuckets.reduce((sum, b) => sum + (b.amount || 0), 0), [apAgingBuckets]);

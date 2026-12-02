@@ -924,9 +924,7 @@ export async function getFolioReport(reservationId?: string, startDate?: Date, e
  * Room Move Report - Room move history
  */
 export async function getRoomMoveReport(startDate?: Date, endDate?: Date) {
-  // This would require a room_moves table or similar audit log
-  // For now, we'll return a placeholder that could be enhanced
-  const { data, error } = await supabase
+  let query = supabase
     .from('reservations')
     .select(`
       id,
@@ -936,23 +934,23 @@ export async function getRoomMoveReport(startDate?: Date, endDate?: Date) {
       check_in_date,
       check_out_date,
       status,
+      notes,
       updated_at
     `)
+    .ilike('notes', '%Room Moved%')
     .order('updated_at', { ascending: false });
 
+  if (startDate) query = query.gte('updated_at', startDate.toISOString());
+  if (endDate) query = query.lte('updated_at', endDate.toISOString());
+
+  const { data, error } = await query;
   if (error) throw error;
 
-  // Filter for potential room moves (reservations with room changes)
-  // This is a simplified approach - a proper implementation would need a room_moves table
-  const potentialMoves = data?.filter(res => 
-    res.room_number && res.status === 'CheckedIn'
-  ) || [];
-
+  const moves = data || [];
   return {
-    data: potentialMoves,
+    data: moves,
     summary: {
-      totalMoves: potentialMoves.length,
-      // Additional metrics would require proper room move tracking
+      totalMoves: moves.length,
     }
   };
 }
@@ -1141,17 +1139,29 @@ export async function getBlacklistedGuestsReport() {
 /**
  * Lost & Found Report - Lost and found items
  */
-export async function getLostFoundReport() {
-  // This would require a lost_found table
-  // For now, return empty data with proper structure
+export async function getLostFoundReport(startDate?: Date, endDate?: Date) {
+  let query = supabase
+    .from('lost_found')
+    .select('id, item_name, item_category, found_location, found_date, room_number, guest_name, status, claimed_by, claimed_date')
+    .order('found_date', { ascending: false });
+
+  if (startDate) query = query.gte('found_date', startDate.toISOString().split('T')[0]);
+  if (endDate) query = query.lte('found_date', endDate.toISOString().split('T')[0]);
+
+  const { data, error } = await query;
+  if (error) throw error;
+
+  const items = data || [];
+  const resolvedStatuses = new Set(['Claimed', 'Returned to Owner', 'Donated', 'Disposed']);
+  const resolvedItems = items.filter((i: any) => resolvedStatuses.has(i.status)).length;
+
   return {
-    data: [],
+    data: items,
     summary: {
-      totalItems: 0,
-      resolvedItems: 0,
-      pendingItems: 0
+      totalItems: items.length,
+      resolvedItems,
+      pendingItems: items.length - resolvedItems,
     },
-    message: 'Lost & Found table needs to be implemented'
   };
 }
 

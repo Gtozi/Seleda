@@ -216,44 +216,43 @@ const InventoryAccounting = () => {
 
   // ── Action handlers ───────────────────────────────────────────────────
 
-  // Spec §16 — Cost-flow layer generator (mock, deterministic per item)
+  // Spec §16 — Cost-flow layer derived from real valuation & COGS records
   const getCostFlowLayers = useCallback((v: InventoryValuationFE) => {
     const method = v.valuation_method || 'weighted_average';
     const totalQty = Number(v.quantity) || 0;
-    const baseCost = Number(v.unit_cost) || 0;
-    // Deterministic pseudo-layers derived from the item so the view is stable
-    const seed = (v.item_name || '').length + (v.item_code || '').length;
-    const layerCount = 3;
-    const layers: { date: string; quantity: number; unitCost: number; method: string; remaining: number }[] = [];
-    let remaining = totalQty;
-    for (let i = 0; i < layerCount; i++) {
-      const isLast = i === layerCount - 1;
-      const qty = isLast ? remaining : Math.max(1, Math.round(totalQty / layerCount));
-      remaining = Math.max(0, remaining - qty);
-      const costJitter = ((seed + i * 7) % 13) / 100; // ±~13%
-      const unitCost = +(baseCost * (1 + costJitter - 0.06)).toFixed(2);
-      const day = String((seed + i * 11) % 28 + 1).padStart(2, '0');
-      const month = String(((seed + i) % 12) + 1).padStart(2, '0');
-      layers.push({
-        date: `2025-${month}-${day}`,
-        quantity: qty,
-        unitCost,
+    const unitCost = Number(v.unit_cost) || 0;
+    const matchingCogs = cogsEntries.filter(
+      (c) => (c.item_name || '').toLowerCase() === (v.item_name || '').toLowerCase()
+    );
+    if (matchingCogs.length > 0) {
+      return matchingCogs.slice(0, 5).map((c) => ({
+        date: (c.created_at || new Date().toISOString()).slice(0, 10),
+        quantity: Number(c.quantity_used) || 0,
+        unitCost: Number(c.unit_cost) || unitCost,
         method: method === 'fifo' ? 'FIFO' : method === 'lifo' ? 'LIFO' : 'Weighted Average',
-        remaining: isLast ? qty : Math.max(0, qty - ((seed + i) % 5)),
-      });
+        remaining: totalQty,
+      }));
     }
-    return layers;
-  }, []);
+    return [{
+      date: (v.valuation_date || v.created_at || new Date().toISOString()).slice(0, 10),
+      quantity: totalQty,
+      unitCost,
+      method: method === 'fifo' ? 'FIFO' : method === 'lifo' ? 'LIFO' : 'Weighted Average',
+      remaining: totalQty,
+    }];
+  }, [cogsEntries]);
 
-  // Spec §16 — Auto-calculate COGS from consumption (opening + purchases − closing)
+  // Spec §16 — Auto-calculate COGS from real valuations + adjustments + COGS entries
   const handleAutoCalcCogs = useCallback(async () => {
     setCalcCogsLoading(true);
     setCogsCalc(null);
     try {
-      // Derive opening/closing from current valuations; purchases from COGS entries as a proxy
       const closingStock = valuations.reduce((s, v) => s + Number(v.total_value), 0);
-      const purchases = cogsEntries.reduce((s, c) => s + Number(c.total_cogs), 0) * 1.35; // mock uplift
-      const openingStock = Math.max(0, closingStock + purchases * 0.6); // mock opening baseline
+      const totalCogs = cogsEntries.reduce((s, c) => s + Number(c.total_cogs), 0);
+      const purchases = adjustments
+        .filter((a) => Number(a.adjustment_qty || 0) > 0)
+        .reduce((s, a) => s + Math.abs(Number(a.total_value || 0)), 0);
+      const openingStock = Math.max(0, closingStock + totalCogs - purchases);
       const computedCogs = openingStock + purchases - closingStock;
       setCogsCalc({ openingStock, purchases, closingStock, computedCogs });
       // Post a COGS journal entry to the backend

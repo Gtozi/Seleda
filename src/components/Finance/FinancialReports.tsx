@@ -15,6 +15,7 @@
  */
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { supabase } from '../../lib/supabase';
 import {
   FileText,
   Download,
@@ -654,8 +655,7 @@ const EQUITY_LINES = [
   'Closing Equity',
 ] as const;
 
-function equityRows(periodCols: string[]) {
-  // Deterministic placeholder values per period column so the table is stable.
+function equityRows(periodCols: string[], netIncomeVal = 0, openingEquityVal = 0) {
   const base: Record<string, Record<string, number>> = {
     'Opening Equity': {},
     'Net Income': {},
@@ -663,23 +663,45 @@ function equityRows(periodCols: string[]) {
     'Other Comprehensive Income': {},
     'Closing Equity': {},
   };
-  let opening = 250000;
-  const netIncome = 184500;
-  const dividends = -30000;
-  const oci = 2200;
-  periodCols.forEach((_, i) => {
-    const o = opening + i * 12000;
-    base['Opening Equity'][_] = o;
-    base['Net Income'][_] = netIncome;
-    base['Dividends'][_] = dividends;
-    base['Other Comprehensive Income'][_] = oci;
-    base['Closing Equity'][_] = o + netIncome + dividends + oci;
+  let runningOpening = openingEquityVal;
+  periodCols.forEach((col) => {
+    base['Opening Equity'][col] = runningOpening;
+    base['Net Income'][col] = netIncomeVal;
+    base['Dividends'][col] = 0;
+    base['Other Comprehensive Income'][col] = 0;
+    const closing = runningOpening + netIncomeVal;
+    base['Closing Equity'][col] = closing;
+    runningOpening = closing;
   });
   return base;
 }
 
 const StatementOfChangesInEquity = ({ periodCols }: { periodCols: string[] }) => {
-  const rows = equityRows(periodCols);
+  const [openingEquity, setOpeningEquity] = useState(0);
+  const [netIncome, setNetIncome] = useState(0);
+
+  useEffect(() => {
+    if (!supabase) return;
+    supabase
+      .from('fin_accounts')
+      .select('account_type, balance')
+      .then(({ data }) => {
+        const rows = data || [];
+        const eq = rows
+          .filter((r: any) => String(r.account_type).toLowerCase() === 'equity')
+          .reduce((s: number, r: any) => s + (Number(r.balance) || 0), 0);
+        const rev = rows
+          .filter((r: any) => String(r.account_type).toLowerCase() === 'revenue')
+          .reduce((s: number, r: any) => s + (Number(r.balance) || 0), 0);
+        const exp = rows
+          .filter((r: any) => String(r.account_type).toLowerCase() === 'expense')
+          .reduce((s: number, r: any) => s + (Number(r.balance) || 0), 0);
+        setOpeningEquity(eq);
+        setNetIncome(rev - exp);
+      });
+  }, []);
+
+  const rows = equityRows(periodCols, netIncome, openingEquity);
   const money = (n: number) => `$${n.toLocaleString()}`;
   return (
     <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700">

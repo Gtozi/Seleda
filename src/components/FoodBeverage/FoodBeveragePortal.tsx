@@ -31,6 +31,10 @@ import FBFinancials from './FBFinancials';
 import FBReports from './FBReports';
 import Configuration from './Configuration';
 import Integrations from './Integrations';
+import GuestMealModule from './GuestMealModule';
+
+export type MealPeriod = 'Breakfast' | 'Lunch' | 'Dinner' | 'Morning Snack' | 'Afternoon Snack';
+export type MealPlanType = 'Room Only' | 'Bed & Breakfast' | 'Half Board' | 'Full Board' | 'Conference Package' | 'Corporate Package' | 'Group Package';
 
 export default function FoodBeveragePortal({ activeTab, onTabChange }: { activeTab: string; onTabChange?: (tab: string) => void }) {
   const [searchParams] = useSearchParams();
@@ -55,6 +59,7 @@ export default function FoodBeveragePortal({ activeTab, onTabChange }: { activeT
         {activeTab === 'production-coordination' && <ProductionCoordination />}
         {activeTab === 'banquet-fb' && <BanquetFB />}
         {activeTab === 'room-service' && <RoomServiceManagement />}
+        {activeTab === 'guest-meals' && <GuestMealModule />}
         {activeTab === 'inventory-coordination' && <InventoryCoordination />}
         {activeTab === 'procurement-coordination' && <SupplierProcurementCoordination />}
         {activeTab === 'guest-experience' && <GuestExperienceCRM />}

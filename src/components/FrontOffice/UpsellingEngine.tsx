@@ -3,7 +3,8 @@
  * Personalized upselling offers based on guest segments and behavior
  */
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import { supabase } from '../../lib/supabase';
 import {
   TrendingUp,
   DollarSign,
@@ -67,102 +68,67 @@ const UpsellingEngine = () => {
   const [showBuilder, setShowBuilder] = useState(false);
   const [viewMode, setViewMode] = useState<'campaigns' | 'offers'>('campaigns');
 
-  // Mock data
-  const offers: UpsellingOffer[] = useMemo(() => [
-    {
-      offerId: 'O1',
-      name: 'Suite Upgrade',
-      description: 'Upgrade to Deluxe Suite with ocean view',
-      guestSegment: 'all',
-      offerType: 'room_upgrade',
-      originalPrice: 150,
-      discountedPrice: 100,
-      discountPercentage: 33,
-      validityPeriod: { daysBeforeArrival: 7, daysAfterArrival: 0 },
-      conditions: ['Subject to availability', 'Non-refundable'],
-      conversionRate: 12.5,
-      active: true,
-    },
-    {
-      offerId: 'O2',
-      name: 'Late Checkout',
-      description: 'Extend your stay until 2 PM',
-      guestSegment: 'all',
-      offerType: 'late_checkout',
-      originalPrice: 50,
-      discountedPrice: 25,
-      discountPercentage: 50,
-      validityPeriod: { daysBeforeArrival: 2, daysAfterArrival: 1 },
-      conditions: ['Subject to housekeeping availability'],
-      conversionRate: 28.3,
-      active: true,
-    },
-    {
-      offerId: 'O3',
-      name: 'Spa Package',
-      description: '60-minute massage + access to spa facilities',
-      guestSegment: 'vip',
-      offerType: 'spa_package',
-      originalPrice: 120,
-      discountedPrice: 80,
-      discountPercentage: 33,
-      validityPeriod: { daysBeforeArrival: 14, daysAfterArrival: 2 },
-      conditions: ['Booking required', 'Valid during stay only'],
-      conversionRate: 18.7,
-      active: true,
-    },
-    {
-      offerId: 'O4',
-      name: 'Fine Dining Experience',
-      description: '3-course dinner at our signature restaurant',
-      guestSegment: 'returning',
-      offerType: 'dining',
-      originalPrice: 80,
-      discountedPrice: 60,
-      discountPercentage: 25,
-      validityPeriod: { daysBeforeArrival: 7, daysAfterArrival: 3 },
-      conditions: ['Reservation required', 'Excludes beverages'],
-      conversionRate: 15.2,
-      active: false,
-    },
-    {
-      offerId: 'O5',
-      name: 'Airport Transfer',
-      description: 'Premium airport pickup service',
-      guestSegment: 'first_time',
-      offerType: 'airport_transfer',
-      originalPrice: 40,
-      discountedPrice: 30,
-      discountPercentage: 25,
-      validityPeriod: { daysBeforeArrival: 3, daysAfterArrival: 0 },
-      conditions: ['Flight details required'],
-      conversionRate: 22.1,
-      active: true,
-    },
-  ], []);
+  const [offers, setOffers] = useState<UpsellingOffer[]>([]);
+  const [campaignTemplates, setCampaignTemplates] = useState<UpsellingCampaign[]>([]);
 
-  const campaignTemplates: UpsellingCampaign[] = useMemo(() => [
-    {
-      id: 'C1',
-      name: 'Summer Promotion',
-      description: 'Special summer offers for all guests',
-      offers: offers.slice(0, 3),
-      startDate: '2026-06-01',
-      endDate: '2026-08-31',
-      active: true,
-      stats: { impressions: 1250, clicks: 340, conversions: 85, revenue: 12750 },
-    },
-    {
-      id: 'C2',
-      name: 'VIP Exclusive',
-      description: 'Exclusive offers for VIP guests',
-      offers: [offers[2]],
-      startDate: '2026-01-01',
-      endDate: '2026-12-31',
-      active: true,
-      stats: { impressions: 180, clicks: 45, conversions: 12, revenue: 3600 },
-    },
-  ], []);
+  const fetchUpsellingData = useCallback(async () => {
+    if (!supabase) return;
+    try {
+      const [pkgRes, promoRes, resRes] = await Promise.all([
+        supabase.from('packages').select('*').order('created_at', { ascending: false }),
+        supabase.from('rms_promotions').select('*').order('created_at', { ascending: false }),
+        supabase.from('reservations').select('id, package_id, total_amount').not('package_id', 'is', null),
+      ]);
+
+      const totalRes = (resRes.data || []).length;
+      const countByPkg = new Map<string, number>();
+      (resRes.data || []).forEach((r: any) => {
+        if (r.package_id) countByPkg.set(r.package_id, (countByPkg.get(r.package_id) || 0) + 1);
+      });
+
+      const mappedOffers: UpsellingOffer[] = (pkgRes.data || []).map((p: any) => {
+        const price = Number(p.price) || 0;
+        const cnt = countByPkg.get(p.id) || 0;
+        return {
+          offerId: p.id,
+          name: p.name,
+          description: p.description || '',
+          guestSegment: 'all',
+          offerType: p.type === 'wellness' ? 'spa_package' : p.type === 'dining' ? 'dining' : p.type === 'transport' ? 'airport_transfer' : 'room_upgrade',
+          originalPrice: price,
+          discountedPrice: price,
+          discountPercentage: 0,
+          validityPeriod: { daysBeforeArrival: 7, daysAfterArrival: 1 },
+          conditions: Array.isArray(p.applicable_room_types) ? p.applicable_room_types : ['Subject to availability'],
+          conversionRate: totalRes > 0 ? +((cnt / totalRes) * 100).toFixed(1) : 0,
+          active: true,
+        };
+      });
+      setOffers(mappedOffers);
+
+      setCampaignTemplates((promoRes.data || []).map((pr: any) => ({
+        id: pr.id,
+        name: pr.name,
+        description: `Code: ${pr.code || 'PROMO'} · ${pr.discount || 0}% off`,
+        offers: mappedOffers.slice(0, 3),
+        startDate: pr.start_date || '',
+        endDate: pr.end_date || '',
+        active: pr.status === 'active',
+        stats: {
+          impressions: Number(pr.bookings) || 0,
+          clicks: Number(pr.bookings) || 0,
+          conversions: Number(pr.bookings) || 0,
+          revenue: Number(pr.revenue) || 0,
+        },
+      })));
+    } catch (err) {
+      console.error('Failed to load upselling data:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchUpsellingData();
+  }, [fetchUpsellingData]);
 
   const getOfferTypeIcon = (type: string) => {
     switch (type) {

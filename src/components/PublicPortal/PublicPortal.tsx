@@ -14,6 +14,7 @@ import {
 import { usePublicSettings, SubTabsContext } from './shared';
 import { portalModuleOn, publicModuleKey } from '../../config/portalModules';
 const BookingPage = lazy(() => import('../BookingPage'));
+const RoomBookingEngineModule = lazy(() => import('./modules/RoomBookingEngineModule'));
 
 import HomeModule from './modules/HomeModule';
 const PropertyDirectoryModule = lazy(() => import('./modules/PropertyDirectoryModule'));
@@ -31,12 +32,12 @@ const ContactLiveChatModule = lazy(() => import('./modules/ContactLiveChatModule
 const SupportCenterModule = lazy(() => import('./modules/SupportCenterModule'));
 
 type ModuleType =
-  | 'home' | 'booking' | 'properties' | 'packages' | 'meetings' | 'weddings' | 'restaurant' | 'spa'
+  | 'home' | 'booking' | 'room-search' | 'properties' | 'packages' | 'meetings' | 'weddings' | 'restaurant' | 'spa'
   | 'experiences' | 'transportation'
   | 'gallery' | 'reviews' | 'offers' | 'contact' | 'support';
 
 const MODULES: ModuleType[] = [
-  'home', 'booking', 'properties', 'packages', 'meetings', 'weddings', 'restaurant', 'spa', 'experiences', 'transportation',
+  'home', 'booking', 'room-search', 'properties', 'packages', 'meetings', 'weddings', 'restaurant', 'spa', 'experiences', 'transportation',
   'gallery', 'reviews', 'offers', 'contact', 'support',
 ];
 const isModule = (v: string | null): v is ModuleType => !!v && (MODULES as string[]).includes(v);
@@ -44,7 +45,7 @@ const isModule = (v: string | null): v is ModuleType => !!v && (MODULES as strin
 /** Seven top-level tabs; related pages live as sub-tabs inside their group. */
 const NAV_GROUPS: { id: string; label: string; icon: React.ReactNode; modules: { id: ModuleType; label: string }[] }[] = [
   { id: 'home', label: 'Home', icon: <Home size={18} />, modules: [{ id: 'home', label: 'Home' }] },
-  { id: 'booking', label: 'Book Rooms', icon: <Calendar size={18} />, modules: [{ id: 'booking', label: 'Book Rooms' }] },
+  { id: 'booking', label: 'Book Rooms', icon: <Calendar size={18} />, modules: [{ id: 'booking', label: 'Book Rooms' }, { id: 'room-search', label: 'Room Explorer' }] },
   { id: 'gallery', label: 'Gallery', icon: <Image size={18} />, modules: [{ id: 'gallery', label: 'Gallery' }, { id: 'properties', label: 'Properties' }, { id: 'reviews', label: 'Reviews' }] },
   { id: 'experience', label: 'Dine & Relax', icon: <UtensilsCrossed size={18} />, modules: [{ id: 'restaurant', label: 'Dining' }, { id: 'spa', label: 'Spa' }, { id: 'experiences', label: 'Experiences' }, { id: 'transportation', label: 'Transport' }] },
   { id: 'events', label: 'Events', icon: <Users size={18} />, modules: [{ id: 'meetings', label: 'Meetings' }, { id: 'weddings', label: 'Weddings' }] },
@@ -115,6 +116,7 @@ const PublicPortal: React.FC = () => {
   const renderModule = () => {
     switch (activeModule) {
       case 'booking': return <BookingPage embedded />;
+      case 'room-search': return <RoomBookingEngineModule />;
       case 'properties': return <PropertyDirectoryModule />;
       case 'packages': return <PackagesPromotionsModule />;
       case 'meetings': return <MeetingsEventsModule />;

@@ -63,6 +63,10 @@ import ConciergePortal from '../Concierge/ConciergePortal';
 import StaffManagement from './modules/StaffManagement';
 import DepartmentRequisitionForm from '../Inventory/DepartmentRequisitionForm';
 import DepartmentConsumptionPanel from '../Inventory/DepartmentConsumptionPanel';
+import GuestCommunicationHub from './GuestCommunicationHub';
+import AutomatedJourneyBuilder from './AutomatedJourneyBuilder';
+import UpsellingEngine from './UpsellingEngine';
+import CrossPropertyReservation from '../Platform/CrossPropertyReservation';
 
 type PortalModule = 
   | 'dashboard'
@@ -84,6 +88,10 @@ type PortalModule =
   | 'guest-requests'
   | 'lost-found'
   | 'communication-center'
+  | 'guest-comms-hub'
+  | 'automated-journeys'
+  | 'upselling-engine'
+  | 'cross-property'
   | 'packages-addons'
   | 'loyalty'
   | 'ota-interface'
@@ -252,6 +260,10 @@ const FrontOfficePortal = ({ activeTab, onTabChange }: { activeTab: string; onTa
         {activeTab === 'guest-requests' && <GuestRequests />}
         {activeTab === 'lost-found' && <LostFound />}
         {activeTab === 'communication-center' && <CommunicationCenter />}
+        {activeTab === 'guest-comms-hub' && <GuestCommunicationHub />}
+        {activeTab === 'automated-journeys' && <AutomatedJourneyBuilder />}
+        {activeTab === 'upselling-engine' && <UpsellingEngine />}
+        {activeTab === 'cross-property' && <CrossPropertyReservation />}
         {activeTab === 'packages-addons' && <PackagesAddons />}
         {activeTab === 'loyalty' && <Loyalty />}
         {activeTab === 'ota-interface' && <OTAInterface />}

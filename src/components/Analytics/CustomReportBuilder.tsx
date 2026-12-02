@@ -3,7 +3,9 @@
  * Drag-and-drop interface for creating custom reports with various widgets
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip } from 'recharts';
+import { supabase } from '../../lib/supabase';
 import {
   LayoutDashboard,
   BarChart3,
@@ -87,43 +89,28 @@ const widgetTemplates = [
   }
 ];
 
-const mockSavedReports: SavedReport[] = [
-  {
-    reportId: 'RPT-001',
-    name: 'Daily Operations',
-    description: 'Key operational metrics for daily review',
-    widgets: [],
-    createdAt: '2026-06-15',
-    createdBy: 'Admin'
-  },
-  {
-    reportId: 'RPT-002',
-    name: 'Revenue Analysis',
-    description: 'Revenue trends and breakdown',
-    widgets: [],
-    createdAt: '2026-06-10',
-    createdBy: 'Finance Manager'
-  }
-];
-
 const MetricWidget = ({ title, value, change }: { title: string; value: string; change: number }) => (
   <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-3xs">
     <h4 className="text-sm font-bold text-slate-600 dark:text-slate-400 mb-2">{title}</h4>
     <div className="text-3xl font-bold text-slate-900 dark:text-white mb-2">{value}</div>
-    <div className={`text-xs font-bold flex items-center gap-1 ${change > 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-      {change > 0 ? '↑' : '↓'} {Math.abs(change)}%
+    <div className={`text-xs font-bold flex items-center gap-1 ${change >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+      {change >= 0 ? '↑' : '↓'} {Math.abs(change)}%
     </div>
   </div>
 );
 
-const ChartWidget = ({ title, type }: { title: string; type: string }) => (
+const ChartWidget = ({ title, data }: { title: string; data: { name: string; value: number }[] }) => (
   <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-3xs h-64">
     <h4 className="text-sm font-bold text-slate-900 dark:text-white mb-4">{title}</h4>
-    <div className="flex items-center justify-center h-40 bg-slate-50 dark:bg-slate-950 rounded-xl">
-      <div className="text-center">
-        <BarChart3 size={32} className="text-slate-400 mx-auto mb-2" />
-        <p className="text-xs text-slate-500">Chart placeholder</p>
-      </div>
+    <div className="h-44">
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={data}>
+          <XAxis dataKey="name" tick={{ fontSize: 10 }} />
+          <YAxis tick={{ fontSize: 10 }} />
+          <Tooltip />
+          <Bar dataKey="value" fill="#7c3aed" radius={[4, 4, 0, 0]} />
+        </BarChart>
+      </ResponsiveContainer>
     </div>
   </div>
 );
@@ -135,6 +122,65 @@ export default function CustomReportBuilder() {
   const [reportDescription, setReportDescription] = useState('');
   const [selectedWidget, setSelectedWidget] = useState<string | null>(null);
   const [isPreview, setIsPreview] = useState(false);
+  const [savedReports, setSavedReports] = useState<SavedReport[]>([]);
+  const [liveOccupancy, setLiveOccupancy] = useState('0%');
+  const [liveRows, setLiveRows] = useState<{ id: string; guest: string; amount: number }[]>([]);
+  const [chartData, setChartData] = useState<{ name: string; value: number }[]>([]);
+
+  const loadLiveReportData = useCallback(async () => {
+    if (!supabase) return;
+    try {
+      const [roomsRes, resRes, savedRes] = await Promise.all([
+        supabase.from('rooms').select('status'),
+        supabase.from('reservations').select('id, guest_name, total_amount, status, created_at').order('created_at', { ascending: false }).limit(20),
+        supabase.from('system_settings').select('value').eq('key', 'custom_report_definitions').maybeSingle(),
+      ]);
+
+      const rooms = roomsRes.data || [];
+      const occupied = rooms.filter((r: any) => String(r.status).toLowerCase() === 'occupied').length;
+      setLiveOccupancy(rooms.length > 0 ? `${((occupied / rooms.length) * 100).toFixed(1)}%` : '0%');
+
+      const resRows = resRes.data || [];
+      setLiveRows(resRows.slice(0, 6).map((r: any) => ({
+        id: r.id,
+        guest: r.guest_name || 'Guest',
+        amount: Number(r.total_amount) || 0,
+      })));
+
+      const byStatus = new Map<string, number>();
+      resRows.forEach((r: any) => {
+        const st = r.status || 'Confirmed';
+        byStatus.set(st, (byStatus.get(st) || 0) + (Number(r.total_amount) || 0));
+      });
+      setChartData(Array.from(byStatus.entries()).map(([name, value]) => ({ name, value: Math.round(value) })));
+
+      if (Array.isArray(savedRes.data?.value)) {
+        setSavedReports(savedRes.data.value);
+      }
+    } catch (err) {
+      console.error('Failed to load custom report data:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadLiveReportData();
+  }, [loadLiveReportData]);
+
+  const handleSaveReport = async () => {
+    if (!supabase || !reportName.trim()) return;
+    const newReport: SavedReport = {
+      reportId: `RPT-${Date.now()}`,
+      name: reportName.trim(),
+      description: reportDescription.trim() || 'Custom report',
+      widgets,
+      createdAt: new Date().toISOString().split('T')[0],
+      createdBy: 'Staff',
+    };
+    const next = [newReport, ...savedReports];
+    setSavedReports(next);
+    await supabase.from('system_settings').upsert({ key: 'custom_report_definitions', value: next }, { onConflict: 'key' });
+    setMode('saved');
+  };
 
   const addWidget = (template: typeof widgetTemplates[0]) => {
     const newWidget: ReportWidget = {
@@ -155,9 +201,9 @@ export default function CustomReportBuilder() {
   const renderWidget = (widget: ReportWidget) => {
     switch (widget.type) {
       case 'metric':
-        return <MetricWidget title={widget.title} value="87.5%" change={5.2} />;
+        return <MetricWidget title={widget.title} value={liveOccupancy} change={0} />;
       case 'chart':
-        return <ChartWidget title={widget.title} type="bar" />;
+        return <ChartWidget title={widget.title} data={chartData} />;
       case 'table':
         return (
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-3xs">
@@ -172,16 +218,15 @@ export default function CustomReportBuilder() {
                   </tr>
                 </thead>
                 <tbody>
-                  <tr>
-                    <td className="py-2 text-slate-900 dark:text-white">RES-001</td>
-                    <td className="py-2 text-slate-600 dark:text-slate-400">John Smith</td>
-                    <td className="py-2 text-right text-slate-900 dark:text-white">$450</td>
-                  </tr>
-                  <tr>
-                    <td className="py-2 text-slate-900 dark:text-white">RES-002</td>
-                    <td className="py-2 text-slate-600 dark:text-slate-400">Sarah Johnson</td>
-                    <td className="py-2 text-right text-slate-900 dark:text-white">$320</td>
-                  </tr>
+                  {liveRows.length === 0 ? (
+                    <tr><td colSpan={3} className="py-4 text-center text-slate-400">No reservations found</td></tr>
+                  ) : liveRows.map((r) => (
+                    <tr key={r.id}>
+                      <td className="py-2 text-slate-900 dark:text-white font-mono">{r.id}</td>
+                      <td className="py-2 text-slate-600 dark:text-slate-400">{r.guest}</td>
+                      <td className="py-2 text-right text-slate-900 dark:text-white">${r.amount.toLocaleString()}</td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -220,7 +265,7 @@ export default function CustomReportBuilder() {
               >
                 <Eye size={14} /> {isPreview ? 'Edit' : 'Preview'}
               </button>
-              <button className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs flex items-center gap-2">
+              <button onClick={handleSaveReport} disabled={!reportName.trim()} className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs flex items-center gap-2 disabled:opacity-50">
                 <Save size={14} /> Save Report
               </button>
             </>
@@ -352,7 +397,7 @@ export default function CustomReportBuilder() {
             </button>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {mockSavedReports.map((report) => (
+            {savedReports.map((report) => (
               <div key={report.reportId} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-3xs hover:border-purple-500 transition-all cursor-pointer">
                 <div className="flex items-start justify-between mb-4">
                   <div className="w-12 h-12 rounded-2xl bg-purple-100 dark:bg-purple-900/30 flex items-center justify-center">

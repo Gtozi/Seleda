@@ -5,6 +5,7 @@
 
 import { Request, Response, NextFunction } from 'express';
 import { ADMIN_SUBDOMAIN, parseSubdomainFromHost } from '../../lib/subdomainParser';
+import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 
 // Configuration
 export const BASE_DOMAIN = process.env.BASE_DOMAIN || 'seledabet.com'; // e.g., 'seledabet.com'
@@ -56,7 +57,7 @@ export function tenantSubdomainMiddleware(req: Request, _res: Response, next: Ne
 /**
  * Middleware to validate tenant access based on subdomain
  */
-export function validateTenantAccess(req: Request, res: Response, next: NextFunction) {
+export async function validateTenantAccess(req: Request, res: Response, next: NextFunction) {
   const tenantCode = getTenantCodeFromSubdomain(req);
   
   if (!tenantCode) {
@@ -64,8 +65,20 @@ export function validateTenantAccess(req: Request, res: Response, next: NextFunc
     return next();
   }
   
-  // TODO: Validate that the tenant exists and user has access
-  // This would require a database lookup to verify tenant_code exists
+  if (hasSupabaseAdminConfig && supabaseAdmin) {
+    const { data: tenant, error } = await supabaseAdmin
+      .from('tenants')
+      .select('id, status')
+      .eq('code', tenantCode)
+      .maybeSingle();
+
+    if (error) return res.status(500).json({ error: error.message });
+    if (!tenant) return res.status(404).json({ error: `Tenant "${tenantCode}" not found` });
+    if (tenant.status && tenant.status !== 'active') {
+      return res.status(403).json({ error: `Tenant "${tenantCode}" is not active` });
+    }
+    (req as any).tenantId = tenant.id;
+  }
   
   next();
 }

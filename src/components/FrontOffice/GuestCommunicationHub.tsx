@@ -3,7 +3,8 @@
  * Omnichannel messaging system with WhatsApp, SMS, email, and in-app chat
  */
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import { supabase } from '../../lib/supabase';
 import {
   MessageSquare,
   Phone,
@@ -69,118 +70,71 @@ const GuestCommunicationHub = () => {
   const [filterChannel, setFilterChannel] = useState<'all' | 'email' | 'sms' | 'whatsapp' | 'in_app'>('all');
   const [newMessage, setNewMessage] = useState('');
 
-  // Mock data
-  const conversations: Conversation[] = useMemo(() => [
-    {
-      id: 'C1',
-      guestId: 'G1',
-      guestName: 'John Doe',
-      roomNumber: '402',
-      channels: [
-        { type: 'whatsapp', address: '+251 911 123 456', verified: true, preferred: true },
-        { type: 'email', address: 'john.doe@email.com', verified: true, preferred: false },
-        { type: 'sms', address: '+251 911 123 456', verified: true, preferred: false },
-      ],
-      lastMessage: 'Thank you for the quick response!',
-      lastMessageTime: '2026-07-19T14:30:00Z',
-      unreadCount: 2,
-      status: 'active',
-      priority: 'high',
-    },
-    {
-      id: 'C2',
-      guestId: 'G2',
-      guestName: 'Sarah Smith',
-      roomNumber: '305',
-      channels: [
-        { type: 'email', address: 'sarah.smith@email.com', verified: true, preferred: true },
-        { type: 'in_app', address: 'sarah.smith', verified: true, preferred: false },
-      ],
-      lastMessage: 'I would like to extend my stay by one night',
-      lastMessageTime: '2026-07-19T12:15:00Z',
-      unreadCount: 0,
-      status: 'active',
-      priority: 'normal',
-    },
-    {
-      id: 'C3',
-      guestId: 'G3',
-      guestName: 'Mike Johnson',
-      roomNumber: '201',
-      channels: [
-        { type: 'sms', address: '+251 911 345 678', verified: true, preferred: true },
-        { type: 'whatsapp', address: '+251 911 345 678', verified: true, preferred: false },
-      ],
-      lastMessage: 'Could you send me the WiFi password?',
-      lastMessageTime: '2026-07-19T10:45:00Z',
-      unreadCount: 1,
-      status: 'active',
-      priority: 'urgent',
-    },
-  ], []);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [messages, setMessages] = useState<GuestMessage[]>([]);
 
-  const messages: GuestMessage[] = useMemo(() => [
-    {
-      id: 'M1',
-      guestId: 'G1',
-      guestName: 'John Doe',
-      roomNumber: '402',
-      channel: 'whatsapp',
-      message: 'Hello, I have a question about my reservation',
-      direction: 'inbound',
-      status: 'read',
-      timestamp: '2026-07-19T14:00:00Z',
-      priority: 'normal',
-    },
-    {
-      id: 'M2',
-      guestId: 'G1',
-      guestName: 'John Doe',
-      roomNumber: '402',
-      channel: 'whatsapp',
-      message: 'Of course! How can I help you?',
-      direction: 'outbound',
-      status: 'read',
-      timestamp: '2026-07-19T14:15:00Z',
-      priority: 'normal',
-    },
-    {
-      id: 'M3',
-      guestId: 'G1',
-      guestName: 'John Doe',
-      roomNumber: '402',
-      channel: 'whatsapp',
-      message: 'I need to request a late checkout',
-      direction: 'inbound',
-      status: 'read',
-      timestamp: '2026-07-19T14:20:00Z',
-      priority: 'high',
-    },
-    {
-      id: 'M4',
-      guestId: 'G1',
-      guestName: 'John Doe',
-      roomNumber: '402',
-      channel: 'whatsapp',
-      message: 'I can arrange that for you. Late checkout until 2 PM is available for a small fee.',
-      direction: 'outbound',
-      status: 'delivered',
-      timestamp: '2026-07-19T14:25:00Z',
-      priority: 'normal',
-    },
-    {
-      id: 'M5',
-      guestId: 'G1',
-      guestName: 'John Doe',
-      roomNumber: '402',
-      channel: 'whatsapp',
-      message: 'Thank you for the quick response!',
-      direction: 'inbound',
-      status: 'read',
-      timestamp: '2026-07-19T14:30:00Z',
-      priority: 'normal',
-    },
-  ], []);
+  const fetchCommunications = useCallback(async () => {
+    if (!supabase) return;
+    try {
+      const { data: comms } = await supabase
+        .from('guest_communications')
+        .select('*')
+        .order('created_at', { ascending: true })
+        .limit(300);
+
+      const rows = comms || [];
+      const mappedMsgs: GuestMessage[] = rows.map((r: any) => ({
+        id: r.id,
+        guestId: r.guest_id || r.reservation_id || r.from_name || 'guest',
+        guestName: r.from_type === 'guest' ? (r.from_name || 'Guest') : (r.to_name || 'Guest'),
+        roomNumber: r.room_number || undefined,
+        channel: (['whatsapp', 'sms', 'email', 'in_app'].includes(r.channel) ? r.channel : 'in_app') as any,
+        message: r.content || r.subject || '',
+        direction: r.from_type === 'staff' ? 'outbound' : 'inbound',
+        status: (r.status === 'unread' ? 'delivered' : 'read') as any,
+        timestamp: r.sent_at || r.created_at || new Date().toISOString(),
+        priority: (['low', 'normal', 'high', 'urgent'].includes(r.priority) ? r.priority : 'normal') as any,
+      }));
+      setMessages(mappedMsgs);
+
+      const convMap = new Map<string, Conversation>();
+      for (const m of mappedMsgs) {
+        const existing = convMap.get(m.guestId);
+        if (!existing) {
+          convMap.set(m.guestId, {
+            id: m.guestId,
+            guestId: m.guestId,
+            guestName: m.guestName,
+            roomNumber: m.roomNumber,
+            channels: [{ type: m.channel, address: m.guestName, verified: true, preferred: true }],
+            lastMessage: m.message,
+            lastMessageTime: m.timestamp,
+            unreadCount: m.direction === 'inbound' && m.status !== 'read' ? 1 : 0,
+            status: 'active',
+            priority: m.priority,
+          });
+        } else {
+          existing.lastMessage = m.message;
+          existing.lastMessageTime = m.timestamp;
+          if (!existing.channels.some((c) => c.type === m.channel)) {
+            existing.channels.push({ type: m.channel, address: m.guestName, verified: true, preferred: false });
+          }
+          if (m.direction === 'inbound' && m.status !== 'read') existing.unreadCount += 1;
+        }
+      }
+      const list = Array.from(convMap.values()).reverse();
+      setConversations(list);
+      if (list.length > 0 && !selectedConversation) {
+        setSelectedConversation(list[0]);
+      }
+    } catch (err) {
+      console.error('Failed to load guest communications:', err);
+    }
+  }, [selectedConversation]);
+
+  useEffect(() => {
+    fetchCommunications();
+  }, [fetchCommunications]);
 
   const filteredConversations = useMemo(() => {
     return conversations.filter(conv => {
@@ -222,11 +176,26 @@ const GuestCommunicationHub = () => {
     }
   };
 
-  const handleSendMessage = () => {
-    if (newMessage.trim() && selectedConversation) {
-      setNewMessage('');
-      // In real implementation, send message via API
-    }
+  const handleSendMessage = async () => {
+    if (!newMessage.trim() || !selectedConversation || !supabase) return;
+    const content = newMessage.trim();
+    setNewMessage('');
+    const channel = selectedConversation.channels.find(c => c.preferred)?.type || 'in_app';
+    await supabase.from('guest_communications').insert({
+      type: 'message',
+      from_name: 'Front Desk',
+      from_type: 'staff',
+      to_name: selectedConversation.guestName,
+      to_type: 'guest',
+      guest_id: selectedConversation.guestId.startsWith('RES-') ? null : selectedConversation.guestId,
+      room_number: selectedConversation.roomNumber || null,
+      content,
+      channel,
+      priority: 'medium',
+      status: 'read',
+      sent_at: new Date().toISOString(),
+    });
+    await fetchCommunications();
   };
 
   return (

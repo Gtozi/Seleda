@@ -626,12 +626,30 @@ router.post('/reports/generate', authenticate, requirePermission('fb:reports:gen
 });
 
 async function generateCustomReport(report: any, startDate?: string, endDate?: string) {
-  // This would implement the actual report generation logic
-  // For now, return a placeholder
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return { rows: [], summary: {} };
+  const from = startDate || new Date(Date.now() - 30 * 86400000).toISOString().split('T')[0];
+  const to = endDate || new Date().toISOString().split('T')[0];
+  let txQ = supabaseAdmin
+    .from('pos_transactions')
+    .select('id, business_date, total_amount, subtotal, tax_amount, payment_method, status')
+    .gte('business_date', from)
+    .lte('business_date', to)
+    .order('business_date', { ascending: false })
+    .limit(500);
+  if (report?.restaurant_id) txQ = txQ.eq('outlet_id', report.restaurant_id);
+  const { data: txs } = await txQ;
+  const rows = txs || [];
+  const totalRevenue = rows.reduce((s: number, r: any) => s + (Number(r.total_amount) || 0), 0);
   return {
-    message: 'Custom report generated',
-    metrics: report.metrics,
-    filters: report.filters,
+    period: { from, to },
+    metrics: report?.metrics || [],
+    filters: report?.filters || {},
+    summary: {
+      totalOrders: rows.length,
+      totalRevenue: +totalRevenue.toFixed(2),
+      averageCheck: rows.length ? +(totalRevenue / rows.length).toFixed(2) : 0,
+    },
+    rows,
   };
 }
 
@@ -684,14 +702,42 @@ router.get('/benchmarks/:restaurantId', authenticate, async (req, res) => {
 });
 
 async function getRestaurantActuals(restaurantId: string, period: string) {
-  // This would calculate actual metrics from database
-  // For now, return placeholder values
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return { foodCostPercent: 0, laborCostPercent: 0, averageCheck: 0, tableTurnTime: 0, customerSatisfaction: 0 };
+  }
+  const days = period === 'week' ? 7 : period === 'year' ? 365 : 30;
+  const since = new Date(Date.now() - days * 86400000).toISOString().split('T')[0];
+
+  const [txRes, cogsRes, fbRes] = await Promise.all([
+    supabaseAdmin
+      .from('pos_transactions')
+      .select('total_amount')
+      .eq('outlet_id', restaurantId)
+      .gte('business_date', since),
+    supabaseAdmin
+      .from('fin_cogs_entries')
+      .select('total_cogs')
+      .gte('created_at', `${since}T00:00:00Z`),
+    supabaseAdmin
+      .from('guest_feedback')
+      .select('rating')
+      .gte('created_at', `${since}T00:00:00Z`),
+  ]);
+
+  const txs = txRes.data || [];
+  const totalRev = txs.reduce((s: number, t: any) => s + (Number(t.total_amount) || 0), 0);
+  const averageCheck = txs.length ? +(totalRev / txs.length).toFixed(2) : 0;
+  const totalCogs = (cogsRes.data || []).reduce((s: number, c: any) => s + (Number(c.total_cogs) || 0), 0);
+  const foodCostPercent = totalRev > 0 ? +((totalCogs / totalRev) * 100).toFixed(1) : 0;
+  const ratings = (fbRes.data || []).map((f: any) => Number(f.rating)).filter((r: number) => r > 0);
+  const customerSatisfaction = ratings.length ? +(ratings.reduce((a: number, b: number) => a + b, 0) / ratings.length).toFixed(1) : 0;
+
   return {
-    foodCostPercent: 30,
-    laborCostPercent: 32,
-    averageCheck: 42,
-    tableTurnTime: 80,
-    customerSatisfaction: 4.3,
+    foodCostPercent,
+    laborCostPercent: 0,
+    averageCheck,
+    tableTurnTime: 0,
+    customerSatisfaction,
   };
 }
 

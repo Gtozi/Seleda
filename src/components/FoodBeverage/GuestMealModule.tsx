@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: Apache-2.5
  */
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { toISODate } from '../../utils/date';
+import { supabase } from '../../lib/supabase';
 import { 
   Users, 
   Search, 
@@ -46,30 +47,93 @@ export default function GuestMealModule() {
   });
 
   const [servedMeals, setServedMeals] = useState<ServedMeal[]>([]);
+  const [dbReservations, setDbReservations] = useState<any[]>([]);
+  const [packagesById, setPackagesById] = useState<Record<string, any>>({});
+  const [extraMealPrice, setExtraMealPrice] = useState<number>(25);
+
+  const fetchLiveMealData = useCallback(async () => {
+    if (!supabase) return;
+    const today = toISODate();
+    try {
+      const [resRes, pkgRes, mealLogsRes, menuRes] = await Promise.all([
+        supabase
+          .from('reservations')
+          .select('id, guest_name, room_number, status, package_id, notes')
+          .in('status', ['CheckedIn', 'InHouse']),
+        supabase.from('packages').select('id, name, price, type'),
+        supabase
+          .from('guest_requests')
+          .select('id, reservation_id, guest_name, room_number, request_type, notes, created_at')
+          .eq('request_type', 'Meal Service')
+          .gte('created_at', `${today}T00:00:00Z`)
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('menu_items')
+          .select('price')
+          .ilike('category', '%breakfast%')
+          .limit(1),
+      ]);
+
+      const pkgMap: Record<string, any> = {};
+      (pkgRes.data || []).forEach((p: any) => { pkgMap[p.id] = p; });
+      setPackagesById(pkgMap);
+
+      if (menuRes.data?.[0]?.price) {
+        setExtraMealPrice(Number(menuRes.data[0].price) || 25);
+      }
+
+      setDbReservations((resRes.data || []).map((r: any) => ({
+        id: r.id,
+        guestName: r.guest_name || 'Guest',
+        roomNumber: r.room_number || 'TBA',
+        status: 'Check-In',
+        packageId: r.package_id,
+        notes: r.notes || '',
+      })));
+
+      setServedMeals((mealLogsRes.data || []).map((log: any) => {
+        const parts = String(log.notes || '').split('|');
+        return {
+          reservationId: log.reservation_id || log.id,
+          guestName: log.guest_name || 'Guest',
+          roomNumber: log.room_number || 'TBA',
+          mealPeriod: (parts[0]?.trim() || 'Breakfast') as MealPeriod,
+          date: (log.created_at || today).slice(0, 10),
+          timestamp: new Date(log.created_at || Date.now()).toLocaleTimeString(),
+          isExtra: parts[1]?.trim() === 'extra',
+        };
+      }));
+    } catch (err) {
+      console.error('Failed to load guest meal data:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchLiveMealData();
+  }, [fetchLiveMealData]);
 
   const activeReservations = useMemo(() => {
+    if (dbReservations.length > 0) return dbReservations;
     return reservations.filter(r => r.status === 'Check-In');
-  }, [reservations]);
+  }, [dbReservations, reservations]);
 
   const filteredGuests = useMemo(() => {
     return activeReservations.filter(r => 
       r.guestName.toLowerCase().includes(searchTerm.toLowerCase()) || 
-      r.roomNumber.includes(searchTerm)
+      String(r.roomNumber || '').includes(searchTerm)
     );
   }, [activeReservations, searchTerm]);
 
   const getMealPlan = (res: any): MealPlanType => {
-    // In a real app, this would come from the reservation object
     if (res.mealPlan) return res.mealPlan as MealPlanType;
-    
-    // Mock derivation for the demo
-    const lastDigit = res.id.slice(-1);
-    if (lastDigit === '1') return 'Bed & Breakfast';
-    if (lastDigit === '2') return 'Half Board';
-    if (lastDigit === '3') return 'Full Board';
-    if (lastDigit === '4') return 'Conference Package';
-    if (lastDigit === '5') return 'Corporate Package';
-    return 'Bed & Breakfast';
+    const pkgName = String(packagesById[res.packageId]?.name || res.notes || '').toLowerCase();
+    if (pkgName.includes('full board') || pkgName.includes('all inclusive')) return 'Full Board';
+    if (pkgName.includes('half board')) return 'Half Board';
+    if (pkgName.includes('conference')) return 'Conference Package';
+    if (pkgName.includes('corporate')) return 'Corporate Package';
+    if (pkgName.includes('group')) return 'Group Package';
+    if (pkgName.includes('breakfast') || pkgName.includes('b&b')) return 'Bed & Breakfast';
+    return 'Room Only';
   };
 
   const isEntitled = (plan: MealPlanType, period: MealPeriod): boolean => {
@@ -85,7 +149,7 @@ export default function GuestMealModule() {
     return servedMeals.some(s => s.reservationId === resId && s.mealPeriod === period && s.date === today);
   };
 
-  const handleServeMeal = (res: any, isExtra: boolean = false) => {
+  const handleServeMeal = async (res: any, isExtra: boolean = false) => {
     const plan = getMealPlan(res);
     const entitled = isEntitled(plan, selectedMealPeriod);
     
@@ -104,7 +168,7 @@ export default function GuestMealModule() {
         id: `MEAL-${Date.now()}`,
         date: new Date().toISOString(),
         description: `Extra ${selectedMealPeriod} Meal`,
-        amount: 25.0, // Mock price for extra meal
+        amount: extraMealPrice,
         type: 'Other',
         // USALI tracking
         usaliCode: '6100',
@@ -113,6 +177,19 @@ export default function GuestMealModule() {
         department: 'Restaurant'
       });
       addNotification(`Extra meal charged to room ${res.roomNumber}`, 'success', 'F&B');
+    }
+
+    if (supabase) {
+      await supabase.from('guest_requests').insert({
+        reservation_id: res.id,
+        guest_name: res.guestName,
+        room_number: res.roomNumber,
+        request_type: 'Meal Service',
+        assigned_department: 'F&B',
+        status: 'Completed',
+        priority: 'Normal',
+        notes: `${selectedMealPeriod} | ${isExtra ? 'extra' : 'included'}`,
+      });
     }
 
     const newServing: ServedMeal = {

@@ -3,8 +3,9 @@
  * Dynamic pricing, rate management, and revenue optimization
  */
 
-import { useState } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { supabase } from '../../../lib/supabase';
 import {
   TrendingUp,
   Plus,
@@ -94,155 +95,100 @@ const RevenueControls = () => {
     description: ''
   });
 
-  const [ratePlans] = useState<RatePlan[]>([
-    {
-      id: 'RATE-001',
-      name: 'Standard Dynamic Rate',
-      type: 'dynamic',
-      status: 'active',
-      baseRate: 150,
-      currentRate: 165,
-      occupancyThreshold: 70,
-      markupPercent: 10,
-      roomTypes: ['Deluxe King', 'Standard Twin'],
-      validFrom: '2026-01-01',
-      description: 'Dynamic pricing based on occupancy',
-    },
-    {
-      id: 'RATE-002',
-      name: 'Summer Peak Season',
-      type: 'seasonal',
-      status: 'active',
-      baseRate: 180,
-      currentRate: 200,
-      occupancyThreshold: 50,
-      markupPercent: 11,
-      roomTypes: ['All'],
-      validFrom: '2026-06-01',
-      validTo: '2026-08-31',
-      description: 'Summer season premium pricing',
-    },
-    {
-      id: 'RATE-003',
-      name: 'Corporate Negotiated',
-      type: 'corporate',
-      status: 'active',
-      baseRate: 130,
-      currentRate: 130,
-      occupancyThreshold: 0,
-      markupPercent: 0,
-      roomTypes: ['Deluxe King', 'Suite'],
-      validFrom: '2026-01-01',
-      description: 'Corporate contract rates',
-    },
-    {
-      id: 'RATE-004',
-      name: 'Early Bird Discount',
-      type: 'promotional',
-      status: 'active',
-      baseRate: 150,
-      currentRate: 135,
-      occupancyThreshold: 0,
-      markupPercent: -10,
-      roomTypes: ['All'],
-      validFrom: '2026-01-01',
-      description: '10% discount for bookings 30+ days in advance',
-    },
-    {
-      id: 'RATE-005',
-      name: 'Holiday Weekend',
-      type: 'seasonal',
-      status: 'scheduled',
-      baseRate: 200,
-      currentRate: 220,
-      occupancyThreshold: 40,
-      markupPercent: 10,
-      roomTypes: ['All'],
-      validFrom: '2026-12-20',
-      validTo: '2026-12-27',
-      description: 'Holiday weekend premium',
-    },
-  ]);
+  const [restrictionForm, setRestrictionForm] = useState({
+    roomType: 'All Room Types',
+    type: 'min_stay' as RestrictionType,
+    value: '2',
+    startDate: new Date().toISOString().split('T')[0],
+    endDate: '',
+    description: ''
+  });
 
-  const [restrictions] = useState<Restriction[]>([
-    {
-      id: 'RES-001',
-      roomType: 'Deluxe King',
-      type: 'min_stay',
-      value: 2,
-      startDate: '2026-07-29',
-      endDate: '2026-07-31',
-      active: true,
-      description: 'Minimum 2 nights for weekend',
-    },
-    {
-      id: 'RES-002',
-      roomType: 'Suite',
-      type: 'closed_to_arrival',
-      value: 0,
-      startDate: '2026-07-30',
-      active: true,
-      description: 'No check-ins on Sunday',
-    },
-    {
-      id: 'RES-003',
-      roomType: 'Standard Twin',
-      type: 'max_stay',
-      value: 7,
-      startDate: '2026-07-29',
-      endDate: '2026-08-15',
-      active: true,
-      description: 'Maximum 7 nights during peak season',
-    },
-    {
-      id: 'RES-004',
-      roomType: 'All',
-      type: 'closed_to_departure',
-      value: 0,
-      startDate: '2026-08-01',
-      active: false,
-      description: 'No check-outs on Monday (inactive)',
-    },
-  ]);
+  const [ratePlans, setRatePlans] = useState<RatePlan[]>([]);
+  const [restrictions, setRestrictions] = useState<Restriction[]>([]);
+  const [pricingRules, setPricingRules] = useState<PricingRule[]>([]);
+  const [kpiStats, setKpiStats] = useState({ adr: 0, occupancy: 0, revpar: 0 });
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
 
-  const [pricingRules] = useState<PricingRule[]>([
-    {
-      id: 'RULE-001',
-      name: 'High Occupancy Markup',
-      condition: 'Occupancy > 80%',
-      action: 'Increase rate by',
-      value: 15,
-      active: true,
-      priority: 1,
-    },
-    {
-      id: 'RULE-002',
-      name: 'Last Minute Discount',
-      condition: 'Check-in within 3 days AND Occupancy < 50%',
-      action: 'Decrease rate by',
-      value: 20,
-      active: true,
-      priority: 2,
-    },
-    {
-      id: 'RULE-003',
-      name: 'Weekend Premium',
-      condition: 'Day is Friday or Saturday',
-      action: 'Increase rate by',
-      value: 10,
-      active: true,
-      priority: 3,
-    },
-    {
-      id: 'RULE-004',
-      name: 'Long Stay Discount',
-      condition: 'Stay length >= 7 nights',
-      action: 'Decrease rate by',
-      value: 15,
-      active: true,
-      priority: 4,
-    },
-  ]);
+  const fetchRevenueData = useCallback(async () => {
+    if (!supabase) { setLoading(false); return; }
+    setLoading(true);
+    try {
+      const [plansRes, restRes, rulesRes, roomsRes, resRes] = await Promise.all([
+        supabase.from('rms_rate_plans').select('*').order('created_at', { ascending: false }),
+        supabase.from('rms_restrictions').select('*').order('created_at', { ascending: false }),
+        supabase.from('rms_dynamic_pricing_rules').select('*').order('created_at', { ascending: false }),
+        supabase.from('rooms').select('id, status'),
+        supabase.from('reservations').select('rate, status').in('status', ['CheckedIn', 'InHouse', 'Confirmed']),
+      ]);
+
+      setRatePlans((plansRes.data || []).map((p: any) => ({
+        id: p.id,
+        name: p.name,
+        type: (['dynamic', 'fixed', 'seasonal', 'promotional', 'corporate'].includes(String(p.plan_type).toLowerCase()) ? String(p.plan_type).toLowerCase() : 'fixed') as PricingType,
+        status: (p.active === false ? 'inactive' : 'active') as PricingStatus,
+        baseRate: Number(p.base_rate) || 0,
+        currentRate: Number(p.base_rate) || 0,
+        occupancyThreshold: 0,
+        markupPercent: 0,
+        roomTypes: Array.isArray(p.features) && p.features.length ? p.features : ['All'],
+        validFrom: (p.created_at || new Date().toISOString()).slice(0, 10),
+        description: p.description || '',
+      })));
+
+      const mapRestType = (t: string): RestrictionType => {
+        if (t === 'los' || t === 'min_stay') return 'min_stay';
+        if (t === 'max_stay') return 'max_stay';
+        if (t === 'cta' || t === 'closed_to_arrival') return 'closed_to_arrival';
+        if (t === 'ctd' || t === 'closed_to_departure') return 'closed_to_departure';
+        if (t === 'stopsell') return 'check_in_only';
+        return 'min_stay';
+      };
+
+      setRestrictions((restRes.data || []).map((r: any) => {
+        const parts = String(r.dates || '').split(' to ');
+        return {
+          id: r.id,
+          roomType: r.room_type || 'All Room Types',
+          type: mapRestType(r.restriction_type),
+          value: Number(r.min_nights || r.max_nights || 0),
+          startDate: parts[0] || 'All dates',
+          endDate: parts[1] || undefined,
+          active: r.active !== false,
+          description: r.reason || r.dates || '',
+        };
+      }));
+
+      setPricingRules((rulesRes.data || []).map((rule: any, idx: number) => ({
+        id: rule.id,
+        name: `${rule.room_type || 'All'} — ${rule.strategy_code || 'Dynamic'}`,
+        condition: rule.threshold_label || `${rule.condition_type || 'Occupancy'} >= ${rule.threshold_value ?? 0}`,
+        action: Number(rule.adjustment) >= 0 ? 'Increase rate by' : 'Decrease rate by',
+        value: Math.abs(Number(rule.adjustment) || 0),
+        active: rule.active !== false,
+        priority: idx + 1,
+      })));
+
+      const totalRooms = (roomsRes.data || []).length;
+      const occupiedRooms = (roomsRes.data || []).filter((rm: any) => String(rm.status).toLowerCase() === 'occupied').length;
+      const occPct = totalRooms > 0 ? Math.round((occupiedRooms / totalRooms) * 100) : 0;
+      const activeRates = (resRes.data || []).map((r: any) => Number(r.rate) || 0).filter((v: number) => v > 0);
+      const adr = activeRates.length ? Math.round(activeRates.reduce((a: number, b: number) => a + b, 0) / activeRates.length) : 0;
+      const revpar = Math.round(adr * (occPct / 100));
+      setKpiStats({ adr, occupancy: occPct, revpar });
+    } catch (err) {
+      console.error('Failed to load revenue controls:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchRevenueData();
+  }, [fetchRevenueData]);
+
+  const activePlanCount = useMemo(() => ratePlans.filter(r => r.status === 'active').length, [ratePlans]);
 
   const filteredRates = ratePlans.filter(rate => {
     if (!searchQuery) return true;
@@ -277,22 +223,82 @@ const RevenueControls = () => {
     return <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${c.bg} ${c.text}`}>{c.label}</span>;
   };
 
-  const handleRateSubmit = () => {
-    setShowRateModal(false);
-    setRateForm({
-      name: '',
-      type: 'dynamic',
-      baseRate: '',
-      occupancyThreshold: '',
-      markupPercent: '',
-      validFrom: '',
-      validTo: '',
-      description: ''
-    });
+  const handleRateSubmit = async () => {
+    if (!supabase || !rateForm.name.trim()) return;
+    setSaving(true);
+    try {
+      const code = rateForm.name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').slice(0, 24) + '_' + Date.now().toString().slice(-4);
+      const { error } = await supabase.from('rms_rate_plans').insert({
+        name: rateForm.name.trim(),
+        code,
+        plan_type: rateForm.type,
+        base_rate: Number(rateForm.baseRate) || 0,
+        description: rateForm.description.trim() || null,
+        active: true,
+      });
+      if (error) throw error;
+      setShowRateModal(false);
+      setRateForm({
+        name: '',
+        type: 'dynamic',
+        baseRate: '',
+        occupancyThreshold: '',
+        markupPercent: '',
+        validFrom: '',
+        validTo: '',
+        description: ''
+      });
+      await fetchRevenueData();
+    } catch (err) {
+      console.error('Failed to create rate plan:', err);
+      alert('Failed to create rate plan. Please try again.');
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleRestrictionSubmit = () => {
-    setShowRestrictionModal(false);
+  const handleRestrictionSubmit = async () => {
+    if (!supabase || !restrictionForm.roomType.trim()) return;
+    setSaving(true);
+    try {
+      const typeMap: Record<RestrictionType, string> = {
+        min_stay: 'los',
+        max_stay: 'los',
+        closed_to_arrival: 'cta',
+        closed_to_departure: 'ctd',
+        check_in_only: 'stopsell',
+        check_out_only: 'stopsell',
+      };
+      const dates = restrictionForm.endDate
+        ? `${restrictionForm.startDate} to ${restrictionForm.endDate}`
+        : restrictionForm.startDate || 'All dates';
+      const val = Number(restrictionForm.value) || null;
+      const { error } = await supabase.from('rms_restrictions').insert({
+        restriction_type: typeMap[restrictionForm.type] || 'los',
+        room_type: restrictionForm.roomType.trim(),
+        dates,
+        min_nights: restrictionForm.type === 'min_stay' ? val : null,
+        max_nights: restrictionForm.type === 'max_stay' ? val : null,
+        reason: restrictionForm.description.trim() || null,
+        active: true,
+      });
+      if (error) throw error;
+      setShowRestrictionModal(false);
+      setRestrictionForm({
+        roomType: 'All Room Types',
+        type: 'min_stay',
+        value: '2',
+        startDate: new Date().toISOString().split('T')[0],
+        endDate: '',
+        description: ''
+      });
+      await fetchRevenueData();
+    } catch (err) {
+      console.error('Failed to create restriction:', err);
+      alert('Failed to create booking restriction. Please try again.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const TabButton = ({ id, label, icon: Icon }: { id: typeof activeTab; label: string; icon: any }) => (
@@ -325,18 +331,23 @@ const RevenueControls = () => {
             <Plus size={16} />
             New Rate Plan
           </button>
-          <button className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer">
-            <RefreshCw size={18} />
+          <button
+            onClick={fetchRevenueData}
+            disabled={loading}
+            className="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors cursor-pointer"
+            title="Refresh"
+          >
+            <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
           </button>
         </div>
       </div>
 
       {/* Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard label="Active Rate Plans" value="4" icon={DollarSign} variant="primary" />
-        <StatCard label="Current ADR" value="$167" icon={TrendingUp} variant="revenue" />
-        <StatCard label="Occupancy" value="72%" icon={Target} variant="revenue" />
-        <StatCard label="RevPAR" value="$120" icon={BarChart3} variant="revenue" />
+        <StatCard label="Active Rate Plans" value={String(activePlanCount)} icon={DollarSign} variant="primary" />
+        <StatCard label="Current ADR" value={`$${kpiStats.adr}`} icon={TrendingUp} variant="revenue" />
+        <StatCard label="Occupancy" value={`${kpiStats.occupancy}%`} icon={Target} variant="revenue" />
+        <StatCard label="RevPAR" value={`$${kpiStats.revpar}`} icon={BarChart3} variant="revenue" />
       </div>
 
       {/* Tabs */}
@@ -690,11 +701,81 @@ const RevenueControls = () => {
               </button>
             </div>
             <div className="p-6 space-y-4">
-              <p className="text-sm text-slate-500">Restriction creation form placeholder.</p>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Room Type *</label>
+                  <input
+                    type="text"
+                    value={restrictionForm.roomType}
+                    onChange={(e) => setRestrictionForm({ ...restrictionForm, roomType: e.target.value })}
+                    placeholder="e.g., Deluxe King or All Room Types"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Restriction Type</label>
+                  <select
+                    value={restrictionForm.type}
+                    onChange={(e) => setRestrictionForm({ ...restrictionForm, type: e.target.value as RestrictionType })}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                  >
+                    <option value="min_stay">Minimum Stay (MinLOS)</option>
+                    <option value="max_stay">Maximum Stay (MaxLOS)</option>
+                    <option value="closed_to_arrival">Closed to Arrival (CTA)</option>
+                    <option value="closed_to_departure">Closed to Departure (CTD)</option>
+                    <option value="check_in_only">Stop Sell</option>
+                  </select>
+                </div>
+              </div>
+              {(restrictionForm.type === 'min_stay' || restrictionForm.type === 'max_stay') && (
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Nights</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={restrictionForm.value}
+                    onChange={(e) => setRestrictionForm({ ...restrictionForm, value: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                  />
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Start Date</label>
+                  <input
+                    type="date"
+                    value={restrictionForm.startDate}
+                    onChange={(e) => setRestrictionForm({ ...restrictionForm, startDate: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">End Date (Optional)</label>
+                  <input
+                    type="date"
+                    value={restrictionForm.endDate}
+                    onChange={(e) => setRestrictionForm({ ...restrictionForm, endDate: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Reason / Notes</label>
+                <textarea
+                  rows={2}
+                  value={restrictionForm.description}
+                  onChange={(e) => setRestrictionForm({ ...restrictionForm, description: e.target.value })}
+                  placeholder="e.g., Peak holiday weekend minimum stay"
+                  className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                />
+              </div>
             </div>
             <div className="flex items-center justify-end gap-3 p-6 border-t border-slate-200">
               <button onClick={() => setShowRestrictionModal(false)} className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg text-sm font-medium cursor-pointer">Cancel</button>
-              <button onClick={handleRestrictionSubmit} className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 transition-colors cursor-pointer">Add Restriction</button>
+              <button onClick={handleRestrictionSubmit} disabled={saving || !restrictionForm.roomType.trim()} className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 transition-colors cursor-pointer disabled:opacity-50">
+                {saving ? 'Adding...' : 'Add Restriction'}
+              </button>
             </div>
           </div>
         </div>

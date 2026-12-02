@@ -1380,27 +1380,57 @@ export async function createGRN(data: {
     expiryDate: string;
   }>;
 }): Promise<{ grn: GRN }> {
-  // This is a placeholder - the actual GRN functionality belongs in Inventory
-  // For now, return a mock response to allow the build to succeed
-  const grn: GRN = {
-    id: `grn-${Date.now()}`,
-    grnNumber: `GRN-${Date.now().toString().slice(-6)}`,
-    supplierName: data.supplierName,
-    purchaseOrderId: data.purchaseOrderId,
-    deliveryNote: data.deliveryNote,
-    invoiceNumber: data.invoiceNumber,
-    receiver: data.receiver,
-    receivedDate: new Date().toISOString(),
-    totalValue: data.items.reduce((sum, item) => sum + (item.receivedQty * item.unitCost), 0),
-    status: 'Pending',
-    items: data.items,
+  const totalValue = data.items.reduce((sum, item) => sum + item.receivedQty * item.unitCost, 0);
+  const created = await apiRequest<any>('/api/uinv-portal/receipts', {
+    method: 'POST',
+    body: JSON.stringify({
+      supplier: data.supplierName,
+      purchase_order: data.purchaseOrderId,
+      notes: [data.deliveryNote, data.invoiceNumber].filter(Boolean).join(' · '),
+      total_value: totalValue,
+      lines: data.items.map((it) => ({
+        item_name: it.name,
+        received_qty: it.receivedQty,
+        unit_cost: it.unitCost,
+        batch_number: it.batchNumber,
+        expiry_date: it.expiryDate,
+      })),
+    }),
+  });
+  return {
+    grn: {
+      id: created.id,
+      grnNumber: created.grn_number || created.id,
+      supplierName: created.supplier || data.supplierName,
+      purchaseOrderId: created.purchase_order || data.purchaseOrderId,
+      deliveryNote: data.deliveryNote,
+      invoiceNumber: data.invoiceNumber,
+      receiver: created.created_by || data.receiver,
+      receivedDate: created.receiving_date || created.created_at || new Date().toISOString(),
+      totalValue: Number(created.total_value ?? totalValue),
+      status: created.status || 'Received',
+      items: data.items,
+    },
   };
-  return Promise.resolve({ grn });
 }
 
 export async function fetchGRNs(): Promise<{ grns: GRN[] }> {
-  // This is a placeholder - the actual GRN functionality belongs in Inventory
-  return Promise.resolve({ grns: [] });
+  const rows = await apiRequest<any[]>('/api/uinv-portal/receipts');
+  return {
+    grns: (rows || []).map((r: any) => ({
+      id: r.id,
+      grnNumber: r.grn_number || r.id,
+      supplierName: r.supplier || '',
+      purchaseOrderId: r.purchase_order || '',
+      deliveryNote: r.notes || '',
+      invoiceNumber: '',
+      receiver: r.created_by || '',
+      receivedDate: r.receiving_date || r.created_at || '',
+      totalValue: Number(r.total_value) || 0,
+      status: r.status || 'Received',
+      items: Array.isArray(r.lines) ? r.lines : [],
+    })),
+  };
 }
 
 export async function updateGRNDiscrepancy(
@@ -1408,20 +1438,25 @@ export async function updateGRNDiscrepancy(
   status: string,
   notes: string
 ): Promise<{ grn: GRN }> {
-  // This is a placeholder - the actual GRN functionality belongs in Inventory
-  return Promise.resolve({ grn: {
-    id: grnId,
-    grnNumber: 'GRN-000000',
-    supplierName: '',
-    purchaseOrderId: '',
-    deliveryNote: '',
-    invoiceNumber: '',
-    receiver: '',
-    receivedDate: new Date().toISOString(),
-    totalValue: 0,
-    status: 'Discrepancy' as any,
-    items: [],
-  }});
+  const updated = await apiRequest<any>(`/api/uinv-portal/receipts/${encodeURIComponent(grnId)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ status, notes, inspection_status: status }),
+  });
+  return {
+    grn: {
+      id: updated.id,
+      grnNumber: updated.grn_number || updated.id,
+      supplierName: updated.supplier || '',
+      purchaseOrderId: updated.purchase_order || '',
+      deliveryNote: updated.notes || '',
+      invoiceNumber: '',
+      receiver: updated.created_by || '',
+      receivedDate: updated.receiving_date || updated.created_at || '',
+      totalValue: Number(updated.total_value) || 0,
+      status: updated.status || status,
+      items: Array.isArray(updated.lines) ? updated.lines : [],
+    },
+  };
 }
 
 // ── Legacy StockCount Functions (for Inventory module backward compatibility) ─

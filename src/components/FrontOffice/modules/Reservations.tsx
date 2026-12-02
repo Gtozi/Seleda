@@ -773,48 +773,7 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
         setReservations(transformedReservations);
       } catch (error) {
         console.error('Error fetching reservations:', error);
-        // Fallback to sample data for development
-        console.log('Using fallback sample data');
-        setReservations([
-          {
-            id: 'RES-001',
-            guestName: 'John Smith',
-            rooms: [{ roomType: 'Deluxe King', roomNumber: '301', adults: 2, children: 0, amount: 450 }],
-            checkIn: '2026-08-05',
-            checkOut: '2026-08-08',
-            nights: 3,
-            totalAdults: 2,
-            totalChildren: 0,
-            source: 'Direct Website',
-            status: 'confirmed',
-            totalAmount: 450,
-            deposit: 100,
-            balance: 350,
-            groupName: null,
-            primaryContact: null,
-            travelAgency: null,
-            corporation: null
-          },
-          {
-            id: 'RES-002',
-            guestName: 'Johnson Family',
-            rooms: [{ roomType: 'Suite', roomNumber: '401', adults: 4, children: 2, amount: 1250 }],
-            checkIn: '2026-08-10',
-            checkOut: '2026-08-15',
-            nights: 5,
-            totalAdults: 4,
-            totalChildren: 2,
-            source: 'Direct Website',
-            status: 'confirmed',
-            totalAmount: 1250,
-            deposit: 250,
-            balance: 1000,
-            groupName: 'Johnson Family Reunion',
-            primaryContact: 'Mary Johnson - +251922345678',
-            travelAgency: null,
-            corporation: null
-          }
-        ]);
+        setReservations([]);
       } finally {
         setLoading(false);
       }
@@ -879,6 +838,38 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
     } catch (err) {
       console.error('Check-out failed:', err);
       alert('Failed to check out reservation. Please try again.');
+    }
+  };
+
+  const handleCancelReservation = async (resId: string) => {
+    if (!supabase) return;
+    if (!confirm('Are you sure you want to cancel this reservation?')) return;
+    try {
+      const { error } = await supabase
+        .from('reservations')
+        .update({ status: 'Cancelled' })
+        .eq('id', resId);
+      if (error) throw error;
+      setRefreshTrigger(prev => prev + 1);
+    } catch (err) {
+      console.error('Cancel reservation failed:', err);
+      alert('Failed to cancel reservation. Please try again.');
+    }
+  };
+
+  const handleNoShowReservation = async (resId: string) => {
+    if (!supabase) return;
+    if (!confirm('Mark this reservation as No-Show?')) return;
+    try {
+      const { error } = await supabase
+        .from('reservations')
+        .update({ status: 'NoShow' })
+        .eq('id', resId);
+      if (error) throw error;
+      setRefreshTrigger(prev => prev + 1);
+    } catch (err) {
+      console.error('No-show update failed:', err);
+      alert('Failed to mark reservation as No-Show. Please try again.');
     }
   };
 
@@ -1484,8 +1475,7 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                                   )}
                                   <button
                                     onClick={() => {
-                                      // TODO: Implement cancel
-                                      console.log('Cancel reservation:', res.id);
+                                      handleCancelReservation(res.id);
                                       const dropdown = document.getElementById(`edit-dropdown-${res.id}`);
                                       if (dropdown) dropdown.classList.add('hidden');
                                     }}
@@ -1496,8 +1486,7 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                                   </button>
                                   <button
                                     onClick={() => {
-                                      // TODO: Implement no-show
-                                      console.log('No-show reservation:', res.id);
+                                      handleNoShowReservation(res.id);
                                       const dropdown = document.getElementById(`edit-dropdown-${res.id}`);
                                       if (dropdown) dropdown.classList.add('hidden');
                                     }}

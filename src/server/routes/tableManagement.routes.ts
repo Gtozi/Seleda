@@ -535,11 +535,21 @@ router.put('/waitlist/:id/status', authenticate, async (req, res) => {
   return res.json(data);
 });
 
-// Helper function to reposition waitlist
+// Helper function to reposition waitlist in DB
 async function repositionWaitlist(seatedId: string) {
-  // This would update positions for remaining guests
-  // For now, it's a placeholder
-  console.log(`Repositioning waitlist after seating ${seatedId}`);
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return;
+  const { data: waiting } = await supabaseAdmin
+    .from('waitlist')
+    .select('id')
+    .eq('status', 'waiting')
+    .neq('id', seatedId)
+    .order('created_at', { ascending: true });
+  if (!waiting?.length) return;
+  await Promise.all(
+    waiting.map((row: any, idx: number) =>
+      supabaseAdmin!.from('waitlist').update({ position: idx + 1 }).eq('id', row.id)
+    )
+  );
 }
 
 export default router;

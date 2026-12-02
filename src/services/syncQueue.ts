@@ -99,9 +99,6 @@ class SyncQueueService {
    * Sync a single operation
    */
   private async syncOperation(operation: SyncOperation): Promise<boolean> {
-    // In a real implementation, this would make API calls
-    // For now, simulate success
-    
     switch (operation.type) {
       case 'create':
         return await this.syncCreate(operation);
@@ -115,9 +112,16 @@ class SyncQueueService {
   }
 
   private async syncCreate(operation: SyncOperation): Promise<boolean> {
-    // Simulate API call
-    // await api.post(`/api/${operation.entity}`, operation.data);
-    return true;
+    const token = typeof localStorage !== 'undefined' ? localStorage.getItem('auth_token') : null;
+    const res = await fetch(`/api/${operation.entity}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(operation.data),
+    });
+    return res.ok;
   }
 
   private async syncUpdate(operation: SyncOperation): Promise<boolean> {

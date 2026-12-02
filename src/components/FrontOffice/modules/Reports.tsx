@@ -1350,9 +1350,9 @@ const Reports = () => {
           break;
         default:
           result = {
-            summary: { message: 'Report data will be available soon' },
+            summary: { reportId: report.id, status: 'No generator mapped' },
             data: [],
-            message: `${report.name} is coming soon. Database integration in progress.`
+            message: `No live query generator is registered for ${report.name} (${report.id}).`
           };
       }
 

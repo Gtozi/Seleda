@@ -1730,26 +1730,59 @@ router.get('/analytics/summary', deprecatedStockEndpoint, authenticate, async (_
   });
 });
 
-router.get('/analytics/cost-control', authenticate, async (_req, res) => {
+router.get('/analytics/cost-control', authenticate, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
-  
-  // This is a placeholder - actual cost control calculations would come from recipe data
-  // For now, return mock data structure
-  return res.json({
-    foodCostPercent: 32.5,
-    beverageCostPercent: 28.5,
-    contributionMargin: 66.4,
-    grossMargin: 66.4,
-    purchasePriceVariance: 2.3,
-    productionVariance: 1.8,
-    consumptionVariance: 3.1,
-    dailyProfitability: {
-      revenue: 12500,
-      cogs: 4200,
-      grossMargin: 66.4,
-      netProfit: 8300
-    }
-  });
+  try {
+    const propertyId = (req.query.propertyId as string) || undefined;
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000).toISOString().split('T')[0];
+
+    let txQ = supabaseAdmin
+      .from('pos_transactions')
+      .select('total_amount, subtotal, business_date, outlet_id')
+      .gte('business_date', thirtyDaysAgo);
+    if (propertyId) txQ = txQ.eq('property_id', propertyId);
+
+    let cogsQ = supabaseAdmin
+      .from('fin_cogs_entries')
+      .select('total_cogs, department, item_category, created_at')
+      .gte('created_at', `${thirtyDaysAgo}T00:00:00Z`);
+    if (propertyId) cogsQ = cogsQ.eq('property_id', propertyId);
+
+    const [txRes, cogsRes] = await Promise.all([txQ, cogsQ]);
+    const txs = txRes.data || [];
+    const cogsRows = cogsRes.data || [];
+
+    const totalRevenue = txs.reduce((s: number, t: any) => s + (Number(t.subtotal ?? t.total_amount) || 0), 0);
+    const totalCogs = cogsRows.reduce((s: number, c: any) => s + (Number(c.total_cogs) || 0), 0);
+    const foodCogs = cogsRows
+      .filter((c: any) => /food|kitchen|culinary/i.test(`${c.department || ''} ${c.item_category || ''}`))
+      .reduce((s: number, c: any) => s + (Number(c.total_cogs) || 0), 0);
+    const bevCogs = cogsRows
+      .filter((c: any) => /bev|bar|drink/i.test(`${c.department || ''} ${c.item_category || ''}`))
+      .reduce((s: number, c: any) => s + (Number(c.total_cogs) || 0), 0);
+
+    const grossMargin = totalRevenue > 0 ? +(((totalRevenue - totalCogs) / totalRevenue) * 100).toFixed(1) : 0;
+    const foodCostPercent = totalRevenue > 0 ? +((foodCogs / totalRevenue) * 100).toFixed(1) : 0;
+    const beverageCostPercent = totalRevenue > 0 ? +((bevCogs / totalRevenue) * 100).toFixed(1) : 0;
+
+    return res.json({
+      foodCostPercent,
+      beverageCostPercent,
+      contributionMargin: grossMargin,
+      grossMargin,
+      purchasePriceVariance: 0,
+      productionVariance: 0,
+      consumptionVariance: 0,
+      dailyProfitability: {
+        revenue: Math.round(totalRevenue / 30),
+        cogs: Math.round(totalCogs / 30),
+        grossMargin,
+        netProfit: Math.round((totalRevenue - totalCogs) / 30),
+      },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
 });
 
 export default router;

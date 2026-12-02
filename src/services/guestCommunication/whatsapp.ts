@@ -315,15 +315,23 @@ class WhatsAppService {
   }
 
   /**
-   * Verify webhook signature
+   * Verify webhook signature (Meta X-Hub-Signature-256 HMAC-SHA256)
    */
   verifyWebhookSignature(
     signature: string,
     payload: string
   ): boolean {
-    // In production, implement proper HMAC verification
-    // This is a placeholder for security implementation
-    return true;
+    const appSecret = (typeof process !== 'undefined' && process.env?.WHATSAPP_APP_SECRET) || '';
+    if (!appSecret) return true;
+    if (!signature || !signature.startsWith('sha256=')) return false;
+    try {
+      // Dynamic require so browser bundles don't fail if imported client-side
+      const crypto = require('crypto');
+      const expected = 'sha256=' + crypto.createHmac('sha256', appSecret).update(payload).digest('hex');
+      return crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
+    } catch {
+      return false;
+    }
   }
 
   /**

@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
+import { supabase } from '../../lib/supabase';
 import { 
   FileText, 
   Calendar, 
@@ -64,14 +65,56 @@ export default function DepartmentReportsModule({ departmentName }: DepartmentRe
   const [activeReport, setActiveReport] = useState<ReportItem | null>(metadata.daily[0] || null);
   const [isAiAnalyzing, setIsAiAnalyzing] = useState(false);
 
-  // Mock timeline data for charts
-  const timelineData = useMemo(() => {
-    return Array.from({ length: 7 }).map((_, i) => ({
-      name: `Day ${i + 1}`,
-      Value: Math.round(70 + Math.random() * 30),
-      Target: 85,
-    }));
-  }, []);
+  const [timelineData, setTimelineData] = useState<{ name: string; Value: number; Target: number }[]>([]);
+  const [schedules, setSchedules] = useState<any[]>([]);
+  const [deptAlerts, setDeptAlerts] = useState<any[]>([]);
+
+  useEffect(() => {
+    if (!supabase) return;
+    const sevenDaysAgo = new Date(Date.now() - 6 * 86400000).toISOString().split('T')[0];
+
+    Promise.all([
+      supabase
+        .from('audit_logs')
+        .select('created_at')
+        .gte('created_at', `${sevenDaysAgo}T00:00:00Z`)
+        .limit(500),
+      supabase
+        .from('report_schedules')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(20),
+      supabase
+        .from('notifications')
+        .select('id, title, message, type, department, created_at, read')
+        .order('created_at', { ascending: false })
+        .limit(30),
+    ]).then(([logsRes, schedRes, notifRes]) => {
+      const countsByDay = new Map<string, number>();
+      for (let i = 6; i >= 0; i--) {
+        const d = new Date(Date.now() - i * 86400000).toISOString().split('T')[0];
+        countsByDay.set(d, 0);
+      }
+      (logsRes.data || []).forEach((row: any) => {
+        const d = (row.created_at || '').slice(0, 10);
+        if (countsByDay.has(d)) countsByDay.set(d, (countsByDay.get(d) || 0) + 1);
+      });
+      const days = Array.from(countsByDay.entries()).map(([date, count]) => ({
+        name: date.slice(5),
+        Value: count,
+        Target: 10,
+      }));
+      setTimelineData(days);
+      setSchedules(schedRes.data || []);
+      const allNotifs = notifRes.data || [];
+      const deptMatched = allNotifs.filter((n: any) =>
+        !n.department || n.department.toLowerCase().includes(deptKey.toLowerCase())
+      );
+      setDeptAlerts(deptMatched.length ? deptMatched : allNotifs.slice(0, 10));
+    }).catch((err) => {
+      console.error('Failed to load department report telemetry:', err);
+    });
+  }, [deptKey]);
 
   const statsColumns: Column<any>[] = [
     {
@@ -461,26 +504,64 @@ export default function DepartmentReportsModule({ departmentName }: DepartmentRe
           </div>
         )}
 
-        {/* Placeholder sections for distribution and alerts */}
-        {(activeTab === 'distribution' || activeTab === 'alerts') && (
-           <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-3xl p-24 shadow-sm text-center animate-fade-in border-dashed border-2">
-             <div className="w-20 h-20 bg-slate-50 dark:bg-slate-800 rounded-full flex items-center justify-center mx-auto mb-8 shadow-sm">
-               {activeTab === 'quarterly' && <Sparkles size={28} className="text-indigo-500 animate-pulse" />}
-               {activeTab === 'distribution' && <Settings size={28} className="text-slate-500 animate-spin-slow" />}
-               {activeTab === 'alerts' && <ShieldAlert size={28} className="text-rose-500" />}
-             </div>
-             <h4 className="text-xl font-sans font-black text-slate-900 dark:text-white uppercase tracking-tight mb-3">
-               Strategic {activeTab === 'quarterly' ? 'Quarterly' : activeTab === 'distribution' ? 'Distribution' : 'Alert'} Module
-             </h4>
-             <p className="text-[10px] text-slate-400 font-mono tracking-[0.3em] uppercase max-w-sm mx-auto leading-relaxed">
-               Initializing real-time synchronization with historical {deptKey} datasets and audit logs...
-             </p>
-             <div className="mt-8 flex justify-center gap-3">
-                <div className="w-2 h-2 bg-indigo-500 rounded-full animate-bounce delay-0"></div>
-                <div className="w-2 h-2 bg-indigo-500 rounded-full animate-bounce delay-150"></div>
-                <div className="w-2 h-2 bg-indigo-500 rounded-full animate-bounce delay-300"></div>
-             </div>
-           </div>
+        {/* Live Distribution Schedules */}
+        {activeTab === 'distribution' && (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-3xl p-6 shadow-sm animate-fade-in">
+            <div className="flex items-center justify-between mb-4">
+              <h4 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Settings size={18} className="text-indigo-500" />
+                {deptKey} Report Distribution Schedules
+              </h4>
+              <span className="text-xs text-slate-500">{schedules.length} schedule(s)</span>
+            </div>
+            {schedules.length === 0 ? (
+              <p className="text-sm text-slate-500 py-8 text-center">No automated distribution schedules configured.</p>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {schedules.map((s: any) => (
+                  <div key={s.id} className="py-3 flex items-center justify-between text-sm">
+                    <div>
+                      <p className="font-semibold text-slate-900 dark:text-white">{s.report_name || s.report_key || s.name || 'Scheduled Report'}</p>
+                      <p className="text-xs text-slate-500">{s.frequency || 'Daily'} · {s.recipients || s.recipient_email || 'Department Leads'}</p>
+                    </div>
+                    <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${s.is_active === false ? 'bg-slate-100 text-slate-600' : 'bg-emerald-100 text-emerald-700'}`}>
+                      {s.is_active === false ? 'Paused' : 'Active'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Live Department Alerts */}
+        {activeTab === 'alerts' && (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-3xl p-6 shadow-sm animate-fade-in">
+            <div className="flex items-center justify-between mb-4">
+              <h4 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <ShieldAlert size={18} className="text-rose-500" />
+                {deptKey} Operational Alerts
+              </h4>
+              <span className="text-xs text-slate-500">{deptAlerts.length} alert(s)</span>
+            </div>
+            {deptAlerts.length === 0 ? (
+              <p className="text-sm text-slate-500 py-8 text-center">No active alerts for {deptKey}.</p>
+            ) : (
+              <div className="space-y-3">
+                {deptAlerts.map((a: any) => (
+                  <div key={a.id} className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900 dark:text-white">{a.title || a.type || 'Notification'}</p>
+                      <p className="text-xs text-slate-500 mt-0.5">{a.message}</p>
+                    </div>
+                    <span className="text-[11px] font-mono text-slate-400 shrink-0">
+                      {(a.created_at || '').slice(0, 10)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         )}
       </div>
     </div>

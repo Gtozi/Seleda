@@ -3,7 +3,8 @@
  * Manage reservations spanning multiple properties with consolidated folios
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { supabase } from '../../lib/supabase';
 import {
   Calendar,
   MapPin,
@@ -61,105 +62,100 @@ interface FolioTransaction {
   timestamp: string;
 }
 
-const mockReservations: CrossPropertyReservation[] = [
-  {
-    reservationId: 'CPR-001',
-    primaryProperty: 'Grand Hotel Downtown',
-    guestName: 'John Smith',
-    guestEmail: 'john.smith@example.com',
-    status: 'confirmed',
-    segments: [
-      {
-        propertyId: 'PROP-001',
-        propertyName: 'Grand Hotel Downtown',
-        checkIn: '2026-06-25',
-        checkOut: '2026-06-27',
-        roomType: 'Deluxe Suite',
-        roomNumber: '301',
-        nights: 2,
-        rate: 350,
-        total: 700,
-        currency: 'USD'
-      },
-      {
-        propertyId: 'PROP-002',
-        propertyName: 'Seaside Resort',
-        checkIn: '2026-06-27',
-        checkOut: '2026-06-30',
-        roomType: 'Ocean View Room',
-        roomNumber: '205',
-        nights: 3,
-        rate: 280,
-        total: 840,
-        currency: 'USD'
-      }
-    ],
-    consolidatedFolio: true,
-    billingEntity: 'Grand Hotel Downtown',
-    totalAmount: 1540,
-    currency: 'USD',
-    createdAt: '2026-06-15',
-    createdBy: 'Agent: Sarah'
-  },
-  {
-    reservationId: 'CPR-002',
-    primaryProperty: 'Mountain Lodge',
-    guestName: 'Maria Garcia',
-    guestEmail: 'maria.garcia@example.com',
-    status: 'checked_in',
-    segments: [
-      {
-        propertyId: 'PROP-003',
-        propertyName: 'Mountain Lodge',
-        checkIn: '2026-06-18',
-        checkOut: '2026-06-20',
-        roomType: 'Alpine Suite',
-        roomNumber: '101',
-        nights: 2,
-        rate: 420,
-        total: 840,
-        currency: 'CHF'
-      }
-    ],
-    consolidatedFolio: false,
-    billingEntity: 'Mountain Lodge',
-    totalAmount: 840,
-    currency: 'CHF',
-    createdAt: '2026-06-10',
-    createdBy: 'Agent: John'
-  }
-];
-
-const mockFolioTransactions: FolioTransaction[] = [
-  {
-    transactionId: 'TXN-001',
-    type: 'charge',
-    description: 'Room Charge - Grand Hotel Downtown',
-    amount: 700,
-    propertyId: 'PROP-001',
-    timestamp: '2026-06-15T10:00:00Z'
-  },
-  {
-    transactionId: 'TXN-002',
-    type: 'charge',
-    description: 'Room Charge - Seaside Resort',
-    amount: 840,
-    propertyId: 'PROP-002',
-    timestamp: '2026-06-15T10:00:00Z'
-  },
-  {
-    transactionId: 'TXN-003',
-    type: 'payment',
-    description: 'Credit Card Payment',
-    amount: -1540,
-    timestamp: '2026-06-15T10:30:00Z'
-  }
-];
-
 export default function CrossPropertyReservation() {
   const [activeTab, setActiveTab] = useState<'reservations' | 'create'>('reservations');
   const [selectedReservation, setSelectedReservation] = useState<CrossPropertyReservation | null>(null);
   const [showFolio, setShowFolio] = useState(false);
+  const [reservations, setReservations] = useState<CrossPropertyReservation[]>([]);
+  const [folioTransactions, setFolioTransactions] = useState<FolioTransaction[]>([]);
+  const [propertyCount, setPropertyCount] = useState(0);
+
+  const fetchCrossProperty = useCallback(async () => {
+    if (!supabase) return;
+    try {
+      const [propRes, resRes, folioLinesRes] = await Promise.all([
+        supabase.from('properties').select('id, property_name'),
+        supabase
+          .from('reservations')
+          .select('id, booking_group_id, property_id, guest_name, guest_email, room_type, room_number, check_in_date, check_out_date, rate, total_amount, status, created_at, created_by')
+          .order('created_at', { ascending: false })
+          .limit(100),
+        supabase
+          .from('folio_lines')
+          .select('id, description, amount, line_type, created_at')
+          .order('created_at', { ascending: false })
+          .limit(30),
+      ]);
+
+      const propById = new Map<string, string>();
+      (propRes.data || []).forEach((p: any) => propById.set(p.id, p.property_name || p.id));
+      setPropertyCount((propRes.data || []).length);
+
+      const grouped = new Map<string, any[]>();
+      (resRes.data || []).forEach((r: any) => {
+        const key = r.booking_group_id || r.id;
+        if (!grouped.has(key)) grouped.set(key, []);
+        grouped.get(key)!.push(r);
+      });
+
+      const mapped: CrossPropertyReservation[] = Array.from(grouped.entries()).map(([groupKey, segs]) => {
+        const first = segs[0];
+        const segments: PropertySegment[] = segs.map((s: any) => {
+          const ci = (s.check_in_date || '').slice(0, 10);
+          const co = (s.check_out_date || '').slice(0, 10);
+          const nights = Math.max(1, Math.round((new Date(co).getTime() - new Date(ci).getTime()) / 86400000) || 1);
+          return {
+            propertyId: s.property_id || 'default',
+            propertyName: propById.get(s.property_id) || 'Main Property',
+            checkIn: ci,
+            checkOut: co,
+            roomType: s.room_type || 'Standard',
+            roomNumber: s.room_number || undefined,
+            nights,
+            rate: Number(s.rate) || 0,
+            total: Number(s.total_amount) || 0,
+            currency: 'USD',
+          };
+        });
+        const rawStatus = String(first.status || 'confirmed').toLowerCase();
+        const status: CrossPropertyReservation['status'] =
+          rawStatus === 'checkedin' ? 'checked_in' :
+          rawStatus === 'checkedout' ? 'checked_out' :
+          rawStatus === 'cancelled' ? 'cancelled' :
+          rawStatus === 'pending' || rawStatus === 'waitlisted' ? 'pending' : 'confirmed';
+
+        return {
+          reservationId: groupKey,
+          primaryProperty: segments[0]?.propertyName || 'Main Property',
+          guestName: first.guest_name || 'Guest',
+          guestEmail: first.guest_email || '',
+          status,
+          segments,
+          consolidatedFolio: segments.length > 1,
+          billingEntity: segments[0]?.propertyName || 'Main Property',
+          totalAmount: segments.reduce((sum, s) => sum + s.total, 0),
+          currency: 'USD',
+          createdAt: (first.created_at || '').slice(0, 10),
+          createdBy: first.created_by || 'System',
+        };
+      });
+
+      setReservations(mapped);
+      setFolioTransactions((folioLinesRes.data || []).map((l: any) => ({
+        transactionId: l.id,
+        type: String(l.line_type || '').toLowerCase() === 'payment' ? 'payment' : 'charge',
+        description: l.description || 'Folio Entry',
+        amount: Number(l.amount) || 0,
+        timestamp: l.created_at || new Date().toISOString(),
+      })));
+    } catch (err) {
+      console.error('Failed to load cross-property reservations:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchCrossProperty();
+  }, [fetchCrossProperty]);
 
   const getStatusIcon = (status: string) => {
     switch (status) {
@@ -228,14 +224,14 @@ export default function CrossPropertyReservation() {
             <span className="text-xs font-bold text-emerald-500">Active</span>
           </div>
           <div className="text-2xl font-black text-slate-900 dark:text-white">
-            {mockReservations.filter(r => r.status === 'confirmed' || r.status === 'checked_in').length}
+            {reservations.filter(r => r.status === 'confirmed' || r.status === 'checked_in').length}
           </div>
           <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">Active Bookings</div>
         </div>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-3xs">
           <div className="flex items-center justify-between mb-2">
             <Building2 size={20} className="text-purple-500" />
-            <span className="text-xs font-bold text-purple-500">3</span>
+            <span className="text-xs font-bold text-purple-500">{propertyCount}</span>
           </div>
           <div className="text-2xl font-black text-slate-900 dark:text-white">Properties</div>
           <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">In Network</div>
@@ -290,7 +286,7 @@ export default function CrossPropertyReservation() {
           <div className="p-6">
             <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-4">Multi-Property Reservations</h3>
             <div className="space-y-4">
-              {mockReservations.map((reservation) => (
+              {reservations.map((reservation) => (
                 <div
                   key={reservation.reservationId}
                   className="p-4 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl hover:border-blue-500 transition-all"
@@ -536,7 +532,7 @@ export default function CrossPropertyReservation() {
               {/* Transactions */}
               <h4 className="text-sm font-bold text-slate-900 dark:text-white mb-3">Transactions</h4>
               <div className="space-y-2">
-                {mockFolioTransactions.map((transaction) => (
+                {folioTransactions.map((transaction) => (
                   <div key={transaction.transactionId} className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-950 rounded-xl">
                     <div className="flex items-center gap-3">
                       <div className="w-8 h-8 rounded-lg bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center">
