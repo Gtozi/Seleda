@@ -3,9 +3,11 @@ import { ResourceManager, type ResourceField, adminAuthHeaders } from '../shared
 import { AdminSubTabBar } from '../shared/AdminSubTabBar';
 import { RuleTester, WorkflowInstancesModule } from './CentralRulesUI';
 import { DEPARTMENTS, getDeptAccentColorVar } from '../../../config/departments';
-import { Plus, AlertCircle, Trash2, ChevronUp, ChevronDown, CheckCircle2, RefreshCw, ShieldCheck, Loader2 } from 'lucide-react';
+import { Plus, AlertCircle, Trash2, ChevronUp, ChevronDown, CheckCircle2, RefreshCw, ShieldCheck, Loader2, Eye } from 'lucide-react';
 import { SectionCard } from '../../FrontOffice/ui';
 import { button } from '../../FrontOffice/brandTheme';
+import UnifiedDocumentTemplate from '../../Shared/UnifiedDocumentTemplate';
+import { extractTemplateVariables } from '../../../services/documentTemplateService';
 
 const yesNo = (key: string, label: string, def = true): ResourceField => ({ key, label, type: 'boolean', toggle: true, default: def });
 const count = (items: any[], pred: (i: any) => boolean) => items.filter(pred).length;
@@ -526,14 +528,60 @@ const notificationTemplateFields: ResourceField[] = [
 const documentTemplateFields: ResourceField[] = [
   { key: 'code', label: 'Code', required: true, placeholder: 'folio_invoice' },
   { key: 'name', label: 'Name', required: true },
-  { key: 'docType', label: 'Document type', default: 'general', placeholder: 'invoice, contract, letter…' },
+  {
+    key: 'docType',
+    label: 'Document type',
+    type: 'select',
+    default: 'general',
+    options: [
+      { value: 'general', label: 'General' },
+      { value: 'invoice', label: 'Invoice / Receipt' },
+      { value: 'check_in', label: 'Check-In Form' },
+      { value: 'check_out', label: 'Check-Out Form' },
+      { value: 'letter', label: 'Department Letter' },
+      { value: 'contract', label: 'Contract / Agreement' },
+      { value: 'memo', label: 'Internal Memo' },
+      { value: 'beo', label: 'Banquet Event Order (BEO)' },
+      { value: 'report', label: 'Report' },
+    ],
+  },
   { key: 'version', label: 'Version', type: 'number', default: 1 },
   yesNo('active', 'Active'),
-  { key: 'body', label: 'Body', type: 'textarea' },
+  {
+    key: 'body',
+    label: 'Body',
+    type: 'textarea',
+    placeholder: 'Dear {{guestName}},\n\nWelcome to {{hotelName}}...',
+    help: 'Supports {{variable}} placeholders (e.g. {{hotelName}}, {{date}}, {{guestName}}, {{roomNumber}}, {{employeeName}}).',
+  },
 ];
+
+const SAMPLE_DOC_VARS: Record<string, string> = {
+  guestName: 'Abebe Kebede',
+  employeeName: 'Sara Tadesse',
+  recipientName: 'Abebe Kebede',
+  roomNumber: '304',
+  roomType: 'Deluxe Suite',
+  checkInDate: '2026-12-02',
+  checkOutDate: '2026-12-05',
+  reservationId: 'RES-2026-0042',
+  department: 'Front Office',
+  position: 'Guest Relations Officer',
+  salary: '18,500 ETB',
+  amount: '1,250.00',
+  signatoryName: 'General Manager',
+};
 
 export const TemplatesModule: React.FC = () => {
   const [tab, setTab] = useState<'notifications' | 'documents'>('notifications');
+  const [previewDoc, setPreviewDoc] = useState<any | null>(null);
+
+  const previewVariables = previewDoc
+    ? Object.fromEntries(
+        extractTemplateVariables(previewDoc.body || '').map(k => [k, SAMPLE_DOC_VARS[k] ?? `[${k}]`])
+      )
+    : {};
+
   return (
     <div className="space-y-6 animate-fade-in">
       <div>
@@ -557,14 +605,44 @@ export const TemplatesModule: React.FC = () => {
           stats={items => [{ label: 'Templates', value: items.length }, { label: 'Active', value: count(items, i => i.active) }]}
         />
       ) : (
-        <ResourceManager
-          embedded
-          title="Document Templates"
-          description="Reusable templates for folios, confirmations, and contracts."
-          resource="document-templates"
-          itemLabel="template"
-          fields={documentTemplateFields}
-        />
+        <>
+          <ResourceManager
+            embedded
+            title="Document Templates"
+            description="Reusable templates for folios, check-in/out forms, department letters, and contracts."
+            resource="document-templates"
+            itemLabel="template"
+            fields={documentTemplateFields}
+            stats={items => [
+              { label: 'Templates', value: items.length },
+              { label: 'Active', value: count(items, i => i.active) },
+              { label: 'Letters', value: count(items, i => i.docType === 'letter') },
+              { label: 'Forms', value: count(items, i => i.docType === 'check_in' || i.docType === 'check_out') },
+            ]}
+            renderRowActions={item => (
+              <button
+                type="button"
+                onClick={() => setPreviewDoc(item)}
+                className="p-1.5 text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400"
+                title="Preview with hotel letterhead"
+              >
+                <Eye size={15} />
+              </button>
+            )}
+          />
+          {previewDoc && (
+            <UnifiedDocumentTemplate
+              title={previewDoc.name || previewDoc.code}
+              docType={previewDoc.docType || 'general'}
+              referenceNumber={`PREVIEW-${previewDoc.code || 'DOC'}`}
+              body={previewDoc.body || ''}
+              variables={previewVariables}
+              signatoryName="Authorized Officer"
+              signatoryTitle="Property Management"
+              onClose={() => setPreviewDoc(null)}
+            />
+          )}
+        </>
       )}
     </div>
   );

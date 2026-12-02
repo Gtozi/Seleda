@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { authenticate, requirePermission } from '../middleware/auth';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 import { writeAuditEvent } from '../services/sharedServices';
-import { getFeatureFlags, getEnabledLocales, invalidateAdminConfigCache, getTaxRates, evaluateBusinessRules } from '../services/adminConfigService';
+import { getFeatureFlags, getEnabledLocales, invalidateAdminConfigCache, getTaxRates, evaluateBusinessRules, getDocumentTemplates, getDocumentTemplate } from '../services/adminConfigService';
 import { validateAction, parseCondition, resolveEffects, evaluateCondition } from '../services/ruleEngine';
 import { validateSteps, advanceWorkflow } from '../services/workflowEngine';
 import { getTenantPropertyIds, tenantOwnsProperty } from '../services/tenantScope';
@@ -78,6 +78,19 @@ router.get('/runtime/tax-rates', authenticate, async (req, res) => {
   const appliesTo = typeof req.query.appliesTo === 'string' ? req.query.appliesTo : 'all';
   const propertyId = typeof req.query.propertyId === 'string' ? req.query.propertyId : null;
   return res.json(await getTaxRates({ appliesTo, propertyId }));
+});
+
+router.get('/runtime/document-templates', authenticate, async (req, res) => {
+  const docType = typeof req.query.docType === 'string' ? req.query.docType : undefined;
+  const propertyId = typeof req.query.propertyId === 'string' ? req.query.propertyId : null;
+  return res.json({ templates: await getDocumentTemplates({ docType, propertyId }) });
+});
+
+router.get('/runtime/document-templates/:code', authenticate, async (req, res) => {
+  const propertyId = typeof req.query.propertyId === 'string' ? req.query.propertyId : null;
+  const template = await getDocumentTemplate(req.params.code, propertyId);
+  if (!template) return res.status(404).json({ error: 'Document template not found' });
+  return res.json({ template });
 });
 
 router.get('/workflow-instances/mine', authenticate, async (req, res) => {

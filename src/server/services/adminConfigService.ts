@@ -112,6 +112,61 @@ export async function checkApprover(user: { role?: string } | null | undefined, 
   return `Approval rule "${rule.name}" requires one of these roles: ${rule.approverRoles.join(', ')}`;
 }
 
+// ── Document templates ─────────────────────────────────────────
+
+export interface DocumentTemplate {
+  id: string;
+  propertyId: string | null;
+  code: string;
+  name: string;
+  docType: string;
+  body: string;
+  version: number;
+  active: boolean;
+}
+
+export async function getDocumentTemplates(opts: { docType?: string; propertyId?: string | null } = {}): Promise<DocumentTemplate[]> {
+  const all = await cached('document-templates', async () => {
+    const { data, error } = await supabaseAdmin!
+      .from('admin_document_templates')
+      .select('id, property_id, code, name, doc_type, body, version, active')
+      .eq('active', true)
+      .order('code');
+    if (error) throw error;
+    return (data || []).map((r: any) => ({
+      id: r.id,
+      propertyId: r.property_id || null,
+      code: r.code,
+      name: r.name,
+      docType: String(r.doc_type || 'general').toLowerCase(),
+      body: r.body || '',
+      version: Number(r.version) || 1,
+      active: Boolean(r.active),
+    }));
+  }, [] as DocumentTemplate[]);
+
+  const docType = opts.docType?.toLowerCase();
+  const filtered = all.filter(t =>
+    (!docType || t.docType === docType) &&
+    (!t.propertyId || !opts.propertyId || t.propertyId === opts.propertyId)
+  );
+
+  // If both a global and property-scoped template share a code, prefer property-scoped.
+  const byCode = new Map<string, DocumentTemplate>();
+  for (const t of filtered) {
+    const existing = byCode.get(t.code);
+    if (!existing || (!existing.propertyId && t.propertyId === opts.propertyId)) {
+      byCode.set(t.code, t);
+    }
+  }
+  return [...byCode.values()];
+}
+
+export async function getDocumentTemplate(code: string, propertyId?: string | null): Promise<DocumentTemplate | null> {
+  const templates = await getDocumentTemplates({ propertyId });
+  return templates.find(t => t.code === code) ?? null;
+}
+
 // ── Notification templates ─────────────────────────────────────
 
 export async function getNotificationTemplate(code: string, channel: string) {
