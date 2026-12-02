@@ -228,7 +228,7 @@ export default function LandingPage() {
     <div className="min-h-screen bg-[#090D16] text-slate-100 font-sans selection:bg-amber-400 selection:text-slate-950 antialiased">
       {/* Header */}
       <header className="sticky top-0 z-50 bg-[#090D16]/85 backdrop-blur-md border-b border-white/[0.07]">
-        <div className="max-w-6xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-full w-full px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <a href="#" className="flex items-center gap-2.5">
             {brandLogo ? (
               <img
@@ -318,15 +318,15 @@ export default function LandingPage() {
       </header>
 
       {/* Hero */}
-      <section className="pt-20 pb-24 sm:pt-28 sm:pb-32 border-b border-white/[0.06]">
-        <div className="max-w-4xl mx-auto px-5 sm:px-8 text-center">
+      <section className="min-h-[calc(100vh-4rem)] flex flex-col justify-center py-16 sm:py-20 border-b border-white/[0.06]">
+        <div className="w-full px-4 sm:px-6 text-center">
           <p className="text-xs font-mono uppercase tracking-[0.2em] text-amber-400 mb-5">
             {config.heroBadge}
           </p>
-          <h1 className="text-4xl sm:text-6xl font-serif font-semibold tracking-tight text-white leading-[1.1]">
+          <h1 className="text-4xl sm:text-6xl font-serif font-semibold tracking-tight text-white leading-[1.1] max-w-5xl mx-auto">
             {config.heroTitle}
           </h1>
-          <p className="mt-6 text-base sm:text-lg text-slate-400 max-w-2xl mx-auto leading-relaxed">
+          <p className="mt-6 text-base sm:text-lg text-slate-400 max-w-3xl mx-auto leading-relaxed">
             {config.heroSubtitle}
           </p>
 
@@ -370,7 +370,7 @@ export default function LandingPage() {
 
       {/* Modules — Interactive Explorer */}
       <section id="modules" className="py-20 sm:py-28 border-b border-white/[0.06]">
-        <div className="max-w-6xl mx-auto px-5 sm:px-8">
+        <div className="max-w-full w-full px-4 sm:px-6">
           <div className="max-w-xl mb-12">
             <span className="text-xs font-mono uppercase tracking-[0.2em] text-amber-400">
               {config.modulesEyebrow}
@@ -444,7 +444,7 @@ export default function LandingPage() {
 
       {/* Pricing + Interactive Room Estimator */}
       <section id="pricing" className="py-20 sm:py-28 border-b border-white/[0.06]">
-        <div className="max-w-6xl mx-auto px-5 sm:px-8">
+        <div className="max-w-full w-full px-4 sm:px-6">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10">
             <div>
               <span className="text-xs font-mono uppercase tracking-[0.2em] text-amber-400">
@@ -636,7 +636,7 @@ export default function LandingPage() {
 
       {/* Subscribe & Contact */}
       <section id="subscribe" className="py-20 sm:py-28">
-        <div className="max-w-6xl mx-auto px-5 sm:px-8 grid grid-cols-1 lg:grid-cols-12 gap-12 items-start">
+        <div className="max-w-full w-full px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-12 items-start">
           {/* Contact Info + Minimal FAQ Accordion */}
           <div id="contact" className={`${config.subscribeEnabled ? 'lg:col-span-5' : 'lg:col-span-12 max-w-xl mx-auto'} space-y-8`}>
             <div>
@@ -895,7 +895,7 @@ export default function LandingPage() {
 
       {/* Footer */}
       <footer className="border-t border-white/[0.06] py-8 text-xs text-slate-500">
-        <div className="max-w-6xl mx-auto px-5 sm:px-8 flex flex-col sm:flex-row items-center justify-between gap-4">
+        <div className="max-w-full w-full px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4">
           <span>© {new Date().getFullYear()} {brandName} ERP · {config.footerText}</span>
           <div className="flex items-center gap-6">
             <a href="#modules" className="hover:text-slate-300 transition">Modules</a>
