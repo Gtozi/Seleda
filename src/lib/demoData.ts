@@ -105,6 +105,478 @@ export const DEMO_GUEST_SERVICES: Record<string, any>[] = [
   { id: 'svc-dinner', name: 'In-room Dinner', description: 'Three-course dinner served in room', category: 'Dining', price: 45, available: true },
 ];
 
+// ── Front Office Extras (Folios, Requests, Notifications, Audit) ─────────
+
+export const DEMO_FOLIOS: Record<string, any>[] = [
+  { id: 'FOL-1001', reservation_id: 'RES-1001', guest_id: 'guest-1', guest_name: 'Alemayehu Bekele', room_number: '201', status: 'Open', total_charges: 540, total_payments: 540, balance: 0, currency: 'USD', property_id: 'prop-demo-1', created_at: ts(-1) },
+  { id: 'FOL-1003', reservation_id: 'RES-1003', guest_id: 'guest-3', guest_name: 'John Carter', room_number: '301', status: 'Open', total_charges: 845, total_payments: 200, balance: 645, currency: 'USD', property_id: 'prop-demo-1', created_at: ts(-2) },
+  { id: 'FOL-1008', reservation_id: 'RES-1008', guest_id: 'guest-8', guest_name: 'Samuel Haile', room_number: '103', status: 'Settled', total_charges: 178, total_payments: 178, balance: 0, currency: 'USD', property_id: 'prop-demo-1', created_at: ts(-3) },
+];
+
+export const DEMO_FOLIO_LINES: Record<string, any>[] = [
+  { id: 'FL-1', folio_id: 'FOL-1001', reservation_id: 'RES-1001', category: 'Room', description: 'Deluxe Room — Night 1 & 2', amount: 318, tax_amount: 47.7, total_amount: 365.7, posted_at: ts(-1) },
+  { id: 'FL-2', folio_id: 'FOL-1001', reservation_id: 'RES-1001', category: 'F&B', description: 'Tibs Special & Tej — Terrace', amount: 42, tax_amount: 6.3, total_amount: 48.3, posted_at: ts(0, 13) },
+  { id: 'FL-3', folio_id: 'FOL-1003', reservation_id: 'RES-1003', category: 'Room', description: 'Suite — 3 Nights', amount: 777, tax_amount: 116.55, total_amount: 893.55, posted_at: ts(-2) },
+];
+
+export const DEMO_FOLIO_PAYMENTS: Record<string, any>[] = [
+  { id: 'FP-1', folio_id: 'FOL-1001', reservation_id: 'RES-1001', method: 'Chapa', reference: 'CHP-884210', amount: 540, status: 'Completed', paid_at: ts(-1) },
+  { id: 'FP-2', folio_id: 'FOL-1003', reservation_id: 'RES-1003', method: 'Telebirr', reference: 'TLB-449120', amount: 200, status: 'Completed', paid_at: ts(-2) },
+];
+
+export const DEMO_GUEST_REQUESTS: Record<string, any>[] = [
+  { id: 'GR-1', reservation_id: 'RES-1001', guest_id: 'guest-1', guest_name: 'Alemayehu Bekele', room_number: '201', request_type: 'Extra Pillows', assigned_department: 'HK', priority: 'High', status: 'Pending', notes: '2 hypoallergenic pillows', property_id: 'prop-demo-1', created_at: ts(0, 9) },
+  { id: 'GR-2', reservation_id: 'RES-1003', guest_id: 'guest-3', guest_name: 'John Carter', room_number: '301', request_type: 'Airport Transfer', assigned_department: 'Concierge', priority: 'Medium', status: 'In Progress', notes: 'Bole International pickup at 16:00', property_id: 'prop-demo-1', created_at: ts(0, 8) },
+  { id: 'GR-3', reservation_id: 'RES-1001', guest_id: 'guest-1', guest_name: 'Alemayehu Bekele', room_number: '201', request_type: 'Maintenance', assigned_department: 'Engineering', priority: 'Medium', status: 'Open', notes: 'Balcony door latch adjustment', property_id: 'prop-demo-1', created_at: ts(-1, 17) },
+];
+
+export const DEMO_GUEST_COMMUNICATIONS: Record<string, any>[] = [
+  { id: 'GC-1', reservation_id: 'RES-1001', guest_id: 'guest-1', guest_name: 'Alemayehu Bekele', channel: 'Portal', direction: 'inbound', subject: 'Late Checkout Inquiry', message: 'Can we extend checkout to 2:00 PM on departure day?', status: 'Open', created_at: ts(0, 9) },
+  { id: 'GC-2', reservation_id: 'RES-1003', guest_id: 'guest-3', guest_name: 'John Carter', channel: 'Email', direction: 'outbound', subject: 'Welcome to SELEDA Grand', message: 'Your Suite 301 is ready and airport transfer is confirmed.', status: 'Replied', created_at: ts(-2, 11) },
+];
+
+export const DEMO_NOTIFICATIONS: Record<string, any>[] = [
+  { id: 'NOTIF-1', title: 'VIP Arrival Today', message: 'Sara Mohammed (RES-1002) arriving in Room 102.', type: 'arrival', read: false, created_at: ts(0, 8) },
+  { id: 'NOTIF-2', title: 'Room 302 Out of Order', message: 'HVAC compressor inspection scheduled by Engineering.', type: 'maintenance', read: false, created_at: ts(-1, 15) },
+  { id: 'NOTIF-3', title: 'Night Audit Completed', message: 'Previous business day closed cleanly with 0 variances.', type: 'finance', read: true, created_at: ts(0, 2) },
+];
+
+export const DEMO_AUDIT_LOGS: Record<string, any>[] = [
+  { id: 'AUD-1', action: 'CHECK_IN', actor: 'Demo Manager', entity: 'RES-1001', details: 'Checked in Alemayehu Bekele to Room 201', created_at: ts(-1, 14) },
+  { id: 'AUD-2', action: 'PAYMENT_POSTED', actor: 'Demo Manager', entity: 'FOL-1001', details: 'Chapa payment 540 USD verified', created_at: ts(-1, 14) },
+  { id: 'AUD-3', action: 'NIGHT_AUDIT', actor: 'System', entity: 'NA-TODAY', details: 'Room & tax posted for 3 occupied rooms', created_at: ts(0, 2) },
+];
+
+export const DEMO_CASHIER_SHIFTS: Record<string, any>[] = [
+  { id: 'SHF-1', cashier_name: 'Tigist Tadesse', shift_name: 'Morning Desk', status: 'Open', opening_float: 500, cash_collected: 320, card_collected: 1240, started_at: ts(0, 7) },
+];
+
+export const DEMO_CHANNELS: Record<string, any>[] = [
+  { id: 'CH-1', name: 'Direct Website', code: 'DIRECT', status: 'Connected', commission_pct: 0, bookings_mtd: 42, revenue_mtd: 12450 },
+  { id: 'CH-2', name: 'Booking.com', code: 'BDC', status: 'Connected', commission_pct: 15, bookings_mtd: 28, revenue_mtd: 8920 },
+  { id: 'CH-3', name: 'Expedia', code: 'EXP', status: 'Connected', commission_pct: 18, bookings_mtd: 14, revenue_mtd: 4680 },
+];
+
+// ── Housekeeping ─────────────────────────────────────────────────────────
+
+export const DEMO_HK_TASKS: Record<string, any>[] = [
+  { id: 'HKT-1', room_number: '202', type: 'Checkout Cleaning', status: 'Pending', priority: 'High', assigned_to: 'Mekdes Alemu', floor: 2, estimated_minutes: 35, notes: 'Full linen change', property_id: 'prop-demo-1', created_at: ts(0, 8) },
+  { id: 'HKT-2', room_number: '201', type: 'Stayover Service', status: 'In Progress', priority: 'Medium', assigned_to: 'Rahel Desta', floor: 2, estimated_minutes: 20, notes: 'VIP refresh + extra pillows', property_id: 'prop-demo-1', created_at: ts(0, 9) },
+  { id: 'HKT-3', room_number: '104', type: 'VIP Preparation', status: 'Verified', priority: 'High', assigned_to: 'Mekdes Alemu', floor: 1, estimated_minutes: 25, notes: 'Fruit basket placed', property_id: 'prop-demo-1', created_at: ts(0, 7) },
+  { id: 'HKT-4', room_number: '301', type: 'Turndown Service', status: 'Completed', priority: 'Low', assigned_to: 'Bethlehem Girma', floor: 3, estimated_minutes: 15, notes: 'Evening turndown', property_id: 'prop-demo-1', created_at: ts(-1, 19) },
+];
+
+export const DEMO_HK_ALERTS: Record<string, any>[] = [
+  { id: 'HKA-1', type: 'VIP_ARRIVAL', message: 'Room 102 VIP arrival due at 14:00 — final inspection pending.', priority: 'High', status: 'Active', room: '102', created_at: ts(0, 9), updated_at: ts(0, 9) },
+  { id: 'HKA-2', type: 'LOW_AMENITY', message: 'Organic Bath Gel stock below par in Floor 2 pantry.', priority: 'Medium', status: 'Active', room: null, created_at: ts(0, 8), updated_at: ts(0, 8) },
+];
+
+export const DEMO_HK_LINEN: Record<string, any>[] = [
+  { id: 'LIN-1', item_name: 'King Fitted Sheet (400TC)', category: 'Bedding', in_use: 48, in_laundry: 18, clean_stock: 64, par_level: 120 },
+  { id: 'LIN-2', item_name: 'Egyptian Cotton Bath Towel', category: 'Bath', in_use: 80, in_laundry: 32, clean_stock: 110, par_level: 200 },
+  { id: 'LIN-3', item_name: 'Hypoallergenic Pillow', category: 'Bedding', in_use: 44, in_laundry: 6, clean_stock: 30, par_level: 80 },
+];
+
+export const DEMO_HK_AMENITIES: Record<string, any>[] = [
+  { id: 'AMN-1', name: 'Artisanal Shampoo 50ml', category: 'Bath', quantity: 420, par_level: 500, unit: 'bottles' },
+  { id: 'AMN-2', name: 'Ethiopian Coffee Capsule', category: 'In-Room', quantity: 680, par_level: 600, unit: 'pods' },
+  { id: 'AMN-3', name: 'Slippers (One Size)', category: 'Comfort', quantity: 190, par_level: 250, unit: 'pairs' },
+];
+
+export const DEMO_HK_MAINTENANCE: Record<string, any>[] = [
+  { id: 'HKM-1', room_number: '302', issue_type: 'HVAC', description: 'AC not cooling below 24°C', priority: 'High', status: 'Assigned to Engineering', reported_by: 'Mekdes Alemu', created_at: ts(-1, 14) },
+  { id: 'HKM-2', room_number: '202', issue_type: 'Plumbing', description: 'Slow sink drain', priority: 'Medium', status: 'Open', reported_by: 'Rahel Desta', created_at: ts(0, 9) },
+];
+
+export const DEMO_HK_STAFF: Record<string, any>[] = [
+  { id: 'HKS-1', name: 'Mekdes Alemu', role: 'Room Attendant', shift: 'Morning', floor: 'Floor 2', tasks_completed: 6, status: 'On Duty' },
+  { id: 'HKS-2', name: 'Rahel Desta', role: 'Room Attendant', shift: 'Morning', floor: 'Floor 1', tasks_completed: 5, status: 'On Duty' },
+  { id: 'HKS-3', name: 'Bethlehem Girma', role: 'HK Supervisor', shift: 'Morning', floor: 'All Floors', tasks_completed: 9, status: 'Inspecting' },
+];
+
+// ── Engineering & Maintenance ────────────────────────────────────────────
+
+export const DEMO_WORK_ORDERS: Record<string, any>[] = [
+  { id: 'WO-401', title: 'Suite 302 HVAC Compressor Inspection', asset_name: 'Chiller Unit #2', location: 'Room 302', priority: 'Critical', status: 'In Progress', assigned_to: 'Dawit Kebede', category: 'HVAC', due_date: iso(0), created_at: ts(-1, 15) },
+  { id: 'WO-402', title: 'Kitchen Exhaust Hood Degreasing', asset_name: 'Main Kitchen Hood', location: 'Main Kitchen', priority: 'Medium', status: 'Open', assigned_to: 'Yohannes Tadesse', category: 'Kitchen Equipment', due_date: iso(1), created_at: ts(0, 8) },
+  { id: 'WO-403', title: 'Pool Pump Seal Replacement', asset_name: 'Pool Circulation Pump', location: 'Courtyard Pool', priority: 'High', status: 'Completed', assigned_to: 'Dawit Kebede', category: 'Plumbing', due_date: iso(-1), created_at: ts(-2, 10) },
+];
+
+export const DEMO_WORK_REQUESTS: Record<string, any>[] = [
+  { id: 'WR-101', title: 'Balcony door latch adjustment', location: 'Room 201', requested_by: 'Front Office', department: 'Front Office', priority: 'Medium', status: 'Pending', created_at: ts(0, 9) },
+  { id: 'WR-102', title: 'Lobby chandelier dimmer flicker', location: 'Main Lobby', requested_by: 'Duty Manager', department: 'Operations', priority: 'Low', status: 'Approved', created_at: ts(-1, 18) },
+];
+
+export const DEMO_PM_SCHEDULES: Record<string, any>[] = [
+  { id: 'PM-1', title: 'Backup Generator Load Test', asset_name: 'Perkins 350kVA GenSet', frequency: 'Weekly', next_due: iso(2), last_completed: iso(-5), compliance_status: 'On Track', assigned_to: 'Dawit Kebede' },
+  { id: 'PM-2', title: 'Fire Alarm Panel & Smoke Detector Check', asset_name: 'Addressable Fire Panel', frequency: 'Monthly', next_due: iso(5), last_completed: iso(-25), compliance_status: 'On Track', assigned_to: 'Yohannes Tadesse' },
+];
+
+export const DEMO_ENG_EQUIPMENT: Record<string, any>[] = [
+  { id: 'EQ-1', name: 'Perkins 350kVA Generator', code: 'GEN-01', category: 'Power', location: 'Utility Yard', status: 'Operational', health_score: 96, last_service: iso(-5) },
+  { id: 'EQ-2', name: 'Carrier Chiller #2', code: 'HVAC-02', category: 'HVAC', location: 'Roof East', status: 'Maintenance', health_score: 78, last_service: iso(-30) },
+  { id: 'EQ-3', name: 'Solar Water Heater Array', code: 'SOL-01', category: 'Plumbing', location: 'Roof West', status: 'Operational', health_score: 98, last_service: iso(-10) },
+];
+
+export const DEMO_ENG_SPARE_PARTS: Record<string, any>[] = [
+  { id: 'SP-1', sku: 'ENG-FLT-01', name: 'HVAC Pleated Air Filter 20x20', category: 'HVAC', quantity: 24, min_par: 12, unit_cost: 18, location: 'Engineering Store' },
+  { id: 'SP-2', sku: 'ENG-LED-09', name: 'Warm LED GU10 Bulb 7W', category: 'Electrical', quantity: 65, min_par: 30, unit_cost: 4.5, location: 'Engineering Store' },
+  { id: 'SP-3', sku: 'ENG-VAL-04', name: 'Brass Angle Valve 1/2"', category: 'Plumbing', quantity: 8, min_par: 10, unit_cost: 12, location: 'Engineering Store' },
+];
+
+export const DEMO_ENG_ALERTS: Record<string, any>[] = [
+  { id: 'ENGA-1', type: 'CRITICAL_WO', message: 'Suite 302 HVAC inspection marked Critical — Room Out of Order.', priority: 'Critical', status: 'Active', source: 'WO-401', created_at: ts(-1, 15), updated_at: ts(-1, 15) },
+  { id: 'ENGA-2', type: 'LOW_PART', message: 'Brass Angle Valve 1/2" below minimum par (8 / 10).', priority: 'Medium', status: 'Active', source: 'SP-3', created_at: ts(0, 7), updated_at: ts(0, 7) },
+];
+
+// ── Food & Beverage / POS / KDS ──────────────────────────────────────────
+
+export const DEMO_FB_OUTLETS: Record<string, any>[] = [
+  { id: 'OUT-1', name: 'Zay Terrace Restaurant', type: 'Restaurant', status: 'Open', capacity: 80, active_tables: 9, operating_hours: '06:30 – 23:00', property_id: 'prop-demo-1' },
+  { id: 'OUT-2', name: 'Bole Sky Lounge & Bar', type: 'Bar', status: 'Open', capacity: 45, active_tables: 5, operating_hours: '15:00 – 01:00', property_id: 'prop-demo-1' },
+  { id: 'OUT-3', name: 'In-Room Dining', type: 'Room Service', status: 'Open', capacity: 24, active_tables: 2, operating_hours: '24 Hours', property_id: 'prop-demo-1' },
+];
+
+export const DEMO_MENU_ITEMS: Record<string, any>[] = [
+  { id: 'MENU-1', name: 'Special Derek Tibs', category: 'Main Course', outlet_id: 'OUT-1', price: 18, cost: 6.2, available: true, prep_time_min: 18 },
+  { id: 'MENU-2', name: 'Grilled Nile Perch', category: 'Main Course', outlet_id: 'OUT-1', price: 22, cost: 7.5, available: true, prep_time_min: 20 },
+  { id: 'MENU-3', name: 'Yirgacheffe Pour-Over', category: 'Beverage', outlet_id: 'OUT-1', price: 5, cost: 1.1, available: true, prep_time_min: 5 },
+  { id: 'MENU-4', name: 'Honey Tej Carafe', category: 'Bar', outlet_id: 'OUT-2', price: 14, cost: 3.8, available: true, prep_time_min: 3 },
+  { id: 'MENU-5', name: 'Club Sandwich & Fries', category: 'Room Service', outlet_id: 'OUT-3', price: 15, cost: 4.5, available: true, prep_time_min: 14 },
+];
+
+export const DEMO_FB_TABLES: Record<string, any>[] = [
+  { id: 'TBL-1', table_number: 'T-01', outlet_id: 'OUT-1', seats: 4, status: 'Occupied', current_order_id: 'ORD-501' },
+  { id: 'TBL-2', table_number: 'T-02', outlet_id: 'OUT-1', seats: 2, status: 'Available', current_order_id: null },
+  { id: 'TBL-3', table_number: 'T-04', outlet_id: 'OUT-1', seats: 6, status: 'Occupied', current_order_id: 'ORD-502' },
+  { id: 'TBL-4', table_number: 'L-03', outlet_id: 'OUT-2', seats: 4, status: 'Reserved', current_order_id: null },
+];
+
+export const DEMO_FB_ORDERS: Record<string, any>[] = [
+  { id: 'ORD-501', outlet_id: 'OUT-1', outlet_name: 'Zay Terrace Restaurant', table_number: 'T-01', status: 'Preparing', total_amount: 46, items_count: 3, payment_method: 'Room Charge', room_number: '201', created_at: ts(0, 12) },
+  { id: 'ORD-502', outlet_id: 'OUT-1', outlet_name: 'Zay Terrace Restaurant', table_number: 'T-04', status: 'Served', total_amount: 84, items_count: 5, payment_method: 'Chapa', created_at: ts(0, 11) },
+  { id: 'ORD-503', outlet_id: 'OUT-2', outlet_name: 'Bole Sky Lounge & Bar', table_number: 'L-01', status: 'Completed', total_amount: 38, items_count: 3, payment_method: 'Telebirr', created_at: ts(-1, 21) },
+];
+
+export const DEMO_ROOM_SERVICE_ORDERS: Record<string, any>[] = [
+  { id: 'RSO-201', reservation_id: 'RES-1001', room_number: '201', guest_name: 'Alemayehu Bekele', status: 'Preparing', total_amount: 30, delivery_type: 'Immediate', items: [{ name: 'Club Sandwich & Fries', qty: 2, price: 15 }], created_at: ts(0, 12) },
+];
+
+// ── Unified Inventory & Procurement ──────────────────────────────────────
+
+export const DEMO_UINV_STORES: Record<string, any>[] = [
+  { id: 'UINV-ST-MAIN', name: 'Central Dry Store', code: 'MAIN', department: 'Inventory', is_active: true },
+  { id: 'UINV-ST-FOOD', name: 'Main Kitchen Store', code: 'FOOD', department: 'F&B', is_active: true },
+  { id: 'UINV-ST-BEV', name: 'Sky Bar Cellar', code: 'BEV', department: 'F&B', is_active: true },
+  { id: 'HK_STORE_ID', name: 'Housekeeping Supply Store', code: 'HK', department: 'Housekeeping', is_active: true },
+  { id: 'ENG_STORE_ID', name: 'Engineering Spare Parts', code: 'ENG', department: 'Engineering', is_active: true },
+];
+
+export const DEMO_UINV_ITEMS: Record<string, any>[] = [
+  { id: 'UI-1', sku: 'FB-COF-01', name: 'Yirgacheffe Roasted Beans (1kg)', category: 'Beverage', unit: 'kg', reorder_point: 15, par_level: 40, unit_cost: 16, current_stock: 34 },
+  { id: 'UI-2', sku: 'FB-OIL-02', name: 'Extra Virgin Olive Oil (5L)', category: 'Dry Goods', unit: 'tin', reorder_point: 8, par_level: 20, unit_cost: 42, current_stock: 14 },
+  { id: 'UI-3', sku: 'HK-DET-01', name: 'Eco Laundry Detergent (20L)', category: 'Housekeeping', unit: 'drum', reorder_point: 5, par_level: 14, unit_cost: 38, current_stock: 9 },
+  { id: 'UI-4', sku: 'ENG-FLT-01', name: 'HVAC Pleated Air Filter 20x20', category: 'Engineering', unit: 'pcs', reorder_point: 12, par_level: 30, unit_cost: 18, current_stock: 24 },
+];
+
+export const DEMO_UINV_BALANCES: Record<string, any>[] = [
+  { id: 'UB-1', item_id: 'UI-1', item_name: 'Yirgacheffe Roasted Beans (1kg)', store_id: 'UINV-ST-FOOD', store_name: 'Main Kitchen Store', quantity: 34, par_level: 40, unit_cost: 16 },
+  { id: 'UB-2', item_id: 'UI-2', item_name: 'Extra Virgin Olive Oil (5L)', store_id: 'UINV-ST-MAIN', store_name: 'Central Dry Store', quantity: 14, par_level: 20, unit_cost: 42 },
+  { id: 'UB-3', item_id: 'UI-3', item_name: 'Eco Laundry Detergent (20L)', store_id: 'HK_STORE_ID', store_name: 'Housekeeping Supply Store', quantity: 9, par_level: 14, unit_cost: 38 },
+];
+
+export const DEMO_UINV_LEDGER: Record<string, any>[] = [
+  { id: 'UL-1', item_name: 'Yirgacheffe Roasted Beans (1kg)', store_name: 'Main Kitchen Store', tx_type: 'ISSUE', quantity: -4, balance_after: 34, reference: 'KITCHEN-REQ-12', created_at: ts(0, 7) },
+  { id: 'UL-2', item_name: 'Extra Virgin Olive Oil (5L)', store_name: 'Central Dry Store', tx_type: 'RECEIPT', quantity: 10, balance_after: 14, reference: 'PO-2026-088', created_at: ts(-1, 11) },
+];
+
+export const DEMO_UINV_CONSUMPTION: Record<string, any>[] = [
+  { id: 'UCS-1', item_id: 'UI-1', item_name: 'Yirgacheffe Roasted Beans (1kg)', avg_daily_usage: 3.2, suggested_par: 45, current_par: 40, days_of_cover: 10.6 },
+  { id: 'UCS-2', item_id: 'UI-3', item_name: 'Eco Laundry Detergent (20L)', avg_daily_usage: 1.1, suggested_par: 15, current_par: 14, days_of_cover: 8.2 },
+];
+
+export const DEMO_PROC_VENDORS: Record<string, any>[] = [
+  { id: 'VND-1', name: 'Addis Highland Roasters', category: 'Food & Beverage', contact_name: 'Abebe Tsegaye', email: 'orders@highlandroasters.et', phone: '+251 911 200 300', status: 'Active', rating: 4.9 },
+  { id: 'VND-2', name: 'EthioClean Hospitality Supplies', category: 'Housekeeping', contact_name: 'Selamawit Bekele', email: 'sales@ethioclean.et', phone: '+251 911 400 500', status: 'Active', rating: 4.7 },
+  { id: 'VND-3', name: 'Abyssinia MEP Parts', category: 'Engineering', contact_name: 'Getachew Lemma', email: 'supply@abyssiniamep.et', phone: '+251 911 600 700', status: 'Active', rating: 4.6 },
+];
+
+export const DEMO_PROC_REQUISITIONS: Record<string, any>[] = [
+  { id: 'REQ-301', department: 'F&B', requested_by: 'Chef Solomon', title: 'Weekly Fresh Produce & Coffee Restock', total_estimated: 1420, status: 'Approved', priority: 'High', created_at: ts(0, 8) },
+  { id: 'REQ-302', department: 'Housekeeping', requested_by: 'Bethlehem Girma', title: 'Organic Amenities & Linen Replenishment', total_estimated: 860, status: 'Pending Approval', priority: 'Medium', created_at: ts(-1, 16) },
+];
+
+export const DEMO_PROC_POS: Record<string, any>[] = [
+  { id: 'PO-2026-088', vendor_id: 'VND-1', vendor_name: 'Addis Highland Roasters', total_amount: 1280, status: 'Received', expected_date: iso(-1), created_at: ts(-4) },
+  { id: 'PO-2026-089', vendor_id: 'VND-2', vendor_name: 'EthioClean Hospitality Supplies', total_amount: 940, status: 'Ordered', expected_date: iso(2), created_at: ts(-1) },
+];
+
+// ── Finance & Accounting ─────────────────────────────────────────────────
+
+export const DEMO_COA: Record<string, any>[] = [
+  { id: 'COA-1010', code: '1010', name: 'Cash & Bank — Commercial Bank of Ethiopia', type: 'Asset', category: 'Current Asset', balance: 142500, is_active: true },
+  { id: 'COA-1020', code: '1020', name: 'Chapa / Telebirr Clearing Account', type: 'Asset', category: 'Current Asset', balance: 28400, is_active: true },
+  { id: 'COA-1200', code: '1200', name: 'Accounts Receivable — Corporate & City Ledger', type: 'Asset', category: 'Current Asset', balance: 19650, is_active: true },
+  { id: 'COA-2010', code: '2010', name: 'Accounts Payable — Trade Vendors', type: 'Liability', category: 'Current Liability', balance: 11200, is_active: true },
+  { id: 'COA-2150', code: '2150', name: 'ERCA Output VAT Payable (15%)', type: 'Liability', category: 'Tax Liability', balance: 14820, is_active: true },
+  { id: 'COA-4000', code: '4000', name: 'Rooms Revenue', type: 'Revenue', category: 'Operating Revenue', balance: 84200, is_active: true },
+  { id: 'COA-4100', code: '4100', name: 'Food & Beverage Revenue', type: 'Revenue', category: 'Operating Revenue', balance: 36400, is_active: true },
+  { id: 'COA-5000', code: '5000', name: 'Cost of Goods Sold — F&B', type: 'Expense', category: 'Direct Cost', balance: 12100, is_active: true },
+  { id: 'COA-6100', code: '6100', name: 'Payroll & Benefits Expense', type: 'Expense', category: 'Operating Expense', balance: 29800, is_active: true },
+];
+
+export const DEMO_JOURNALS: Record<string, any>[] = [
+  {
+    id: 'JRN-901', entry_date: iso(0), reference: 'NA-TODAY', description: 'Night Audit Room & Tax Posting', status: 'Posted',
+    created_by: 'System', approved_by: 'Demo Manager', amount: 1480, total_debit: 1480, total_credit: 1480,
+    department: 'Front Office', period: iso(0).slice(0, 7), source: 'Night Audit', posted_at: ts(0, 2),
+    lines: [
+      { id: 'JL-1', accountId: 'COA-1200', accountName: '1200 · City Ledger', debit: 1480, credit: 0 },
+      { id: 'JL-2', accountId: 'COA-4000', accountName: '4000 · Rooms Revenue', debit: 0, credit: 1287 },
+      { id: 'JL-3', accountId: 'COA-2150', accountName: '2150 · ERCA Output VAT', debit: 0, credit: 193 },
+    ],
+  },
+  {
+    id: 'JRN-902', entry_date: iso(-1), reference: 'CHP-884210', description: 'Chapa Online Settlement Batch', status: 'Posted',
+    created_by: 'Demo Manager', approved_by: 'Demo Manager', amount: 3240, total_debit: 3240, total_credit: 3240,
+    department: 'Finance', period: iso(0).slice(0, 7), source: 'Payment Gateway', posted_at: ts(-1, 18),
+    lines: [
+      { id: 'JL-4', accountId: 'COA-1010', accountName: '1010 · Cash & Bank', debit: 3240, credit: 0 },
+      { id: 'JL-5', accountId: 'COA-1020', accountName: '1020 · Chapa Clearing', debit: 0, credit: 3240 },
+    ],
+  },
+];
+
+export const DEMO_FIN_DASHBOARD = {
+  id: 'fin-dash-demo',
+  property_id: 'prop-demo-1',
+  snapshot_date: iso(0),
+  kpis: [
+    { label: 'MTD Total Revenue', value: '$120,600', trend: '+14.2%', is_positive: true, icon: 'TrendingUp', color_class: 'text-emerald-500' },
+    { label: 'Operating Expenses', value: '$41,900', trend: '-3.1%', is_positive: true, icon: 'Wallet', color_class: 'text-indigo-500' },
+    { label: 'Cash & Bank Balance', value: '$170,900', trend: '+8.4%', is_positive: true, icon: 'Banknote', color_class: 'text-emerald-500' },
+    { label: 'ERCA VAT Payable', value: '$14,820', trend: 'Due 15th', is_positive: true, icon: 'Scale', color_class: 'text-amber-500' },
+  ],
+  revenue_expense_trend: [
+    { month: 'Jul', revenue: 94000, expense: 38000 },
+    { month: 'Aug', revenue: 102000, expense: 40500 },
+    { month: 'Sep', revenue: 108500, expense: 41200 },
+    { month: 'Oct', revenue: 114200, expense: 42100 },
+    { month: 'Nov', revenue: 118900, expense: 43000 },
+    { month: 'Dec', revenue: 120600, expense: 41900 },
+  ],
+  dept_revenue: [
+    { name: 'Rooms', value: 84200, color: '#6366f1' },
+    { name: 'F&B', value: 36400, color: '#10b981' },
+    { name: 'Spa & Events', value: 14200, color: '#f59e0b' },
+  ],
+  ar_aging: [
+    { range: '0–30 Days', amount: 14200 },
+    { range: '31–60 Days', amount: 4150 },
+    { range: '61–90 Days', amount: 1300 },
+  ],
+  alerts: [
+    { type: 'VAT Filing', message: 'Monthly ERCA VAT return preview ready for review.', severity: 'medium', icon: 'FileWarning', color: 'text-amber-500', bg: 'bg-amber-500/10', border: 'border-amber-500/30' },
+    { type: 'Corporate AR', message: 'TechCorp Sales Summit deposit invoice due in 3 days.', severity: 'low', icon: 'Clock', color: 'text-indigo-500', bg: 'bg-indigo-500/10', border: 'border-indigo-500/30' },
+  ],
+  bank_accounts: [
+    { bank: 'Commercial Bank of Ethiopia', acc: '10002948102', type: 'Operating', bal: '$142,500', color: 'text-emerald-500' },
+    { bank: 'Chapa / Telebirr Merchant', acc: 'CHP-99201', type: 'Clearing', bal: '$28,400', color: 'text-indigo-500' },
+  ],
+  ratios: [
+    { name: 'Gross Operating Profit (GOP)', value: '65.2%' },
+    { name: 'Food Cost %', value: '28.4%' },
+    { name: 'Current Ratio', value: '4.1x' },
+  ],
+  created_at: ts(0),
+  updated_at: ts(0),
+};
+
+// ── HR & Payroll ─────────────────────────────────────────────────────────
+
+export const DEMO_EMPLOYEES: Record<string, any>[] = [
+  { id: 'EMP-1', name: 'Tigist Tadesse', email: 'tigist@seledabet.com', department: 'Front Office', position: 'Front Desk Supervisor', status: 'Active', salary: 18500, hire_date: '2023-03-15', shift: 'Morning' },
+  { id: 'EMP-2', name: 'Solomon Bekele', email: 'solomon@seledabet.com', department: 'F&B', position: 'Executive Chef', status: 'Active', salary: 32000, hire_date: '2022-08-01', shift: 'Split' },
+  { id: 'EMP-3', name: 'Mekdes Alemu', email: 'mekdes@seledabet.com', department: 'Housekeeping', position: 'Senior Room Attendant', status: 'Active', salary: 12000, hire_date: '2024-01-10', shift: 'Morning' },
+  { id: 'EMP-4', name: 'Dawit Kebede', email: 'dawit@seledabet.com', department: 'Engineering', position: 'Chief Engineer', status: 'Active', salary: 28000, hire_date: '2022-11-20', shift: 'Day' },
+  { id: 'EMP-5', name: 'Hanna Worku', email: 'hanna.w@seledabet.com', department: 'Finance', position: 'Senior Accountant', status: 'Active', salary: 26500, hire_date: '2023-06-05', shift: 'Day' },
+];
+
+export const DEMO_LEAVE_REQUESTS: Record<string, any>[] = [
+  { id: 'LV-1', employee_id: 'EMP-3', employee_name: 'Mekdes Alemu', department: 'Housekeeping', leave_type: 'Annual Leave', start_date: iso(4), end_date: iso(7), days: 3, status: 'Pending' },
+  { id: 'LV-2', employee_id: 'EMP-4', employee_name: 'Dawit Kebede', department: 'Engineering', leave_type: 'Sick Leave', start_date: iso(-5), end_date: iso(-4), days: 1, status: 'Approved' },
+];
+
+export const DEMO_ATTENDANCE: Record<string, any>[] = [
+  { id: 'ATT-1', employee_id: 'EMP-1', employee_name: 'Tigist Tadesse', department: 'Front Office', date: iso(0), check_in: '07:02', status: 'Present' },
+  { id: 'ATT-2', employee_id: 'EMP-2', employee_name: 'Solomon Bekele', department: 'F&B', date: iso(0), check_in: '06:48', status: 'Present' },
+  { id: 'ATT-3', employee_id: 'EMP-3', employee_name: 'Mekdes Alemu', department: 'Housekeeping', date: iso(0), check_in: '07:15', status: 'Present' },
+];
+
+export const DEMO_HR_DASHBOARD = {
+  kpis: [
+    { metric_key: 'total_employees', metric_label: 'Total Employees', metric_value: '48', sub_label: '5 departments', color_tone: 'indigo' },
+    { metric_key: 'attendance_rate', metric_label: 'Attendance Rate', metric_value: '95.8%', sub_label: '46 present today', color_tone: 'success' },
+    { metric_key: 'vacant_positions', metric_label: 'Vacant Positions', metric_value: '3', sub_label: '2 in F&B, 1 HK', color_tone: 'warning' },
+    { metric_key: 'payroll_cost', metric_label: 'Payroll Cost', metric_value: '$29,800', sub_label: 'Current cycle', color_tone: 'accent' },
+  ],
+  alerts: [
+    { metric_key: 'pending_leave', metric_label: 'Pending Leave Requests', metric_value: '2 awaiting approval', color_tone: 'warning' },
+    { metric_key: 'training_due', metric_label: 'Food Safety Refresher', metric_value: '6 F&B staff scheduled', color_tone: 'indigo' },
+  ],
+  deptDistribution: [
+    { name: 'F&B', value: 16 },
+    { name: 'Housekeeping', value: 12 },
+    { name: 'Front Office', value: 9 },
+    { name: 'Engineering', value: 6 },
+    { name: 'Finance & Admin', value: 5 },
+  ],
+  attendanceTrend: [
+    { day: 'Mon', present: 45, absent: 3 },
+    { day: 'Tue', present: 47, absent: 1 },
+    { day: 'Wed', present: 46, absent: 2 },
+    { day: 'Thu', present: 46, absent: 2 },
+    { day: 'Fri', present: 48, absent: 0 },
+  ],
+  recruitmentFunnel: { applications: 38, shortlisted: 14, interviews: 6, offersSent: 2 },
+  upcomingTrainings: [
+    { title: 'ERCA E-Invoicing & POS Compliance', date: iso(3), dept: 'Finance & F&B', attendees: 12 },
+    { title: 'VIP Guest Recovery Workshop', date: iso(6), dept: 'Front Office', attendees: 9 },
+  ],
+  pendingLeaves: [
+    { name: 'Mekdes Alemu', type: 'Annual Leave', dates: `${iso(4)} – ${iso(7)}`, dept: 'Housekeeping' },
+  ],
+};
+
+// ── Security, Transport, Spa, Concierge, Banquet, Sales ──────────────────
+
+export const DEMO_SEC_INCIDENTS: Record<string, any>[] = [
+  { id: 'INC-1', title: 'Unregistered Delivery Van at Gate B', severity: 'Low', status: 'Resolved', location: 'Service Gate B', reported_by: 'Officer Bereket', created_at: ts(-1, 14) },
+  { id: 'INC-2', title: 'Lost Keycard Deactivated — Room 201', severity: 'Medium', status: 'Closed', location: 'Main Lobby', reported_by: 'Front Desk', created_at: ts(0, 8) },
+];
+
+export const DEMO_SEC_PATROLS: Record<string, any>[] = [
+  { id: 'PAT-1', route_name: 'Perimeter & Parking Sweep', officer_name: 'Officer Bereket', status: 'Completed', checkpoints: '8/8', started_at: ts(0, 6) },
+  { id: 'PAT-2', route_name: 'Floors 1–4 Corridor Check', officer_name: 'Officer Kifle', status: 'In Progress', checkpoints: '5/8', started_at: ts(0, 10) },
+];
+
+export const DEMO_SEC_VISITORS: Record<string, any>[] = [
+  { id: 'VIS-1', visitor_name: 'Abebe Tsegaye', company: 'Addis Highland Roasters', host_department: 'F&B', badge_no: 'V-014', check_in: ts(0, 8), status: 'Checked Out' },
+  { id: 'VIS-2', visitor_name: 'Eng. Samuel Desta', company: 'EthioHVAC Services', host_department: 'Engineering', badge_no: 'V-015', check_in: ts(0, 10), status: 'On Site' },
+];
+
+export const DEMO_VEHICLES: Record<string, any>[] = [
+  { id: 'VEH-1', plate_number: 'AA-3-84920', model: 'Toyota HiAce Executive', type: 'Airport Shuttle', seats: 12, status: 'Available', mileage_km: 48200 },
+  { id: 'VEH-2', plate_number: 'AA-3-91204', model: 'Mercedes-Benz E-Class', type: 'VIP Sedan', seats: 4, status: 'On Trip', mileage_km: 21400 },
+];
+
+export const DEMO_DRIVERS: Record<string, any>[] = [
+  { id: 'DRV-1', name: 'Yonas Haile', phone: '+251 911 778 899', license_no: 'ET-DL-88412', status: 'On Trip', assigned_vehicle: 'AA-3-91204' },
+  { id: 'DRV-2', name: 'Biruk Tesfaye', phone: '+251 911 554 433', license_no: 'ET-DL-77201', status: 'Available', assigned_vehicle: 'AA-3-84920' },
+];
+
+export const DEMO_TRANSPORT_REQUESTS: Record<string, any>[] = [
+  { id: 'TR-1', guest_name: 'John Carter', room_number: '301', pickup: 'SELEDA Grand Hotel', dropoff: 'Bole International Airport', pickup_time: ts(0, 16), vehicle_type: 'VIP Sedan', driver_name: 'Yonas Haile', status: 'Assigned', fare: 35 },
+  { id: 'TR-2', guest_name: 'David Osei', room_number: '203', pickup: 'Bole International Airport', dropoff: 'SELEDA Grand Hotel', pickup_time: ts(1, 14), vehicle_type: 'Airport Shuttle', driver_name: 'Biruk Tesfaye', status: 'Confirmed', fare: 25 },
+];
+
+export const DEMO_SPA_TREATMENTS: Record<string, any>[] = [
+  { id: 'SPA-T1', name: 'Ethiopian Coffee Scrub & Massage', category: 'Body', duration_min: 75, price: 85, active: true },
+  { id: 'SPA-T2', name: 'Deep Tissue Recovery', category: 'Massage', duration_min: 60, price: 65, active: true },
+  { id: 'SPA-T3', name: 'Revitalizing Facial', category: 'Facial', duration_min: 45, price: 55, active: true },
+];
+
+export const DEMO_SPA_THERAPISTS: Record<string, any>[] = [
+  { id: 'SPA-TH1', name: 'Liya Mekonnen', specialty: 'Holistic & Aromatherapy', status: 'Available' },
+  { id: 'SPA-TH2', name: 'Bethelhem Tadesse', specialty: 'Deep Tissue & Sports', status: 'In Session' },
+];
+
+export const DEMO_SPA_APPOINTMENTS: Record<string, any>[] = [
+  { id: 'SPA-A1', guest_id: 'guest-1', guest_name: 'Alemayehu Bekele', room_number: '201', treatment_name: 'Deep Tissue Recovery', therapist_name: 'Bethelhem Tadesse', date: iso(0), time: '15:00', status: 'Confirmed', price: 65 },
+  { id: 'SPA-A2', guest_id: 'guest-7', guest_name: 'Lena Fischer', room_number: '401', treatment_name: 'Ethiopian Coffee Scrub & Massage', therapist_name: 'Liya Mekonnen', date: iso(1), time: '11:00', status: 'Scheduled', price: 85 },
+];
+
+export const DEMO_BANQUET_VENUES: Record<string, any>[] = [
+  { id: 'VEN-1', name: 'Axum Grand Ballroom', capacity_theater: 350, capacity_banquet: 220, hourly_rate: 450, status: 'Available' },
+  { id: 'VEN-2', name: 'Lalibela Executive Boardroom', capacity_theater: 30, capacity_banquet: 20, hourly_rate: 120, status: 'Booked' },
+];
+
+export const DEMO_BANQUET_EVENTS: Record<string, any>[] = [
+  { id: 'EVT-1', event_name: 'TechCorp Annual Summit', client_name: 'John Carter', venue_name: 'Axum Grand Ballroom', event_date: iso(20), guests_count: 140, status: 'Confirmed', total_value: 8400 },
+  { id: 'EVT-2', event_name: 'East Africa Hospitality Forum', client_name: 'Ministry of Tourism', venue_name: 'Lalibela Executive Boardroom', event_date: iso(6), guests_count: 24, status: 'Planning', total_value: 2100 },
+];
+
+export const DEMO_SALES_LEADS: Record<string, any>[] = [
+  { id: 'LEAD-1', company: 'Ethiopian Airlines Crew Desk', contact: 'Meseret Hailu', stage: 'Proposal Sent', estimated_value: 24000, probability: 75, owner: 'Demo Manager', expected_close: iso(14) },
+  { id: 'LEAD-2', company: 'UNDP Regional Office', contact: 'Daniel Kassa', stage: 'Negotiation', estimated_value: 18500, probability: 85, owner: 'Demo Manager', expected_close: iso(9) },
+];
+
+export const DEMO_FB_EXEC_DASHBOARD = {
+  period: 'today',
+  generatedAt: ts(0),
+  kpis: {
+    todayRevenue: 4820,
+    coversServed: 118,
+    averageCheck: 40.85,
+    grossMarginPct: 68.4,
+    foodCostPct: 28.2,
+    bevCostPct: 22.5,
+    inventoryValue: 18400,
+    wasteCost: 64,
+    purchaseCommitments: 1280,
+    banquetRevenue: 1400,
+    roomServiceRevenue: 640,
+    guestSatisfaction: 4.8,
+    guestSatisfactionCount: 34,
+  },
+  revenueByOutlet: [
+    { outletName: 'Zay Terrace Restaurant', revenue: 2840, percentage: '58.9%' },
+    { outletName: 'Bole Sky Lounge & Bar', revenue: 1340, percentage: '27.8%' },
+    { outletName: 'In-Room Dining', revenue: 640, percentage: '13.3%' },
+  ],
+  revenueByMealPeriod: [
+    { mealPeriod: 'Breakfast', revenue: 1120, percentage: '23.2%' },
+    { mealPeriod: 'Lunch', revenue: 1640, percentage: '34.0%' },
+    { mealPeriod: 'Dinner', revenue: 2060, percentage: '42.8%' },
+  ],
+  weekly: {
+    totalRevenue: 29450,
+    revenueTrend: [
+      { date: iso(-6), label: 'Mon', revenue: 3820 },
+      { date: iso(-5), label: 'Tue', revenue: 4100 },
+      { date: iso(-4), label: 'Wed', revenue: 3950 },
+      { date: iso(-3), label: 'Thu', revenue: 4410 },
+      { date: iso(-2), label: 'Fri', revenue: 4680 },
+      { date: iso(-1), label: 'Sat', revenue: 5120 },
+      { date: iso(0), label: 'Sun', revenue: 4820 },
+    ],
+    outletNames: ['Zay Terrace Restaurant', 'Bole Sky Lounge & Bar', 'In-Room Dining'],
+    mealPeriods: ['Breakfast', 'Lunch', 'Dinner'],
+    revenueByOutlet: [
+      { outletName: 'Zay Terrace Restaurant', revenue: 17200, percentage: '58.4%' },
+      { outletName: 'Bole Sky Lounge & Bar', revenue: 8400, percentage: '28.5%' },
+      { outletName: 'In-Room Dining', revenue: 3850, percentage: '13.1%' },
+    ],
+    revenueByMealPeriod: [
+      { mealPeriod: 'Breakfast', revenue: 6800, percentage: '23.1%' },
+      { mealPeriod: 'Lunch', revenue: 9950, percentage: '33.8%' },
+      { mealPeriod: 'Dinner', revenue: 12700, percentage: '43.1%' },
+    ],
+  },
+  inventoryAlerts: { lowStock: 2, expiring: 1, stockouts: 0 },
+  productionStatus: { pendingOrders: 3, inProgress: 4, ready: 2 },
+  staffProductivity: { activeStaff: 11, ordersPerStaff: 10.7, avgServiceTimeMin: 14 },
+  topSellingItems: [
+    { name: 'Special Derek Tibs', quantity: 42, revenue: 756 },
+    { name: 'Grilled Nile Perch', quantity: 29, revenue: 638 },
+    { name: 'Yirgacheffe Pour-Over', quantity: 64, revenue: 320 },
+  ],
+  slowMovingItems: [
+    { name: 'Artisanal Cheese Board', quantity: 3, revenue: 54 },
+  ],
+  exceptions: { voidRatePct: 0.8, voidThresholdPct: 2.5, lowInventoryCount: 2, serviceDelays: 1 },
+};
+
 // ── Table registry consumed by the demo supabase mock ────────────────────
 
 // Context fetchers scope rooms/reservations by property_id — tag the demo
@@ -123,6 +595,53 @@ export const DEMO_TABLES: Record<string, Record<string, any>[]> = {
   group_bookings: DEMO_GROUP_BOOKINGS,
   yield_policies: DEMO_YIELD_POLICIES,
   guest_services: DEMO_GUEST_SERVICES,
+  folios: DEMO_FOLIOS,
+  folio_lines: DEMO_FOLIO_LINES,
+  folio_payments: DEMO_FOLIO_PAYMENTS,
+  guest_requests: DEMO_GUEST_REQUESTS,
+  guest_communications: DEMO_GUEST_COMMUNICATIONS,
+  notifications: DEMO_NOTIFICATIONS,
+  housekeeping_task_mgmt: DEMO_HK_TASKS,
+  hk_dashboard_alerts: DEMO_HK_ALERTS,
+  hk_linen_stock: DEMO_HK_LINEN,
+  hk_amenity_stock: DEMO_HK_AMENITIES,
+  housekeeping_maintenance_issues: DEMO_HK_MAINTENANCE,
+  work_orders: DEMO_WORK_ORDERS,
+  work_requests: DEMO_WORK_REQUESTS,
+  pm_schedules: DEMO_PM_SCHEDULES,
+  eng_equipment: DEMO_ENG_EQUIPMENT,
+  eng_spare_parts: DEMO_ENG_SPARE_PARTS,
+  eng_dashboard_alerts: DEMO_ENG_ALERTS,
+  fb_outlets: DEMO_FB_OUTLETS,
+  menu_items: DEMO_MENU_ITEMS,
+  fb_tables: DEMO_FB_TABLES,
+  fb_orders: DEMO_FB_ORDERS,
+  fb_room_service_orders: DEMO_ROOM_SERVICE_ORDERS,
+  uinv_stores: DEMO_UINV_STORES,
+  uinv_items: DEMO_UINV_ITEMS,
+  uinv_stock_balances: DEMO_UINV_BALANCES,
+  uinv_stock_ledger: DEMO_UINV_LEDGER,
+  uinv_consumption_stats: DEMO_UINV_CONSUMPTION,
+  proc_vendors: DEMO_PROC_VENDORS,
+  proc_requisitions: DEMO_PROC_REQUISITIONS,
+  proc_purchase_orders: DEMO_PROC_POS,
+  fin_chart_of_accounts: DEMO_COA,
+  fin_journals: DEMO_JOURNALS,
+  hr_employees: DEMO_EMPLOYEES,
+  hr_leave_requests: DEMO_LEAVE_REQUESTS,
+  hr_attendance: DEMO_ATTENDANCE,
+  sec_incidents: DEMO_SEC_INCIDENTS,
+  sec_patrols: DEMO_SEC_PATROLS,
+  sec_visitor_logs: DEMO_SEC_VISITORS,
+  transport_vehicles: DEMO_VEHICLES,
+  transport_drivers: DEMO_DRIVERS,
+  transport_requests: DEMO_TRANSPORT_REQUESTS,
+  spa_treatments: DEMO_SPA_TREATMENTS,
+  spa_therapists: DEMO_SPA_THERAPISTS,
+  spa_appointments: DEMO_SPA_APPOINTMENTS,
+  banquet_venues: DEMO_BANQUET_VENUES,
+  banquet_events: DEMO_BANQUET_EVENTS,
+  sales_leads: DEMO_SALES_LEADS,
 };
 
 // ── API payloads (/api/settings, /api/properties, …) ─────────────────────

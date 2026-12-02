@@ -15,6 +15,9 @@ import {
   DEMO_SETTINGS_SNAKE,
   DEMO_PROPERTY,
   DEMO_ORGANIZATION,
+  DEMO_FIN_DASHBOARD,
+  DEMO_HR_DASHBOARD,
+  DEMO_FB_EXEC_DASHBOARD,
 } from './demoData';
 
 const DEMO_FLAG_KEY = 'seleda-demo-mode';
@@ -246,18 +249,18 @@ function jsonResponse(body: any, status = 200): Response {
   });
 }
 
-/** Shape-tolerant empty payload for GET endpoints we don't specifically mock. */
+/** Shape-tolerant populated payload for GET endpoints we don't specifically mock. */
 function defaultGetBody(): Record<string, any> {
   return {
     success: true,
     data: [],
-    items: [],
+    items: store.uinv_items ?? [],
     results: [],
     rows: [],
     list: [],
     records: [],
-    entries: [],
-    notifications: [],
+    entries: store.fin_journals ?? [],
+    notifications: store.notifications ?? [],
     reservations: store.reservations ?? [],
     guests: store.guests ?? [],
     rooms: store.rooms ?? [],
@@ -266,17 +269,34 @@ function defaultGetBody(): Record<string, any> {
     seasons: store.seasons ?? [],
     packages: store.packages ?? [],
     groupBookings: store.group_bookings ?? [],
-    users: [],
-    tasks: [],
-    orders: [],
-    employees: [],
+    users: [{
+      id: 'demo-user-001',
+      name: 'Demo Manager',
+      email: 'demo@seledabet.com',
+      role: 'general_manager',
+      role_description: 'General Manager — Interactive Demo',
+      avatar_initials: 'DM',
+      status: 'Active',
+    }],
+    tasks: store.housekeeping_task_mgmt ?? [],
+    orders: store.fb_orders ?? [],
+    employees: store.hr_employees ?? [],
     invoices: [],
-    transactions: [],
-    products: [],
-    messages: [],
-    requests: [],
-    events: [],
-    folios: [],
+    transactions: store.uinv_stock_ledger ?? [],
+    products: store.menu_items ?? [],
+    messages: store.guest_communications ?? [],
+    requests: store.guest_requests ?? [],
+    events: store.banquet_events ?? [],
+    folios: store.folios ?? [],
+    vehicles: store.transport_vehicles ?? [],
+    drivers: store.transport_drivers ?? [],
+    incidents: store.sec_incidents ?? [],
+    vendors: store.proc_vendors ?? [],
+    leads: store.sales_leads ?? [],
+    appointments: store.spa_appointments ?? [],
+    venues: store.banquet_venues ?? [],
+    outlets: store.fb_outlets ?? [],
+    workOrders: store.work_orders ?? [],
     stats: {},
     summary: {},
     dashboard: {},
@@ -331,9 +351,19 @@ export function handleDemoApi(pathname: string, method: string, rawBody?: string
     case '/api/properties':
       return { status: 200, body: { properties: [DEMO_PROPERTY], organizations: [DEMO_ORGANIZATION] } };
     case '/api/notifications':
-      return { status: 200, body: { notifications: [] } };
+      return { status: 200, body: { notifications: store.notifications ?? [] } };
     case '/api/admin/roles':
-      return { status: 200, body: { roles: [] } };
+      return {
+        status: 200,
+        body: {
+          roles: [
+            { id: 'general_manager', name: 'General Manager', description: 'Full access across all 18+ portals' },
+            { id: 'front_office', name: 'Front Office', description: 'Reservations, check-in, folios & night audit' },
+            { id: 'finance', name: 'Finance Controller', description: 'GL, AP/AR, ERCA VAT & treasury' },
+            { id: 'housekeeping', name: 'Housekeeping Supervisor', description: 'Rooms, inspections & linen' },
+          ],
+        },
+      };
     case '/api/admin/pending-changes':
       return { status: 200, body: [] };
     case '/api/admin/users':
@@ -348,12 +378,20 @@ export function handleDemoApi(pathname: string, method: string, rawBody?: string
             role_description: 'General Manager — Interactive Demo',
             avatar_initials: 'DM',
             status: 'Active',
-          }],
+          }, ...(store.hr_employees ?? []).slice(0, 4).map((e) => ({
+            id: e.id,
+            name: e.name,
+            email: e.email,
+            role: e.department?.toLowerCase() || 'staff',
+            role_description: e.position,
+            avatar_initials: String(e.name || 'S').split(' ').map((w: string) => w[0]).join('').slice(0, 2).toUpperCase(),
+            status: e.status || 'Active',
+          }))],
         },
       };
     case '/api/audit/events':
     case '/api/audit/log':
-      return { status: 200, body: [] };
+      return { status: 200, body: store.audit_logs ?? [] };
     case '/api/guests':
       return { status: 200, body: { guests: store.guests ?? [] } };
     case '/api/rooms':
@@ -370,18 +408,184 @@ export function handleDemoApi(pathname: string, method: string, rawBody?: string
       return { status: 200, body: { packages: store.packages ?? [] } };
     case '/api/group-bookings':
       return { status: 200, body: { groupBookings: store.group_bookings ?? [], group_bookings: store.group_bookings ?? [] } };
+    case '/api/folios':
+      return { status: 200, body: { folios: store.folios ?? [] } };
+    case '/api/cashier-shifts':
+      return { status: 200, body: { shifts: store.cashier_shifts ?? [] } };
+    case '/api/channels':
+      return { status: 200, body: { channels: store.channels ?? [] } };
+    case '/api/front-office/guest-requests':
+      return { status: 200, body: { requests: store.guest_requests ?? [], data: store.guest_requests ?? [] } };
     case '/api/pos/my-outlets':
-      return { status: 200, body: { outlets: [] } };
+      return { status: 200, body: { outlets: store.fb_outlets ?? [] } };
+    case '/api/fb/analytics/executive-dashboard':
+      return { status: 200, body: DEMO_FB_EXEC_DASHBOARD };
+    case '/api/fb/menu-items':
+    case '/api/food-beverage/menu-items':
+      return { status: 200, body: { items: store.menu_items ?? [], data: store.menu_items ?? [] } };
+    case '/api/fb/tables':
+      return { status: 200, body: { tables: store.fb_tables ?? [], data: store.fb_tables ?? [] } };
+    case '/api/fin-portal/dashboard':
+      return { status: 200, body: DEMO_FIN_DASHBOARD };
     case '/api/fin-portal/journals':
+      return { status: 200, body: store.fin_journals ?? [] };
     case '/api/finance/chart-of-accounts':
-      return { status: 200, body: [] };
+    case '/api/fin-portal/coa':
+      return { status: 200, body: store.fin_chart_of_accounts ?? [] };
     default:
       break;
   }
 
-  // Unified-inventory service fetchers expect bare arrays.
+  // ── Prefix-based Portal Routes ─────────────────────────────────────────
+  if (path.startsWith('/api/hk-portal/')) {
+    if (path.includes('/dashboard/alerts')) return { status: 200, body: { alerts: store.hk_dashboard_alerts ?? [] } };
+    if (path.includes('/dashboard/productivity')) {
+      return {
+        status: 200,
+        body: {
+          trend: [
+            { day: 'Mon', completed: 18, verified: 16 },
+            { day: 'Tue', completed: 22, verified: 20 },
+            { day: 'Wed', completed: 19, verified: 18 },
+            { day: 'Thu', completed: 24, verified: 22 },
+            { day: 'Fri', completed: 26, verified: 24 },
+          ],
+          staffPerformance: (store.hk_staff ?? []).map((s) => ({ name: s.name, completed: s.tasks_completed, avgMinutes: 24 })),
+        },
+      };
+    }
+    if (path.includes('/dashboard')) {
+      return {
+        status: 200,
+        body: {
+          roomStats: { dirty: 1, clean: 4, ready: 3, inspected: 1, occupied: 3, vacant: 7, ooo: 1, oos: 0, totalRooms: (store.rooms ?? []).length },
+          taskStats: { pending: 1, inProgress: 1, completed: 1, verified: 1, total: 4, cleaningProgress: 68 },
+          maintenanceStats: { openIssues: 2, total: 2 },
+          guestRequestStats: { outstanding: 1 },
+        },
+      };
+    }
+    if (path.includes('/tasks')) return { status: 200, body: { tasks: store.housekeeping_task_mgmt ?? [], data: store.housekeeping_task_mgmt ?? [] } };
+    if (path.includes('/linen')) return { status: 200, body: { items: store.hk_linen_stock ?? [], data: store.hk_linen_stock ?? [] } };
+    if (path.includes('/amenities')) return { status: 200, body: { items: store.hk_amenity_stock ?? [], data: store.hk_amenity_stock ?? [] } };
+    if (path.includes('/maintenance')) return { status: 200, body: { issues: store.housekeeping_maintenance_issues ?? [], data: store.housekeeping_maintenance_issues ?? [] } };
+    if (path.includes('/staff')) return { status: 200, body: { staff: store.hk_staff ?? [], data: store.hk_staff ?? [] } };
+    return { status: 200, body: { ...defaultGetBody(), tasks: store.housekeeping_task_mgmt ?? [] } };
+  }
+
+  if (path.startsWith('/api/eng-portal/')) {
+    if (path.includes('/dashboard/alerts')) return { status: 200, body: { alerts: store.eng_dashboard_alerts ?? [] } };
+    if (path.includes('/dashboard/productivity')) {
+      return {
+        status: 200,
+        body: {
+          trend: [
+            { day: 'Mon', opened: 4, resolved: 5 },
+            { day: 'Tue', opened: 3, resolved: 4 },
+            { day: 'Wed', opened: 5, resolved: 4 },
+            { day: 'Thu', opened: 2, resolved: 3 },
+            { day: 'Fri', opened: 3, resolved: 4 },
+          ],
+        },
+      };
+    }
+    if (path.includes('/dashboard')) {
+      return {
+        status: 200,
+        body: {
+          workOrderStats: { open: 2, completedToday: 1, overdue: 0, emergency: 1, total: 3 },
+          pmStats: { active: 2, overdue: 0, dueToday: 1, compliancePct: 96 },
+          complianceStats: { valid: 14, overdue: 0, failed: 0, total: 14 },
+          assetStats: { total: 3, operational: 2, availabilityPct: 92 },
+          roomStats: { outOfOrder: 1 },
+          sparePartsStats: { lowStock: 1, total: 3 },
+        },
+      };
+    }
+    if (path.includes('/work-orders')) return { status: 200, body: { workOrders: store.work_orders ?? [], data: store.work_orders ?? [] } };
+    if (path.includes('/work-requests')) return { status: 200, body: { requests: store.work_requests ?? [], data: store.work_requests ?? [] } };
+    if (path.includes('/pm')) return { status: 200, body: { schedules: store.pm_schedules ?? [], data: store.pm_schedules ?? [] } };
+    if (path.includes('/equipment')) return { status: 200, body: { equipment: store.eng_equipment ?? [], data: store.eng_equipment ?? [] } };
+    if (path.includes('/spare-parts')) return { status: 200, body: { parts: store.eng_spare_parts ?? [], data: store.eng_spare_parts ?? [] } };
+    return { status: 200, body: { ...defaultGetBody(), workOrders: store.work_orders ?? [] } };
+  }
+
+  if (path.startsWith('/api/hr-portal/')) {
+    if (path.includes('/dashboard/realtime')) return { status: 200, body: DEMO_HR_DASHBOARD };
+    if (path.includes('/employees')) return { status: 200, body: { employees: store.hr_employees ?? [], data: store.hr_employees ?? [] } };
+    if (path.includes('/leave')) return { status: 200, body: { requests: store.hr_leave_requests ?? [], data: store.hr_leave_requests ?? [] } };
+    if (path.includes('/attendance')) return { status: 200, body: { records: store.hr_attendance ?? [], data: store.hr_attendance ?? [] } };
+    return { status: 200, body: { ...defaultGetBody(), employees: store.hr_employees ?? [] } };
+  }
+
   if (path.startsWith('/api/uinv-portal/')) {
-    return { status: 200, body: [] };
+    if (path.includes('/stores')) return { status: 200, body: store.uinv_stores ?? [] };
+    if (path.includes('/items')) return { status: 200, body: store.uinv_items ?? [] };
+    if (path.includes('/balances')) return { status: 200, body: store.uinv_stock_balances ?? [] };
+    if (path.includes('/ledger')) return { status: 200, body: store.uinv_stock_ledger ?? [] };
+    if (path.includes('/consumption')) return { status: 200, body: store.uinv_consumption_stats ?? [] };
+    return { status: 200, body: store.uinv_items ?? [] };
+  }
+
+  if (path.startsWith('/api/proc-portal/')) {
+    if (path.includes('/vendors')) return { status: 200, body: { vendors: store.proc_vendors ?? [], data: store.proc_vendors ?? [] } };
+    if (path.includes('/requisitions')) return { status: 200, body: { requisitions: store.proc_requisitions ?? [], data: store.proc_requisitions ?? [] } };
+    if (path.includes('/purchase-orders')) return { status: 200, body: { orders: store.proc_purchase_orders ?? [], data: store.proc_purchase_orders ?? [] } };
+    return { status: 200, body: { ...defaultGetBody(), vendors: store.proc_vendors ?? [] } };
+  }
+
+  if (path.startsWith('/api/sec-portal/')) {
+    if (path.includes('/incidents')) return { status: 200, body: { incidents: store.sec_incidents ?? [], data: store.sec_incidents ?? [] } };
+    if (path.includes('/patrols')) return { status: 200, body: { patrols: store.sec_patrols ?? [], data: store.sec_patrols ?? [] } };
+    if (path.includes('/visitors')) return { status: 200, body: { visitors: store.sec_visitor_logs ?? [], data: store.sec_visitor_logs ?? [] } };
+    return { status: 200, body: { ...defaultGetBody(), incidents: store.sec_incidents ?? [] } };
+  }
+
+  if (path.startsWith('/api/transport/')) {
+    if (path.includes('/vehicles')) return { status: 200, body: { vehicles: store.transport_vehicles ?? [], data: store.transport_vehicles ?? [] } };
+    if (path.includes('/drivers')) return { status: 200, body: { drivers: store.transport_drivers ?? [], data: store.transport_drivers ?? [] } };
+    if (path.includes('/requests')) return { status: 200, body: { requests: store.transport_requests ?? [], data: store.transport_requests ?? [] } };
+    return { status: 200, body: { ...defaultGetBody(), vehicles: store.transport_vehicles ?? [], drivers: store.transport_drivers ?? [] } };
+  }
+
+  if (path.startsWith('/api/spa-wellness/')) {
+    if (path.includes('/treatments')) return { status: 200, body: { treatments: store.spa_treatments ?? [], data: store.spa_treatments ?? [] } };
+    if (path.includes('/therapists')) return { status: 200, body: { therapists: store.spa_therapists ?? [], data: store.spa_therapists ?? [] } };
+    if (path.includes('/appointments')) return { status: 200, body: { appointments: store.spa_appointments ?? [], data: store.spa_appointments ?? [] } };
+    return { status: 200, body: { ...defaultGetBody(), appointments: store.spa_appointments ?? [] } };
+  }
+
+  if (path.startsWith('/api/banquet-events') || path.startsWith('/api/sales-events') || path.startsWith('/api/sales')) {
+    if (path.includes('/venues')) return { status: 200, body: { venues: store.banquet_venues ?? [], data: store.banquet_venues ?? [] } };
+    if (path.includes('/leads')) return { status: 200, body: { leads: store.sales_leads ?? [], data: store.sales_leads ?? [] } };
+    return { status: 200, body: { events: store.banquet_events ?? [], leads: store.sales_leads ?? [], venues: store.banquet_venues ?? [], data: store.banquet_events ?? [] } };
+  }
+
+  if (path.startsWith('/api/concierge/')) {
+    return { status: 200, body: { requests: store.guest_requests ?? [], services: store.guest_services ?? [], messages: store.guest_communications ?? [], data: store.guest_requests ?? [] } };
+  }
+
+  if (path.startsWith('/api/executive') || path.startsWith('/api/ops-portal') || path.startsWith('/api/rms-portal')) {
+    return {
+      status: 200,
+      body: {
+        ...defaultGetBody(),
+        kpis: {
+          occupancyPct: 78.5,
+          adr: 164,
+          revpar: 128.7,
+          mtdRevenue: 120600,
+          guestSatisfaction: 4.8,
+        },
+        summary: {
+          arrivalsToday: 2,
+          departuresToday: 1,
+          inHouseGuests: 3,
+          openWorkOrders: 2,
+          pendingApprovals: 2,
+        },
+      },
+    };
   }
 
   return { status: 200, body: defaultGetBody() };
