@@ -14,8 +14,7 @@ import {
   Eye, 
   EyeOff, 
   CheckCircle2, 
-  AlertCircle,
-  Sparkles
+  AlertCircle
 } from 'lucide-react';
 import { User } from '../types/erp';
 import { login, forgotPassword } from '../lib/auth';
@@ -23,7 +22,6 @@ import { loginSchema } from '../schemas/validationSchemas';
 import { usePublicSettings } from './PublicPortal/shared';
 import { isDemoMode, exitDemoMode } from '../lib/demoMode';
 import { isApexHost } from '../lib/subdomain';
-import { DEMO_TUTORIAL_STEPS } from './Shared/DemoTutorialModal';
 import { z } from 'zod';
 
 
@@ -130,10 +128,10 @@ export default function LoginPage({ onLoginSuccess, onDemoLogin }: LoginPageProp
           </div>
 
           <h1 className="text-2xl font-serif font-bold text-slate-900 dark:text-white mb-2">
-            {apexHost ? 'Interactive Demo' : 'Sign In'}
+            Sign In
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 font-sans">
-            {apexHost ? 'Explore SELEDA ERP with pre-loaded sample data' : 'Access your dashboard'}
+            Access your dashboard
           </p>
         </div>
 
@@ -281,42 +279,11 @@ export default function LoginPage({ onLoginSuccess, onDemoLogin }: LoginPageProp
           </form>
           )}
 
-          {onDemoLogin && (
-            <div className={apexHost ? '' : 'mt-5 pt-5 border-t border-slate-200 dark:border-slate-800'}>
-              <button
-                type="button"
-                onClick={onDemoLogin}
-                className="w-full py-3 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white font-sans font-semibold text-sm rounded-xl transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer smooth-transition shadow-lg shadow-amber-500/20"
-              >
-                <Sparkles size={16} />
-                <span>Try Interactive Demo</span>
-              </button>
-              <p className="mt-2.5 text-center text-[11px] text-slate-400 dark:text-slate-500 font-sans">
-                No account needed — explore every department with sample data. Nothing is saved.
-              </p>
-
-              {apexHost && (
-                <div className="mt-6 pt-5 border-t border-slate-200 dark:border-slate-800 space-y-3">
-                  <p className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    How to use the demo
-                  </p>
-                  <div className="space-y-2.5">
-                    {DEMO_TUTORIAL_STEPS.map((step) => {
-                      const Icon = step.icon;
-                      return (
-                        <div key={step.title} className="flex items-start gap-2.5 text-xs">
-                          <Icon size={14} className="text-amber-500 shrink-0 mt-0.5" />
-                          <div>
-                            <span className="font-semibold text-slate-800 dark:text-slate-200">{step.title}: </span>
-                            <span className="text-slate-500 dark:text-slate-400">{step.description}</span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
+          {apexHost && (
+            <p className="text-sm text-slate-500 dark:text-slate-400 text-center">
+              Please sign in using your property&apos;s workspace URL (e.g.{' '}
+              <span className="font-mono text-slate-700 dark:text-slate-300">yourhotel.seledabet.com</span>).
+            </p>
           )}
 
           {demoActive && (
