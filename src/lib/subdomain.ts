@@ -8,6 +8,17 @@ import { ADMIN_SUBDOMAIN, isLocalDevHostname, parseSubdomainFromHost } from './s
 export const BASE_DOMAIN = import.meta.env.VITE_BASE_DOMAIN || 'seledabet.com';
 const IS_DEV = import.meta.env.DEV;
 
+/**
+ * True on the production apex/www marketing host (e.g. seledabet.com,
+ * www.seledabet.com), where tenant sign-in is disabled and only the
+ * interactive demo is offered.
+ */
+export function isApexHost(): boolean {
+  if (IS_DEV || typeof window === 'undefined') return false;
+  const host = window.location.hostname;
+  return host === BASE_DOMAIN || host === `www.${BASE_DOMAIN}`;
+}
+
 export interface SubdomainInfo {
   subdomain: string | null;
   isAdmin: boolean;

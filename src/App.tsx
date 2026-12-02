@@ -23,6 +23,7 @@ import { SideNavigation } from './components/Shared/SideNavigation';
 import { ErpLayout, ErpIndexRedirect } from './components/Shared/ErpLayout';
 import { DepartmentRoute } from './components/Shared/DepartmentRoute';
 import { DepartmentSwitcher } from './components/Shared/DepartmentSwitcher';
+import { DemoTutorialModal } from './components/Shared/DemoTutorialModal';
 import { isDemoMode, enterDemoMode, exitDemoMode, createDemoUser } from './lib/demoMode';
 import { TenantSwitcher } from './components/Shared/TenantSwitcher';
 import { SuperAdminPortal } from './components/Admin/SuperAdminPortal';
@@ -31,7 +32,7 @@ import { isTabEnabledByToggles } from './config/departmentTabs';
 import { User, isFullAccessRole } from './types/erp';
 import { supabase } from './lib/supabase';
 import { logout, verifySession } from './lib/auth';
-import { getSubdomainInfo, redirectToAppropriateSubdomain, BASE_DOMAIN } from './lib/subdomain';
+import { getSubdomainInfo, redirectToAppropriateSubdomain, isApexHost } from './lib/subdomain';
 import { usePublicSettings } from './components/PublicPortal/shared';
 import {
   LogOut,
@@ -201,6 +202,7 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [sessionChecked, setSessionChecked] = useState(false);
   const [mustChangePassword, setMustChangePassword] = useState(false);
+  const [showDemoTutorial, setShowDemoTutorial] = useState(false);
 
   // POS Authentication state
   const [posUser, setPosUser] = useState<any>(null);
@@ -509,6 +511,12 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
     demoUserSetRef.current = true;
     setSessionChecked(true);
     applyDemoUser();
+    try {
+      if (window.sessionStorage.getItem('seleda-demo-tutorial-seen') !== '1') {
+        window.sessionStorage.setItem('seleda-demo-tutorial-seen', '1');
+        setShowDemoTutorial(true);
+      }
+    } catch { /* ignore */ }
     const redirect = new URLSearchParams(location.search).get('redirect');
     navigate(redirect && redirect.startsWith('/') && !redirect.startsWith('//') ? redirect : '/erp/frontoffice');
     refreshAllData();
@@ -516,6 +524,8 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
 
   const handleExitDemo = () => {
     exitDemoMode();
+    try { window.sessionStorage.removeItem('seleda-demo-tutorial-seen'); } catch { /* ignore */ }
+    setShowDemoTutorial(false);
     demoUserSetRef.current = false;
     sessionVerifiedRef.current = false;
     setCurrentUser(null);
@@ -1189,6 +1199,13 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
                 hasModuleAccess={hasModuleAccess}
               />
               <button
+                type="button"
+                onClick={() => setShowDemoTutorial(true)}
+                className="px-2.5 py-1 rounded-lg bg-slate-950/10 hover:bg-slate-950/20 text-[11px] font-bold transition cursor-pointer"
+              >
+                Demo Tutorial
+              </button>
+              <button
                 onClick={handleExitDemo}
                 className="px-2.5 py-1 rounded-lg bg-slate-950/10 hover:bg-slate-950/20 text-[11px] font-bold transition cursor-pointer"
               >
@@ -1197,6 +1214,7 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
             </div>
           </div>
         )}
+        <DemoTutorialModal open={showDemoTutorial} onClose={() => setShowDemoTutorial(false)} />
         {/* RENDER CHOSEN COMPONENT PORTALS */}
         <Suspense fallback={<div className="flex-1 flex items-center justify-center min-h-[40vh] text-sm text-stone-400">Loading…</div>}>
         <Routes>
@@ -1390,9 +1408,8 @@ export default function App() {
   }, [location.pathname, erpBrandName, publicSettings.erpFavicon, publicSettings.erpLogo, publicSettings.publicFavicon, publicSettings.hotelLogo]);
 
   // The apex/www host serves the public SELEDA ERP landing/pricing/subscribe page
-  // (plus /login so existing users can sign in and be redirected to their subdomain).
-  const apexHost = !import.meta.env.DEV &&
-    (window.location.hostname === BASE_DOMAIN || window.location.hostname === `www.${BASE_DOMAIN}`);
+  // and the client-side interactive demo at /login?demo=1 (no tenant sign-in).
+  const apexHost = isApexHost();
   const isStandaloneAdminRoute = location.pathname === '/admin' || location.pathname.startsWith('/admin/');
   const isPublicRoute = ['/public-portal', '/booking', '/guest', '/guest-portal', '/pos/login']
     .some(p => location.pathname === p || location.pathname.startsWith(`${p}/`));

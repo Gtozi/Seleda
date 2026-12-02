@@ -22,6 +22,8 @@ import { login, forgotPassword } from '../lib/auth';
 import { loginSchema } from '../schemas/validationSchemas';
 import { usePublicSettings } from './PublicPortal/shared';
 import { isDemoMode, exitDemoMode } from '../lib/demoMode';
+import { isApexHost } from '../lib/subdomain';
+import { DEMO_TUTORIAL_STEPS } from './Shared/DemoTutorialModal';
 import { z } from 'zod';
 
 
@@ -33,6 +35,7 @@ interface LoginPageProps {
 export default function LoginPage({ onLoginSuccess, onDemoLogin }: LoginPageProps) {
   const [searchParams] = useSearchParams();
   const demoActive = isDemoMode();
+  const apexHost = isApexHost();
   const demoTriggeredRef = useRef(false);
 
   // /login?demo=1 — landing-page "Try Demo" CTAs land here and jump straight
@@ -126,14 +129,17 @@ export default function LoginPage({ onLoginSuccess, onDemoLogin }: LoginPageProp
             </div>
           </div>
 
-          <h1 className="text-2xl font-serif font-bold text-slate-900 dark:text-white mb-2">Sign In</h1>
+          <h1 className="text-2xl font-serif font-bold text-slate-900 dark:text-white mb-2">
+            {apexHost ? 'Interactive Demo' : 'Sign In'}
+          </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 font-sans">
-            Access your dashboard
+            {apexHost ? 'Explore SELEDA ERP with pre-loaded sample data' : 'Access your dashboard'}
           </p>
         </div>
 
-        {/* Login form */}
+        {/* Login form (hidden on apex marketing host — demo only) */}
         <div className="p-8">
+          {!apexHost && (
           <form onSubmit={handleSubmit} className="space-y-5" id="login-form">
             {error && (
               <div className="p-3 bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-400 rounded-xl flex items-center gap-2.5 text-sm animate-bounce-subtle">
@@ -273,20 +279,43 @@ export default function LoginPage({ onLoginSuccess, onDemoLogin }: LoginPageProp
               )}
             </button>
           </form>
+          )}
 
           {onDemoLogin && (
-            <div className="mt-5 pt-5 border-t border-slate-200 dark:border-slate-800">
+            <div className={apexHost ? '' : 'mt-5 pt-5 border-t border-slate-200 dark:border-slate-800'}>
               <button
                 type="button"
                 onClick={onDemoLogin}
-                className="w-full py-3 bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white font-sans font-semibold text-sm rounded-xl transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer smooth-transition border border-slate-700 dark:border-slate-600"
+                className="w-full py-3 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white font-sans font-semibold text-sm rounded-xl transition-all duration-200 flex items-center justify-center gap-2 cursor-pointer smooth-transition shadow-lg shadow-amber-500/20"
               >
-                <Sparkles size={16} className="text-amber-400" />
+                <Sparkles size={16} />
                 <span>Try Interactive Demo</span>
               </button>
               <p className="mt-2.5 text-center text-[11px] text-slate-400 dark:text-slate-500 font-sans">
                 No account needed — explore every department with sample data. Nothing is saved.
               </p>
+
+              {apexHost && (
+                <div className="mt-6 pt-5 border-t border-slate-200 dark:border-slate-800 space-y-3">
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    How to use the demo
+                  </p>
+                  <div className="space-y-2.5">
+                    {DEMO_TUTORIAL_STEPS.map((step) => {
+                      const Icon = step.icon;
+                      return (
+                        <div key={step.title} className="flex items-start gap-2.5 text-xs">
+                          <Icon size={14} className="text-amber-500 shrink-0 mt-0.5" />
+                          <div>
+                            <span className="font-semibold text-slate-800 dark:text-slate-200">{step.title}: </span>
+                            <span className="text-slate-500 dark:text-slate-400">{step.description}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

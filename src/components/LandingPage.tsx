@@ -170,14 +170,6 @@ export default function LandingPage() {
           </nav>
 
           <div className="flex items-center gap-3">
-            {config.showSignIn && (
-              <Link
-                to="/login"
-                className="px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-200 hover:text-white border border-slate-700 hover:border-slate-500 rounded-xl transition"
-              >
-                {config.signInLabel}
-              </Link>
-            )}
             <Link
               to="/login?demo=1"
               className="px-3.5 py-2 text-xs sm:text-sm font-semibold text-amber-300 hover:text-amber-200 border border-amber-400/40 hover:border-amber-300/70 rounded-xl transition flex items-center gap-1.5"
@@ -599,9 +591,6 @@ export default function LandingPage() {
             <a href="#modules" className="hover:text-slate-300 transition">Modules</a>
             <a href="#pricing" className="hover:text-slate-300 transition">Pricing</a>
             <a href="#contact" className="hover:text-slate-300 transition">Contact</a>
-            {config.showSignIn && (
-              <Link to="/login" className="text-amber-400 hover:text-amber-300 transition font-semibold">Tenant Sign In</Link>
-            )}
           </div>
         </div>
       </footer>
