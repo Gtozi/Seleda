@@ -18,6 +18,8 @@ import {
   DEMO_FIN_DASHBOARD,
   DEMO_HR_DASHBOARD,
   DEMO_FB_EXEC_DASHBOARD,
+  DEMO_SALES_DASHBOARD_WIDGETS,
+  DEMO_CORPORATE_ACCOUNTS,
 } from './demoData';
 
 const DEMO_FLAG_KEY = 'seleda-demo-mode';
@@ -231,6 +233,8 @@ function demoChannel() {
     on: () => channel,
     subscribe: (cb?: (status: string) => void) => { cb?.('SUBSCRIBED'); return channel; },
     unsubscribe: async () => 'ok',
+    teardown: () => {},
+    rejoin: () => {},
     send: async () => ({}),
     track: async () => ({}),
   };
@@ -437,8 +441,30 @@ export function handleDemoApi(pathname: string, method: string, rawBody?: string
   }
 
   // ── Prefix-based Portal Routes ─────────────────────────────────────────
+  if (path.startsWith('/api/admin/control/overview')) {
+    return {
+      status: 200,
+      body: {
+        activeUsers: 12,
+        users: 15,
+        roles: 4,
+        licensesActive: 15,
+        properties: 1,
+        organizations: 1,
+        departments: 18,
+        featureFlags: { enabled: 18, total: 18 },
+        devices: { online: 6, total: 6 },
+        paymentGatewaysEnabled: 3,
+        auditEvents24h: 42,
+        failedEvents24h: 0,
+        generatedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    };
+  }
+
   if (path.startsWith('/api/hk-portal/')) {
-    if (path.includes('/dashboard/alerts')) return { status: 200, body: { alerts: store.hk_dashboard_alerts ?? [] } };
+    if (path.includes('/dashboard/alerts')) return { status: 200, body: store.hk_dashboard_alerts ?? [] };
     if (path.includes('/dashboard/productivity')) {
       return {
         status: 200,
@@ -474,7 +500,7 @@ export function handleDemoApi(pathname: string, method: string, rawBody?: string
   }
 
   if (path.startsWith('/api/eng-portal/')) {
-    if (path.includes('/dashboard/alerts')) return { status: 200, body: { alerts: store.eng_dashboard_alerts ?? [] } };
+    if (path.includes('/dashboard/alerts')) return { status: 200, body: store.eng_dashboard_alerts ?? [] };
     if (path.includes('/dashboard/productivity')) {
       return {
         status: 200,
@@ -528,13 +554,128 @@ export function handleDemoApi(pathname: string, method: string, rawBody?: string
   }
 
   if (path.startsWith('/api/proc-portal/')) {
-    if (path.includes('/vendors')) return { status: 200, body: { vendors: store.proc_vendors ?? [], data: store.proc_vendors ?? [] } };
+    if (path.includes('/dashboard/kpis')) {
+      return {
+        status: 200,
+        body: {
+          kpis: {
+            openRequisitions: 4,
+            pendingApprovals: 2,
+            openRFQs: 3,
+            openPOs: 5,
+            overduePOs: 1,
+            pendingDeliveries: 3,
+            totalSpend: 48200,
+            monthlySpend: 12450,
+            annualSpend: 142800,
+            procurementSavings: 3420,
+            activeSuppliers: 14,
+            activeAlerts: 2,
+            budgetUtilization: 72,
+            supplierPerformance: 94,
+            contractExpiry: 1,
+            supplierRisk: 1,
+            departmentRequisitions: 8,
+            departmentForecasts: 5,
+            totalForecasts: 12,
+            engineeringRequisitions: 3,
+            housekeepingRequisitions: 2,
+            foodBeverageRequisitions: 3,
+          },
+        },
+      };
+    }
+    if (path.includes('/dashboard/alerts')) {
+      return {
+        status: 200,
+        body: {
+          alerts: [
+            { id: 'pa-1', property_id: 'prop-demo-1', alert_type: 'Pending Approval', severity: 'High', title: 'HK Linen Replenishment PR', description: 'REQ-302 ($860) awaiting procurement sign-off.', entity_type: 'requisition', entity_id: 'REQ-302', action_required: true, is_resolved: false, created_at: new Date().toISOString() },
+            { id: 'pa-2', property_id: 'prop-demo-1', alert_type: 'Delivery Due', severity: 'Medium', title: 'PO-2026-089 Due Tomorrow', description: 'EthioClean Hospitality Supplies delivery scheduled.', entity_type: 'po', entity_id: 'PO-2026-089', action_required: false, is_resolved: false, created_at: new Date().toISOString() },
+          ],
+        },
+      };
+    }
+    if (path.includes('/dashboard/sections')) {
+      return {
+        status: 200,
+        body: {
+          spendTrend: [
+            { month: 'Jul', spend: 9200 },
+            { month: 'Aug', spend: 10800 },
+            { month: 'Sep', spend: 11400 },
+            { month: 'Oct', spend: 10900 },
+            { month: 'Nov', spend: 13200 },
+            { month: 'Dec', spend: 12450 },
+          ],
+          openRequisitions: [
+            { id: 'REQ-301', pr_number: 'PR-2026-301', department: 'F&B', requester: 'Chef Solomon', priority: 'High', estimated_total: 1420 },
+            { id: 'REQ-302', pr_number: 'PR-2026-302', department: 'Housekeeping', requester: 'Bethlehem Girma', priority: 'Normal', estimated_total: 860 },
+          ],
+          supplierPerformance: [
+            { id: 'VND-1', legal_name: 'Addis Highland Roasters', quality_score: 98, on_time_delivery_rate: 97, overall_score: 97, risk_level: 'Low' },
+            { id: 'VND-2', legal_name: 'EthioClean Hospitality Supplies', quality_score: 94, on_time_delivery_rate: 92, overall_score: 93, risk_level: 'Low' },
+          ],
+          deliveryAlerts: [
+            { id: 'da-1', po_id: 'PO-2026-089', expected_date: new Date(Date.now() + 86400000 * 2).toISOString().slice(0, 10), total_items: 12, status: 'In Transit' },
+          ],
+          contractExpiry: [
+            { id: 'ce-1', contract_number: 'CNT-2026-014', end_date: new Date(Date.now() + 86400000 * 28).toISOString().slice(0, 10), contract_value: 24000 },
+          ],
+          budgetUtilization: [
+            { id: 'bu-1', budget_code: 'FB-2026', department: 'Food & Beverage', category: 'Ingredients', budgeted_amount: 25000, committed_amount: 4200, actual_spend: 13800 },
+            { id: 'bu-2', budget_code: 'HK-2026', department: 'Housekeeping', category: 'Linen & Supplies', budgeted_amount: 12000, committed_amount: 1800, actual_spend: 6900 },
+          ],
+          supplierRisk: [],
+        },
+      };
+    }
+    if (path.includes('/vendors') || path.includes('/suppliers')) return { status: 200, body: { vendors: store.proc_vendors ?? [], suppliers: store.proc_vendors ?? [], data: store.proc_vendors ?? [] } };
     if (path.includes('/requisitions')) return { status: 200, body: { requisitions: store.proc_requisitions ?? [], data: store.proc_requisitions ?? [] } };
     if (path.includes('/purchase-orders')) return { status: 200, body: { orders: store.proc_purchase_orders ?? [], data: store.proc_purchase_orders ?? [] } };
     return { status: 200, body: { ...defaultGetBody(), vendors: store.proc_vendors ?? [] } };
   }
 
   if (path.startsWith('/api/sec-portal/')) {
+    if (path.includes('/dashboard/overview')) {
+      return {
+        status: 200,
+        body: {
+          kpis: {
+            activeIncidents: 1, criticalIncidents: 0, openInvestigations: 1, highPriorityInvestigations: 0,
+            patrolCompletion: 94, patrolsToday: 6, activeAlarms: 0, unacknowledgedAlarms: 0,
+            accessViolations: 0, visitorsOnProperty: 4, lostFoundOpen: 2, lostFoundPendingClaims: 1,
+            fireIssues: 0, fireOverdue: 0, cctvOnlinePct: 100, cctvTotal: 24,
+            topRiskLevel: 'Low', highCriticalRisks: 0, staffOnDuty: 6, staffTotal: 10, keysIssued: 14,
+          },
+          incidentCategories: [
+            { name: 'Access Control', value: 3 },
+            { name: 'Lost Keycard', value: 5 },
+            { name: 'Delivery Gate', value: 4 },
+          ],
+          incidentTrend: [
+            { date: 'Mon', label: 'Mon', incidents: 2, resolved: 2 },
+            { date: 'Tue', label: 'Tue', incidents: 1, resolved: 1 },
+            { date: 'Wed', label: 'Wed', incidents: 3, resolved: 2 },
+            { date: 'Thu', label: 'Thu', incidents: 1, resolved: 1 },
+            { date: 'Fri', label: 'Fri', incidents: 1, resolved: 1 },
+          ],
+          riskByCategory: [
+            { name: 'Perimeter', risk: 15 },
+            { name: 'Fire Safety', risk: 10 },
+            { name: 'Key Control', risk: 22 },
+          ],
+          patrolActivity: [
+            { name: 'Morning', patrols: 4, completion: 100 },
+            { name: 'Evening', patrols: 4, completion: 95 },
+            { name: 'Night', patrols: 4, completion: 92 },
+          ],
+          alerts: [
+            { id: 'sa-1', property_id: 'prop-demo-1', type: 'Patrol Missed', message: 'Floors 1–4 corridor patrol checkpoint #6 pending.', priority: 'Low', status: 'Active', ref_id: 'PAT-2', location: 'Floor 3', snoozed_until: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
+          ],
+        },
+      };
+    }
     if (path.includes('/incidents')) return { status: 200, body: { incidents: store.sec_incidents ?? [], data: store.sec_incidents ?? [] } };
     if (path.includes('/patrols')) return { status: 200, body: { patrols: store.sec_patrols ?? [], data: store.sec_patrols ?? [] } };
     if (path.includes('/visitors')) return { status: 200, body: { visitors: store.sec_visitor_logs ?? [], data: store.sec_visitor_logs ?? [] } };
@@ -542,6 +683,42 @@ export function handleDemoApi(pathname: string, method: string, rawBody?: string
   }
 
   if (path.startsWith('/api/transport/')) {
+    if (path.includes('/dashboard')) {
+      return {
+        status: 200,
+        body: {
+          kpis: {
+            activeTrips: 2, enRoute: 1, scheduledToday: 6, completedToday: 4,
+            airportPickups: 3, airportDropoffs: 2, fleetUtilization: 78,
+            vehiclesAvailable: 5, totalVehicles: 7, driversOnDuty: 5, totalDrivers: 8,
+            pendingRequests: 2, onTimeRate: 96, fuelToday: 84, revenueToday: 340, alertsCount: 1,
+          },
+          tripsByType: [
+            { name: 'Airport Transfer', value: 14 },
+            { name: 'City Shuttle', value: 8 },
+            { name: 'VIP Chauffeur', value: 5 },
+          ],
+          revenueTrend: [
+            { date: 'Mon', revenue: 280, trips: 8 },
+            { date: 'Tue', revenue: 320, trips: 10 },
+            { date: 'Wed', revenue: 290, trips: 9 },
+            { date: 'Thu', revenue: 360, trips: 11 },
+            { date: 'Fri', revenue: 340, trips: 10 },
+          ],
+          vehicleUtilization: [
+            { vehicle: 'VIP Sedan', utilization: 84 },
+            { vehicle: 'HiAce Shuttle', utilization: 72 },
+          ],
+          driverPerformance: [
+            { name: 'Yonas Haile', trips: 18, onTime: 98 },
+            { name: 'Biruk Tesfaye', trips: 15, onTime: 95 },
+          ],
+          alerts: [
+            { type: 'Flight Delayed', message: 'ET-309 arrival shifted +25 mins (Bole Terminal 2).', time: new Date().toISOString(), severity: 'warning' },
+          ],
+        },
+      };
+    }
     if (path.includes('/vehicles')) return { status: 200, body: { vehicles: store.transport_vehicles ?? [], data: store.transport_vehicles ?? [] } };
     if (path.includes('/drivers')) return { status: 200, body: { drivers: store.transport_drivers ?? [], data: store.transport_drivers ?? [] } };
     if (path.includes('/requests')) return { status: 200, body: { requests: store.transport_requests ?? [], data: store.transport_requests ?? [] } };
@@ -555,35 +732,206 @@ export function handleDemoApi(pathname: string, method: string, rawBody?: string
     return { status: 200, body: { ...defaultGetBody(), appointments: store.spa_appointments ?? [] } };
   }
 
-  if (path.startsWith('/api/banquet-events') || path.startsWith('/api/sales-events') || path.startsWith('/api/sales')) {
+  if (path.startsWith('/api/banquet-events')) {
+    if (path.includes('/events')) return { status: 200, body: store.banquet_events ?? [] };
+    if (path.includes('/venues')) return { status: 200, body: store.banquet_venues ?? [] };
+    if (path.includes('/beos')) return { status: 200, body: [] };
+    if (path.includes('/tasks')) return { status: 200, body: [] };
+    if (path.includes('/alerts')) {
+      const now = new Date().toISOString();
+      return {
+        status: 200,
+        body: [
+          { id: 'ba-1', type: 'BEO', message: 'TechCorp Annual Summit AV setup confirmation due.', severity: 'Warning', timestamp: now, createdAt: now, date: now },
+        ],
+      };
+    }
+    if (path.includes('/kpis')) {
+      return {
+        status: 200,
+        body: {
+          eventsToday: 1, eventsThisWeek: 3, eventsThisMonth: 9,
+          confirmedBookings: 6, tentativeBookings: 2, cancelledBookings: 0,
+          totalRevenue: 28400, pendingDeposits: 4200, beoCompletion: 88, taskCompletion: 92, departmentReadiness: 95,
+        },
+      };
+    }
+    return { status: 200, body: [] };
+  }
+
+  if (path.startsWith('/api/sales-events')) {
     if (path.includes('/venues')) return { status: 200, body: { venues: store.banquet_venues ?? [], data: store.banquet_venues ?? [] } };
-    if (path.includes('/leads')) return { status: 200, body: { leads: store.sales_leads ?? [], data: store.sales_leads ?? [] } };
+    if (path.includes('/leads')) return { status: 200, body: store.sales_leads ?? [] };
     return { status: 200, body: { events: store.banquet_events ?? [], leads: store.sales_leads ?? [], venues: store.banquet_venues ?? [], data: store.banquet_events ?? [] } };
   }
 
+  if (path === '/api/sales' || path.startsWith('/api/sales/')) {
+    if (path.includes('/analytics')) {
+      return { status: 200, body: { totalLeads: (store.sales_leads ?? []).length, wonLeads: 1, totalPipelineValue: 56700 } };
+    }
+    if (path.includes('/leads')) return { status: 200, body: store.sales_leads ?? [] };
+    if (path.includes('/corporate-accounts')) return { status: 200, body: DEMO_CORPORATE_ACCOUNTS };
+    if (path.includes('/dashboard')) return { status: 200, body: DEMO_SALES_DASHBOARD_WIDGETS };
+    return { status: 200, body: [] };
+  }
+
   if (path.startsWith('/api/concierge/')) {
+    if (path.includes('/dashboard/kpi')) {
+      return {
+        status: 200,
+        body: {
+          activeGuestRequests: 3, vipGuestsInHouse: 2, openConciergeTasks: 4,
+          transportationRequests: 2, restaurantReservations: 5, tourBookings: 2,
+          pendingDeliveries: 1, guestSatisfactionScore: 4.9, averageResponseTime: 8,
+          serviceCompletionRate: 96, overdueRequests: 0, escalationThreshold: 45,
+        },
+      };
+    }
+    if (path.includes('/dashboard/alerts')) {
+      return {
+        status: 200,
+        body: [
+          { id: 'ca-1', type: 'VIP Arrival', message: 'Alemayehu Bekele (Suite 201) requested airport pickup at 16:00.', severity: 'Info', timestamp: new Date().toISOString(), guestId: 'guest-1' },
+          { id: 'ca-2', type: 'Urgent Guest Request', message: 'Hypoallergenic pillows requested for Room 201.', severity: 'Warning', timestamp: new Date().toISOString(), requestId: 'GR-1' },
+        ],
+      };
+    }
     return { status: 200, body: { requests: store.guest_requests ?? [], services: store.guest_services ?? [], messages: store.guest_communications ?? [], data: store.guest_requests ?? [] } };
   }
 
-  if (path.startsWith('/api/executive') || path.startsWith('/api/ops-portal') || path.startsWith('/api/rms-portal')) {
+  if (path.startsWith('/api/rms-portal/')) {
+    if (path.includes('/dashboard')) {
+      return {
+        status: 200,
+        body: {
+          kpis: {
+            occupancyRate: 78.5, adr: 164, revpar: 128.7, goppar: 84.2,
+            revenuePerGuest: 210, totalRevenue: 120600, marketPenetration: 108,
+            mpi: 1.08, rgci: 1.12, forecastRevenue: 138000, revenueGrowth: 14.2,
+            pendingRecommendations: 2, parityViolations: 0, forecastAccuracy: 94.5,
+          },
+          recommendations: [
+            { id: 'rms-1', room_type: 'Deluxe Room', confidence: 92, reason: 'Weekend demand surge (+18% pace vs last year)', details: { currentRate: 159, recommendedRate: 179 } },
+            { id: 'rms-2', room_type: 'Suite', confidence: 86, reason: 'Corporate summit compression in Addis Ababa', details: { currentRate: 259, recommendedRate: 289 } },
+          ],
+          parity: [
+            { channel: 'Direct Website', status: 'ok', rate: 159, channelRate: 159 },
+            { channel: 'Booking.com', status: 'ok', rate: 159, channelRate: 159 },
+            { channel: 'Expedia', status: 'ok', rate: 159, channelRate: 159 },
+          ],
+          competitors: [
+            { name: 'SELEDA Demo Grand Hotel', rate: 159, occupancy: 78.5, adr: 164, revpar: 128.7, isOurs: true },
+            { name: 'Sheraton Addis Comp', rate: 195, occupancy: 74, adr: 190, revpar: 140.6 },
+            { name: 'Skylight Comp', rate: 168, occupancy: 81, adr: 170, revpar: 137.7 },
+          ],
+          forecast: [
+            { day: 'Mon', date: '2026-12-02', forecast: 76, demand: 76, adr: 158, confidence: 95, level: 'High' },
+            { day: 'Tue', date: '2026-12-03', forecast: 80, demand: 80, adr: 162, confidence: 94, level: 'High' },
+            { day: 'Wed', date: '2026-12-04', forecast: 84, demand: 84, adr: 168, confidence: 92, level: 'Peak' },
+          ],
+          live: true,
+        },
+      };
+    }
+    return { status: 200, body: [] };
+  }
+
+  if (path.startsWith('/api/ops-portal/')) {
+    if (path.includes('/dashboard')) {
+      return {
+        status: 200,
+        body: {
+          period: 'today',
+          generatedAt: new Date().toISOString(),
+          groups: {
+            rooms: [
+              { title: 'Occupancy Rate', value: '78.5%', change: 6.2, trend: 'up', caption: '8 of 11 rooms' },
+              { title: 'Arrivals Today', value: 2, change: 0, trend: 'stable', caption: '1 VIP' },
+              { title: 'Departures Today', value: 1, change: 0, trend: 'stable', caption: 'On schedule' },
+              { title: 'Out of Order', value: 1, change: 0, trend: 'down', caption: 'Suite 302 HVAC' },
+            ],
+            revenue: [
+              { title: 'Total Revenue Today', value: 6840, change: 12.4, trend: 'up', money: true },
+              { title: 'Rooms Revenue', value: 4120, change: 8.1, trend: 'up', money: true },
+              { title: 'F&B Revenue', value: 2720, change: 15.3, trend: 'up', money: true },
+              { title: 'ADR', value: 164, change: 4.5, trend: 'up', money: true },
+            ],
+            guest: [
+              { title: 'In-House Guests', value: 5, change: 2, trend: 'up' },
+              { title: 'VIPs In-House', value: 2, change: 1, trend: 'up' },
+              { title: 'Open Requests', value: 3, change: -1, trend: 'down' },
+              { title: 'Satisfaction', value: '4.8/5', change: 0.2, trend: 'up' },
+            ],
+            operations: [
+              { title: 'HK Clean Progress', value: '68%', change: 5, trend: 'up' },
+              { title: 'Open Work Orders', value: 2, change: -1, trend: 'down' },
+              { title: 'Staff On Duty', value: 46, change: 0, trend: 'stable' },
+              { title: 'Pending Approvals', value: 2, change: 0, trend: 'stable' },
+            ],
+          },
+          roomStatusDist: [
+            { name: 'Occupied Clean', value: 3, color: '#10b981' },
+            { name: 'Vacant Clean', value: 5, color: '#3b82f6' },
+            { name: 'Dirty', value: 1, color: '#f59e0b' },
+            { name: 'Out of Order', value: 1, color: '#ef4444' },
+          ],
+          flow7d: [
+            { name: 'Mon', arrivals: 3, departures: 2, events: 1 },
+            { name: 'Tue', arrivals: 4, departures: 3, events: 0 },
+            { name: 'Wed', arrivals: 2, departures: 1, events: 2 },
+          ],
+          alerts: [
+            { id: 'oa-1', type: 'warning', title: 'Suite 302 HVAC', description: 'Engineering inspection in progress.', time: new Date().toISOString(), department: 'Engineering' },
+          ],
+        },
+      };
+    }
+    return { status: 200, body: defaultGetBody() };
+  }
+
+  if (path.startsWith('/api/executive')) {
+    if (path.includes('/approvals')) {
+      return {
+        status: 200,
+        body: {
+          summary: { total: 2, critical: 1, pendingAmount: 2280 },
+          items: [
+            {
+              id: 'ea-1', title: 'F&B Weekly Produce & Coffee Restock', source: 'operations',
+              department: 'Food & Beverage', requestedBy: 'Chef Solomon',
+              createdAt: new Date().toISOString(), amount: 1420, urgency: 'critical',
+              status: 'pending', drillPath: '/erp/procurement',
+            },
+            {
+              id: 'ea-2', title: 'HK Organic Amenities Replenishment', source: 'finance',
+              department: 'Housekeeping', requestedBy: 'Bethlehem Girma',
+              createdAt: new Date().toISOString(), amount: 860, urgency: 'medium',
+              status: 'pending', drillPath: '/erp/procurement',
+            },
+          ],
+        },
+      };
+    }
     return {
       status: 200,
       body: {
-        ...defaultGetBody(),
-        kpis: {
-          occupancyPct: 78.5,
-          adr: 164,
-          revpar: 128.7,
-          mtdRevenue: 120600,
-          guestSatisfaction: 4.8,
-        },
-        summary: {
-          arrivalsToday: 2,
-          departuresToday: 1,
-          inHouseGuests: 3,
-          openWorkOrders: 2,
-          pendingApprovals: 2,
-        },
+        propertyId: 'prop-demo-1',
+        days: 30,
+        generatedAt: new Date().toISOString(),
+        view: null,
+        kpis: [
+          { id: 'total_revenue', name: 'Total Revenue', category: 'financial', source: 'Finance', value: 120600, previousValue: 105600, unit: 'currency' },
+          { id: 'gop_margin', name: 'GOP Margin', category: 'financial', source: 'Finance', value: 65.2, previousValue: 62.1, unit: '%' },
+          { id: 'occupancy', name: 'Occupancy Rate', category: 'rooms', source: 'Front Office', value: 78.5, previousValue: 73.2, unit: '%' },
+          { id: 'adr', name: 'Average Daily Rate', category: 'rooms', source: 'Front Office', value: 164, previousValue: 156, unit: 'currency' },
+          { id: 'guest_sat', name: 'Guest Satisfaction', category: 'guests', source: 'Concierge', value: 4.8, previousValue: 4.6, unit: '/5' },
+          { id: 'fb_revenue', name: 'F&B Revenue', category: 'fb', source: 'F&B', value: 36400, previousValue: 31800, unit: 'currency' },
+          { id: 'attendance', name: 'Staff Attendance', category: 'workforce', source: 'HR', value: 95.8, previousValue: 94.1, unit: '%' },
+          { id: 'open_wos', name: 'Open Work Orders', category: 'engineering', source: 'Engineering', value: 2, previousValue: 4, unit: 'count' },
+          { id: 'proc_spend', name: 'Monthly Procurement', category: 'procurement', source: 'Procurement', value: 12450, previousValue: 13200, unit: 'currency' },
+          { id: 'cctv_online', name: 'CCTV Uptime', category: 'security', source: 'Security', value: 100, previousValue: 98, unit: '%' },
+          { id: 'banquet_rev', name: 'Events & Spa Revenue', category: 'leisure', source: 'Banquet & Spa', value: 14200, previousValue: 11800, unit: 'currency' },
+        ],
       },
     };
   }

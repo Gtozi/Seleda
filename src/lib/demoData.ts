@@ -507,8 +507,46 @@ export const DEMO_BANQUET_EVENTS: Record<string, any>[] = [
 ];
 
 export const DEMO_SALES_LEADS: Record<string, any>[] = [
-  { id: 'LEAD-1', company: 'Ethiopian Airlines Crew Desk', contact: 'Meseret Hailu', stage: 'Proposal Sent', estimated_value: 24000, probability: 75, owner: 'Demo Manager', expected_close: iso(14) },
-  { id: 'LEAD-2', company: 'UNDP Regional Office', contact: 'Daniel Kassa', stage: 'Negotiation', estimated_value: 18500, probability: 85, owner: 'Demo Manager', expected_close: iso(9) },
+  { id: 'LEAD-1', lead_number: 'LD-101', lead_name: 'Ethiopian Airlines Crew Block', company: 'Ethiopian Airlines', contact_person: 'Meseret Hailu', source: 'Corporate', stage: 'Proposal', opportunity_value: 24000, priority: 'High', expected_close_date: iso(14), created_at: ts(-5) },
+  { id: 'LEAD-2', lead_number: 'LD-102', lead_name: 'UNDP Regional Summit', company: 'UNDP Ethiopia', contact_person: 'Daniel Kassa', source: 'Direct', stage: 'Negotiation', opportunity_value: 18500, priority: 'High', expected_close_date: iso(9), created_at: ts(-3) },
+  { id: 'LEAD-3', lead_number: 'LD-103', lead_name: 'TechCorp Annual Retreat', company: 'TechCorp', contact_person: 'John Carter', source: 'Referral', stage: 'Won', opportunity_value: 14200, priority: 'Medium', expected_close_date: iso(-2), created_at: ts(-12) },
+];
+
+export const DEMO_CORPORATE_ACCOUNTS: Record<string, any>[] = [
+  { id: 'corp-1', company_name: 'TechCorp International', industry: 'Technology', contact_person: 'John Carter', email: 'jcarter@techcorp.com', credit_limit: 50000, status: 'Active' },
+  { id: 'corp-2', company_name: 'Ethiopian Airlines', industry: 'Aviation', contact_person: 'Meseret Hailu', email: 'crew@ethiopianairlines.com', credit_limit: 120000, status: 'Active' },
+];
+
+export const DEMO_SALES_DASHBOARD_WIDGETS: Record<string, any>[] = [
+  { id: 'sw-1', category: 'sales', widget_type: 'kpi', title: 'Pipeline Value', value: '$56,700', change_value: '+18%', sequence: 1, metadata: { icon: 'DollarSign', tone: 'success' } },
+  { id: 'sw-2', category: 'sales', widget_type: 'kpi', title: 'Active Leads', value: '14', change_value: '+4', sequence: 2, metadata: { icon: 'Target', tone: 'info' } },
+  { id: 'sw-3', category: 'sales', widget_type: 'kpi', title: 'Win Rate', value: '38%', change_value: '+5%', sequence: 3, metadata: { icon: 'Award', tone: 'accent' } },
+  { id: 'sw-4', category: 'marketing', widget_type: 'kpi', title: 'Campaign ROI', value: '4.2x', change_value: '+0.6x', sequence: 1, metadata: { icon: 'Megaphone', tone: 'success' } },
+  { id: 'sw-5', category: 'marketing', widget_type: 'kpi', title: 'Direct Bookings', value: '42', change_value: '+12%', sequence: 2, metadata: { icon: 'MousePointerClick', tone: 'info' } },
+  { id: 'sw-6', category: 'crm', widget_type: 'kpi', title: 'Repeat Guests', value: '64%', change_value: '+3%', sequence: 1, metadata: { icon: 'Heart', tone: 'accent' } },
+  { id: 'sw-7', category: 'crm', widget_type: 'kpi', title: 'VIP Accounts', value: '18', change_value: '+2', sequence: 2, metadata: { icon: 'Crown', tone: 'warning' } },
+  {
+    id: 'sw-trend', category: 'sales', widget_type: 'trend', title: 'Revenue Trend', value: null, change_value: null, sequence: 99,
+    metadata: {
+      data: [
+        { month: 'Aug', corporate: 18000, group: 12000, events: 8500 },
+        { month: 'Sep', corporate: 21000, group: 14500, events: 9200 },
+        { month: 'Oct', corporate: 24500, group: 16000, events: 11000 },
+        { month: 'Nov', corporate: 26800, group: 17200, events: 12400 },
+        { month: 'Dec', corporate: 29400, group: 19500, events: 14200 },
+      ],
+    },
+  },
+  {
+    id: 'sw-seg', category: 'crm', widget_type: 'segment', title: 'Customer Segments', value: null, change_value: null, sequence: 99,
+    metadata: {
+      data: [
+        { name: 'Corporate', value: 45, color: '#6366f1' },
+        { name: 'Direct Leisure', value: 30, color: '#10b981' },
+        { name: 'Groups & Events', value: 25, color: '#f59e0b' },
+      ],
+    },
+  },
 ];
 
 export const DEMO_FB_EXEC_DASHBOARD = {
