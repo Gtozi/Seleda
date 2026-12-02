@@ -1400,16 +1400,14 @@ export default function App() {
   // Interactive demo runs entirely client-side, so it is allowed to render
   // the full ERP shell even on the apex marketing domain.
   const demoActive = isDemoMode();
+  const isApexLanding = apexHost && !demoActive && location.pathname !== '/login' && location.pathname !== '/login/';
 
   return (
     <ErrorBoundary onError={(error, errorInfo) => console.error('App Error:', error, errorInfo)}>
       <AppProviders enabled={erpDataEnabled}>
-        {apexHost && !demoActive ? (
+        {isApexLanding ? (
           <Suspense fallback={<div className="min-h-screen bg-slate-950 flex items-center justify-center text-slate-300 text-sm">Loading…</div>}>
-            <Routes>
-              <Route path="/login" element={<MasterHotelERP onErpAuthChange={setErpAuthenticated} />} />
-              <Route path="*" element={<LandingPage />} />
-            </Routes>
+            <LandingPage />
           </Suspense>
         ) : (
         <Routes>
