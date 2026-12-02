@@ -8,6 +8,7 @@ import StatCard from '../FrontOffice/StatCard';
 import { button, layout } from '../FrontOffice/brandTheme';
 import { useERP } from '../../context/ERPContext';
 import { ModalSystem } from '../Shared/ModalSystem';
+import DepartmentLetterModal from '../Shared/DepartmentLetterModal';
 import { DataTable, Column } from '../Shared/DataTable';
 import {
   fetchProposals, createProposal, updateProposal,
@@ -42,6 +43,7 @@ const ProposalContract: React.FC = () => {
   const [leads, setLeads] = useState<SalesLead[]>([]);
   const [showPropModal, setShowPropModal] = useState(false);
   const [showContractModal, setShowContractModal] = useState(false);
+  const [showLetterModal, setShowLetterModal] = useState(false);
   const [propForm, setPropForm] = useState({
     leadId: '', title: '', eventType: 'Conference', eventDates: '',
     guestCount: 0, roomNights: 0, proposedRevenue: 0, discountPercent: 0,
@@ -300,6 +302,9 @@ const ProposalContract: React.FC = () => {
             <button onClick={loadData} disabled={loading} className={button.secondary}>
               <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Refresh
             </button>
+            <button onClick={() => setShowLetterModal(true)} className={button.secondary}>
+              <FileText size={16} /> Cover Letter
+            </button>
             <button onClick={() => { setContractForm({ proposalId: '', leadId: '', title: '', eventType: '', startDate: '', endDate: '', guestCount: 0, roomNights: 0, totalValue: 0, depositAmount: 0, terms: 'Contract terms per signed agreement.', signedByClient: '', signedDate: '' }); setShowContractModal(true); setError(null); }} className={button.secondary}>
               <FileSignature size={16} /> New Contract
             </button>
@@ -545,6 +550,11 @@ const ProposalContract: React.FC = () => {
           </div>
         </div>
       </ModalSystem>
+      <DepartmentLetterModal
+        isOpen={showLetterModal}
+        onClose={() => setShowLetterModal(false)}
+        department="Sales"
+      />
     </div>
   );
 };

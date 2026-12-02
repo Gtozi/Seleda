@@ -32,6 +32,7 @@ import {
   Star
 } from 'lucide-react';
 import StatCard from '../StatCard';
+import DepartmentLetterModal from '../../Shared/DepartmentLetterModal';
 
 type MessageType = 'message' | 'notification' | 'alert' | 'reminder';
 type MessageStatus = 'unread' | 'read' | 'replied' | 'archived';
@@ -97,6 +98,7 @@ const CommunicationCenter = () => {
   };
   const [searchQuery, setSearchQuery] = useState('');
   const [showComposeModal, setShowComposeModal] = useState(false);
+  const [showLetterModal, setShowLetterModal] = useState(false);
   const [selectedMessage, setSelectedMessage] = useState<Communication | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -350,6 +352,13 @@ const CommunicationCenter = () => {
           <p className="text-sm text-slate-500 mt-1">Messaging, notifications, and guest communication</p>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowLetterModal(true)}
+            className="flex items-center gap-2 px-4 py-2 bg-white border border-slate-200 text-slate-700 rounded-lg text-sm font-medium hover:bg-slate-50 transition-colors cursor-pointer"
+          >
+            <FileText size={16} />
+            Generate Letter
+          </button>
           <button
             onClick={() => setShowComposeModal(true)}
             className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 transition-colors cursor-pointer"
@@ -717,6 +726,11 @@ const CommunicationCenter = () => {
           </div>
         </div>
       )}
+      <DepartmentLetterModal
+        isOpen={showLetterModal}
+        onClose={() => setShowLetterModal(false)}
+        department="Front Office"
+      />
     </div>
   );
 };

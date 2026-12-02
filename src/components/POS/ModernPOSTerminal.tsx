@@ -139,7 +139,7 @@ interface Table {
 }
 
 export default function ModernPOSTerminal({ outlet, user, onOpenSettings }: ModernPOSTerminalProps) {
-  const { formatAmount, formatTaxesAndFees, addNotification, userProfile } = useERP();
+  const { formatAmount, formatTaxesAndFees, addNotification, userProfile, globalHotelSettings } = useERP();
   const cashierId = user?.id || userProfile?.id || '';
   const cashierName = user?.name || userProfile?.name || 'POS User';
   
@@ -401,10 +401,6 @@ export default function ModernPOSTerminal({ outlet, user, onOpenSettings }: Mode
     const invoiceNum = `INV-${outlet.code}-${Date.now()}`;
     const finalCustomerName = customerName || (selectedTable ? `Table ${selectedTable.number}` : 'Walk-in');
 
-    const finalPaymentMethod = splits.length > 1
-      ? `Split: ${splits.map(s => `${s.method} (${formatAmount(s.amount)})`).join(', ')}`
-      : splits[0]?.method || 'Cash';
-
     const lineItems = cart.map(c => ({
       menu_item_id: c.product.id,
       name: c.product.name,
@@ -467,21 +463,32 @@ export default function ModernPOSTerminal({ outlet, user, onOpenSettings }: Mode
       addNotification('Transaction saved offline — will sync when connection returns', 'warning', 'F&B');
     }
 
+    const nowDisplay = new Date().toLocaleDateString() + ' ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const vatLabel = globalHotelSettings?.taxPercent ? `VAT (${globalHotelSettings.taxPercent}%)` : 'VAT';
     const invoiceData = {
+      title: 'POS RECEIPT',
       invoiceNumber: invoiceNum,
-      date: new Date().toLocaleDateString() + ' ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      date: nowDisplay,
       customerName: finalCustomerName,
       customerEmail: '',
       roomNo: selectedTable?.number || selectedRoomId,
       items: cart.map(c => ({ productName: c.product.name, quantity: c.quantity, price: c.product.price })),
       subtotal,
       fees: [
+        ...(discountAmount > 0
+          ? [{ label: discountReason ? `Discount (${discountReason})` : `Discount (${discountPercent}%)`, amount: discountAmount, isDiscount: true }]
+          : []),
         ...taxData.addonDetails.map(a => ({ label: a.name, amount: a.amount })),
-        { label: `VAT (15%)`, amount: taxData.taxAmount }
+        ...(taxData.taxAmount > 0 ? [{ label: vatLabel, amount: taxData.taxAmount }] : []),
       ],
       total,
-      paymentMethod: finalPaymentMethod,
-      splitPayments: splits.length > 1 ? splits : undefined
+      payments: splits.map(s => ({
+        method: s.method,
+        amount: s.amount,
+        date: nowDisplay,
+      })),
+      balanceDue: 0,
+      isPOSReceipt: true,
     };
     setInvoicePrintData(invoiceData);
     setLastInvoice(invoiceData);
@@ -570,10 +577,23 @@ export default function ModernPOSTerminal({ outlet, user, onOpenSettings }: Mode
   // Reprint a past order from the Orders list
   const reprintOrder = (order: any) => {
     const items = Array.isArray(order.line_items) ? order.line_items : [];
+    const orderDate = new Date(order.transaction_date).toLocaleDateString() + ' ' +
+      new Date(order.transaction_date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const orderPayments = Array.isArray(order.split_payments) && order.split_payments.length > 0
+      ? order.split_payments.map((s: any) => ({
+          method: s.method || 'Cash',
+          amount: Number(s.amount) || 0,
+          date: orderDate,
+        }))
+      : [{
+          method: order.payment_method || 'Cash',
+          amount: Number(order.total_amount) || 0,
+          date: orderDate,
+        }];
     setInvoicePrintData({
+      title: 'POS RECEIPT',
       invoiceNumber: order.invoice_number,
-      date: new Date(order.transaction_date).toLocaleDateString() + ' ' +
-        new Date(order.transaction_date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      date: orderDate,
       customerName: order.guest_name || order.room_number || 'Walk-in',
       customerEmail: '',
       roomNo: order.room_number || '',
@@ -584,11 +604,17 @@ export default function ModernPOSTerminal({ outlet, user, onOpenSettings }: Mode
       })),
       subtotal: Number(order.subtotal) || 0,
       fees: [
+        ...(Number(order.discount_amount) > 0
+          ? [{ label: order.discount_percent ? `Discount (${order.discount_percent}%)` : 'Discount', amount: Number(order.discount_amount), isDiscount: true }]
+          : []),
         ...(Number(order.service_charge_amount) > 0 ? [{ label: 'Service Charge', amount: Number(order.service_charge_amount) }] : []),
-        { label: 'VAT', amount: Number(order.tax_amount) || 0 },
+        ...(Number(order.additional_tax_amount) > 0 ? [{ label: 'Additional Tax', amount: Number(order.additional_tax_amount) }] : []),
+        ...(Number(order.tax_amount) > 0 ? [{ label: 'VAT', amount: Number(order.tax_amount) }] : []),
       ],
       total: Number(order.total_amount) || 0,
-      paymentMethod: order.payment_method || 'Cash',
+      payments: orderPayments,
+      balanceDue: 0,
+      isPOSReceipt: true,
     });
   };
 
@@ -1231,25 +1257,10 @@ export default function ModernPOSTerminal({ outlet, user, onOpenSettings }: Mode
 
       {/* Invoice Print Modal */}
       {invoicePrintData && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-auto print-area">
-            <div className="p-4 border-b border-slate-200 flex justify-between items-center">
-              <h3 className="text-lg font-bold text-slate-900">Receipt</h3>
-              <button
-                onClick={() => {
-                  setInvoicePrintData(null);
-                  window.print();
-                }}
-                className="p-2 hover:bg-slate-100 rounded-lg"
-              >
-                <X size={20} />
-              </button>
-            </div>
-            <div className="p-4">
-              <UnifiedInvoiceTemplate {...invoicePrintData} />
-            </div>
-          </div>
-        </div>
+        <UnifiedInvoiceTemplate
+          {...invoicePrintData}
+          onClose={() => setInvoicePrintData(null)}
+        />
       )}
 
       {/* Discount Modal */}

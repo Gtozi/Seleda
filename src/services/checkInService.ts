@@ -629,11 +629,23 @@ export function printRegistrationCard(reservation: any) {
   printWindow.document.close();
 }
 
+export interface PrintBrandingOptions {
+  hotelName?: string;
+  hotelAddress?: string;
+  hotelPhone?: string;
+  hotelEmail?: string;
+  formatAmount?: (n: number) => string;
+}
+
 /**
  * Print group registration card — shows primary contact info + full guest list
  */
-export function printGroupRegistrationCard(group: any, members: any[]) {
+export function printGroupRegistrationCard(group: any, members: any[], branding?: PrintBrandingOptions) {
   if (!group || !members || members.length === 0) return;
+
+  const fmt = branding?.formatAmount || ((n: number) => `$${Number(n || 0).toFixed(2)}`);
+  const hotelName = branding?.hotelName || 'Hotel Registration';
+  const hotelMeta = [branding?.hotelAddress, branding?.hotelPhone, branding?.hotelEmail].filter(Boolean).join(' · ');
 
   const checkInDate = members[0]?.check_in_date ? new Date(members[0].check_in_date).toLocaleDateString() : 'N/A';
   const checkOutDate = members[0]?.check_out_date ? new Date(members[0].check_out_date).toLocaleDateString() : 'N/A';
@@ -655,7 +667,7 @@ export function printGroupRegistrationCard(group: any, members: any[]) {
       <td>${m.room_number || 'To be assigned'}</td>
       <td>${m.adults || 1}</td>
       <td>${m.children || 0}</td>
-      <td>$${(m.total_amount || 0).toFixed(2)}</td>
+      <td>${fmt(m.total_amount || 0)}</td>
     </tr>
   `).join('');
 
@@ -693,6 +705,8 @@ export function printGroupRegistrationCard(group: any, members: any[]) {
     <body>
       <div class="registration-card">
         <div class="header">
+          <div style="font-size: 13px; font-weight: bold; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 4px;">${hotelName}</div>
+          ${hotelMeta ? `<div style="font-size: 11px; color: #666; margin-bottom: 8px;">${hotelMeta}</div>` : ''}
           <h1>GROUP REGISTRATION CARD</h1>
           <p>${groupName} · ${members.length} room${members.length !== 1 ? 's' : ''}</p>
         </div>
@@ -712,8 +726,8 @@ export function printGroupRegistrationCard(group: any, members: any[]) {
           <div class="row"><div class="label">Check-Out Date:</div><div class="value">${checkOutDate}</div></div>
           <div class="row"><div class="label">Total Rooms:</div><div class="value">${members.length}</div></div>
           <div class="row"><div class="label">Total Guests:</div><div class="value">${totalAdults} Adults, ${totalChildren} Children</div></div>
-          <div class="row"><div class="label">Total Amount:</div><div class="value">$${totalAmount.toFixed(2)}</div></div>
-          <div class="row"><div class="label">Deposit Paid:</div><div class="value">$${depositAmount.toFixed(2)}</div></div>
+          <div class="row"><div class="label">Total Amount:</div><div class="value">${fmt(totalAmount)}</div></div>
+          <div class="row"><div class="label">Deposit Paid:</div><div class="value">${fmt(depositAmount)}</div></div>
         </div>
 
         <div class="section">

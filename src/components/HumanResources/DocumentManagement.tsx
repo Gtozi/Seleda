@@ -30,6 +30,7 @@ import { useERP } from '../../context/ERPContext';
 import StatCard from '../FrontOffice/StatCard';
 import { PageHeader, SectionCard, Badge } from '../FrontOffice/ui';
 import { ModalSystem } from '../Shared/ModalSystem';
+import DepartmentLetterModal from '../Shared/DepartmentLetterModal';
 import { button, layout, statusTone } from '../FrontOffice/brandTheme';
 
 type Tab = 'contracts' | 'personal' | 'certifications' | 'payroll';
@@ -102,6 +103,7 @@ const DocumentManagement = () => {
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
   const [showModal, setShowModal] = useState(false);
+  const [showLetterModal, setShowLetterModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
 
   const [form, setForm] = useState<Record<string, any>>({
@@ -266,6 +268,7 @@ const DocumentManagement = () => {
         actions={
           <div className="flex items-center gap-2">
             <button onClick={refresh} className={button.ghost}><RefreshCw className="w-4 h-4" /> Refresh</button>
+            <button onClick={() => setShowLetterModal(true)} className={button.secondary}><FileText className="w-4 h-4" /> Generate Letter</button>
             <button onClick={openCreate} className={button.primary}><Plus className="w-4 h-4" /> {tabLabel}</button>
           </div>
         }
@@ -399,6 +402,11 @@ const DocumentManagement = () => {
           <div className="col-span-2"><Field label="File URL"><input className={inputCls} value={form.fileUrl} onChange={(e) => setForm(f => ({ ...f, fileUrl: e.target.value }))} /></Field></div>
         </div>
       </ModalSystem>
+      <DepartmentLetterModal
+        isOpen={showLetterModal}
+        onClose={() => setShowLetterModal(false)}
+        department="Human Resources"
+      />
     </div>
   );
 };

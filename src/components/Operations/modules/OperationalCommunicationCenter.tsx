@@ -25,9 +25,11 @@ import {
   Loader2,
   AlertTriangle,
   MailOpen,
+  FileText,
 } from 'lucide-react';
 import StatCard from '../../FrontOffice/StatCard';
 import { PageHeader, SectionCard, Badge } from '../../FrontOffice/ui';
+import DepartmentLetterModal from '../../Shared/DepartmentLetterModal';
 import { button, layout } from '../../FrontOffice/brandTheme';
 import { useERP } from '../../../context/ERPContext';
 import {
@@ -75,6 +77,7 @@ const OperationalCommunicationCenter: React.FC = () => {
   const [sourceFilter, setSourceFilter] = useState<'all' | CommSource>('all');
   const [query, setQuery] = useState('');
   const [showCompose, setShowCompose] = useState(false);
+  const [showLetterModal, setShowLetterModal] = useState(false);
   const [form, setForm] = useState({ type: 'broadcast' as 'broadcast' | 'department' | 'message', to: 'Front Office', subject: '', content: '', priority: 'medium' });
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -146,6 +149,9 @@ const OperationalCommunicationCenter: React.FC = () => {
         subtitle="Unified message feed across Front Office, Housekeeping, Engineering, Security, F&B and system notifications"
         actions={
           <div className="flex items-center gap-2">
+            <button className={button.secondary} onClick={() => setShowLetterModal(true)}>
+              <FileText size={16} /> Official Letter / Memo
+            </button>
             <button className={button.primary} onClick={() => setShowCompose(!showCompose)}>
               <Send size={16} /> Compose
             </button>
@@ -280,6 +286,11 @@ const OperationalCommunicationCenter: React.FC = () => {
           </div>
         )}
       </SectionCard>
+      <DepartmentLetterModal
+        isOpen={showLetterModal}
+        onClose={() => setShowLetterModal(false)}
+        department="Operations"
+      />
     </div>
   );
 };

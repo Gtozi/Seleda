@@ -1162,11 +1162,34 @@ export function printInvoice(reservation: any, folioDetails: FolioDetails) {
   printWindow.document.close();
 }
 
+export interface InvoiceBrandingOptions {
+  hotelName?: string;
+  hotelAddress?: string;
+  hotelPhone?: string;
+  hotelEmail?: string;
+  hotelTin?: string;
+  hotelVatNo?: string;
+  formatAmount?: (n: number) => string;
+}
+
 /**
  * Open a printable group invoice window — primary contact info + per-member folio summary + guest list.
  */
-export function printGroupInvoice(group: any, members: any[], memberFolios: { reservationId: string; details: FolioDetails }[]) {
+export function printGroupInvoice(
+  group: any,
+  members: any[],
+  memberFolios: { reservationId: string; details: FolioDetails }[],
+  branding?: InvoiceBrandingOptions
+) {
   if (!group || !members || members.length === 0) return;
+
+  const fmt = branding?.formatAmount || ((n: number) => `$${Number(n || 0).toFixed(2)}`);
+  const hotelName = branding?.hotelName || 'Group Invoice';
+  const hotelMeta = [branding?.hotelAddress, branding?.hotelPhone, branding?.hotelEmail].filter(Boolean).join(' · ');
+  const taxMeta = [
+    branding?.hotelTin ? `TIN: ${branding.hotelTin}` : '',
+    branding?.hotelVatNo ? `VAT: ${branding.hotelVatNo}` : '',
+  ].filter(Boolean).join(' | ');
 
   const printWindow = window.open('', '_blank');
   if (!printWindow) {
@@ -1193,9 +1216,9 @@ export function printGroupInvoice(group: any, members: any[], memberFolios: { re
         <td>${m.guest_name || 'N/A'}</td>
         <td>${m.room_type || 'N/A'}</td>
         <td>${m.room_number || 'N/A'}</td>
-        <td style="text-align:right">$${totalCharges.toFixed(2)}</td>
-        <td style="text-align:right">$${totalPayments.toFixed(2)}</td>
-        <td style="text-align:right">$${balance.toFixed(2)}</td>
+        <td style="text-align:right">${fmt(totalCharges)}</td>
+        <td style="text-align:right">${fmt(totalPayments)}</td>
+        <td style="text-align:right">${fmt(balance)}</td>
       </tr>`;
   }).join('');
 
@@ -1229,6 +1252,9 @@ export function printGroupInvoice(group: any, members: any[], memberFolios: { re
     </head>
     <body>
       <div class="header">
+        <div style="font-size: 13px; font-weight: bold; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 4px;">${hotelName}</div>
+        ${hotelMeta ? `<div style="font-size: 11px; color: #666; margin-bottom: 4px;">${hotelMeta}</div>` : ''}
+        ${taxMeta ? `<div style="font-size: 10px; color: #666; margin-bottom: 8px;">${taxMeta}</div>` : ''}
         <h1>Group Invoice</h1>
         <p>${groupName} · ${members.length} room${members.length !== 1 ? 's' : ''}</p>
       </div>
@@ -1263,9 +1289,9 @@ export function printGroupInvoice(group: any, members: any[], memberFolios: { re
       </div>
 
       <div class="totals">
-        <div>Total Charges: $${grandCharges.toFixed(2)}</div>
-        <div>Total Payments: $${grandPayments.toFixed(2)}</div>
-        <div class="grand">Total Balance Due: $${grandBalance.toFixed(2)}</div>
+        <div>Total Charges: ${fmt(grandCharges)}</div>
+        <div>Total Payments: ${fmt(grandPayments)}</div>
+        <div class="grand">Total Balance Due: ${fmt(grandBalance)}</div>
       </div>
 
       <script>window.onload = function() { window.print(); window.onafterprint = function() { window.close(); }; }</script>

@@ -48,7 +48,6 @@ import {
   completeCheckOut,
   toggleLateCheckOut,
   getReservationForInvoice,
-  printInvoice,
   printGroupInvoice,
   downloadInvoiceCsv,
   processGroupSettlement,
@@ -64,6 +63,10 @@ import {
   type FolioCrossCheckResult,
 } from '../../../services/checkOutService';
 import { supabase } from '../../../lib/supabase';
+import { useERP } from '../../../context/ERPContext';
+import UnifiedInvoiceTemplate, { type InvoiceItem, type InvoicePayment } from '../../Shared/UnifiedInvoiceTemplate';
+import UnifiedDocumentTemplate from '../../Shared/UnifiedDocumentTemplate';
+import { fetchRuntimeDocumentTemplate } from '../../../services/documentTemplateService';
 
 type PaymentMethod = 'cash' | 'credit_card' | 'debit_card' | 'bank_transfer' | 'mobile_payment';
 
@@ -89,6 +92,7 @@ interface CheckOutProps {
 }
 
 const CheckOut = ({ onNavigateToFolio }: CheckOutProps) => {
+  const { formatAmount, globalHotelSettings, currentPropertyId } = useERP();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const selectedReservationId = searchParams.get('reservationId') || undefined;
@@ -123,6 +127,30 @@ const CheckOut = ({ onNavigateToFolio }: CheckOutProps) => {
   const [showFeedbackList, setShowFeedbackList] = useState(false);
   const [feedbackList, setFeedbackList] = useState<FeedbackEntry[]>([]);
   const [feedbackListLoading, setFeedbackListLoading] = useState(false);
+
+  const [invoicePrintProps, setInvoicePrintProps] = useState<{
+    invoiceNumber: string;
+    date: string;
+    title: string;
+    customerName: string;
+    customerEmail?: string;
+    customerPhone?: string;
+    roomNo?: string;
+    stayDetails?: { checkIn?: string; checkOut?: string; nights?: number; roomType?: string; rate?: number };
+    items: InvoiceItem[];
+    subtotal: number;
+    total: number;
+    payments: InvoicePayment[];
+    balanceDue: number;
+  } | null>(null);
+
+  const [clearanceModal, setClearanceModal] = useState<{
+    title: string;
+    referenceNumber: string;
+    recipientName: string;
+    body: string;
+    variables: Record<string, string | number | null | undefined>;
+  } | null>(null);
 
   // Group check-out state
   const selectedGroupId = searchParams.get('groupId') || undefined;
@@ -587,18 +615,103 @@ const CheckOut = ({ onNavigateToFolio }: CheckOutProps) => {
   };
 
   // ── Print / Download ────────────────────────────────────────────────────
+  const openBrandedInvoice = async (reservationId: string) => {
+    const [reservation, details] = await Promise.all([
+      getReservationForInvoice(reservationId),
+      getFolioDetails(reservationId),
+    ]);
+    if (!reservation) {
+      alert('Failed to load reservation details for printing');
+      return;
+    }
+    const checkIn = reservation.check_in_date ? new Date(reservation.check_in_date).toLocaleDateString() : undefined;
+    const checkOut = reservation.check_out_date ? new Date(reservation.check_out_date).toLocaleDateString() : undefined;
+    const nights = Math.max(
+      1,
+      Math.ceil(
+        (new Date(reservation.check_out_date).getTime() - new Date(reservation.check_in_date).getTime()) /
+          (1000 * 60 * 60 * 24)
+      ) || 1
+    );
+    const items: InvoiceItem[] = (details.charges || []).length > 0
+      ? (details.charges || []).map((c: any) => ({
+          productName: c.description || c.line_type || 'Folio Charge',
+          quantity: Number(c.quantity || 1),
+          price: Number(c.unit_price ?? c.amount ?? 0),
+        }))
+      : [{
+          productName: `Room Accommodation (${reservation.room_type || 'Standard'})`,
+          quantity: nights,
+          price: Number(reservation.rate || (Number(reservation.total_amount || 0) / nights)),
+        }];
+    const totalCharges = items.reduce((s, it) => s + it.price * it.quantity, 0);
+    const payments: InvoicePayment[] = (details.payments || []).map((p: any) => ({
+      method: `${p.payment_method || 'Payment'}${p.is_refund ? ' (Refund)' : ''}`,
+      amount: Number(p.amount || 0) * (p.is_refund ? -1 : 1),
+      date: p.payment_date ? new Date(p.payment_date).toLocaleDateString() : undefined,
+    }));
+    setInvoicePrintProps({
+      invoiceNumber: details.folio?.folio_number || `INV-${reservation.id}`,
+      date: new Date().toLocaleDateString(),
+      title: 'GUEST FOLIO INVOICE',
+      customerName: reservation.guest_name,
+      customerEmail: reservation.guest_email || undefined,
+      customerPhone: reservation.guest_phone || undefined,
+      roomNo: reservation.room_number || undefined,
+      stayDetails: {
+        checkIn,
+        checkOut,
+        nights,
+        roomType: reservation.room_type,
+        rate: Number(reservation.rate || 0),
+      },
+      items,
+      subtotal: totalCharges,
+      total: totalCharges,
+      payments,
+      balanceDue: Number(details.balance ?? 0),
+    });
+  };
+
+  const handlePrintClearance = async (checkOut: CheckOutRequest) => {
+    setBusyId(checkOut.reservationId);
+    try {
+      const template = await fetchRuntimeDocumentTemplate('check_out_clearance', currentPropertyId);
+      const fallbackBody = [
+        'GUEST CHECK-OUT CLEARANCE',
+        '',
+        `Guest Name: ${checkOut.guestName}`,
+        `Reservation ID: ${checkOut.reservationId}`,
+        `Room: ${checkOut.roomNumber} (${checkOut.roomType})`,
+        `Check-In Date: ${new Date(checkOut.checkInDate).toLocaleDateString()}`,
+        `Departure Date: ${new Date(checkOut.checkOutDate).toLocaleDateString()}`,
+        `Final Balance: ${formatAmount(checkOut.balance)}`,
+        '',
+        'All room keys/keycards have been returned and all folio charges have been reviewed and settled. Thank you for staying with us.',
+      ].join('\n');
+      setClearanceModal({
+        title: template?.name || 'Check-Out & Key Return Clearance',
+        referenceNumber: checkOut.reservationId,
+        recipientName: checkOut.guestName,
+        body: template?.body || fallbackBody,
+        variables: {
+          guestName: checkOut.guestName,
+          reservationId: checkOut.reservationId,
+          roomNumber: checkOut.roomNumber,
+          roomType: checkOut.roomType,
+          checkOutDate: new Date(checkOut.checkOutDate).toLocaleDateString(),
+          amount: formatAmount(checkOut.balance),
+        },
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handlePrintInvoice = async (checkOut: CheckOutRequest) => {
     setBusyId(checkOut.reservationId);
     try {
-      const [reservation, details] = await Promise.all([
-        getReservationForInvoice(checkOut.reservationId),
-        getFolioDetails(checkOut.reservationId),
-      ]);
-      if (reservation) {
-        printInvoice(reservation, details);
-      } else {
-        alert('Failed to load reservation details for printing');
-      }
+      await openBrandedInvoice(checkOut.reservationId);
     } finally {
       setBusyId(null);
     }
@@ -771,15 +884,7 @@ const CheckOut = ({ onNavigateToFolio }: CheckOutProps) => {
   const handleGroupMemberPrintInvoice = async (checkOut: CheckOutRequest) => {
     setBusyId(checkOut.reservationId);
     try {
-      const [reservation, details] = await Promise.all([
-        getReservationForInvoice(checkOut.reservationId),
-        getFolioDetails(checkOut.reservationId),
-      ]);
-      if (reservation) {
-        printInvoice(reservation, details);
-      } else {
-        alert('Failed to load reservation details for printing');
-      }
+      await openBrandedInvoice(checkOut.reservationId);
     } finally {
       setBusyId(null);
     }
@@ -1102,7 +1207,15 @@ const CheckOut = ({ onNavigateToFolio }: CheckOutProps) => {
         children: 0,
         total_amount: co.folioBalance,
       }));
-      printGroupInvoice(group, membersData, memberFolios);
+      printGroupInvoice(group, membersData, memberFolios, {
+        hotelName: globalHotelSettings.customHotelName,
+        hotelAddress: globalHotelSettings.customHotelAddress,
+        hotelPhone: globalHotelSettings.contactPhone,
+        hotelEmail: globalHotelSettings.contactEmail,
+        hotelTin: globalHotelSettings.hotelTin,
+        hotelVatNo: globalHotelSettings.hotelVatNo,
+        formatAmount,
+      });
     } finally {
       setGroupActionLoading(false);
     }
@@ -1811,6 +1924,15 @@ const CheckOut = ({ onNavigateToFolio }: CheckOutProps) => {
                         Print
                       </button>
                       <button
+                        onClick={() => handlePrintClearance(checkOut)}
+                        disabled={isBusy}
+                        className="flex items-center gap-2 px-3 py-2 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg hover:bg-gray-50 dark:hover:bg-slate-700 transition-colors text-sm disabled:opacity-50"
+                        title="Print Check-Out & Key Return Clearance"
+                      >
+                        <FileText className="w-4 h-4" />
+                        Clearance
+                      </button>
+                      <button
                         onClick={() => handleDownloadInvoice(checkOut)}
                         disabled={isBusy}
                         className="flex items-center gap-2 px-3 py-2 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg hover:bg-gray-50 dark:hover:bg-slate-700 transition-colors text-sm disabled:opacity-50"
@@ -2194,6 +2316,31 @@ const CheckOut = ({ onNavigateToFolio }: CheckOutProps) => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Branded Guest Invoice Modal */}
+      {invoicePrintProps && (
+        <UnifiedInvoiceTemplate
+          {...invoicePrintProps}
+          onClose={() => setInvoicePrintProps(null)}
+        />
+      )}
+
+      {/* Branded Check-Out Clearance Modal */}
+      {clearanceModal && (
+        <UnifiedDocumentTemplate
+          title={clearanceModal.title}
+          docType="check_out"
+          department="Front Office"
+          referenceNumber={clearanceModal.referenceNumber}
+          recipientName={clearanceModal.recipientName}
+          body={clearanceModal.body}
+          variables={clearanceModal.variables}
+          signatoryName="Front Desk Officer"
+          signatoryTitle="Front Office"
+          counterSignatoryLabel="Guest Signature"
+          onClose={() => setClearanceModal(null)}
+        />
       )}
     </div>
   );

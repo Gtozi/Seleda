@@ -45,6 +45,9 @@ import {
   type CheckInStep
 } from '../../../services/checkInService';
 import { supabase } from '../../../lib/supabase';
+import { useERP } from '../../../context/ERPContext';
+import UnifiedDocumentTemplate from '../../Shared/UnifiedDocumentTemplate';
+import { fetchRuntimeDocumentTemplate } from '../../../services/documentTemplateService';
 import { GroupCheckInRoutingModal, type RoutingPolicy } from '../../FolioManagement/operations/GroupCheckInRoutingModal';
 
 // Add type for the completeCheckIn return value
@@ -69,6 +72,7 @@ const isIdOnFile = (idCardData: any): boolean => {
 };
 
 const CheckIn = () => {
+  const { formatAmount, globalHotelSettings, currentPropertyId } = useERP();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const selectedReservationId = searchParams.get('reservationId') || undefined;
@@ -91,6 +95,13 @@ const CheckIn = () => {
   const [frontPreview, setFrontPreview] = useState<string | null>(null);
   const [backPreview, setBackPreview] = useState<string | null>(null);
   const [existingIdOnFile, setExistingIdOnFile] = useState(false);
+  const [regCardModal, setRegCardModal] = useState<{
+    title: string;
+    referenceNumber: string;
+    recipientName: string;
+    body: string;
+    variables: Record<string, string | number | null | undefined>;
+  } | null>(null);
 
   // Group check-in state
   const [groupBookings, setGroupBookings] = useState<any[]>([]);
@@ -603,16 +614,83 @@ const CheckIn = () => {
 
   // Print group registration card (primary contact + full guest list)
   const handlePrintGroupRegistration = (group: any, groupRes: any[]) => {
-    printGroupRegistrationCard(group, groupRes);
+    printGroupRegistrationCard(group, groupRes, {
+      hotelName: globalHotelSettings.customHotelName,
+      hotelAddress: globalHotelSettings.customHotelAddress,
+      hotelPhone: globalHotelSettings.contactPhone,
+      hotelEmail: globalHotelSettings.contactEmail,
+      formatAmount,
+    });
   };
 
   const handlePrintRegistration = async (reservationId: string) => {
-    const reservation = await getReservationForRegistration(reservationId);
-    if (reservation) {
-      printRegistrationCard(reservation);
-    } else {
+    const [reservation, template] = await Promise.all([
+      getReservationForRegistration(reservationId),
+      fetchRuntimeDocumentTemplate('check_in_registration', currentPropertyId),
+    ]);
+    if (!reservation) {
       alert('Failed to load reservation details for printing');
+      return;
     }
+
+    const checkInEntry = checkIns.find(ci => ci.reservationId === reservationId);
+    const idCard = checkInEntry?.guestId ? await getGuestIdCard(checkInEntry.guestId) : null;
+    const checkInDate = reservation.check_in_date ? new Date(reservation.check_in_date).toLocaleDateString() : 'N/A';
+    const checkOutDate = reservation.check_out_date ? new Date(reservation.check_out_date).toLocaleDateString() : 'N/A';
+    const nights = Math.max(
+      1,
+      Math.ceil(
+        (new Date(reservation.check_out_date).getTime() - new Date(reservation.check_in_date).getTime()) /
+          (1000 * 60 * 60 * 24)
+      ) || 1
+    );
+
+    const idLine = idCard?.number
+      ? `ID / Passport: ${idCard.type || 'ID'} · ${idCard.number}${idCard.issuingCountry ? ` (${idCard.issuingCountry})` : ''}`
+      : 'ID / Passport: ________________________';
+
+    const fallbackBody = [
+      'GUEST REGISTRATION & ACKNOWLEDGEMENT',
+      '',
+      `Guest Name: ${reservation.guest_name}`,
+      `Email: ${reservation.guest_email || 'N/A'}`,
+      `Phone: ${reservation.guest_phone || 'N/A'}`,
+      idLine,
+      '',
+      `Reservation ID: ${reservation.id}`,
+      `Room: ${reservation.room_number || 'To be assigned'} (${reservation.room_type})`,
+      `Check-In: ${checkInDate} | Check-Out: ${checkOutDate} (${nights} night${nights !== 1 ? 's' : ''})`,
+      `Guests: ${reservation.adults || 1} Adults, ${reservation.children || 0} Children`,
+      `Nightly Rate: ${formatAmount(Number(reservation.rate || 0))}`,
+      `Total Amount: ${formatAmount(Number(reservation.total_amount || 0))}`,
+      `Deposit Paid: ${formatAmount(Number(reservation.deposit_amount || 0))}`,
+      '',
+      'HOTEL POLICIES',
+      '• Check-out time is 11:00 AM. Late check-out may incur additional charges.',
+      '• Smoking is prohibited in all guest rooms and public areas.',
+      '• Please observe quiet hours between 10:00 PM and 7:00 AM.',
+      '• The hotel is not responsible for unattended valuables.',
+    ].join('\n');
+
+    const body = template?.body
+      ? `${template.body}\n\n${idLine}\nEmail: ${reservation.guest_email || 'N/A'} · Phone: ${reservation.guest_phone || 'N/A'}\nNightly Rate: ${formatAmount(Number(reservation.rate || 0))} · Total: ${formatAmount(Number(reservation.total_amount || 0))} · Deposit: ${formatAmount(Number(reservation.deposit_amount || 0))}`
+      : fallbackBody;
+
+    setRegCardModal({
+      title: template?.name || 'Guest Registration Card',
+      referenceNumber: reservation.id,
+      recipientName: reservation.guest_name,
+      body,
+      variables: {
+        guestName: reservation.guest_name,
+        reservationId: reservation.id,
+        roomNumber: reservation.room_number || 'To be assigned',
+        roomType: reservation.room_type,
+        checkInDate,
+        checkOutDate,
+        amount: formatAmount(Number(reservation.total_amount || 0)),
+      },
+    });
   };
 
   const handleOpenDocumentModal = (checkIn: CheckInRequest) => {
@@ -1841,6 +1919,23 @@ const CheckIn = () => {
           billingMode="group"
           onCancel={() => setRoutingModalState(null)}
           onConfirm={handleGroupCheckInWithPolicy}
+        />
+      )}
+
+      {/* Branded Registration Card Print Modal */}
+      {regCardModal && (
+        <UnifiedDocumentTemplate
+          title={regCardModal.title}
+          docType="check_in"
+          department="Front Office"
+          referenceNumber={regCardModal.referenceNumber}
+          recipientName={regCardModal.recipientName}
+          body={regCardModal.body}
+          variables={regCardModal.variables}
+          signatoryName="Front Desk Officer"
+          signatoryTitle="Front Office"
+          counterSignatoryLabel="Guest Signature"
+          onClose={() => setRegCardModal(null)}
         />
       )}
     </div>
