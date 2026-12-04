@@ -136,6 +136,204 @@ interface MenuDetail extends Menu {
   outlet_assignments: OutletAssignment[];
 }
 
+// ── Response-shape hardening helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'menus', 'outlets', 'stations', 'ingredients', 'courses', 'course_items', 'outlet_assignments', 'recipe_lines', 'ingredient_breakdown']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const toTextOrNull = (v: any): string | null => { const t = toText(v); return t === '' ? null : t; };
+const num = (v: any, d = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+};
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+const bool = (v: any, d = false): boolean => (typeof v === 'boolean' ? v : d);
+const MENU_TYPES = ['a_la_carte', 'table_dhote', 'fixed_course', 'rotational'];
+const MENU_STATUSES = ['draft', 'active', 'archived'];
+const FIRE_MODES = ['immediate', 'hold_until_prior_served'];
+const pickEnum = (v: any, allowed: string[], fallback: string): string => {
+  const t = toText(v).toLowerCase().replace(/\s+/g, '_');
+  const norm = t === 'fixed_course' || t === 'fixed-course' ? 'fixed_course'
+    : t === 'a_la_carte' || t === 'a-la-carte' || t === 'alacarte' ? 'a_la_carte'
+    : t === 'table_dhote' || t === 'table-dhote' || t === 'tabledhote' ? 'table_dhote'
+    : t === 'hold_until_prior_served' || t === 'hold-until-prior-served' ? 'hold_until_prior_served'
+    : t;
+  return allowed.includes(norm) ? norm : fallback;
+};
+
+const normalizeMenu = (m: any, i: number): Menu => {
+  const o = asObject(m);
+  return {
+    id: toText(o.id) || `menu-${i}`,
+    name: toText(o.name) || 'Untitled menu',
+    description: toTextOrNull(o.description),
+    menu_type: pickEnum(o.menu_type, MENU_TYPES, 'a_la_carte') as Menu['menu_type'],
+    base_price: numOrNull(o.base_price ?? o.price),
+    day_part: toTextOrNull(o.day_part),
+    status: pickEnum(o.status, MENU_STATUSES, 'draft') as Menu['status'],
+    valid_from: toTextOrNull(o.valid_from),
+    valid_to: toTextOrNull(o.valid_to),
+    created_at: toText(o.created_at),
+  };
+};
+
+const normalizeCourse = (c: any, i: number): Course => {
+  const o = asObject(c);
+  return {
+    id: toText(o.id) || `course-${i}`,
+    menu_id: toText(o.menu_id),
+    sequence_number: num(o.sequence_number ?? o.sequence ?? o.sort_order, i + 1) || i + 1,
+    name: toText(o.name) || 'Course',
+    choice_count: num(o.choice_count, 1) || 1,
+    fire_mode: pickEnum(o.fire_mode, FIRE_MODES, 'immediate') as Course['fire_mode'],
+    day_of_week: toTextOrNull(o.day_of_week),
+  };
+};
+
+const normalizeCourseItem = (ci: any, i: number): CourseItem => {
+  const o = asObject(ci);
+  const it = asObject(o.item ?? o.menu_item);
+  return {
+    id: toText(o.id) || `ci-${i}`,
+    menu_id: toText(o.menu_id),
+    course_id: toTextOrNull(o.course_id),
+    item_id: toText(o.item_id ?? it.id),
+    price_override: numOrNull(o.price_override),
+    is_supplement: bool(o.is_supplement),
+    supplement_price: numOrNull(o.supplement_price),
+    sort_order: num(o.sort_order, i),
+    item: it && Object.keys(it).length ? {
+      id: toText(it.id),
+      name: toText(it.name ?? it.item_name) || '—',
+      selling_price: num(it.selling_price ?? it.price),
+      is_available: bool(it.is_available, true),
+      image_url: toTextOrNull(it.image_url),
+      item_type: toText(it.item_type) || '—',
+    } : undefined,
+  };
+};
+
+const normalizeOutletAssignment = (a: any, i: number): OutletAssignment => {
+  const o = asObject(a);
+  const out = asObject(o.outlet);
+  return {
+    id: toText(o.id) || `assign-${i}`,
+    menu_id: toText(o.menu_id),
+    outlet_id: toText(o.outlet_id ?? out.id),
+    is_primary: bool(o.is_primary),
+    active_from: toTextOrNull(o.active_from),
+    active_to: toTextOrNull(o.active_to),
+    outlet: out && Object.keys(out).length ? {
+      id: toText(out.id),
+      name: toText(out.name) || 'Outlet',
+      outlet_type: toText(out.outlet_type) || '—',
+      code: toText(out.code) || '—',
+    } : undefined,
+  };
+};
+
+const normalizeMenuDetail = (d: any): MenuDetail => {
+  const o = asObject(d);
+  const base = normalizeMenu(o, 0);
+  return {
+    ...base,
+    courses: asArray(o.courses).map(normalizeCourse),
+    course_items: asArray(o.course_items ?? o.items).map(normalizeCourseItem),
+    outlet_assignments: asArray(o.outlet_assignments ?? o.assignments).map(normalizeOutletAssignment),
+  };
+};
+
+const normalizePOSOutlet = (o: any, i: number): POSOutlet => {
+  const obj = asObject(o);
+  return {
+    id: toText(obj.id) || `outlet-${i}`,
+    name: toText(obj.name ?? obj.outlet_name) || 'Outlet',
+    outlet_type: toText(obj.outlet_type) || '—',
+    code: toText(obj.code) || '—',
+  };
+};
+
+const normalizeMenuItemOption = (mi: any, i: number): MenuItemOption => {
+  const o = asObject(mi);
+  return {
+    id: toText(o.id) || `mi-${i}`,
+    name: toText(o.name ?? o.item_name) || 'Item',
+    selling_price: num(o.selling_price ?? o.price),
+    is_available: bool(o.is_available, true),
+    item_type: toText(o.item_type) || '—',
+    recipe_id: toTextOrNull(o.recipe_id),
+  };
+};
+
+const normalizePrepStation = (ps: any, i: number): PrepStation => {
+  const o = asObject(ps);
+  return {
+    id: toText(o.id) || `ps-${i}`,
+    station_name: toText(o.station_name ?? o.name) || 'Station',
+    station_type: toText(o.station_type) || '—',
+  };
+};
+
+const normalizeIngredient = (ing: any, i: number): Ingredient => {
+  const o = asObject(ing);
+  return {
+    id: toText(o.id) || `ing-${i}`,
+    name: toText(o.name ?? o.ingredient_name) || 'Ingredient',
+    category: toText(o.category) || '—',
+    unit_of_measure: toText(o.unit_of_measure ?? o.unit) || 'PCS',
+    current_cost: num(o.current_cost ?? o.cost ?? o.unit_cost),
+  };
+};
+
+const normalizeRecipeDetail = (r: any): RecipeDetail | null => {
+  if (r == null) return null;
+  const o = asObject(r);
+  return {
+    id: toText(o.id),
+    menu_item_id: toText(o.menu_item_id),
+    yield: num(o.yield, 1) || 1,
+    portions: num(o.portions, 1) || 1,
+    recipe_lines: asArray(o.recipe_lines ?? o.lines).map((rl: any, i: number) => {
+      const l = asObject(rl);
+      const ing = asObject(l.ingredients ?? l.ingredient);
+      return {
+        id: toText(l.id) || `rl-${i}`,
+        ingredient_id: toText(l.ingredient_id ?? ing.id),
+        quantity: num(l.quantity),
+        unit: toText(l.unit ?? l.unit_of_measure) || 'PCS',
+        cost_at_time_of_costing: num(l.cost_at_time_of_costing ?? l.cost),
+        ingredients: ing && Object.keys(ing).length ? normalizeIngredient(ing, i) : undefined,
+      };
+    }),
+    total_ingredient_cost: num(o.total_ingredient_cost),
+    adjusted_plate_cost: num(o.adjusted_plate_cost),
+    cost_per_portion: num(o.cost_per_portion),
+    ingredient_breakdown: asArray(o.ingredient_breakdown).map((b: any, i: number) => {
+      const bo = asObject(b);
+      return {
+        ingredient_id: toText(bo.ingredient_id),
+        ingredient_name: toText(bo.ingredient_name ?? bo.name) || '—',
+        quantity: num(bo.quantity),
+        unit: toText(bo.unit) || 'PCS',
+        cost_per_unit: num(bo.cost_per_unit),
+        line_cost: num(bo.line_cost),
+      };
+    }),
+  };
+};
+
 const MENU_TYPE_LABELS: Record<string, string> = {
   a_la_carte: 'À la carte',
   table_dhote: 'Table d\'hôte',
@@ -234,8 +432,8 @@ export default function MenuBuilder() {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
-        const data = await res.json();
-        setMenus(data.menus || []);
+        const data = asObject(await res.json());
+        setMenus(asArray(data.menus).map(normalizeMenu));
       } else {
         console.error('Failed to fetch menus:', res.status, res.statusText);
       }
@@ -253,8 +451,8 @@ export default function MenuBuilder() {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
-        const data = await res.json();
-        setOutlets(data.outlets || []);
+        const data = asObject(await res.json());
+        setOutlets(asArray(data.outlets).map(normalizePOSOutlet));
       }
     } catch (err) {
       console.error('Failed to fetch outlets:', err);
@@ -268,8 +466,8 @@ export default function MenuBuilder() {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
-        const data = await res.json();
-        setMenuItems(data.items || data.menuItems || []);
+        const data = asObject(await res.json());
+        setMenuItems(asArray(data.items ?? data.menuItems).map(normalizeMenuItemOption));
       }
     } catch (err) {
       console.error('Failed to fetch menu items:', err);
@@ -283,8 +481,8 @@ export default function MenuBuilder() {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
-        const data = await res.json();
-        setPrepStations(data.stations || []);
+        const data = asObject(await res.json());
+        setPrepStations(asArray(data.stations).map(normalizePrepStation));
       }
     } catch (err) {
       console.error('Failed to fetch prep stations:', err);
@@ -298,8 +496,8 @@ export default function MenuBuilder() {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
-        const data = await res.json();
-        setIngredients(data.ingredients || []);
+        const data = asObject(await res.json());
+        setIngredients(asArray(data.ingredients).map(normalizeIngredient));
       }
     } catch (err) {
       console.error('Failed to fetch ingredients:', err);
@@ -315,7 +513,7 @@ export default function MenuBuilder() {
       });
       if (res.ok) {
         const data = await res.json();
-        setViewingRecipe(data);
+        setViewingRecipe(normalizeRecipeDetail(data));
       } else {
         setViewingRecipe(null);
       }
@@ -344,7 +542,7 @@ export default function MenuBuilder() {
       });
       if (res.ok) {
         const data = await res.json();
-        setSelectedMenu(data);
+        setSelectedMenu(normalizeMenuDetail(data));
       }
     } catch (err) {
       console.error('Failed to fetch menu detail:', err);
@@ -383,7 +581,7 @@ export default function MenuBuilder() {
         fetchMenus();
       } else {
         const err = await res.json();
-        addNotification(err.error || 'Failed to create menu', 'warning', 'F&B');
+        addNotification(asObject(err).error || 'Failed to create menu', 'warning', 'F&B');
       }
     } catch (err) {
       addNotification('Failed to create menu', 'warning', 'F&B');
@@ -508,7 +706,7 @@ export default function MenuBuilder() {
         fetchMenuDetail(selectedMenu.id);
       } else {
         const err = await res.json();
-        addNotification(err.error || 'Failed to add item', 'warning', 'F&B');
+        addNotification(asObject(err).error || 'Failed to add item', 'warning', 'F&B');
       }
     } catch (err) {
       addNotification('Failed to add item', 'warning', 'F&B');
@@ -551,7 +749,7 @@ export default function MenuBuilder() {
         fetchMenuDetail(selectedMenu.id);
       } else {
         const err = await res.json();
-        addNotification(err.error || 'Failed to assign', 'warning', 'F&B');
+        addNotification(asObject(err).error || 'Failed to assign', 'warning', 'F&B');
       }
     } catch (err) {
       addNotification('Failed to assign outlet', 'warning', 'F&B');
@@ -657,7 +855,7 @@ export default function MenuBuilder() {
         }),
       });
       if (res.ok) {
-        const newItem = await res.json();
+        const newItem = asObject(await res.json());
 
         // Create recipe if ingredient lines were added
         if (recipeLines.length > 0 && recipeLines.some(l => l.ingredient_id)) {
@@ -693,7 +891,7 @@ export default function MenuBuilder() {
         }
       } else {
         const err = await res.json();
-        addNotification(err.error || 'Failed to create item', 'warning', 'F&B');
+        addNotification(asObject(err).error || 'Failed to create item', 'warning', 'F&B');
       }
     } catch (err) {
       addNotification('Failed to create item', 'warning', 'F&B');

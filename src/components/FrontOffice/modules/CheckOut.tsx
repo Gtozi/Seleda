@@ -91,6 +91,100 @@ interface CheckOutProps {
   onNavigateToFolio?: (reservationId: string) => void;
 }
 
+// ── API response normalization helpers ────────────────────────────────────
+const asArray = <T = any>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+const asObject = (v: unknown): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, any>) : {};
+const toText = (v: unknown, fallback = ''): string =>
+  v === null || v === undefined ? fallback : String(v);
+const num = (v: unknown, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+const fmtDate = (v: unknown): string => {
+  if (!v) return '';
+  const d = new Date(v as any);
+  return isNaN(d.getTime()) ? '' : d.toLocaleDateString();
+};
+const nightsBetween = (checkIn: unknown, checkOut: unknown, fallback = 1): number => {
+  const a = new Date(checkIn as any).getTime();
+  const b = new Date(checkOut as any).getTime();
+  if (isNaN(a) || isNaN(b)) return fallback;
+  return Math.max(1, Math.ceil((b - a) / (1000 * 60 * 60 * 24)));
+};
+
+const CHECK_OUT_STATUSES = ['pending', 'in-progress', 'completed', 'failed'] as const;
+
+const normalizeCheckOutRequest = (r: any): CheckOutRequest => {
+  const o = asObject(r);
+  const statusRaw = toText(o.status ?? o.check_out_status, 'pending');
+  const status: CheckOutRequest['status'] = (CHECK_OUT_STATUSES as readonly string[]).includes(statusRaw)
+    ? (statusRaw as CheckOutRequest['status'])
+    : 'pending';
+  return {
+    id: toText(o.id ?? o.reservationId, ''),
+    guestName: toText(o.guestName ?? o.guest_name, 'Guest'),
+    reservationId: toText(o.reservationId ?? o.reservation_id ?? o.id, ''),
+    roomNumber: toText(o.roomNumber ?? o.room_number, 'Unassigned'),
+    roomType: toText(o.roomType ?? o.room_type, 'Standard'),
+    checkInDate: toText(o.checkInDate ?? o.check_in_date, ''),
+    checkOutDate: toText(o.checkOutDate ?? o.check_out_date, ''),
+    checkOutTime: toText(o.checkOutTime ?? o.check_out_time, '11:00'),
+    nights: Math.max(1, num(o.nights, 1)),
+    status,
+    folioId: o.folioId != null ? toText(o.folioId) : null,
+    folioBalance: num(o.folioBalance ?? o.folio_balance, 0),
+    balance: num(o.balance, 0),
+    lateCheckoutRequested: Boolean(o.lateCheckoutRequested ?? o.late_check_out_requested),
+    lateCheckoutFee: o.lateCheckoutFee != null ? num(o.lateCheckoutFee) : undefined,
+    invoiceReviewed: Boolean(o.invoiceReviewed),
+    settlementProcessed: Boolean(o.settlementProcessed),
+    refundProcessed: Boolean(o.refundProcessed),
+    feedbackCollected: Boolean(o.feedbackCollected),
+    folioClosed: Boolean(o.folioClosed),
+    groupBookingId: o.groupBookingId ?? o.group_booking_id ?? null,
+    bookingGroupId: o.bookingGroupId ?? o.booking_group_id ?? null,
+  };
+};
+
+const normalizeGroupBooking = (g: any) => {
+  const o = asObject(g);
+  const name = toText(o.group_name ?? o.name ?? o.id, '');
+  return {
+    ...o,
+    id: toText(o.id, ''),
+    group_name: name,
+    name,
+    contact_name: toText(o.contact_name, ''),
+    contact_email: toText(o.contact_email, ''),
+    contact_phone: toText(o.contact_phone, ''),
+    contact_company: toText(o.contact_company, ''),
+  };
+};
+
+const normalizeFolioDetails = (d: any): FolioDetails => {
+  const o = asObject(d);
+  const folio = o.folio && typeof o.folio === 'object' ? o.folio : null;
+  return {
+    folio,
+    charges: asArray(o.charges),
+    payments: asArray(o.payments),
+    balance: num(o.balance, 0),
+  };
+};
+
+const normalizeFeedbackEntry = (f: any): FeedbackEntry => {
+  const o = asObject(f);
+  return {
+    id: toText(o.id, ''),
+    guest_name: toText(o.guest_name ?? o.guestName, 'Guest'),
+    rating: Math.min(5, Math.max(1, num(o.rating, 0))),
+    comment: o.comment == null ? null : toText(o.comment),
+    feedback_date: toText(o.feedback_date ?? o.feedbackDate, ''),
+    reservation_id: o.reservation_id != null ? toText(o.reservation_id) : null,
+  };
+};
+
 const CheckOut = ({ onNavigateToFolio }: CheckOutProps) => {
   const { formatAmount, globalHotelSettings, currentPropertyId } = useERP();
   const navigate = useNavigate();
@@ -176,9 +270,9 @@ const CheckOut = ({ onNavigateToFolio }: CheckOutProps) => {
     try {
       let data: CheckOutRequest[];
       if (searchTerm.trim()) {
-        data = await searchCheckOuts(searchTerm.trim());
+        data = asArray<CheckOutRequest>(await searchCheckOuts(searchTerm.trim())).map(normalizeCheckOutRequest);
       } else {
-        data = await getPendingCheckOuts();
+        data = asArray<CheckOutRequest>(await getPendingCheckOuts()).map(normalizeCheckOutRequest);
       }
 
       // If a specific reservation is selected (e.g. navigated from Front Desk), filter for it
@@ -226,39 +320,41 @@ const CheckOut = ({ onNavigateToFolio }: CheckOutProps) => {
           .in('status', ['CheckedIn', 'CheckedOut']);
         if (resError) throw resError;
 
-        setGroupBookings(groups || []);
+        setGroupBookings(asArray<any>(groups).map(normalizeGroupBooking));
 
         // Build CheckOutRequest for each group member (reuse the service's build logic via getPendingCheckOuts)
         // We filter the already-fetched checkOuts by group membership
-        const groupCheckOutList = (groupRes || []).map((res: any) => {
-          const matching = checkOuts.find((co) => co.reservationId === res.id);
+        const groupCheckOutList = asArray<any>(groupRes).map((res: any) => {
+          const resObj = asObject(res);
+          const matching = checkOuts.find((co) => co.reservationId === toText(resObj.id));
           if (matching) return matching;
           // Fallback: construct a minimal CheckOutRequest
-          const fallbackBalance = Math.max(0, Number(res.total_amount || 0) - Number(res.deposit_amount || 0));
-          return {
-            id: `CO-${res.id}`,
-            guestName: res.guest_name,
-            reservationId: res.id,
-            roomNumber: res.room_number || 'Unassigned',
-            roomType: res.room_type,
-            checkInDate: res.check_in_date,
-            checkOutDate: res.check_out_date,
+          const fallbackBalance = Math.max(0, num(resObj.total_amount) - num(resObj.deposit_amount));
+          const resId = toText(resObj.id);
+          return normalizeCheckOutRequest({
+            id: `CO-${resId}`,
+            guestName: resObj.guest_name,
+            reservationId: resId,
+            roomNumber: resObj.room_number || 'Unassigned',
+            roomType: resObj.room_type,
+            checkInDate: resObj.check_in_date,
+            checkOutDate: resObj.check_out_date,
             checkOutTime: '11:00',
-            nights: Math.max(1, Math.ceil((new Date(res.check_out_date).getTime() - new Date(res.check_in_date).getTime()) / (1000 * 60 * 60 * 24))),
-            status: res.status === 'CheckedOut' ? 'completed' as const : 'pending' as const,
+            nights: nightsBetween(resObj.check_in_date, resObj.check_out_date),
+            status: resObj.status === 'CheckedOut' ? 'completed' : 'pending',
             folioId: null,
             folioBalance: 0,
             balance: fallbackBalance,
-            lateCheckoutRequested: Boolean(res.late_check_out_requested),
+            lateCheckoutRequested: Boolean(resObj.late_check_out_requested),
             // Auto-check rules: invoice & settlement when balance === 0, refund when balance >= 0
             invoiceReviewed: fallbackBalance === 0,
             settlementProcessed: fallbackBalance === 0,
             refundProcessed: fallbackBalance >= 0,
             feedbackCollected: false,
             folioClosed: false,
-            groupBookingId: res.group_booking_id || null,
-            bookingGroupId: res.booking_group_id || null,
-          } as CheckOutRequest;
+            groupBookingId: resObj.group_booking_id || null,
+            bookingGroupId: resObj.booking_group_id || null,
+          });
         });
         setGroupCheckOuts(groupCheckOutList);
 
@@ -352,7 +448,7 @@ const CheckOut = ({ onNavigateToFolio }: CheckOutProps) => {
     setFolioDetails(null);
     try {
       // Use the fresh details from the cross-check
-      setFolioDetails(check.details);
+      setFolioDetails(normalizeFolioDetails(check.details));
       // Mark invoice reviewed step if not already
       if (!checkOut.invoiceReviewed) {
         const ok = await updateCheckOutStep(checkOut.reservationId, 'invoiceReviewed', true);
@@ -616,60 +712,56 @@ const CheckOut = ({ onNavigateToFolio }: CheckOutProps) => {
 
   // ── Print / Download ────────────────────────────────────────────────────
   const openBrandedInvoice = async (reservationId: string) => {
-    const [reservation, details] = await Promise.all([
+    const [reservationRaw, detailsRaw] = await Promise.all([
       getReservationForInvoice(reservationId),
       getFolioDetails(reservationId),
     ]);
-    if (!reservation) {
+    const reservation = asObject(reservationRaw);
+    if (!reservation || Object.keys(reservation).length === 0) {
       alert('Failed to load reservation details for printing');
       return;
     }
-    const checkIn = reservation.check_in_date ? new Date(reservation.check_in_date).toLocaleDateString() : undefined;
-    const checkOut = reservation.check_out_date ? new Date(reservation.check_out_date).toLocaleDateString() : undefined;
-    const nights = Math.max(
-      1,
-      Math.ceil(
-        (new Date(reservation.check_out_date).getTime() - new Date(reservation.check_in_date).getTime()) /
-          (1000 * 60 * 60 * 24)
-      ) || 1
-    );
-    const items: InvoiceItem[] = (details.charges || []).length > 0
-      ? (details.charges || []).map((c: any) => ({
-          productName: c.description || c.line_type || 'Folio Charge',
-          quantity: Number(c.quantity || 1),
-          price: Number(c.unit_price ?? c.amount ?? 0),
+    const details = normalizeFolioDetails(detailsRaw);
+    const checkIn = fmtDate(reservation.check_in_date) || undefined;
+    const checkOut = fmtDate(reservation.check_out_date) || undefined;
+    const nights = nightsBetween(reservation.check_in_date, reservation.check_out_date);
+    const items: InvoiceItem[] = details.charges.length > 0
+      ? details.charges.map((c: any) => ({
+          productName: toText(c.description || c.line_type, 'Folio Charge'),
+          quantity: num(c.quantity, 1),
+          price: num(c.unit_price ?? c.amount, 0),
         }))
       : [{
-          productName: `Room Accommodation (${reservation.room_type || 'Standard'})`,
+          productName: `Room Accommodation (${toText(reservation.room_type, 'Standard')})`,
           quantity: nights,
-          price: Number(reservation.rate || (Number(reservation.total_amount || 0) / nights)),
+          price: num(reservation.rate ?? (num(reservation.total_amount) / nights), 0),
         }];
     const totalCharges = items.reduce((s, it) => s + it.price * it.quantity, 0);
-    const payments: InvoicePayment[] = (details.payments || []).map((p: any) => ({
-      method: `${p.payment_method || 'Payment'}${p.is_refund ? ' (Refund)' : ''}`,
-      amount: Number(p.amount || 0) * (p.is_refund ? -1 : 1),
-      date: p.payment_date ? new Date(p.payment_date).toLocaleDateString() : undefined,
+    const payments: InvoicePayment[] = details.payments.map((p: any) => ({
+      method: `${toText(p.payment_method, 'Payment')}${p.is_refund ? ' (Refund)' : ''}`,
+      amount: num(p.amount, 0) * (p.is_refund ? -1 : 1),
+      date: fmtDate(p.payment_date) || undefined,
     }));
     setInvoicePrintProps({
-      invoiceNumber: details.folio?.folio_number || `INV-${reservation.id}`,
+      invoiceNumber: toText(details.folio?.folio_number, `INV-${reservationId}`),
       date: new Date().toLocaleDateString(),
       title: 'GUEST FOLIO INVOICE',
-      customerName: reservation.guest_name,
-      customerEmail: reservation.guest_email || undefined,
-      customerPhone: reservation.guest_phone || undefined,
-      roomNo: reservation.room_number || undefined,
+      customerName: toText(reservation.guest_name, 'Guest'),
+      customerEmail: toText(reservation.guest_email) || undefined,
+      customerPhone: toText(reservation.guest_phone) || undefined,
+      roomNo: toText(reservation.room_number) || undefined,
       stayDetails: {
         checkIn,
         checkOut,
         nights,
-        roomType: reservation.room_type,
-        rate: Number(reservation.rate || 0),
+        roomType: toText(reservation.room_type, 'Standard'),
+        rate: num(reservation.rate, 0),
       },
       items,
       subtotal: totalCharges,
       total: totalCharges,
       payments,
-      balanceDue: Number(details.balance ?? 0),
+      balanceDue: num(details.balance, 0),
     });
   };
 
@@ -683,8 +775,8 @@ const CheckOut = ({ onNavigateToFolio }: CheckOutProps) => {
         `Guest Name: ${checkOut.guestName}`,
         `Reservation ID: ${checkOut.reservationId}`,
         `Room: ${checkOut.roomNumber} (${checkOut.roomType})`,
-        `Check-In Date: ${new Date(checkOut.checkInDate).toLocaleDateString()}`,
-        `Departure Date: ${new Date(checkOut.checkOutDate).toLocaleDateString()}`,
+        `Check-In Date: ${fmtDate(checkOut.checkInDate)}`,
+        `Departure Date: ${fmtDate(checkOut.checkOutDate)}`,
         `Final Balance: ${formatAmount(checkOut.balance)}`,
         '',
         'All room keys/keycards have been returned and all folio charges have been reviewed and settled. Thank you for staying with us.',
@@ -699,7 +791,7 @@ const CheckOut = ({ onNavigateToFolio }: CheckOutProps) => {
           reservationId: checkOut.reservationId,
           roomNumber: checkOut.roomNumber,
           roomType: checkOut.roomType,
-          checkOutDate: new Date(checkOut.checkOutDate).toLocaleDateString(),
+          checkOutDate: fmtDate(checkOut.checkOutDate),
           amount: formatAmount(checkOut.balance),
         },
       });
@@ -720,12 +812,13 @@ const CheckOut = ({ onNavigateToFolio }: CheckOutProps) => {
   const handleDownloadInvoice = async (checkOut: CheckOutRequest) => {
     setBusyId(checkOut.reservationId);
     try {
-      const [reservation, details] = await Promise.all([
+      const [reservationRaw, detailsRaw] = await Promise.all([
         getReservationForInvoice(checkOut.reservationId),
         getFolioDetails(checkOut.reservationId),
       ]);
-      if (reservation) {
-        downloadInvoiceCsv(reservation, details);
+      const reservation = asObject(reservationRaw);
+      if (reservation && Object.keys(reservation).length > 0) {
+        downloadInvoiceCsv(reservation, normalizeFolioDetails(detailsRaw));
       } else {
         alert('Failed to load reservation details for download');
       }
@@ -740,7 +833,7 @@ const CheckOut = ({ onNavigateToFolio }: CheckOutProps) => {
     setFeedbackListLoading(true);
     try {
       const list = await getRecentFeedback(10);
-      setFeedbackList(list as FeedbackEntry[]);
+      setFeedbackList(asArray<any>(list).map(normalizeFeedbackEntry));
     } finally {
       setFeedbackListLoading(false);
     }
@@ -791,7 +884,7 @@ const CheckOut = ({ onNavigateToFolio }: CheckOutProps) => {
     setFolioLoading(true);
     setFolioDetails(null);
     try {
-      setFolioDetails(check.details);
+      setFolioDetails(normalizeFolioDetails(check.details));
       if (!checkOut.invoiceReviewed) {
         const ok = await updateCheckOutStep(checkOut.reservationId, 'invoiceReviewed', true);
         if (ok) updateGroupMemberLocal(checkOut.reservationId, 'invoiceReviewed', true);
@@ -1079,7 +1172,7 @@ const CheckOut = ({ onNavigateToFolio }: CheckOutProps) => {
     const freshMembers = groupMembers.map((m) => {
       const check = checks.find((c) => c.member.reservationId === m.reservationId);
       if (check) {
-        return { ...m, balance: check.check.details.balance, folioBalance: check.check.details.balance };
+        return { ...m, balance: num(check.check.details?.balance), folioBalance: num(check.check.details?.balance) };
       }
       return m;
     });
@@ -1190,7 +1283,7 @@ const CheckOut = ({ onNavigateToFolio }: CheckOutProps) => {
       // Fetch folio details for each member
       const memberFolios: { reservationId: string; details: FolioDetails }[] = [];
       for (const co of groupMembers) {
-        const details = await getFolioDetails(co.reservationId);
+        const details = normalizeFolioDetails(await getFolioDetails(co.reservationId));
         memberFolios.push({ reservationId: co.reservationId, details });
       }
       // Build a members array with reservation data for the invoice
@@ -1466,7 +1559,7 @@ const CheckOut = ({ onNavigateToFolio }: CheckOutProps) => {
                           <div>
                             <div className="text-xs text-gray-500 dark:text-gray-400">Check-Out Date</div>
                             <div className="font-medium text-gray-900 dark:text-white">
-                              {groupMembers[0]?.checkOutDate ? new Date(groupMembers[0].checkOutDate).toLocaleDateString() : 'N/A'}
+                              {fmtDate(groupMembers[0]?.checkOutDate) || 'N/A'}
                             </div>
                           </div>
                           <div>
@@ -2060,9 +2153,9 @@ const CheckOut = ({ onNavigateToFolio }: CheckOutProps) => {
                         ) : (
                           folioDetails.charges.map((c: any) => (
                             <tr key={c.id} className="border-b border-gray-100 dark:border-slate-700">
-                              <td className="py-2">{c.transaction_date ? new Date(c.transaction_date).toLocaleDateString() : ''}</td>
-                              <td className="py-2">{c.description}</td>
-                              <td className="py-2 text-right">${Number(c.amount).toFixed(2)}</td>
+                              <td className="py-2">{fmtDate(c.transaction_date)}</td>
+                              <td className="py-2">{toText(c.description)}</td>
+                              <td className="py-2 text-right">${num(c.amount).toFixed(2)}</td>
                             </tr>
                           ))
                         )}
@@ -2086,9 +2179,9 @@ const CheckOut = ({ onNavigateToFolio }: CheckOutProps) => {
                         ) : (
                           folioDetails.payments.map((p: any) => (
                             <tr key={p.id} className="border-b border-gray-100 dark:border-slate-700">
-                              <td className="py-2">{new Date(p.payment_date).toLocaleDateString()}</td>
-                              <td className="py-2">{p.payment_method}{p.is_refund ? ' (Refund)' : ''}</td>
-                              <td className="py-2 text-right">${Number(p.amount).toFixed(2)}</td>
+                              <td className="py-2">{fmtDate(p.payment_date)}</td>
+                              <td className="py-2">{toText(p.payment_method)}{p.is_refund ? ' (Refund)' : ''}</td>
+                              <td className="py-2 text-right">${num(p.amount).toFixed(2)}</td>
                             </tr>
                           ))
                         )}
@@ -2098,7 +2191,7 @@ const CheckOut = ({ onNavigateToFolio }: CheckOutProps) => {
 
                   <div className="flex justify-between items-center pt-4 border-t border-gray-200 dark:border-slate-700">
                     <span className="text-lg font-bold text-gray-900 dark:text-white">Balance Due</span>
-                    <span className="text-2xl font-bold text-gray-900 dark:text-white">${folioDetails.balance.toFixed(2)}</span>
+                    <span className="text-2xl font-bold text-gray-900 dark:text-white">${num(folioDetails.balance).toFixed(2)}</span>
                   </div>
 
                   <div className="flex justify-end gap-2">

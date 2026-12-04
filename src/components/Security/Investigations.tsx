@@ -78,6 +78,95 @@ const EVIDENCE_ICON: Record<SecEvidenceType, LucideIcon> = {
   Other: FolderOpen,
 };
 
+// ── Response hardening helpers ────────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'cases', 'investigations', 'witnesses', 'evidence', 'activities', 'incidents', 'staff', 'alerts', 'visitors', 'patrols', 'cameras', 'keys', 'risks', 'reports', 'shifts', 'events', 'messages', 'requests', 'timeline', 'logs']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null ? null : typeof v === 'object' ? null : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const normalizeInvestigation = (row: any, i: number): SecInvestigation => {
+  const o = asObject(row);
+  const priority = toText(o.priority);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `case-${i}`,
+    title: toText(o.title),
+    incident_id: nullableText(o.incident_id ?? o.incidentId),
+    description: nullableText(o.description),
+    lead_investigator: nullableText(o.lead_investigator ?? o.leadInvestigator),
+    priority: (PRIORITIES as readonly string[]).includes(priority) ? (priority as SecPriority) : 'Medium',
+    status: (CASE_STATUSES as readonly string[]).includes(status) ? (status as SecCaseStatus) : 'Open',
+    target_date: nullableText(o.target_date ?? o.targetDate),
+    witness_count: num(o.witness_count ?? o.witnessCount, 0),
+    evidence_count: num(o.evidence_count ?? o.evidenceCount, 0),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SecInvestigation;
+};
+
+const normalizeInvestigationDetail = (raw: any): SecInvestigationDetail | null => {
+  const o = asObject(raw);
+  const c = o.case ?? o;
+  if (!c || typeof c !== 'object') return null;
+  const normWitness = (w: any, i: number) => {
+    const x = asObject(w);
+    return { ...x, id: toText(x.id) || `wit-${i}`, name: toText(x.name), contact: nullableText(x.contact), statement: nullableText(x.statement), created_at: toText(x.created_at) };
+  };
+  const normEvidence = (e: any, i: number) => {
+    const x = asObject(e);
+    const itemType = toText(x.item_type ?? x.itemType);
+    return {
+      ...x,
+      id: toText(x.id) || `ev-${i}`,
+      item_type: (EVIDENCE_TYPES as readonly string[]).includes(itemType) ? (itemType as SecEvidenceType) : 'Other',
+      description: toText(x.description),
+      collected_by: nullableText(x.collected_by ?? x.collectedBy),
+      collected_at: toText(x.collected_at ?? x.collectedAt),
+      created_at: toText(x.created_at),
+    };
+  };
+  const normActivity = (a: any, i: number) => {
+    const x = asObject(a);
+    return { ...x, id: toText(x.id) || `act-${i}`, activity_type: toText(x.activity_type ?? x.activityType) || 'Note', description: toText(x.description), actor: nullableText(x.actor), created_at: toText(x.created_at) };
+  };
+  return {
+    ...o,
+    case: normalizeInvestigation(c, 0),
+    witnesses: asArray(o.witnesses).map(normWitness),
+    evidence: asArray(o.evidence).map(normEvidence),
+    activities: asArray(o.activities ?? o.timeline).map(normActivity),
+  } as SecInvestigationDetail;
+};
+
+const normalizeIncidentRow = (row: any, i: number): SecIncident => {
+  const o = asObject(row);
+  return { ...o, id: toText(o.id) || `inc-${i}`, incident_type: toText(o.incident_type ?? o.incidentType), category: nullableText(o.category), location: toText(o.location) } as SecIncident;
+};
+
+const normalizeStaffRow = (row: any, i: number): SecStaff => {
+  const o = asObject(row);
+  return { ...o, id: toText(o.id) || `staff-${i}`, name: toText(o.name), role: toText(o.role) } as SecStaff;
+};
+
 // ── UI helpers ───────────────────────────────────────────────────────────
 
 const inputClass =
@@ -192,7 +281,7 @@ const Investigations: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setCases(await fetchSecInvestigations(currentPropertyId));
+      setCases(asArray(await fetchSecInvestigations(currentPropertyId)).map((r, i) => normalizeInvestigation(r, i)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load investigations');
     } finally {
@@ -206,15 +295,16 @@ const Investigations: React.FC = () => {
         fetchSecIncidents(currentPropertyId),
         fetchSecStaff(currentPropertyId),
       ]);
-      setIncidents(inc);
-      setStaff(stf);
+      setIncidents(asArray(inc).map((r, i) => normalizeIncidentRow(r, i)));
+      setStaff(asArray(stf).map((r, i) => normalizeStaffRow(r, i)));
     } catch { /* non-fatal — dropdowns stay empty */ }
   }, [currentPropertyId]);
 
   const loadDetail = useCallback(async (id: string) => {
     setDetailLoading(true);
     try {
-      setDetail(await fetchSecInvestigation(id));
+      const detail = normalizeInvestigationDetail(await fetchSecInvestigation(id));
+      if (detail) setDetail(detail);
     } catch (e: any) {
       addNotification(e?.message || 'Failed to load case detail', 'warning', 'Security');
     } finally {
@@ -237,7 +327,7 @@ const Investigations: React.FC = () => {
     total: cases.length,
     open: cases.filter(c => c.status !== 'Closed').length,
     critical: cases.filter(c => c.priority === 'Critical' && c.status !== 'Closed').length,
-    evidence: cases.reduce((sum, c) => sum + (c.evidence_count ?? 0), 0),
+    evidence: cases.reduce((sum, c) => sum + num(c.evidence_count, 0), 0),
   }), [cases]);
 
   const filtered = useMemo(() => {
@@ -246,11 +336,11 @@ const Investigations: React.FC = () => {
       const matchesStatus = filterStatus === 'all' || c.status === filterStatus;
       const matchesPriority = filterPriority === 'all' || c.priority === filterPriority;
       const matchesSearch = !q ||
-        c.id.toLowerCase().includes(q) ||
-        c.title.toLowerCase().includes(q) ||
-        (c.incident_id?.toLowerCase().includes(q) ?? false) ||
-        (c.lead_investigator?.toLowerCase().includes(q) ?? false) ||
-        (c.description?.toLowerCase().includes(q) ?? false);
+        toText(c.id).toLowerCase().includes(q) ||
+        toText(c.title).toLowerCase().includes(q) ||
+        toText(c.incident_id).toLowerCase().includes(q) ||
+        toText(c.lead_investigator).toLowerCase().includes(q) ||
+        toText(c.description).toLowerCase().includes(q);
       return matchesStatus && matchesPriority && matchesSearch;
     });
   }, [cases, filterStatus, filterPriority, search]);
@@ -266,41 +356,47 @@ const Investigations: React.FC = () => {
   const openEdit = (c: SecInvestigation) => {
     setEditing(c);
     setForm({
-      title: c.title,
-      incidentId: c.incident_id || '',
-      description: c.description || '',
-      leadInvestigator: c.lead_investigator || '',
-      priority: c.priority,
-      status: c.status,
-      targetDate: c.target_date ? c.target_date.slice(0, 10) : '',
+      title: toText(c.title),
+      incidentId: toText(c.incident_id),
+      description: toText(c.description),
+      leadInvestigator: toText(c.lead_investigator),
+      priority: (PRIORITIES as readonly string[]).includes(toText(c.priority)) ? c.priority : 'Medium',
+      status: (CASE_STATUSES as readonly string[]).includes(toText(c.status)) ? c.status : 'Open',
+      targetDate: typeof c.target_date === 'string' ? c.target_date.slice(0, 10) : '',
     });
     setShowForm(true);
   };
 
   const saveCase = async () => {
-    if (!form.title.trim()) {
+    if (!toText(form.title).trim()) {
       addNotification('Case title is required', 'warning', 'Security');
       return;
     }
     setSubmitting(true);
     try {
       const payload = {
-        title: form.title.trim(),
-        incidentId: form.incidentId || null,
-        description: form.description || null,
-        leadInvestigator: form.leadInvestigator || null,
+        title: toText(form.title).trim(),
+        incidentId: toText(form.incidentId) || null,
+        description: toText(form.description) || null,
+        leadInvestigator: toText(form.leadInvestigator) || null,
         priority: form.priority,
         status: form.status,
         targetDate: form.targetDate || null,
       };
       if (editing) {
         const res = await updateSecInvestigation(editing.id, payload);
-        setCases(prev => prev.map(c => (c.id === editing.id ? { ...res.case, witness_count: c.witness_count, evidence_count: c.evidence_count } : c)));
+        const updated = res?.case ? normalizeInvestigation(res.case, 0) : null;
+        if (updated) {
+          setCases(prev => (Array.isArray(prev) ? prev.map(c => (c.id === editing.id ? { ...updated, witness_count: c.witness_count, evidence_count: c.evidence_count } : c)) : prev));
+        }
         addNotification(`Case ${editing.id} updated`, 'task', 'Security');
       } else {
-        const created = await createSecInvestigation({ propertyId: currentPropertyId, ...payload });
-        setCases(prev => [{ ...created, witness_count: 0, evidence_count: 0 }, ...prev]);
-        addNotification(`Case ${created.id} opened`, 'task', 'Security');
+        const createdRaw = await createSecInvestigation({ propertyId: currentPropertyId, ...payload });
+        const created = createdRaw ? normalizeInvestigation(createdRaw, 0) : null;
+        if (created) {
+          setCases(prev => (Array.isArray(prev) ? [{ ...created, witness_count: 0, evidence_count: 0 }, ...prev] : [{ ...created, witness_count: 0, evidence_count: 0 }]));
+          addNotification(`Case ${created.id} opened`, 'task', 'Security');
+        }
       }
       setShowForm(false);
       setEditing(null);
@@ -316,8 +412,11 @@ const Investigations: React.FC = () => {
     setActingOn(id);
     try {
       const res = await updateSecInvestigation(id, { status });
-      setCases(prev => prev.map(c => (c.id === id ? { ...res.case, witness_count: c.witness_count, evidence_count: c.evidence_count } : c)));
-      if (detail?.case.id === id) loadDetail(id);
+      const updated = res?.case ? normalizeInvestigation(res.case, 0) : null;
+      if (updated) {
+        setCases(prev => (Array.isArray(prev) ? prev.map(c => (c.id === id ? { ...updated, witness_count: c.witness_count, evidence_count: c.evidence_count } : c)) : prev));
+        if (detail?.case.id === id) loadDetail(id);
+      }
       addNotification(`Case ${id} → ${status}`, 'task', 'Security');
     } catch (e: any) {
       addNotification(e?.message || 'Status update failed', 'warning', 'Security');
@@ -343,13 +442,13 @@ const Investigations: React.FC = () => {
   };
 
   const submitWitness = async () => {
-    if (!detail || !witnessForm.name.trim()) return;
+    if (!detail || !toText(witnessForm.name).trim()) return;
     setSubmitting(true);
     try {
       await addSecWitness(detail.case.id, {
-        name: witnessForm.name.trim(),
-        contact: witnessForm.contact || null,
-        statement: witnessForm.statement || null,
+        name: toText(witnessForm.name).trim(),
+        contact: toText(witnessForm.contact) || null,
+        statement: toText(witnessForm.statement) || null,
       });
       setWitnessForm({ name: '', contact: '', statement: '' });
       await Promise.all([loadDetail(detail.case.id), loadCases()]);
@@ -373,13 +472,13 @@ const Investigations: React.FC = () => {
   };
 
   const submitEvidence = async () => {
-    if (!detail || !evidenceForm.description.trim()) return;
+    if (!detail || !toText(evidenceForm.description).trim()) return;
     setSubmitting(true);
     try {
       await addSecEvidence(detail.case.id, {
         itemType: evidenceForm.itemType,
-        description: evidenceForm.description.trim(),
-        collectedBy: evidenceForm.collectedBy || null,
+        description: toText(evidenceForm.description).trim(),
+        collectedBy: toText(evidenceForm.collectedBy) || null,
       });
       setEvidenceForm({ itemType: 'Document', description: '', collectedBy: '' });
       await Promise.all([loadDetail(detail.case.id), loadCases()]);
@@ -403,10 +502,10 @@ const Investigations: React.FC = () => {
   };
 
   const submitNote = async () => {
-    if (!detail || !noteText.trim()) return;
+    if (!detail || !toText(noteText).trim()) return;
     setSubmitting(true);
     try {
-      await addSecCaseNote(detail.case.id, noteText.trim());
+      await addSecCaseNote(detail.case.id, toText(noteText).trim());
       setNoteText('');
       await loadDetail(detail.case.id);
       addNotification('Note added to timeline', 'task', 'Security');
@@ -493,15 +592,15 @@ const Investigations: React.FC = () => {
                   <FileSearch className="w-4 h-4 text-[var(--color-accent-operations)]" />
                 </div>
                 <div className="min-w-0">
-                  <button onClick={() => setDetailId(c.id)} className="font-mono text-xs font-bold text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{c.id}</button>
-                  <div className="text-[10px] text-slate-400 max-w-[220px] truncate">{c.title}</div>
+                  <button onClick={() => setDetailId(c.id)} className="font-mono text-xs font-bold text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{toText(c.id)}</button>
+                  <div className="text-[10px] text-slate-400 max-w-[220px] truncate">{toText(c.title)}</div>
                 </div>
               </div>,
-              c.incident_id
-                ? <span className="font-mono text-xs">{c.incident_id}</span>
+              toText(c.incident_id)
+                ? <span className="font-mono text-xs">{toText(c.incident_id)}</span>
                 : <span className="text-slate-400">—</span>,
-              c.lead_investigator || <span className="text-slate-400">Unassigned</span>,
-              <Badge tone={PRIORITY_TONE[c.priority]}>{c.priority}</Badge>,
+              toText(c.lead_investigator) || <span className="text-slate-400">Unassigned</span>,
+              <Badge tone={PRIORITY_TONE[c.priority] || 'neutral'}>{c.priority}</Badge>,
               <select
                 value={c.status}
                 onChange={e => quickStatus(c.id, e.target.value as SecCaseStatus)}
@@ -511,7 +610,7 @@ const Investigations: React.FC = () => {
                 {CASE_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
               </select>,
               <span className="text-xs text-slate-500 flex items-center gap-1"><Calendar size={11} />{fmtDate(c.target_date)}</span>,
-              <span className="text-xs flex items-center gap-1"><FolderOpen size={11} className="text-slate-400" />{c.evidence_count ?? 0} items · {c.witness_count ?? 0} wit.</span>,
+              <span className="text-xs flex items-center gap-1"><FolderOpen size={11} className="text-slate-400" />{num(c.evidence_count, 0)} items · {num(c.witness_count, 0)} wit.</span>,
               <div className="inline-flex gap-2">
                 <button onClick={() => setDetailId(c.id)} className="p-1 text-slate-400 hover:text-[var(--color-accent-operations)]" title="View"><Eye className="w-4 h-4" /></button>
                 <button onClick={() => openEdit(c)} disabled={actingOn === c.id} className="p-1 text-slate-400 hover:text-[var(--color-accent-operations)]" title="Edit"><Pencil className="w-4 h-4" /></button>
@@ -544,7 +643,7 @@ const Investigations: React.FC = () => {
           <Field label="Related Incident">
             <select className={inputClass} value={form.incidentId} onChange={e => setForm(f => ({ ...f, incidentId: e.target.value }))}>
               <option value="">None</option>
-              {incidents.map(i => <option key={i.id} value={i.id}>{i.id} — {i.category || i.incident_type} ({i.location})</option>)}
+              {incidents.map(i => <option key={toText(i.id)} value={toText(i.id)}>{toText(i.id)} — {toText(i.category || i.incident_type)} ({toText(i.location)})</option>)}
             </select>
           </Field>
           <Field label="Description">
@@ -554,7 +653,7 @@ const Investigations: React.FC = () => {
             <Field label="Lead Investigator">
               <select className={inputClass} value={form.leadInvestigator} onChange={e => setForm(f => ({ ...f, leadInvestigator: e.target.value }))}>
                 <option value="">Unassigned</option>
-                {staff.map(s => <option key={s.id} value={s.name}>{s.name} — {s.role}</option>)}
+                {staff.map(s => <option key={toText(s.id)} value={toText(s.name)}>{toText(s.name)} — {toText(s.role)}</option>)}
               </select>
             </Field>
             <Field label="Priority">
@@ -580,8 +679,8 @@ const Investigations: React.FC = () => {
       <ModalSystem
         isOpen={!!detailId}
         onClose={() => { setDetailId(null); setDetail(null); }}
-        title={detail ? `Case ${detail.case.id}` : 'Case Detail'}
-        subtitle={detail?.case.title}
+        title={detail ? `Case ${toText(detail.case?.id)}` : 'Case Detail'}
+        subtitle={toText(detail?.case?.title)}
         variant="info"
         size="xl"
         showFooter={false}
@@ -590,17 +689,17 @@ const Investigations: React.FC = () => {
           <div className="space-y-6">
             {/* Header info */}
             <div className="flex items-center gap-2 flex-wrap">
-              <Badge tone={PRIORITY_TONE[detail.case.priority]}>{detail.case.priority}</Badge>
-              <Badge tone={STATUS_TONE[detail.case.status]}>{detail.case.status}</Badge>
-              {detail.case.incident_id && <Badge tone="neutral">Incident {detail.case.incident_id}</Badge>}
+              <Badge tone={PRIORITY_TONE[detail.case.priority] || 'neutral'}>{detail.case.priority}</Badge>
+              <Badge tone={STATUS_TONE[detail.case.status] || 'neutral'}>{detail.case.status}</Badge>
+              {toText(detail.case.incident_id) && <Badge tone="neutral">Incident {toText(detail.case.incident_id)}</Badge>}
             </div>
-            {detail.case.description && (
-              <p className="text-sm text-slate-700 dark:text-slate-300">{detail.case.description}</p>
+            {toText(detail.case.description) && (
+              <p className="text-sm text-slate-700 dark:text-slate-300">{toText(detail.case.description)}</p>
             )}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Lead Investigator</p>
-                <p className="font-medium text-slate-900 dark:text-white">{detail.case.lead_investigator || 'Unassigned'}</p>
+                <p className="font-medium text-slate-900 dark:text-white">{toText(detail.case.lead_investigator) || 'Unassigned'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Opened</p>
@@ -633,9 +732,9 @@ const Investigations: React.FC = () => {
                   {detail.witnesses.map(w => (
                     <div key={w.id} className="flex items-start justify-between gap-2 p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60">
                       <div className="min-w-0">
-                        <p className="text-sm font-medium text-slate-900 dark:text-white">{w.name}</p>
-                        {w.contact && <p className="text-xs text-slate-500">{w.contact}</p>}
-                        {w.statement && <p className="text-xs text-slate-400 mt-0.5 italic">"{w.statement}"</p>}
+                        <p className="text-sm font-medium text-slate-900 dark:text-white">{toText(w.name) || '—'}</p>
+                        {toText(w.contact) && <p className="text-xs text-slate-500">{toText(w.contact)}</p>}
+                        {toText(w.statement) && <p className="text-xs text-slate-400 mt-0.5 italic">"{toText(w.statement)}"</p>}
                       </div>
                       <button onClick={() => removeWitness(w.id)} className="p-1 text-slate-400 hover:text-[var(--color-danger)]" title="Remove"><Trash2 size={13} /></button>
                     </div>
@@ -665,8 +764,8 @@ const Investigations: React.FC = () => {
                         <div className="flex items-start gap-2 min-w-0">
                           <EvIcon className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
                           <div className="min-w-0">
-                            <p className="text-sm font-medium text-slate-900 dark:text-white">{ev.description}</p>
-                            <p className="text-xs text-slate-500">{ev.item_type}{ev.collected_by ? ` · ${ev.collected_by}` : ''} · {fmtDate(ev.collected_at)}</p>
+                            <p className="text-sm font-medium text-slate-900 dark:text-white">{toText(ev.description)}</p>
+                            <p className="text-xs text-slate-500">{toText(ev.item_type)}{toText(ev.collected_by) ? ` · ${toText(ev.collected_by)}` : ''} · {fmtDate(ev.collected_at)}</p>
                           </div>
                         </div>
                         <button onClick={() => removeEvidence(ev.id)} className="p-1 text-slate-400 hover:text-[var(--color-danger)]" title="Remove"><Trash2 size={13} /></button>
@@ -701,10 +800,10 @@ const Investigations: React.FC = () => {
                       {idx < detail.activities.length - 1 && <div className="w-0.5 flex-1 bg-slate-200 dark:bg-slate-700" />}
                     </div>
                     <div className="pb-4 min-w-0">
-                      <p className="text-sm font-medium text-slate-900 dark:text-white">{a.activity_type}</p>
-                      <p className="text-xs text-slate-500">{a.description}</p>
+                      <p className="text-sm font-medium text-slate-900 dark:text-white">{toText(a.activity_type)}</p>
+                      <p className="text-xs text-slate-500">{toText(a.description)}</p>
                       <p className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1">
-                        <Clock size={10} />{fmtDateTime(a.created_at)}{a.actor ? ` · ${a.actor}` : ''}
+                        <Clock size={10} />{fmtDateTime(a.created_at)}{a.actor ? ` · ${toText(a.actor)}` : ''}
                       </p>
                     </div>
                   </div>
@@ -737,7 +836,7 @@ const Investigations: React.FC = () => {
         onClose={() => setDeleteTarget(null)}
         onConfirm={removeCase}
         title="Delete Case"
-        subtitle={deleteTarget ? `Permanently delete case ${deleteTarget.id} and its witnesses, evidence, and timeline?` : ''}
+        subtitle={deleteTarget ? `Permanently delete case ${toText(deleteTarget.id)} and its witnesses, evidence, and timeline?` : ''}
         variant="confirm"
         loading={actingOn === deleteTarget?.id}
         confirmLabel="Delete"

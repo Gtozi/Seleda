@@ -11,10 +11,28 @@ interface InfrastructureCategoryProps {
   departments?: string[];
 }
 
+// ── Data hardening helpers ──────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'floors', 'departments']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const toTextArray = (v: any): string[] =>
+  asArray(v).map(toText).filter(s => s.length > 0);
+
 export default function InfrastructureCategory({
   floors,
   departments,
 }: InfrastructureCategoryProps) {
+  const safeFloors = toTextArray(floors);
+  const safeDepartments = toTextArray(departments);
   return (
     <div className="space-y-6 animate-fade-in">
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-8 rounded-[32px] shadow-sm space-y-8">
@@ -32,7 +50,7 @@ export default function InfrastructureCategory({
           <div className="space-y-6">
             <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest border-l-2 border-indigo-500 pl-3">Vertical Layout (Floors)</h4>
             <div className="grid grid-cols-2 gap-4">
-              {floors?.map((f: string, i: number) => (
+              {safeFloors.map((f: string, i: number) => (
                 <div key={i} className="p-4 bg-slate-50 dark:bg-slate-950 rounded-2xl border dark:border-slate-850 flex items-center gap-3">
                   <Layers size={14} className="text-indigo-400" />
                   <span className="text-xs font-bold text-slate-700 dark:text-slate-300">{f}</span>
@@ -44,7 +62,7 @@ export default function InfrastructureCategory({
           <div className="space-y-6">
             <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest border-l-2 border-emerald-500 pl-3">Operating Departments</h4>
             <div className="space-y-3">
-              {departments?.map((dept: string, i: number) => (
+              {safeDepartments.map((dept: string, i: number) => (
                 <div key={i} className="p-4 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-2xl flex justify-between items-center shadow-xs">
                   <div className="flex items-center gap-3">
                     <Briefcase size={14} className="text-emerald-500" />

@@ -83,6 +83,68 @@ const EMPLOYMENT_TONE: Record<string, StatusTone> = {
 
 const DEPARTMENTS_FALLBACK = ['Front Office', 'Housekeeping', 'Food & Beverage', 'Engineering'];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'employees', 'departments', 'staff']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const nullableText = (v: any): string | null => { const t = toText(v); return t ? t : null; };
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const numOrNull = (v: any): number | null => { if (v == null || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
+const toTextArray = (v: any): string[] => asArray(v).map((x) => toText(x)).filter(Boolean);
+
+const EMP_STATUSES = ['Active', 'On Leave', 'Inactive', 'Terminated'] as const;
+const EMP_TYPES = ['Full-time', 'Part-time', 'Contract'] as const;
+
+const pick = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const t = toText(v);
+  return (allowed as readonly string[]).includes(t) ? (t as T) : fallback;
+};
+
+const normalizeEmployee = (e: any, i: number): Employee => {
+  const o = asObject(e);
+  const dept = asObject(o.department);
+  const pos = asObject(o.position);
+  const name = toText(o.name ?? o.full_name ?? o.employee_name ?? o.staff_name);
+  return {
+    id: toText(o.id) || `emp-${i}`,
+    employee_number: nullableText(o.employee_number ?? o.employeeNumber ?? o.employee_id ?? o.staff_id),
+    name: name || 'Unknown',
+    email: nullableText(o.email),
+    phone: nullableText(o.phone ?? o.phone_number),
+    department: nullableText(dept.name ?? o.department ?? o.department_name ?? o.department_scope),
+    position: nullableText(pos.title ?? o.position ?? o.position_title ?? o.job_title ?? pos.name),
+    status: pick(o.status, EMP_STATUSES, 'Active'),
+    hire_date: nullableText(o.hire_date ?? o.hireDate ?? o.start_date),
+    salary: numOrNull(o.salary ?? o.base_salary ?? o.baseSalary),
+    gender: nullableText(o.gender),
+    date_of_birth: nullableText(o.date_of_birth ?? o.dateOfBirth ?? o.dob),
+    nationality: nullableText(o.nationality),
+    employment_type: nullableText(o.employment_type ?? o.employmentType ?? o.contract_type),
+    avatar_initials: nullableText(o.avatar_initials ?? o.avatarInitials ?? o.initials),
+    property_id: nullableText(o.property_id ?? o.propertyId),
+  };
+};
+
+const normalizeStats = (s: any): Stats => {
+  const o = asObject(s);
+  return {
+    totalEmployees: num(o.totalEmployees ?? o.total_employees ?? o.total),
+    activeEmployees: num(o.activeEmployees ?? o.active_employees),
+    onLeave: num(o.onLeave ?? o.on_leave),
+    departments: num(o.departments ?? o.department_count),
+  };
+};
+
 // ── Auth headers ─────────────────────────────────────────────────────────
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
@@ -158,8 +220,9 @@ const EmployeeDirectory = () => {
       const qs = params.toString() ? `?${params.toString()}` : '';
       const res = await fetch(`/api/hr-portal/employees/${currentPropertyId}${qs}`, { headers: authHeaders() });
       if (!res.ok) throw new Error(`Failed to load employees (${res.status})`);
-      const data = (await res.json()) as { employees: Employee[] };
-      setEmployees(data.employees || []);
+      const data: any = await res.json().catch(() => null);
+      const raw = asObject(data);
+      setEmployees(asArray(raw.employees ?? data).map(normalizeEmployee));
     } catch (e: any) {
       setError(e?.message || 'Failed to load employees');
       addNotification('Failed to load employees', 'warning', 'HR');
@@ -172,7 +235,11 @@ const EmployeeDirectory = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/employees/statistics/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setStats(await res.json());
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setStats(normalizeStats(raw.stats ?? body));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -181,8 +248,10 @@ const EmployeeDirectory = () => {
     try {
       const res = await fetch(`/api/hr-portal/employees/meta/departments/${currentPropertyId}`, { headers: authHeaders() });
       if (res.ok) {
-        const data = (await res.json()) as { departments: string[] };
-        if (data.departments && data.departments.length > 0) setDepartments(data.departments);
+        const data: any = await res.json().catch(() => null);
+        const raw = asObject(data);
+        const depts = toTextArray(raw.departments ?? data);
+        if (depts.length > 0) setDepartments(depts);
       }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);

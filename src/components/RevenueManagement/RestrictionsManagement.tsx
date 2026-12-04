@@ -8,10 +8,66 @@ import { rmsGet, rmsRequest } from '../../services/rmsService';
 
 const API = '/api/rms-portal/restrictions-management';
 
+// ── Response normalization helpers (malformed/null API safety) ────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'restrictions', 'alerts']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const nullableNum = (v: any): number | null => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = typeof v === 'number' ? v : parseFloat(String(v));
+  return Number.isFinite(n) ? n : null;
+};
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t || null;
+};
 
 type RestrictionType = 'los' | 'cta' | 'ctd' | 'stopsell' | 'rate' | 'booking';
 type Restriction = { id: string; restriction_type: RestrictionType; room_type: string; dates: string; min_nights: number | null; max_nights: number | null; reason: string | null; min_rate: number | null; max_rate: number | null; min_advance: number | null; max_advance: number | null; active: boolean };
 type Alert = { id: string; alert_type: 'warning' | 'info' | 'error'; message: string; date_range: string | null; active: boolean };
+
+const RESTRICTION_TYPES: RestrictionType[] = ['los', 'cta', 'ctd', 'stopsell', 'rate', 'booking'];
+const ALERT_TYPES = ['warning', 'info', 'error'] as const;
+const normalizeRestriction = (r: any, i: number): Restriction => {
+  const o = asObject(r);
+  const t = toText(o.restriction_type).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `restriction-${i}`,
+    restriction_type: (RESTRICTION_TYPES as string[]).includes(t) ? (t as RestrictionType) : 'los',
+    room_type: toText(o.room_type),
+    dates: toText(o.dates) || 'All dates',
+    min_nights: nullableNum(o.min_nights),
+    max_nights: nullableNum(o.max_nights),
+    reason: nullableText(o.reason),
+    min_rate: nullableNum(o.min_rate),
+    max_rate: nullableNum(o.max_rate),
+    min_advance: nullableNum(o.min_advance),
+    max_advance: nullableNum(o.max_advance),
+    active: !!o.active,
+  } as Restriction;
+};
+const normalizeAlert = (a: any, i: number): Alert => {
+  const o = asObject(a);
+  const t = toText(o.alert_type).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `alert-${i}`,
+    alert_type: (ALERT_TYPES as readonly string[]).includes(t) ? (t as Alert['alert_type']) : 'info',
+    message: toText(o.message),
+    date_range: nullableText(o.date_range),
+    active: !!o.active,
+  } as Alert;
+};
 
 const restrictionLabels: Record<RestrictionType, string> = {
   los: 'Length of Stay (MinLOS/MaxLOS)',
@@ -43,7 +99,9 @@ export default function RestrictionsManagement() {
     setLoading(true); setError(null);
     try {
       const json = await rmsGet(API, { propertyId: currentPropertyId });
-      setRestrictions(json.restrictions || []); setAlerts(json.alerts || []);
+      const o = asObject(json);
+      setRestrictions(asArray(o.restrictions ?? (Array.isArray(json) ? json : null)).map(normalizeRestriction));
+      setAlerts(asArray(o.alerts).map(normalizeAlert));
     } catch (e: any) { setError(e.message || 'Failed to load restrictions'); }
     finally { setLoading(false); }
   }, [currentPropertyId]);

@@ -47,6 +47,67 @@ interface Payment {
   status: 'Completed' | 'Pending' | 'Failed' | 'Refunded';
 }
 
+const PAYMENT_TYPES = ['CreditCard', 'DebitCard', 'MobileWallet', 'BankTransfer', 'CorporateAccount', 'GiftCard'] as const;
+const PAYMENT_STATUSES = ['Completed', 'Pending', 'Failed', 'Refunded'] as const;
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'methods', 'payments']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? (s as T) : fallback;
+};
+
+const normalizePaymentMethod = (m: any, i: number): PaymentMethod => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `method-${i}`,
+    type: pickEnum(o.type ?? o.method_type ?? o.methodType, PAYMENT_TYPES, 'CreditCard'),
+    name: toText(o.name ?? o.label ?? o.cardholder_name ?? o.cardholderName) || 'Payment Method',
+    lastFour: toText(o.lastFour ?? o.last_four ?? o.lastFourDigits) || null,
+    expiryDate: toText(o.expiryDate ?? o.expiry_date ?? o.expiry) || null,
+    isDefault: o.isDefault === true || o.is_default === true,
+  } as PaymentMethod;
+};
+
+const normalizePayment = (p: any, i: number): Payment => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `payment-${i}`,
+    amount: num(o.amount ?? o.total ?? o.amount_paid),
+    date: toText(o.date ?? o.paid_at ?? o.created_at ?? o.createdAt),
+    description: toText(o.description ?? o.memo ?? o.charge_description ?? o.category) || 'Payment',
+    method: toText(o.method ?? o.method_name ?? o.payment_method) || null,
+    reference: toText(o.reference ?? o.reference_number ?? o.transaction_id ?? o.receipt_number) || null,
+    status: pickEnum(o.status, PAYMENT_STATUSES, 'Completed'),
+  } as Payment;
+};
+
+function formatPaymentDate(value: string): string {
+  if (!value) return '';
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleDateString();
+}
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -87,10 +148,10 @@ const WalletPaymentsModule: React.FC<WalletPaymentsModuleProps> = ({
       const res = await fetch(`/api/guest-portal/wallet/${encodeURIComponent(guestId)}${qs}`, {
         headers: authHeaders(), credentials: 'include',
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Failed to load wallet (${res.status})`);
-      setPaymentMethods(payload.methods || []);
-      setPayments(payload.payments || []);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Failed to load wallet (${res.status})`);
+      setPaymentMethods(asArray(payload.methods ?? payload.payment_methods ?? payload.data).map((m, i) => normalizePaymentMethod(m, i)));
+      setPayments(asArray(payload.payments ?? payload.history ?? payload.data).map((p, i) => normalizePayment(p, i)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load wallet');
     } finally {
@@ -132,8 +193,8 @@ const WalletPaymentsModule: React.FC<WalletPaymentsModuleProps> = ({
         credentials: 'include',
         body: JSON.stringify({ reservationId: reservationId || undefined }),
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Failed (${res.status})`);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Failed (${res.status})`);
       setPaymentMethods(prev => prev.map(pm => ({ ...pm, isDefault: pm.id === paymentMethodId })));
     } catch (e: any) {
       setError(e?.message || 'Could not set default');
@@ -152,8 +213,8 @@ const WalletPaymentsModule: React.FC<WalletPaymentsModuleProps> = ({
         credentials: 'include',
         body: JSON.stringify({ reservationId: reservationId || undefined }),
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Delete failed (${res.status})`);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Delete failed (${res.status})`);
       await loadData();
     } catch (e: any) {
       setError(e?.message || 'Could not remove payment method');
@@ -187,8 +248,8 @@ const WalletPaymentsModule: React.FC<WalletPaymentsModuleProps> = ({
           expiry: newPaymentMethod.expiryDate || undefined,
         }),
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Failed (${res.status})`);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Failed (${res.status})`);
       setShowAddPaymentModal(false);
       setNewPaymentMethod({ type: 'CreditCard', name: '', lastFour: '', expiryDate: '' });
       await loadData();
@@ -321,7 +382,7 @@ const WalletPaymentsModule: React.FC<WalletPaymentsModuleProps> = ({
                 <div>
                   <div className="font-medium text-slate-900 dark:text-white">{payment.description}</div>
                   <div className="text-sm text-slate-600 dark:text-slate-400">
-                    {[payment.method, new Date(payment.date).toLocaleDateString(), payment.reference]
+                    {[payment.method, formatPaymentDate(payment.date), payment.reference]
                       .filter(Boolean).join(' • ')}
                   </div>
                 </div>

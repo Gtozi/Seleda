@@ -43,6 +43,50 @@ function authHeaders(json = false): Record<string, string> {
   return headers;
 }
 
+// ── API response normalization helpers ──────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'rules', 'employees', 'loans', 'cases', 'departments', 'positions', 'teams', 'approvals', 'roster', 'reviews', 'recruitment', 'requests', 'balances', 'runs', 'payslips', 'incidents', 'training', 'plans', 'history', 'sessions', 'probation', 'checklists', 'documents']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, d = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v));
+  return Number.isFinite(n) ? n : d;
+};
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const EMPLOYMENT_TYPES = ['Full-time', 'Part-time', 'Contract', 'All'] as const;
+
+const normalizeRule = (a: any, i: number): AccrualRule => {
+  const o = asObject(a);
+  const emp = toText(o.employment_type ?? o.employmentType);
+  return {
+    ...o,
+    id: toText(o.id) || `rule-${i}`,
+    property_id: toText(o.property_id ?? o.propertyId),
+    leave_type: toText(o.leave_type ?? o.leaveType),
+    employment_type: (EMPLOYMENT_TYPES as readonly string[]).includes(emp) ? (emp as AccrualRule['employment_type']) : 'All',
+    monthly_accrual_days: num(o.monthly_accrual_days ?? o.monthlyAccrualDays),
+    max_carry_forward: num(o.max_carry_forward ?? o.maxCarryForward),
+    encashable: Boolean(o.encashable),
+    is_active: o.is_active !== undefined ? Boolean(o.is_active) : o.isActive !== undefined ? Boolean(o.isActive) : true,
+  };
+};
+
 const inputCls = 'px-3 py-2 bg-slate-50 dark:bg-slate-850 border border-gray-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:ring-1 focus:ring-indigo-500 font-sans';
 
 const LeaveAccrual = () => {
@@ -69,7 +113,7 @@ const LeaveAccrual = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/lifecycle/accrual/rules/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setRules(((await res.json()) as { rules: AccrualRule[] }).rules || []);
+      if (res.ok) setRules(asArray(await res.json()).map(normalizeRule));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -120,9 +164,9 @@ const LeaveAccrual = () => {
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        notify(`Accrual run for ${runPeriod}: ${data.processed} balances updated`);
+        notify(`Accrual run for ${runPeriod}: ${num(asObject(data).processed)} balances updated`);
       } else {
-        notify(data.error || 'Run failed', 'warning');
+        notify(toText(asObject(data).error) || 'Run failed', 'warning');
       }
     } catch {
       notify('Network error', 'warning');
@@ -155,8 +199,8 @@ const LeaveAccrual = () => {
         setShowCreate(false);
         refresh();
       } else {
-        const err = await res.json().catch(() => ({}));
-        notify(err.error || 'Failed to create rule', 'warning');
+        const err = asObject(await res.json().catch(() => ({})));
+        notify(toText(err.error) || 'Failed to create rule', 'warning');
       }
     } catch {
       notify('Network error', 'warning');

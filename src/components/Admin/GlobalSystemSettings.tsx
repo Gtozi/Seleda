@@ -27,6 +27,51 @@ const TAB_META: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
 const inputCls = 'w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-900 border border-gray-200 dark:border-slate-700 rounded-xl text-sm text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-operations)]';
 const labelCls = 'text-xs font-medium text-gray-600 dark:text-gray-400 block mb-1.5';
 
+// ── API response hardening helpers ──────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'locales', 'languages', 'templates', 'emailTemplates']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, d = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : d;
+};
+
+const toTextArray = (v: any): string[] =>
+  asArray(v).map(toText).filter(s => s.length > 0);
+
+const normalizeLocale = (l: any) => {
+  const o = asObject(l);
+  return { code: toText(o.code ?? o.locale ?? o.language), name: toText(o.name ?? o.label) || toText(o.code), nativeName: toText(o.nativeName ?? o.native_name) || undefined };
+};
+
+const boolOr = (v: any, d: boolean): boolean =>
+  v == null ? d : v === true || v === 'true' || v === 1 || v === '1';
+
+const normalizeEmailTemplate = (t: any, i: number): EmailTemplate => {
+  const o = asObject(t);
+  return {
+    ...o,
+    id: toText(o.id) || `tpl-${i}`,
+    name: toText(o.name ?? o.template_name ?? o.key),
+    subject: toText(o.subject),
+    body: toText(o.body ?? o.html ?? o.content),
+    enabled: o.enabled !== false && o.enabled !== 'false',
+    variables: toTextArray(o.variables),
+  } as EmailTemplate;
+};
+
 export default function GlobalSystemSettings() {
   const [activeTab, setActiveTab] = useState<SettingsTab>('localization');
 
@@ -53,12 +98,12 @@ function LocalizationModule() {
   const { globalHotelSettings, submitGlobalSettingsChange, updateGlobalSettings } = useERP();
   const [locales, setLocales] = useState<{ code: string; name: string; nativeName?: string }[]>([]);
   const [form, setForm] = useState({
-    timezone: globalHotelSettings.timezone || 'Africa/Addis_Ababa',
-    dateFormat: globalHotelSettings.dateFormat || 'YYYY-MM-DD',
-    language: globalHotelSettings.defaultLanguage || 'en',
-    currency: globalHotelSettings.baseCurrency || 'USD',
-    exchangeRate: globalHotelSettings.exchangeRate || 1,
-    exchangeRateSourceUrl: globalHotelSettings.exchangeRateSourceUrl || '',
+    timezone: toText(globalHotelSettings?.timezone) || 'Africa/Addis_Ababa',
+    dateFormat: toText(globalHotelSettings?.dateFormat) || 'YYYY-MM-DD',
+    language: toText(globalHotelSettings?.defaultLanguage) || 'en',
+    currency: toText(globalHotelSettings?.baseCurrency) || 'USD',
+    exchangeRate: num(globalHotelSettings?.exchangeRate, 1) || 1,
+    exchangeRateSourceUrl: toText(globalHotelSettings?.exchangeRateSourceUrl),
   });
   const [saveStatus, setSaveStatus] = useState<'idle' | 'success'>('idle');
   const [liveRateStatus, setLiveRateStatus] = useState<{ loading: boolean; info?: string; error?: string }>({ loading: false });
@@ -67,22 +112,21 @@ function LocalizationModule() {
     fetch('/api/admin/control/runtime/locales', { credentials: 'include' })
       .then(r => r.ok ? r.json() : { locales: [] })
       .then(d => {
-        const rows = Array.isArray(d?.locales) ? d.locales : [];
-        setLocales(rows.map((l: any) => ({ code: l.code, name: l.name, nativeName: l.nativeName })));
+        setLocales(asArray(d?.locales ?? d).map(normalizeLocale).filter(l => l.code));
       })
       .catch(() => {});
   }, []);
 
   React.useEffect(() => {
     setForm({
-      timezone: globalHotelSettings.timezone || 'Africa/Addis_Ababa',
-      dateFormat: globalHotelSettings.dateFormat || 'YYYY-MM-DD',
-      language: globalHotelSettings.defaultLanguage || 'en',
-      currency: globalHotelSettings.baseCurrency || 'USD',
-      exchangeRate: globalHotelSettings.exchangeRate || 1,
-      exchangeRateSourceUrl: globalHotelSettings.exchangeRateSourceUrl || '',
+      timezone: toText(globalHotelSettings?.timezone) || 'Africa/Addis_Ababa',
+      dateFormat: toText(globalHotelSettings?.dateFormat) || 'YYYY-MM-DD',
+      language: toText(globalHotelSettings?.defaultLanguage) || 'en',
+      currency: toText(globalHotelSettings?.baseCurrency) || 'USD',
+      exchangeRate: num(globalHotelSettings?.exchangeRate, 1) || 1,
+      exchangeRateSourceUrl: toText(globalHotelSettings?.exchangeRateSourceUrl),
     });
-  }, [globalHotelSettings.timezone, globalHotelSettings.dateFormat, globalHotelSettings.defaultLanguage, globalHotelSettings.baseCurrency, globalHotelSettings.exchangeRate, globalHotelSettings.exchangeRateSourceUrl]);
+  }, [globalHotelSettings?.timezone, globalHotelSettings?.dateFormat, globalHotelSettings?.defaultLanguage, globalHotelSettings?.baseCurrency, globalHotelSettings?.exchangeRate, globalHotelSettings?.exchangeRateSourceUrl]);
 
   const languageOptions = locales.length > 0 ? locales : [{ code: 'en', name: 'English' }];
 
@@ -96,18 +140,20 @@ function LocalizationModule() {
         body: JSON.stringify({ sourceUrl: form.exchangeRateSourceUrl.trim() }),
       });
       const json = await resp.json().catch(() => ({}));
-      if (!resp.ok || !json.rate) {
-        setLiveRateStatus({ loading: false, error: json.error || 'Failed to fetch live exchange rate' });
+      const rate = num(asObject(json).rate, NaN);
+      if (!resp.ok || !Number.isFinite(rate)) {
+        setLiveRateStatus({ loading: false, error: toText(asObject(json).error) || 'Failed to fetch live exchange rate' });
         return;
       }
-      setForm(f => ({ ...f, exchangeRate: json.rate }));
+      const provider = toText(asObject(json).provider);
+      setForm(f => ({ ...f, exchangeRate: rate }));
       updateGlobalSettings({
-        exchangeRate: json.rate,
+        exchangeRate: rate,
         exchangeRateSourceUrl: form.exchangeRateSourceUrl.trim(),
       });
       setLiveRateStatus({
         loading: false,
-        info: `1 USD = ${json.rate} ETB (from ${json.provider})`,
+        info: `1 USD = ${rate} ETB${provider ? ` (from ${provider})` : ''}`,
       });
     } catch (err: any) {
       setLiveRateStatus({ loading: false, error: err?.message || 'Network error' });
@@ -229,27 +275,27 @@ function LocalizationModule() {
 function NightAuditModule() {
   const { globalHotelSettings, submitGlobalSettingsChange } = useERP();
   const [form, setForm] = useState({
-    autoNightAuditTime: globalHotelSettings.autoNightAuditTime || '02:00',
-    enableAutoNightAudit: !!globalHotelSettings.autoNightAuditTime,
-    postRoomCharges: globalHotelSettings.nightAuditPostRoomCharges ?? true,
-    generateDailySummary: globalHotelSettings.nightAuditGenerateSummary ?? true,
-    autoCheckinReminders: globalHotelSettings.nightAuditCheckinReminders ?? true,
+    autoNightAuditTime: toText(globalHotelSettings?.autoNightAuditTime) || '02:00',
+    enableAutoNightAudit: !!toText(globalHotelSettings?.autoNightAuditTime),
+    postRoomCharges: boolOr(globalHotelSettings?.nightAuditPostRoomCharges, true),
+    generateDailySummary: boolOr(globalHotelSettings?.nightAuditGenerateSummary, true),
+    autoCheckinReminders: boolOr(globalHotelSettings?.nightAuditCheckinReminders, true),
   });
   const [saveStatus, setSaveStatus] = useState<'idle' | 'success'>('idle');
 
   React.useEffect(() => {
     setForm({
-      autoNightAuditTime: globalHotelSettings.autoNightAuditTime || '02:00',
-      enableAutoNightAudit: !!globalHotelSettings.autoNightAuditTime,
-      postRoomCharges: globalHotelSettings.nightAuditPostRoomCharges ?? true,
-      generateDailySummary: globalHotelSettings.nightAuditGenerateSummary ?? true,
-      autoCheckinReminders: globalHotelSettings.nightAuditCheckinReminders ?? true,
+      autoNightAuditTime: toText(globalHotelSettings?.autoNightAuditTime) || '02:00',
+      enableAutoNightAudit: !!toText(globalHotelSettings?.autoNightAuditTime),
+      postRoomCharges: boolOr(globalHotelSettings?.nightAuditPostRoomCharges, true),
+      generateDailySummary: boolOr(globalHotelSettings?.nightAuditGenerateSummary, true),
+      autoCheckinReminders: boolOr(globalHotelSettings?.nightAuditCheckinReminders, true),
     });
   }, [
-    globalHotelSettings.autoNightAuditTime,
-    globalHotelSettings.nightAuditPostRoomCharges,
-    globalHotelSettings.nightAuditGenerateSummary,
-    globalHotelSettings.nightAuditCheckinReminders,
+    globalHotelSettings?.autoNightAuditTime,
+    globalHotelSettings?.nightAuditPostRoomCharges,
+    globalHotelSettings?.nightAuditGenerateSummary,
+    globalHotelSettings?.nightAuditCheckinReminders,
   ]);
 
   const handleSave = () => {
@@ -305,27 +351,28 @@ function NightAuditModule() {
 
 function SystemModule() {
   const { globalHotelSettings, submitGlobalSettingsChange } = useERP();
-  const boundaries = globalHotelSettings.superAdminBoundaries;
+  const boundaries = asObject(globalHotelSettings?.superAdminBoundaries);
+  const platformMaintenance = boolOr(boundaries.platformMaintenanceMode, false);
   const [form, setForm] = useState({
-    maintenanceMode: globalHotelSettings.maintenanceMode ?? false,
+    maintenanceMode: globalHotelSettings?.maintenanceMode ?? false,
     maintenanceMessage:
-      globalHotelSettings.maintenanceMessage ??
+      toText(globalHotelSettings?.maintenanceMessage) ||
       'The system is undergoing scheduled maintenance. Some features may be temporarily unavailable.',
-    sessionTimeout: globalHotelSettings.sessionTimeout ?? 30,
-    hotelLogo: globalHotelSettings.hotelLogo ?? '',
+    sessionTimeout: num(globalHotelSettings?.sessionTimeout, 30),
+    hotelLogo: toText(globalHotelSettings?.hotelLogo),
   });
   const [saveStatus, setSaveStatus] = useState<'idle' | 'success'>('idle');
 
   React.useEffect(() => {
     setForm({
-      maintenanceMode: globalHotelSettings.maintenanceMode ?? false,
+      maintenanceMode: globalHotelSettings?.maintenanceMode ?? false,
       maintenanceMessage:
-        globalHotelSettings.maintenanceMessage ??
+        toText(globalHotelSettings?.maintenanceMessage) ||
         'The system is undergoing scheduled maintenance. Some features may be temporarily unavailable.',
-      sessionTimeout: globalHotelSettings.sessionTimeout ?? 30,
-      hotelLogo: globalHotelSettings.hotelLogo ?? '',
+      sessionTimeout: num(globalHotelSettings?.sessionTimeout, 30),
+      hotelLogo: toText(globalHotelSettings?.hotelLogo),
     });
-  }, [globalHotelSettings.maintenanceMode, globalHotelSettings.maintenanceMessage, globalHotelSettings.sessionTimeout, globalHotelSettings.hotelLogo]);
+  }, [globalHotelSettings?.maintenanceMode, globalHotelSettings?.maintenanceMessage, globalHotelSettings?.sessionTimeout, globalHotelSettings?.hotelLogo]);
 
   const handleSave = () => {
     submitGlobalSettingsChange(
@@ -365,8 +412,8 @@ function SystemModule() {
       >
         <div className="flex items-center gap-4">
           <div className="w-14 h-14 rounded-xl border border-gray-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex items-center justify-center overflow-hidden shrink-0">
-            {form.hotelLogo ? (
-              <img src={form.hotelLogo} alt="Subdomain logo" className="w-full h-full object-contain p-1" />
+            {toText(form.hotelLogo) ? (
+              <img src={toText(form.hotelLogo)} alt="Subdomain logo" className="w-full h-full object-contain p-1" />
             ) : (
               <Building2 size={22} className="text-slate-400" />
             )}
@@ -402,9 +449,9 @@ function SystemModule() {
             </div>
             <input
               type="url"
-              value={form.hotelLogo.startsWith('data:') ? '' : form.hotelLogo}
+              value={toText(form.hotelLogo).startsWith('data:') ? '' : toText(form.hotelLogo)}
               onChange={(e) => setForm(f => ({ ...f, hotelLogo: e.target.value }))}
-              placeholder={form.hotelLogo.startsWith('data:') ? 'Uploaded image (paste URL to replace)' : 'https://... or upload an image'}
+              placeholder={toText(form.hotelLogo).startsWith('data:') ? 'Uploaded image (paste URL to replace)' : 'https://... or upload an image'}
               className={inputCls}
             />
           </div>
@@ -425,9 +472,9 @@ function SystemModule() {
       >
         <ToggleRow
           label="Enable maintenance mode"
-          description={boundaries?.platformMaintenanceMode ? 'Locked ON by Super Admin platform maintenance.' : 'Displays a banner to every signed-in user in this subdomain. Administrators retain full access.'}
-          enabled={boundaries?.platformMaintenanceMode ? true : form.maintenanceMode}
-          onChange={v => !boundaries?.platformMaintenanceMode && setForm(f => ({ ...f, maintenanceMode: v }))}
+          description={platformMaintenance ? 'Locked ON by Super Admin platform maintenance.' : 'Displays a banner to every signed-in user in this subdomain. Administrators retain full access.'}
+          enabled={platformMaintenance ? true : form.maintenanceMode}
+          onChange={v => !platformMaintenance && setForm(f => ({ ...f, maintenanceMode: v }))}
         />
         <div className="mt-3">
           <label className={labelCls}>Banner message</label>
@@ -445,8 +492,8 @@ function SystemModule() {
           <div>
             <p className="text-sm font-bold text-gray-900 dark:text-white">Idle session timeout</p>
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-              {boundaries?.maxSessionTimeout
-                ? `Minutes of inactivity before sign-out (Super Admin cap: ${boundaries.maxSessionTimeout} min).`
+              {num(boundaries?.maxSessionTimeout, 0)
+                ? `Minutes of inactivity before sign-out (Super Admin cap: ${num(boundaries?.maxSessionTimeout)} min).`
                 : 'Minutes of inactivity before users are signed out.'}
             </p>
           </div>
@@ -454,7 +501,7 @@ function SystemModule() {
             <input
               type="number"
               min={5}
-              max={boundaries?.maxSessionTimeout || 480}
+              max={num(boundaries?.maxSessionTimeout, 0) || 480}
               value={form.sessionTimeout}
               onChange={e => setForm(f => ({ ...f, sessionTimeout: Number(e.target.value) }))}
               className="w-24 px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-gray-200 dark:border-slate-700 rounded-xl text-sm font-bold text-right text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-operations)]"
@@ -471,7 +518,7 @@ type EmailTemplate = NonNullable<GlobalHotelSettings['emailTemplates']>[number];
 
 function EmailTemplatesModule() {
   const { globalHotelSettings, submitGlobalSettingsChange } = useERP();
-  const dbTemplates = globalHotelSettings.emailTemplates || [];
+  const dbTemplates = asArray(globalHotelSettings?.emailTemplates).map(normalizeEmailTemplate);
   const [templates, setTemplates] = useState<EmailTemplate[]>(dbTemplates);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'success'>('idle');
@@ -483,7 +530,7 @@ function EmailTemplatesModule() {
 
   React.useEffect(() => {
     setTemplates(dbTemplates);
-  }, [globalHotelSettings.emailTemplates]);
+  }, [globalHotelSettings?.emailTemplates]);
 
   const updateField = (id: string, field: keyof EmailTemplate, value: string | boolean) => {
     setTemplates(prev => prev.map(t => t.id === id ? { ...t, [field]: value } : t));

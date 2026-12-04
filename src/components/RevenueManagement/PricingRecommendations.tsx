@@ -38,6 +38,28 @@ import { rmsGet, rmsPost } from '../../services/rmsService';
 
 const API = '/api/rms-portal/recommendations';
 
+// ── Response normalization helpers (malformed/null API safety) ────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'recommendations']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : 0;
+};
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t || null;
+};
+
 // ── Types ────────────────────────────────────────────────────────────────
 type RecommendationStatus = 'pending' | 'approved' | 'rejected' | 'applied';
 type FilterStatus = 'all' | RecommendationStatus;
@@ -82,8 +104,39 @@ const STATUS_ICON: Record<RecommendationStatus, LucideIcon> = {
   applied: TrendingUp,
 };
 
+const RECOMMENDATION_STATUSES: RecommendationStatus[] = ['pending', 'approved', 'rejected', 'applied'];
+const normalizeRecommendation = (r: any, i: number): PricingRecommendation => {
+  const o = asObject(r);
+  const st = toText(o.status).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `rec-${i}`,
+    room_type_id: toText(o.room_type_id),
+    room_type: toText(o.room_type ?? o.room_type_name) || '—',
+    recommendation_date: toText(o.recommendation_date),
+    current_rate: num(o.current_rate),
+    recommended_rate: num(o.recommended_rate),
+    confidence: Math.max(0, Math.min(100, num(o.confidence))),
+    reason: nullableText(o.reason),
+    demand_score: num(o.demand_score),
+    competitor_avg: num(o.competitor_avg),
+    occupancy_forecast: num(o.occupancy_forecast),
+    seasonality: num(o.seasonality),
+    events_impact: num(o.events_impact),
+    status: (RECOMMENDATION_STATUSES as string[]).includes(st) ? (st as RecommendationStatus) : 'pending',
+    applied_by: nullableText(o.applied_by),
+    applied_at: nullableText(o.applied_at),
+    created_at: toText(o.created_at),
+  } as PricingRecommendation;
+};
+
 const getPercentChange = (current: number, recommended: number) =>
-  Math.round(((recommended - current) / current) * 100);
+  current !== 0 ? Math.round(((recommended - current) / current) * 100) : 0;
+
+const fmtDate = (v: any): string => {
+  const d = new Date(toText(v));
+  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleDateString();
+};
 
 // ── Component ───────────────────────────────────────────────────────────
 const PricingRecommendations = () => {
@@ -101,7 +154,7 @@ const PricingRecommendations = () => {
     setError(null);
     try {
       const json = await rmsGet(API, { propertyId: currentPropertyId });
-      setRecommendations(Array.isArray(json.data) ? json.data : []);
+      setRecommendations(asArray(json?.data ?? json).map(normalizeRecommendation));
     } catch (e: any) {
       setError(e.message || 'Failed to load recommendations');
     } finally {
@@ -117,7 +170,7 @@ const PricingRecommendations = () => {
     return recommendations.filter(r => {
       if (filterStatus !== 'all' && r.status !== filterStatus) return false;
       const created = r.created_at ? new Date(r.created_at).getTime() : 0;
-      return created >= cutoff;
+      return (Number.isNaN(created) ? 0 : created) >= cutoff;
     });
   }, [recommendations, filterStatus, selectedDateRange]);
 
@@ -133,7 +186,7 @@ const PricingRecommendations = () => {
     setActionLoading(true);
     try {
       const json = await rmsPost(`${API}/${id}/${action}`, {}, { propertyId: currentPropertyId });
-      if (action === 'apply' && json.sellingRateUpdated === false) {
+      if (action === 'apply' && json?.sellingRateUpdated === false) {
         setError('Recommendation applied, but no matching room type was found — the selling rate was not updated.');
       }
       await load();
@@ -390,7 +443,7 @@ const RecommendationRow = ({ recommendation: r, selected, onSelect, onAction }: 
       </td>
       <td className="px-4 py-4">
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          {new Date(r.recommendation_date).toLocaleDateString()}
+          {fmtDate(r.recommendation_date)}
         </p>
       </td>
       <td className="px-4 py-4">

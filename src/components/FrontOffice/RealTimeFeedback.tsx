@@ -65,6 +65,69 @@ interface FeedbackStats {
   trend: 'up' | 'down' | 'stable';
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'feedback', 'reviews']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const safeDate = (v: any): Date | undefined => {
+  if (v == null || v === '') return undefined;
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? undefined : d;
+};
+
+const FB_CATEGORIES = ['room', 'service', 'food', 'amenities', 'check_in', 'check_out', 'overall'] as const;
+const FB_SENTIMENTS = ['positive', 'neutral', 'negative'] as const;
+const FB_SOURCES = ['app', 'web', 'email', 'in_person', 'survey'] as const;
+const FB_STATUSES = ['new', 'reviewed', 'responded', 'resolved', 'archived'] as const;
+const FB_PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const;
+
+const normalizeFeedback = (f: any, i: number): Feedback => {
+  const o = asObject(f);
+  const category = toText(o.category).toLowerCase();
+  const sentiment = toText(o.sentiment).toLowerCase();
+  const source = toText(o.source).toLowerCase();
+  const status = toText(o.status).toLowerCase();
+  const priority = toText(o.priority).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `fb-${i}`,
+    guestId: toText(o.guestId ?? o.guest_id),
+    guestName: toText(o.guestName ?? o.guest_name ?? o.name),
+    guestEmail: toText(o.guestEmail ?? o.guest_email ?? o.email),
+    reservationId: toText(o.reservationId ?? o.reservation_id) || undefined,
+    roomNumber: toText(o.roomNumber ?? o.room_number) || undefined,
+    category: (FB_CATEGORIES as readonly string[]).includes(category) ? category as Feedback['category'] : 'overall',
+    rating: num(o.rating),
+    sentiment: (FB_SENTIMENTS as readonly string[]).includes(sentiment) ? sentiment as Feedback['sentiment'] : 'neutral',
+    comment: toText(o.comment ?? o.message ?? o.feedback),
+    tags: asArray(o.tags).map(toText).filter(Boolean),
+    source: (FB_SOURCES as readonly string[]).includes(source) ? source as Feedback['source'] : 'app',
+    status: (FB_STATUSES as readonly string[]).includes(status) ? status as Feedback['status'] : 'new',
+    priority: (FB_PRIORITIES as readonly string[]).includes(priority) ? priority as Feedback['priority'] : 'medium',
+    createdAt: safeDate(o.createdAt ?? o.created_at) || new Date(0),
+    respondedAt: safeDate(o.respondedAt ?? o.responded_at),
+    respondedBy: toText(o.respondedBy ?? o.responded_by) || undefined,
+    response: toText(o.response) || undefined,
+    anonymous: !!(o.anonymous),
+  } as Feedback;
+};
+
 const RealTimeFeedback = () => {
   const [feedback, setFeedback] = useState<Feedback[]>([]);
   const [loading, setLoading] = useState(true);
@@ -81,7 +144,7 @@ const RealTimeFeedback = () => {
       const res = await fetch('/api/front-office/feedback');
       if (res.ok) {
         const data = await res.json();
-        setFeedback(data);
+        setFeedback(asArray(data).map(normalizeFeedback));
       }
     } catch (error) {
       console.error('Failed to fetch feedback:', error);

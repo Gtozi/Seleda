@@ -39,6 +39,111 @@ const buttonPrimary = 'inline-flex items-center gap-2 px-4 py-2 text-sm font-med
 const buttonSecondary = 'inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-600 transition-colors disabled:opacity-50';
 const buttonGhost = 'inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-indigo-600 dark:text-indigo-400 rounded-lg hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition-colors';
 
+// ── API response hardening helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'transfers', 'stock', 'balances', 'stores', 'locations']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+    for (const k of Object.keys(v)) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+const bool = (v: any): boolean => v === true || v === 'true' || v === 1;
+
+const normalizeItemLight = (it: any): any => {
+  const o = asObject(it);
+  return {
+    ...o,
+    id: toText(o.id),
+    item_name: toText(o.item_name),
+    item_code: toText(o.item_code),
+    unit_of_measure: toText(o.unit_of_measure) || 'pcs',
+    category: toText(o.category),
+    min_stock: num(o.min_stock),
+    reorder_point: num(o.reorder_point),
+    max_stock: o.max_stock == null ? null : num(o.max_stock),
+    par_level: num(o.par_level),
+    last_cost: num(o.last_cost),
+    avg_cost: num(o.avg_cost),
+    is_active: bool(o.is_active ?? true),
+  };
+};
+
+const normalizeStore = (s: any, i: number): UinvStore => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `store-${i}`,
+    store_name: toText(o.store_name),
+    store_code: toText(o.store_code),
+    store_type: toText(o.store_type),
+    temperature_zone: toText(o.temperature_zone) || null,
+    parent_store_id: toText(o.parent_store_id) || null,
+    is_active: bool(o.is_active ?? true),
+  } as UinvStore;
+};
+
+const normalizeLocationLight = (l: any): any => {
+  const o = asObject(l);
+  return {
+    ...o,
+    id: toText(o.id),
+    location_name: toText(o.location_name),
+    location_code: toText(o.location_code),
+    temperature_zone: toText(o.temperature_zone) || null,
+    is_active: bool(o.is_active ?? true),
+  };
+};
+
+const normalizeStock = (s: any, i: number): UinvStockBalance => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `stock-${i}`,
+    item_id: toText(o.item_id),
+    store_id: toText(o.store_id),
+    on_hand: num(o.on_hand),
+    reserved: num(o.reserved),
+    allocated: num(o.allocated),
+    unit_cost: num(o.unit_cost),
+    item: o.item ? normalizeItemLight(o.item) : undefined,
+    store: o.store ? normalizeStore(o.store, i) : undefined,
+    location: o.location ? normalizeLocationLight(o.location) : null,
+  } as UinvStockBalance;
+};
+
+const normalizeTransferLine = (l: any): any => {
+  const o = asObject(l);
+  return { ...o, itemId: toText(o.itemId ?? o.item_id), itemName: toText(o.itemName ?? o.item_name), unit: toText(o.unit), unitCost: num(o.unitCost ?? o.unit_cost), quantity: num(o.quantity) };
+};
+
+const normalizeTransfer = (t: any, i: number): UinvTransfer => {
+  const o = asObject(t);
+  return {
+    ...o,
+    id: toText(o.id) || `transfer-${i}`,
+    transfer_number: toText(o.transfer_number),
+    from_store_id: toText(o.from_store_id) || null,
+    to_store_id: toText(o.to_store_id) || null,
+    status: toText(o.status) || 'Pending',
+    priority: toText(o.priority) || 'Normal',
+    transfer_value: num(o.transfer_value),
+    created_at: toText(o.created_at),
+    lines: asArray(o.lines).map(normalizeTransferLine),
+  } as UinvTransfer;
+};
+
 const InterDepartmentTransferPanel: React.FC<InterDepartmentTransferPanelProps> = ({ sourceDepartment }) => {
   const { currentPropertyId, addNotification } = useERP();
 
@@ -71,10 +176,10 @@ const InterDepartmentTransferPanel: React.FC<InterDepartmentTransferPanelProps> 
         fetchStock({ propertyId: currentPropertyId || undefined, department: sourceDepartment }).catch(() => []),
         fetchTransfers({ propertyId: currentPropertyId || undefined }).catch(() => []),
       ]);
-      setStores(storesData as UinvStore[]);
-      setSourceStock(stockData as UinvStockBalance[]);
+      setStores(asArray(storesData).map(normalizeStore));
+      setSourceStock(asArray(stockData).map(normalizeStock));
       // Filter transfers that involve this department's stores (either as source or dest)
-      const relevant = (transfersData as UinvTransfer[]).filter(t =>
+      const relevant = asArray(transfersData).map(normalizeTransfer).filter(t =>
         sourceStoreIds.includes(t.from_store_id || '') ||
         sourceStoreIds.includes(t.to_store_id || '')
       );
@@ -109,7 +214,8 @@ const InterDepartmentTransferPanel: React.FC<InterDepartmentTransferPanelProps> 
   };
 
   const updateLine = (idx: number, field: string, value: any) => {
-    setLines(prev => prev.map((l, i) => (i === idx ? { ...l, [field]: value } : l)));
+    const v = (field === 'quantity' || field === 'unitCost') ? num(value) : value;
+    setLines(prev => prev.map((l, i) => (i === idx ? { ...l, [field]: v } : l)));
   };
 
   const onItemChange = (idx: number, itemId: string) => {
@@ -162,7 +268,7 @@ const InterDepartmentTransferPanel: React.FC<InterDepartmentTransferPanelProps> 
     setSubmitting(true);
     try {
       const transferValue = lines.reduce((s, l) => s + Number(l.quantity) * Number(l.unitCost), 0);
-      const created = await createTransfer({
+      const created = normalizeTransfer(await createTransfer({
         property_id: currentPropertyId,
         from_store_id: sourceStoreId,
         to_store_id: destStoreId,
@@ -177,12 +283,12 @@ const InterDepartmentTransferPanel: React.FC<InterDepartmentTransferPanelProps> 
           unitCost: l.unitCost,
           quantity: Number(l.quantity),
         })),
-      });
+      }), 0);
       const twoLeg = (created as any)?._twoLeg;
       if (twoLeg) {
         const leg2 = (created as any)?._leg2;
         addNotification(
-          `Two-leg transfer created: ${created.transfer_number} (${sourceDepartment}→Central) + ${leg2?.transfer_number} (Central→${destDepartment}). Leg 2 auto-completes when Leg 1 is received.`,
+          `Two-leg transfer created: ${created.transfer_number} (${sourceDepartment}→Central) + ${toText(leg2?.transfer_number)} (Central→${destDepartment}). Leg 2 auto-completes when Leg 1 is received.`,
           'success', sourceDepartment,
         );
       } else {

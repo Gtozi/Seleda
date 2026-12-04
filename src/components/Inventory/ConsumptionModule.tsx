@@ -33,6 +33,57 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'consumption', 'transactions', 'ledger', 'stock', 'balances']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null || typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeConsumption = (r: any, i: number) => {
+  const o = asObject(r);
+  const item = o.item && typeof o.item === 'object' && !Array.isArray(o.item) ? o.item : null;
+  const store = o.store && typeof o.store === 'object' && !Array.isArray(o.store) ? o.store : null;
+  return {
+    ...o,
+    id: toText(o.id) || `cons-${i}`,
+    item_id: toText(o.item_id),
+    item: item ? { item_name: toText(item.item_name), item_code: toText(item.item_code) } : undefined,
+    store: store ? { department: toText(store.department), store_name: toText(store.store_name) } : undefined,
+    reference: toText(o.reference),
+    performed_by: toText(o.performed_by),
+    reason: toText(o.reason),
+    transaction_date: toText(o.transaction_date),
+    quantity_out: num(o.quantity_out),
+    value: num(o.value),
+  };
+};
+
+const normalizeStockRow = (s: any, i: number) => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `stock-${i}`,
+    item_id: toText(o.item_id),
+    item_name: toText(o.item_name),
+    on_hand: num(o.on_hand),
+    unit_cost: num(o.unit_cost),
+  };
+};
+
 const DEPARTMENTS = [
   'All', 'Food & Beverage', 'Housekeeping', 'Engineering', 'Front Office',
   'Finance', 'Human Resources', 'Security', 'Procurement', 'Sales',
@@ -63,7 +114,7 @@ const ConsumptionModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBa
     setError(null);
     try {
       const data = await fetchConsumption({ propertyId: currentPropertyId || undefined, limit: 500 });
-      setRecords(data);
+      setRecords(asArray(data).map(normalizeConsumption));
     } catch (e: any) {
       setError(e?.message || 'Failed to load consumption records');
     } finally {
@@ -128,7 +179,7 @@ const ConsumptionModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBa
   const loadDeptStock = async (department: string) => {
     try {
       const stock = await fetchStock({ propertyId: currentPropertyId || undefined, department });
-      setDeptStock(stock || []);
+      setDeptStock(asArray(stock).map(normalizeStockRow));
     } catch {
       setDeptStock([]);
     }
@@ -175,11 +226,13 @@ const ConsumptionModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBa
           reason: l.reason || undefined,
         })),
       });
-      const failed = result.results.filter((r: any) => !r.success);
+      const resultObj = asObject(result);
+      const results = asArray(resultObj.results);
+      const failed = results.filter((r: any) => !asObject(r).success);
       if (failed.length > 0) {
-        addNotification(`${result.results.length - failed.length} item(s) consumed. ${failed.length} failed.`, 'warning', 'Inventory');
+        addNotification(`${results.length - failed.length} item(s) consumed. ${failed.length} failed.`, 'warning', 'Inventory');
       } else {
-        addNotification(`Consumption recorded: ${result.consumption_number}`, 'success', 'Inventory');
+        addNotification(`Consumption recorded: ${toText(resultObj.consumption_number) || 'done'}`, 'success', 'Inventory');
       }
       setShowForm(false);
       load();

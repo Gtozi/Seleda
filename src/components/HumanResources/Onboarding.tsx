@@ -148,6 +148,133 @@ function authHeaders(json = false): Record<string, string> {
   return headers;
 }
 
+// ── API response normalization helpers ──────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'checklists', 'documents', 'sessions', 'orientation', 'probation', 'employees', 'loans', 'cases', 'rules', 'requests', 'balances', 'runs', 'payslips', 'incidents', 'training', 'plans', 'history', 'approvals', 'team', 'roster', 'reviews', 'recruitment', 'departments', 'positions', 'teams']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, d = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v));
+  return Number.isFinite(n) ? n : d;
+};
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], d: T): T => {
+  const t = toText(v);
+  return (allowed as readonly string[]).includes(t) ? (t as T) : d;
+};
+
+const CHECKLIST_STATUSES = ['Pending', 'In Progress', 'Completed', 'On Hold'] as const;
+const DOCUMENT_STATUSES = ['Pending', 'Received', 'Verified', 'Missing'] as const;
+const SESSION_STATUSES = ['Scheduled', 'Completed', 'Cancelled'] as const;
+const PROBATION_STATUSES = ['Active', 'Review Due', 'Completed', 'Extended'] as const;
+
+const normalizeTasks = (v: any): { item: string; completed: boolean }[] => {
+  return asArray(v).map((t) => {
+    const o = asObject(t);
+    return { item: toText(o.item ?? o.name ?? o.task), completed: Boolean(o.completed ?? o.done) };
+  }).filter((t) => t.item !== '');
+};
+
+const normalizeChecklist = (a: any, i: number): Checklist => {
+  const o = asObject(a);
+  const tasks = normalizeTasks(o.tasks);
+  const done = tasks.length ? Math.round((tasks.filter((t) => t.completed).length / tasks.length) * 100) : num(o.progress);
+  return {
+    ...o,
+    id: toText(o.id) || `checklist-${i}`,
+    property_id: toText(o.property_id ?? o.propertyId),
+    employee_name: toText(o.employee_name ?? o.employeeName ?? o.employee),
+    position: nullableText(o.position),
+    department: nullableText(o.department),
+    start_date: toText(o.start_date ?? o.startDate),
+    status: pickEnum(o.status, CHECKLIST_STATUSES, 'Pending'),
+    assigned_to: nullableText(o.assigned_to ?? o.assignedTo),
+    tasks,
+    progress: num(o.progress, done),
+    created_at: toText(o.created_at ?? o.createdAt),
+    updated_at: toText(o.updated_at ?? o.updatedAt),
+  };
+};
+
+const normalizeDocument = (a: any, i: number): Document => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `doc-${i}`,
+    property_id: toText(o.property_id ?? o.propertyId),
+    employee_name: toText(o.employee_name ?? o.employeeName ?? o.employee),
+    document_name: toText(o.document_name ?? o.documentName ?? o.name),
+    status: pickEnum(o.status, DOCUMENT_STATUSES, 'Pending'),
+    received_date: nullableText(o.received_date ?? o.receivedDate),
+    verified_by: nullableText(o.verified_by ?? o.verifiedBy),
+    created_at: toText(o.created_at ?? o.createdAt),
+    updated_at: toText(o.updated_at ?? o.updatedAt),
+  };
+};
+
+const normalizeSession = (a: any, i: number): Session => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `session-${i}`,
+    property_id: toText(o.property_id ?? o.propertyId),
+    title: toText(o.title ?? o.name),
+    session_date: toText(o.session_date ?? o.sessionDate ?? o.date),
+    session_time: toText(o.session_time ?? o.sessionTime ?? o.time),
+    location: nullableText(o.location),
+    facilitator: nullableText(o.facilitator),
+    attendees: num(o.attendees),
+    status: pickEnum(o.status, SESSION_STATUSES, 'Scheduled'),
+    created_at: toText(o.created_at ?? o.createdAt),
+    updated_at: toText(o.updated_at ?? o.updatedAt),
+  };
+};
+
+const normalizeProbation = (a: any, i: number): Probation => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `probation-${i}`,
+    property_id: toText(o.property_id ?? o.propertyId),
+    employee_name: toText(o.employee_name ?? o.employeeName ?? o.employee),
+    position: nullableText(o.position),
+    start_date: toText(o.start_date ?? o.startDate),
+    end_date: toText(o.end_date ?? o.endDate),
+    review_date: nullableText(o.review_date ?? o.reviewDate),
+    status: pickEnum(o.status, PROBATION_STATUSES, 'Active'),
+    supervisor: nullableText(o.supervisor),
+    progress: num(o.progress),
+    created_at: toText(o.created_at ?? o.createdAt),
+    updated_at: toText(o.updated_at ?? o.updatedAt),
+  };
+};
+
+const normalizeStats = (v: any): Stats => {
+  const o = asObject(v);
+  return {
+    activeOnboarding: num(o.activeOnboarding ?? o.active_onboarding),
+    completedThisMonth: num(o.completedThisMonth ?? o.completed_this_month),
+    pendingDocuments: num(o.pendingDocuments ?? o.pending_documents),
+    probationEnding: num(o.probationEnding ?? o.probation_ending),
+  };
+};
+
 const inputCls = 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-850 border border-gray-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:ring-1 focus:ring-indigo-500 font-sans';
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -220,7 +347,7 @@ const Onboarding = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/onboarding/statistics/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setStats(await res.json());
+      if (res.ok) setStats(normalizeStats(await res.json()));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -230,8 +357,7 @@ const Onboarding = () => {
       const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
       const res = await fetch(`/api/hr-portal/onboarding/checklists/${currentPropertyId}${qs}`, { headers: authHeaders() });
       if (res.ok) {
-        const data = (await res.json()) as { checklists: Checklist[] };
-        setChecklists(data.checklists || []);
+        setChecklists(asArray(await res.json()).map((c, i) => normalizeChecklist(c, i)));
       }
     } catch { /* non-fatal */ }
   }, [currentPropertyId, search]);
@@ -242,8 +368,7 @@ const Onboarding = () => {
       const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
       const res = await fetch(`/api/hr-portal/onboarding/documents/${currentPropertyId}${qs}`, { headers: authHeaders() });
       if (res.ok) {
-        const data = (await res.json()) as { documents: Document[] };
-        setDocuments(data.documents || []);
+        setDocuments(asArray(await res.json()).map((d, i) => normalizeDocument(d, i)));
       }
     } catch { /* non-fatal */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -255,8 +380,7 @@ const Onboarding = () => {
       const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
       const res = await fetch(`/api/hr-portal/onboarding/orientation/${currentPropertyId}${qs}`, { headers: authHeaders() });
       if (res.ok) {
-        const data = (await res.json()) as { sessions: Session[] };
-        setSessions(data.sessions || []);
+        setSessions(asArray(await res.json()).map((s, i) => normalizeSession(s, i)));
       }
     } catch { /* non-fatal */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -268,8 +392,7 @@ const Onboarding = () => {
       const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
       const res = await fetch(`/api/hr-portal/onboarding/probation/${currentPropertyId}${qs}`, { headers: authHeaders() });
       if (res.ok) {
-        const data = (await res.json()) as { probation: Probation[] };
-        setProbationList(data.probation || []);
+        setProbationList(asArray(await res.json()).map((p, i) => normalizeProbation(p, i)));
       }
     } catch { /* non-fatal */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -338,7 +461,7 @@ const Onboarding = () => {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        throw new Error(asObject(err).error || `Failed (${res.status})`);
       }
       addNotification('Onboarding started', 'success', 'HR');
       setChecklistModal(null);
@@ -370,7 +493,7 @@ const Onboarding = () => {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        throw new Error(asObject(err).error || `Failed (${res.status})`);
       }
       addNotification('Onboarding updated', 'success', 'HR');
       setChecklistModal(null);
@@ -391,7 +514,7 @@ const Onboarding = () => {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        throw new Error(asObject(err).error || `Failed (${res.status})`);
       }
       addNotification('Task updated', 'success', 'HR');
       refreshAll();
@@ -410,7 +533,7 @@ const Onboarding = () => {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        throw new Error(asObject(err).error || `Failed (${res.status})`);
       }
       addNotification('Onboarding removed', 'success', 'HR');
       setDeleteChecklist(null);
@@ -458,7 +581,7 @@ const Onboarding = () => {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        throw new Error(asObject(err).error || `Failed (${res.status})`);
       }
       addNotification('Document recorded', 'success', 'HR');
       setDocumentModal(null);
@@ -488,7 +611,7 @@ const Onboarding = () => {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        throw new Error(asObject(err).error || `Failed (${res.status})`);
       }
       addNotification('Document updated', 'success', 'HR');
       setDocumentModal(null);
@@ -507,7 +630,7 @@ const Onboarding = () => {
       const res = await fetch(`/api/hr-portal/onboarding/documents/${deleteDocument.id}`, { method: 'DELETE', headers: authHeaders() });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        throw new Error(asObject(err).error || `Failed (${res.status})`);
       }
       addNotification('Document removed', 'success', 'HR');
       setDeleteDocument(null);
@@ -559,7 +682,7 @@ const Onboarding = () => {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        throw new Error(asObject(err).error || `Failed (${res.status})`);
       }
       addNotification('Orientation scheduled', 'success', 'HR');
       setSessionModal(null);
@@ -591,7 +714,7 @@ const Onboarding = () => {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        throw new Error(asObject(err).error || `Failed (${res.status})`);
       }
       addNotification('Orientation updated', 'success', 'HR');
       setSessionModal(null);
@@ -610,7 +733,7 @@ const Onboarding = () => {
       const res = await fetch(`/api/hr-portal/onboarding/orientation/${deleteSession.id}`, { method: 'DELETE', headers: authHeaders() });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        throw new Error(asObject(err).error || `Failed (${res.status})`);
       }
       addNotification('Orientation removed', 'success', 'HR');
       setDeleteSession(null);
@@ -662,7 +785,7 @@ const Onboarding = () => {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        throw new Error(asObject(err).error || `Failed (${res.status})`);
       }
       addNotification('Probation record added', 'success', 'HR');
       setProbationModal(null);
@@ -694,7 +817,7 @@ const Onboarding = () => {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        throw new Error(asObject(err).error || `Failed (${res.status})`);
       }
       addNotification('Probation updated', 'success', 'HR');
       setProbationModal(null);
@@ -713,7 +836,7 @@ const Onboarding = () => {
       const res = await fetch(`/api/hr-portal/onboarding/probation/${deleteProbation.id}`, { method: 'DELETE', headers: authHeaders() });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        throw new Error(asObject(err).error || `Failed (${res.status})`);
       }
       addNotification('Probation removed', 'success', 'HR');
       setDeleteProbation(null);

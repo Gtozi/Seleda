@@ -68,6 +68,77 @@ interface EmailVariable {
   example: string;
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'templates', 'campaigns']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const safeDate = (v: any): Date => {
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? new Date(0) : d;
+};
+
+const TRIGGER_CONDITIONS = ['all_guests', 'first_time', 'returning', 'vip', 'group'] as const;
+const CAMPAIGN_STATUSES = ['scheduled', 'sent', 'paused', 'failed'] as const;
+
+const normalizeTemplate = (t: any, i: number): EmailTemplate => {
+  const o = asObject(t);
+  const condition = toText(o.triggerCondition ?? o.trigger_condition).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `tpl-${i}`,
+    name: toText(o.name ?? o.template_name),
+    subject: toText(o.subject ?? o.subject_line),
+    description: toText(o.description),
+    triggerDaysBeforeArrival: num(o.triggerDaysBeforeArrival ?? o.trigger_days_before_arrival),
+    triggerTime: toText(o.triggerTime ?? o.trigger_time) || '09:00',
+    triggerCondition: (TRIGGER_CONDITIONS as readonly string[]).includes(condition) ? condition as EmailTemplate['triggerCondition'] : 'all_guests',
+    content: toText(o.content ?? o.body ?? o.html),
+    variables: asArray(o.variables).map(toText),
+    active: o.active !== false,
+    language: toText(o.language) || 'en',
+    createdAt: safeDate(o.createdAt ?? o.created_at),
+    lastModified: safeDate(o.lastModified ?? o.last_modified ?? o.updated_at),
+    sentCount: num(o.sentCount ?? o.sent_count),
+    openRate: num(o.openRate ?? o.open_rate),
+    clickRate: num(o.clickRate ?? o.click_rate),
+  } as EmailTemplate;
+};
+
+const normalizeCampaign = (c: any, i: number): EmailCampaign => {
+  const o = asObject(c);
+  const status = toText(o.status).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `camp-${i}`,
+    templateId: toText(o.templateId ?? o.template_id),
+    templateName: toText(o.templateName ?? o.template_name),
+    scheduleDate: safeDate(o.scheduleDate ?? o.schedule_date),
+    status: (CAMPAIGN_STATUSES as readonly string[]).includes(status) ? status as EmailCampaign['status'] : 'scheduled',
+    recipients: num(o.recipients),
+    sent: num(o.sent),
+    opened: num(o.opened),
+    clicked: num(o.clicked),
+    bounced: num(o.bounced),
+    createdAt: safeDate(o.createdAt ?? o.created_at),
+  } as EmailCampaign;
+};
+
 const PreArrivalEmailSystem = () => {
   const [templates, setTemplates] = useState<EmailTemplate[]>([]);
   const [campaigns, setCampaigns] = useState<EmailCampaign[]>([]);
@@ -109,7 +180,7 @@ const PreArrivalEmailSystem = () => {
       const res = await fetch('/api/front-office/email-templates');
       if (res.ok) {
         const data = await res.json();
-        setTemplates(data);
+        setTemplates(asArray(data).map(normalizeTemplate));
       }
     } catch (error) {
       console.error('Failed to fetch email templates:', error);
@@ -121,7 +192,7 @@ const PreArrivalEmailSystem = () => {
       const res = await fetch('/api/front-office/email-campaigns');
       if (res.ok) {
         const data = await res.json();
-        setCampaigns(data);
+        setCampaigns(asArray(data).map(normalizeCampaign));
       }
     } catch (error) {
       console.error('Failed to fetch email campaigns:', error);

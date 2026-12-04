@@ -26,6 +26,7 @@ import {
   LicensingModule,
 } from './ControlModules';
 import { ResourceManager, type ResourceField } from '../shared/ResourceManager';
+import { asObject, num } from '../shared/apiSafety';
 
 const deviceFields: ResourceField[] = [
   { key: 'name', label: 'Name', required: true },
@@ -63,7 +64,16 @@ function useAdminOverviewCounts() {
     let alive = true;
     fetch('/api/admin/control/overview', { headers: adminAuthHeaders() })
       .then(r => (r.ok ? r.json() : null))
-      .then(j => { if (alive && j) setCounts(j); })
+      .then(j => {
+        if (!alive || !j) return;
+        const o = asObject(j);
+        const cnt = (v: any) => { const x = num(v, NaN); return Number.isFinite(x) ? x : null; };
+        setCounts({
+          organizations: cnt(o.organizations ?? o.organisations),
+          properties: cnt(o.properties),
+          departments: cnt(o.departments),
+        });
+      })
       .catch(() => {});
     return () => { alive = false; };
   }, []);

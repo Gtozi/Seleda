@@ -12,6 +12,104 @@ import {
 } from 'lucide-react';
 import { fetchProfitLoss, fetchBalanceSheet, fetchCashFlow, type ProfitLossResponse, type BalanceSheetResponse, type CashFlowResponse } from '../../services/financialStatementsService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'revenue', 'expenses', 'assets', 'liabilities', 'equity', 'accounts', 'entries', 'journals', 'transactions', 'working_capital_changes']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const normalizeStatementAccount = (a: any, i: number) => {
+  const o = asObject(a);
+  return {
+    ...o,
+    account_id: toText(o.account_id ?? o.id) || `stmt-account-${i}`,
+    account_code: toText(o.account_code ?? o.code),
+    account_name: toText(o.account_name ?? o.name),
+    amount: num(o.amount),
+  };
+};
+
+const normalizePLResponse = (data: any): ProfitLossResponse => {
+  const o = asObject(data);
+  const s = asObject(o.summary ?? o.totals);
+  return {
+    ...o,
+    period: asObject(o.period),
+    revenue: asArray(o.revenue).map(normalizeStatementAccount),
+    expenses: asArray(o.expenses).map(normalizeStatementAccount),
+    summary: {
+      total_revenue: num(s.total_revenue),
+      total_expenses: num(s.total_expenses),
+      gross_profit: num(s.gross_profit),
+      net_profit: num(s.net_profit),
+    },
+  } as ProfitLossResponse;
+};
+
+const normalizeBSResponse = (data: any): BalanceSheetResponse => {
+  const o = asObject(data);
+  const s = asObject(o.summary ?? o.totals);
+  return {
+    ...o,
+    as_of_date: toText(o.as_of_date ?? o.date),
+    assets: asArray(o.assets).map(normalizeStatementAccount),
+    liabilities: asArray(o.liabilities).map(normalizeStatementAccount),
+    equity: asArray(o.equity).map(normalizeStatementAccount),
+    summary: {
+      total_assets: num(s.total_assets),
+      total_liabilities: num(s.total_liabilities),
+      total_equity: num(s.total_equity),
+      is_balanced: s.is_balanced === true || s.is_balanced === 'true',
+      difference: num(s.difference),
+    },
+  } as BalanceSheetResponse;
+};
+
+const normalizeCashFlowActivity = (v: any) => {
+  const o = asObject(v);
+  return {
+    net_profit: num(o.net_profit),
+    working_capital_changes: asArray(o.working_capital_changes ?? o.items ?? o.changes).map(normalizeStatementAccount),
+    items: asArray(o.items ?? o.working_capital_changes).map(normalizeStatementAccount),
+    total: num(o.total),
+  };
+};
+
+const normalizeCFResponse = (data: any): CashFlowResponse => {
+  const o = asObject(data);
+  const s = asObject(o.summary ?? o.totals);
+  const operating = normalizeCashFlowActivity(o.operating_activities ?? o.operating);
+  const investing = normalizeCashFlowActivity(o.investing_activities ?? o.investing);
+  const financing = normalizeCashFlowActivity(o.financing_activities ?? o.financing);
+  return {
+    ...o,
+    period: asObject(o.period),
+    operating_activities: operating,
+    investing_activities: investing,
+    financing_activities: financing,
+    summary: {
+      net_cash_change: num(s.net_cash_change),
+      operating_total: num(s.operating_total ?? operating.total),
+      investing_total: num(s.investing_total ?? investing.total),
+      financing_total: num(s.financing_total ?? financing.total),
+    },
+  } as CashFlowResponse;
+};
+
 interface FinancialStatementsProps {
   /** Optional initial tab — lets callers (e.g. FinancialReports catalog) open
    *  the component directly on a specific statement. Defaults to 'profit-loss'. */
@@ -38,7 +136,7 @@ const FinancialStatements = ({ initialTab = 'profit-loss' }: FinancialStatements
     setError(null);
     try {
       const data = await fetchProfitLoss(plPeriodStart, plPeriodEnd);
-      setProfitLoss(data);
+      setProfitLoss(normalizePLResponse(data));
     } catch (err: any) {
       console.error('Error loading profit & loss:', err);
       setError(err.message || 'Failed to load profit & loss');
@@ -52,7 +150,7 @@ const FinancialStatements = ({ initialTab = 'profit-loss' }: FinancialStatements
     setError(null);
     try {
       const data = await fetchBalanceSheet(bsAsOfDate);
-      setBalanceSheet(data);
+      setBalanceSheet(normalizeBSResponse(data));
     } catch (err: any) {
       console.error('Error loading balance sheet:', err);
       setError(err.message || 'Failed to load balance sheet');
@@ -66,7 +164,7 @@ const FinancialStatements = ({ initialTab = 'profit-loss' }: FinancialStatements
     setError(null);
     try {
       const data = await fetchCashFlow(cfPeriodStart, cfPeriodEnd);
-      setCashFlow(data);
+      setCashFlow(normalizeCFResponse(data));
     } catch (err: any) {
       console.error('Error loading cash flow:', err);
       setError(err.message || 'Failed to load cash flow');

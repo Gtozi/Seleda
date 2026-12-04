@@ -90,6 +90,28 @@ const ALL_FORMATS: ReportFormat[] = ['PDF', 'Excel', 'CSV'];
 
 const API = '/api/rms-portal/reports';
 
+// ── Response normalization helpers (malformed/null API safety) ────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reports']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : 0;
+};
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t || null;
+};
+
 const DEPT_TAG = 'RMS';
 const taggedId = (id: string) => `${DEPT_TAG}-${id}`;
 
@@ -116,6 +138,43 @@ const CATEGORY_LABELS: Record<ReportCategory, string> = {
 const CATEGORY_ORDER: ReportCategory[] = ['revenue', 'occupancy', 'adr', 'revpar', 'channel', 'segment', 'custom'];
 
 const PERIODS: Period[] = ['Today', 'WTD', 'MTD', 'YTD', 'Custom'];
+
+const REPORT_CATEGORIES: ReportCategory[] = ['revenue', 'occupancy', 'adr', 'revpar', 'channel', 'segment', 'custom'];
+const REPORT_STATUSES: ReportStatus[] = ['Ready', 'Scheduled', 'Generating', 'Failed'];
+const REPORT_FORMATS: ReportFormat[] = ['PDF', 'Excel', 'CSV'];
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const t = toText(v).toLowerCase();
+  const hit = allowed.find(a => a.toLowerCase() === t);
+  return hit ?? fallback;
+};
+
+const normalizeReport = (r: any, i: number): Report => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `report-${i}`,
+    category: pickEnum(o.category, REPORT_CATEGORIES, 'custom'),
+    name: toText(o.name),
+    description: toText(o.description),
+    last_run: nullableText(o.last_run),
+    status: pickEnum(o.status, REPORT_STATUSES, 'Ready'),
+    format: pickEnum(o.format, REPORT_FORMATS, 'PDF'),
+    frequency: toText(o.frequency) || '—',
+    updated_at: nullableText(o.updated_at) ?? undefined,
+  } as Report;
+};
+
+const normalizeStats = (s: any): ReportStats => {
+  const o = asObject(s);
+  return {
+    total: num(o.total),
+    ready: num(o.ready),
+    scheduled: num(o.scheduled),
+    failed: num(o.failed),
+    byCategory: asObject(o.byCategory),
+  } as ReportStats;
+};
 
 function formatLastRun(iso: string | null): string {
   if (!iso) return '—';
@@ -209,8 +268,8 @@ export default function Reports() {
     setLoading(true);
     try {
       const [reports, s] = await Promise.all([apiGet(''), apiGet('/stats')]);
-      setAllReports(reports as Report[]);
-      setStats(s as ReportStats);
+      setAllReports(asArray(reports).map(normalizeReport));
+      setStats(normalizeStats(s));
     } catch (e: any) {
       addNotification(e.message || 'Failed to load RMS reports', 'warning', 'Revenue Management');
     } finally {
@@ -262,7 +321,8 @@ export default function Reports() {
     setRunningId(r.id);
     setAllReports(prev => prev.map(x => (x.id === r.id ? { ...x, status: 'Generating' } : x)));
     try {
-      const updated: Report = await apiPost(`/${encodeURIComponent(r.id)}/run`);
+      const updatedRaw = await apiPost(`/${encodeURIComponent(r.id)}/run`);
+      const updated = normalizeReport({ ...asObject(updatedRaw), id: toText(asObject(updatedRaw).id) || r.id }, 0);
       setAllReports(prev => prev.map(x => (x.id === r.id ? updated : x)));
       setStats(prev =>
         prev
@@ -288,7 +348,7 @@ export default function Reports() {
     try {
       const result = await apiPost('/run-all');
       await fetchAll();
-      addNotification(`${result.refreshed || 0} report(s) queued for refresh`, 'info', 'Revenue Management');
+      addNotification(`${num(asObject(result).refreshed)} report(s) queued for refresh`, 'info', 'Revenue Management');
     } catch (e: any) {
       addNotification(e.message || 'Failed to run all reports', 'warning', 'Revenue Management');
     } finally {

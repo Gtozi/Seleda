@@ -82,6 +82,82 @@ interface OverbookingStats {
   walkRate: number;
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'alerts', 'walks', 'walkGuests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const safeDate = (v: any): Date | undefined => {
+  if (v == null || v === '') return undefined;
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? undefined : d;
+};
+
+const RISK_LEVELS = ['low', 'medium', 'high', 'critical'] as const;
+const ALERT_STATUSES = ['active', 'resolved', 'ignored'] as const;
+const WALK_STATUSES = ['pending', 'contacted', 'accepted', 'declined', 'completed'] as const;
+const COMP_TYPES = ['cash', 'voucher', 'upgrade', 'free_night'] as const;
+
+const normalizeAlert = (a: any, i: number): OverbookingAlert => {
+  const o = asObject(a);
+  const risk = toText(o.riskLevel ?? o.risk_level).toLowerCase();
+  const status = toText(o.status).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `alert-${i}`,
+    date: toText(o.date ?? o.alert_date),
+    roomType: toText(o.roomType ?? o.room_type),
+    totalRooms: num(o.totalRooms ?? o.total_rooms),
+    confirmedBookings: num(o.confirmedBookings ?? o.confirmed_bookings),
+    overbookedBy: num(o.overbookedBy ?? o.overbooked_by),
+    riskLevel: (RISK_LEVELS as readonly string[]).includes(risk) ? risk as OverbookingAlert['riskLevel'] : 'medium',
+    affectedReservations: asArray(o.affectedReservations ?? o.affected_reservations).map(toText),
+    suggestedActions: asArray(o.suggestedActions ?? o.suggested_actions).map(toText),
+    createdAt: safeDate(o.createdAt ?? o.created_at) || new Date(0),
+    status: (ALERT_STATUSES as readonly string[]).includes(status) ? status as OverbookingAlert['status'] : 'active',
+  } as OverbookingAlert;
+};
+
+const normalizeWalkGuest = (w: any, i: number): WalkGuest => {
+  const o = asObject(w);
+  const status = toText(o.status).toLowerCase();
+  const compType = toText(o.compensationType ?? o.compensation_type).toLowerCase();
+  return {
+    ...o,
+    reservationId: toText(o.reservationId ?? o.reservation_id ?? o.id) || `walk-${i}`,
+    guestName: toText(o.guestName ?? o.guest_name ?? o.name),
+    guestEmail: toText(o.guestEmail ?? o.guest_email ?? o.email),
+    guestPhone: toText(o.guestPhone ?? o.guest_phone ?? o.phone),
+    originalRoomType: toText(o.originalRoomType ?? o.original_room_type),
+    originalCheckIn: toText(o.originalCheckIn ?? o.original_check_in ?? o.check_in),
+    originalCheckOut: toText(o.originalCheckOut ?? o.original_check_out ?? o.check_out),
+    alternativeProperty: toText(o.alternativeProperty ?? o.alternative_property) || undefined,
+    alternativeRoomType: toText(o.alternativeRoomType ?? o.alternative_room_type) || undefined,
+    status: (WALK_STATUSES as readonly string[]).includes(status) ? status as WalkGuest['status'] : 'pending',
+    compensationAmount: num(o.compensationAmount ?? o.compensation_amount),
+    compensationType: (COMP_TYPES as readonly string[]).includes(compType) ? compType as WalkGuest['compensationType'] : 'cash',
+    transferCost: num(o.transferCost ?? o.transfer_cost),
+    notes: toText(o.notes),
+    contactedAt: safeDate(o.contactedAt ?? o.contacted_at),
+    respondedAt: safeDate(o.respondedAt ?? o.responded_at),
+  } as WalkGuest;
+};
+
 const OverbookingManagement = () => {
   const [alerts, setAlerts] = useState<OverbookingAlert[]>([]);
   const [walkGuests, setWalkGuests] = useState<WalkGuest[]>([]);
@@ -97,7 +173,7 @@ const OverbookingManagement = () => {
       const res = await fetch('/api/front-office/overbooking-alerts');
       if (res.ok) {
         const data = await res.json();
-        setAlerts(data);
+        setAlerts(asArray(data).map(normalizeAlert));
       }
     } catch (error) {
       console.error('Failed to fetch alerts:', error);
@@ -109,7 +185,7 @@ const OverbookingManagement = () => {
       const res = await fetch('/api/front-office/walk-guests');
       if (res.ok) {
         const data = await res.json();
-        setWalkGuests(data);
+        setWalkGuests(asArray(data).map(normalizeWalkGuest));
       }
     } catch (error) {
       console.error('Failed to fetch walk guests:', error);

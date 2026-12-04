@@ -45,6 +45,48 @@ interface HelpProperty {
   emergencyContacts?: Record<string, string> | null;
 }
 
+// ── Response-safety helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reservations', 'faqs', 'faq']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const objOrNull = (v: any): Record<string, any> | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const normalizeFaq = (f: any, i: number): Faq => {
+  const o = asObject(f);
+  return {
+    ...o,
+    id: toText(o.id) || `faq-${i}`,
+    question: toText(o.question ?? o.q ?? o.title),
+    answer: toText(o.answer ?? o.a ?? o.content ?? o.body),
+    category: toText(o.category) || 'General',
+  } as Faq;
+};
+
+const normalizeProperty = (p: any): HelpProperty | null => {
+  const o = asObject(p);
+  if (!Object.keys(o).length) return null;
+  const ec = o.emergencyContacts ?? o.emergency_contacts;
+  return {
+    ...o,
+    name: toText(o.name ?? o.property_name ?? o.hotel_name),
+    phone: o.phone == null ? null : toText(o.phone),
+    email: o.email == null ? null : toText(o.email),
+    checkInTime: toText(o.checkInTime ?? o.check_in_time ?? o.checkin_time) || '—',
+    checkOutTime: toText(o.checkOutTime ?? o.check_out_time ?? o.checkout_time) || '—',
+    emergencyContacts: objOrNull(ec) as Record<string, string> | null,
+  } as HelpProperty;
+};
+
 function authHeaders(): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   return token ? { Authorization: `Bearer ${token}` } : {};
@@ -92,15 +134,16 @@ const HelpCenterModule: React.FC<HelpCenterModuleProps> = ({
         const res = await fetch(`/api/guest-portal/reservations/${encodeURIComponent(guestId)}`, {
           headers: authHeaders(), credentials: 'include',
         });
-        const payload = await res.json().catch(() => ({}));
+        const payload = asObject(await res.json().catch(() => ({})));
         if (res.ok) {
-          const rows: any[] = payload.reservations || [];
+          const rows = asArray(payload.reservations ?? payload.data).map(asObject);
           const today = new Date().toISOString().slice(0, 10);
-          resvId = rows.find(r => r.status === 'CheckedIn')?.id
-            || rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(r.status)
-                && r.checkInDate <= today && r.checkOutDate >= today)[0]?.id
-            || rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(r.status))
-                .sort((a, b) => a.checkInDate.localeCompare(b.checkInDate))[0]?.id;
+          resvId = toText(rows.find(r => r.status === 'CheckedIn')?.id)
+            || toText(rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(toText(r.status))
+                && toText(r.checkInDate ?? r.check_in_date) <= today && toText(r.checkOutDate ?? r.check_out_date) >= today)[0]?.id)
+            || toText(rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(toText(r.status)))
+                .sort((a, b) => toText(a.checkInDate ?? a.check_in_date).localeCompare(toText(b.checkInDate ?? b.check_in_date)))[0]?.id);
+          resvId = resvId || undefined;
         }
       }
       setResolvedReservationId(resvId);
@@ -110,10 +153,10 @@ const HelpCenterModule: React.FC<HelpCenterModuleProps> = ({
         headers: authHeaders(),
         credentials: 'include',
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Failed to load help (${res.status})`);
-      setFaqs(payload.faqs || []);
-      setProperty(payload.property || null);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Failed to load help (${res.status})`);
+      setFaqs(asArray(payload.faqs ?? payload.data ?? payload.items).map(normalizeFaq));
+      setProperty(normalizeProperty(payload.property ?? payload.data?.property));
     } catch (e: any) {
       setError(e?.message || 'Failed to load help');
     } finally {
@@ -139,10 +182,10 @@ const HelpCenterModule: React.FC<HelpCenterModuleProps> = ({
   // Emergency contacts: property metadata wins, else sensible ET defaults.
   const emergency = property?.emergencyContacts || {};
   const emergencyContacts = [
-    { label: 'Front Desk', sub: '24/7 Reception', number: emergency.front_desk || '0' },
-    { label: 'Security', sub: 'Emergency Security', number: emergency.security || '911' },
-    { label: 'Medical', sub: 'Ambulance', number: emergency.medical || '907' },
-    { label: 'Fire', sub: 'Fire Department', number: emergency.fire || '939' },
+    { label: 'Front Desk', sub: '24/7 Reception', number: toText(emergency.front_desk) || '0' },
+    { label: 'Security', sub: 'Emergency Security', number: toText(emergency.security) || '911' },
+    { label: 'Medical', sub: 'Ambulance', number: toText(emergency.medical) || '907' },
+    { label: 'Fire', sub: 'Fire Department', number: toText(emergency.fire) || '939' },
   ];
 
   if (!guestId) {

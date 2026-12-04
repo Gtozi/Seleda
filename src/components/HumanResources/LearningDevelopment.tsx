@@ -123,6 +123,121 @@ function authHeaders(json = false): Record<string, string> {
   return headers;
 }
 
+// ── API response normalization helpers ──────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'plans', 'training', 'mandatory', 'programs', 'leadership', 'history', 'employees', 'incidents', 'loans', 'cases', 'departments', 'positions', 'teams', 'approvals', 'roster', 'reviews', 'recruitment', 'requests', 'balances', 'rules', 'runs', 'payslips']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, d = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v));
+  return Number.isFinite(n) ? n : d;
+};
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], d: T): T => {
+  const t = toText(v);
+  return (allowed as readonly string[]).includes(t) ? (t as T) : d;
+};
+
+const PLAN_STATUSES = ['Pending', 'In Progress', 'Completed', 'Overdue'] as const;
+const TRAINING_STATUSES = ['Active', 'Inactive', 'Completed'] as const;
+const LEADERSHIP_STATUSES = ['Active', 'Inactive', 'Completed'] as const;
+const HISTORY_STATUSES = ['Completed', 'In Progress', 'Failed'] as const;
+
+const normalizePlan = (a: any, i: number): LearningPlan => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `plan-${i}`,
+    employee: toText(o.employee),
+    position: nullableText(o.position),
+    department: nullableText(o.department),
+    plan_name: toText(o.plan_name ?? o.planName),
+    start_date: nullableText(o.start_date ?? o.startDate),
+    end_date: nullableText(o.end_date ?? o.endDate),
+    status: pickEnum(o.status, PLAN_STATUSES, 'In Progress'),
+    progress: num(o.progress),
+    total_courses: num(o.total_courses ?? o.totalCourses),
+    completed_courses: num(o.completed_courses ?? o.completedCourses),
+    assigned_by: nullableText(o.assigned_by ?? o.assignedBy),
+  };
+};
+
+const normalizeMandatoryTraining = (a: any, i: number): MandatoryTraining => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `training-${i}`,
+    name: toText(o.name),
+    category: toText(o.category),
+    duration: nullableText(o.duration),
+    frequency: nullableText(o.frequency),
+    due_date: nullableText(o.due_date ?? o.dueDate),
+    status: pickEnum(o.status, TRAINING_STATUSES, 'Active'),
+    completion_rate: num(o.completion_rate ?? o.completionRate),
+    total_employees: num(o.total_employees ?? o.totalEmployees),
+    completed_employees: num(o.completed_employees ?? o.completedEmployees),
+  };
+};
+
+const normalizeProgram = (a: any, i: number): LeadershipProgram => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `program-${i}`,
+    name: toText(o.name),
+    description: nullableText(o.description),
+    duration: nullableText(o.duration),
+    participants: num(o.participants),
+    status: pickEnum(o.status, LEADERSHIP_STATUSES, 'Active'),
+    start_date: nullableText(o.start_date ?? o.startDate),
+    end_date: nullableText(o.end_date ?? o.endDate),
+    modules: num(o.modules),
+  };
+};
+
+const normalizeHistory = (a: any, i: number): LearningHistory => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `history-${i}`,
+    employee: toText(o.employee),
+    course: toText(o.course),
+    category: nullableText(o.category),
+    completion_date: nullableText(o.completion_date ?? o.completionDate),
+    status: pickEnum(o.status, HISTORY_STATUSES, 'Completed'),
+    score: num(o.score),
+    certificate: Boolean(o.certificate),
+  };
+};
+
+const normalizeStats = (v: any): Stats => {
+  const o = asObject(v);
+  return {
+    activePlans: num(o.activePlans ?? o.active_plans),
+    mandatoryCount: num(o.mandatoryCount ?? o.mandatory_count),
+    leadershipCount: num(o.leadershipCount ?? o.leadership_count),
+    completionRate: num(o.completionRate ?? o.completion_rate),
+    avgScore: num(o.avgScore ?? o.avg_score),
+    historyCount: num(o.historyCount ?? o.history_count),
+  };
+};
+
 const inputCls = 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-850 border border-gray-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:ring-1 focus:ring-indigo-500 font-sans';
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -158,7 +273,7 @@ const LearningDevelopment = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/learning/statistics/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setStats(await res.json());
+      if (res.ok) setStats(normalizeStats(await res.json()));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -166,7 +281,7 @@ const LearningDevelopment = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/learning/plans/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setPlans(((await res.json()) as { plans: LearningPlan[] }).plans || []);
+      if (res.ok) setPlans(asArray(await res.json()).map(normalizePlan));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -174,7 +289,7 @@ const LearningDevelopment = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/learning/mandatory/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setTraining(((await res.json()) as { training: MandatoryTraining[] }).training || []);
+      if (res.ok) setTraining(asArray(await res.json()).map(normalizeMandatoryTraining));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -182,7 +297,7 @@ const LearningDevelopment = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/learning/leadership/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setPrograms(((await res.json()) as { programs: LeadershipProgram[] }).programs || []);
+      if (res.ok) setPrograms(asArray(await res.json()).map(normalizeProgram));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -190,7 +305,7 @@ const LearningDevelopment = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/learning/history/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setHistory(((await res.json()) as { history: LearningHistory[] }).history || []);
+      if (res.ok) setHistory(asArray(await res.json()).map(normalizeHistory));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -271,7 +386,7 @@ const LearningDevelopment = () => {
       }
 
       const res = await fetch(endpoint, { method, headers: authHeaders(true), body: JSON.stringify(body) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(asObject(err).error || `Failed (${res.status})`); }
       addNotification('Saved', 'success', 'HR');
       setShowModal(false); refresh();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'HR'); } finally { setSaving(false); }
@@ -283,7 +398,7 @@ const LearningDevelopment = () => {
     const endpoint = type === 'plans' ? `/api/hr-portal/learning/plans/${id}` : type === 'mandatory' ? `/api/hr-portal/learning/mandatory/${id}` : type === 'leadership' ? `/api/hr-portal/learning/leadership/${id}` : `/api/hr-portal/learning/history/${id}`;
     try {
       const res = await fetch(endpoint, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(asObject(err).error || `Failed (${res.status})`); }
       addNotification('Deleted', 'success', 'HR');
       refresh();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'HR'); } finally { setSaving(false); }

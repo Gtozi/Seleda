@@ -21,7 +21,138 @@ import {
   type LiquidityForecast, type CashPoolParticipant,
 } from '../../services/treasuryService';
 
-const fmt = (n: number) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'forecasts', 'investments', 'loans', 'rates', 'transactions', 'participants', 'accounts', 'entries', 'journals']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const fmtDate = (v: any): string => {
+  if (v == null || v === '') return '';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString();
+};
+
+const pickEnum = (v: any, allowed: readonly string[], fallback: string): string => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? s : fallback;
+};
+
+const baseRow = (o: Record<string, any>, i: number, prefix: string) => ({
+  ...o,
+  id: toText(o.id) || `${prefix}-${i}`,
+  property_id: toText(o.property_id) || undefined,
+  property_name: toText(o.property_name) || undefined,
+});
+
+const normalizeCashForecast = (f: any, i: number): CashForecast => {
+  const o = baseRow(asObject(f), i, 'forecast');
+  return {
+    ...o,
+    period: toText(o.period),
+    opening_balance: num(o.opening_balance),
+    inflows: num(o.inflows),
+    outflows: num(o.outflows),
+    net_cash_flow: num(o.net_cash_flow),
+    closing_balance: num(o.closing_balance),
+  } as CashForecast;
+};
+
+const normalizeInvestment = (v: any, i: number): Investment => {
+  const o = baseRow(asObject(v), i, 'investment');
+  return {
+    ...o,
+    name: toText(o.name),
+    type: toText(o.type) || 'Term Deposit',
+    amount: num(o.amount),
+    maturity_date: toText(o.maturity_date),
+    interest_rate: num(o.interest_rate),
+    status: pickEnum(o.status, ['active', 'matured', 'redeemed'], 'active') as Investment['status'],
+  } as Investment;
+};
+
+const normalizeLoan = (v: any, i: number): Loan => {
+  const o = baseRow(asObject(v), i, 'loan');
+  return {
+    ...o,
+    lender: toText(o.lender),
+    principal: num(o.principal),
+    interest_rate: num(o.interest_rate),
+    outstanding_balance: num(o.outstanding_balance),
+    next_payment_date: toText(o.next_payment_date),
+    monthly_payment: num(o.monthly_payment),
+    status: pickEnum(o.status, ['active', 'paid', 'defaulted'], 'active') as Loan['status'],
+  } as Loan;
+};
+
+const normalizeFxRate = (v: any, i: number): FxRate => {
+  const o = baseRow(asObject(v), i, 'fxrate');
+  return {
+    ...o,
+    currency: toText(o.currency),
+    rate: num(o.rate),
+    change_pct: num(o.change_pct),
+    last_updated: toText(o.last_updated),
+  } as FxRate;
+};
+
+const normalizeFxTransaction = (v: any, i: number): FxTransaction => {
+  const o = baseRow(asObject(v), i, 'fxtxn');
+  return {
+    ...o,
+    from_currency: toText(o.from_currency),
+    to_currency: toText(o.to_currency),
+    amount: num(o.amount),
+    rate: num(o.rate),
+    converted_amount: num(o.converted_amount),
+    transaction_date: toText(o.transaction_date),
+    status: pickEnum(o.status, ['Completed', 'Pending', 'Cancelled'], 'Pending') as FxTransaction['status'],
+  } as FxTransaction;
+};
+
+const normalizeLiquidityForecast = (v: any, i: number): LiquidityForecast => {
+  const o = baseRow(asObject(v), i, 'liquidity');
+  return {
+    ...o,
+    week_label: toText(o.week_label),
+    opening: num(o.opening),
+    inflows: num(o.inflows),
+    outflows: num(o.outflows),
+    closing: num(o.closing),
+    status: pickEnum(o.status, ['Surplus', 'Watch', 'Deficit'], 'Watch') as LiquidityForecast['status'],
+  } as LiquidityForecast;
+};
+
+const normalizeCashPoolParticipant = (v: any, i: number): CashPoolParticipant => {
+  const o = baseRow(asObject(v), i, 'pool');
+  return {
+    ...o,
+    account_name: toText(o.account_name),
+    entity: toText(o.entity) || undefined,
+    balance: num(o.balance),
+    sweep_amount: num(o.sweep_amount),
+    role: pickEnum(o.role, ['Header', 'Participant', 'Reserve'], 'Participant') as CashPoolParticipant['role'],
+  } as CashPoolParticipant;
+};
+
+const fmt = (n: any) => {
+  const v = typeof n === 'number' ? n : parseFloat(String(n ?? ''));
+  return (Number.isFinite(v) ? v : 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+};
 
 const TreasuryManagement = () => {
   const { currentPropertyId, properties, addNotification } = useERP();
@@ -166,7 +297,7 @@ const TreasuryManagement = () => {
       filename = 'loans.csv';
     } else if (activeTab === 'fx') {
       headers = ['Currency', 'Rate', 'Change %', 'Last Updated'];
-      rows = fxRates.map(r => ({ Currency: r.currency, Rate: r.rate, 'Change %': r.change_pct, 'Last Updated': r.last_updated ? new Date(r.last_updated).toLocaleDateString() : '' }));
+      rows = fxRates.map(r => ({ Currency: r.currency, Rate: r.rate, 'Change %': r.change_pct, 'Last Updated': fmtDate(r.last_updated) }));
       filename = 'fx-rates.csv';
     }
     const escape = (val: any) => {
@@ -187,8 +318,8 @@ const TreasuryManagement = () => {
 
   const propertyName = useCallback((id?: string | null): string => {
     if (!id) return '—';
-    const p = properties.find(p => p.id === id);
-    return p?.property_name || '—';
+    const p = asArray(properties).find(p => asObject(p).id === id);
+    return toText(asObject(p).property_name) || '—';
   }, [properties]);
 
   const loadData = async () => {
@@ -205,13 +336,13 @@ const TreasuryManagement = () => {
         fetchLiquidityForecasts(pid),
         fetchCashPoolParticipants(pid),
       ]);
-      setForecasts(f);
-      setInvestments(inv);
-      setLoans(ln);
-      setFxRates(fxr);
-      setFxTransactions(fxt);
-      setLiquidityForecasts(lf);
-      setPoolParticipants(cp);
+      setForecasts(asArray(f).map(normalizeCashForecast));
+      setInvestments(asArray(inv).map(normalizeInvestment));
+      setLoans(asArray(ln).map(normalizeLoan));
+      setFxRates(asArray(fxr).map(normalizeFxRate));
+      setFxTransactions(asArray(fxt).map(normalizeFxTransaction));
+      setLiquidityForecasts(asArray(lf).map(normalizeLiquidityForecast));
+      setPoolParticipants(asArray(cp).map(normalizeCashPoolParticipant));
     } catch (err: any) {
       console.error('Error loading treasury data:', err);
       setError(err.message || 'Failed to load treasury data');
@@ -601,7 +732,7 @@ const TreasuryManagement = () => {
                         {r.change_pct >= 0 ? '+' : ''}{r.change_pct}%
                       </span>
                     ) },
-                    { key: 'last_updated', label: 'Last Updated', render: (r: FxRate) => <span className="text-xs font-medium text-slate-500">{r.last_updated ? new Date(r.last_updated).toLocaleDateString() : '—'}</span> },
+                    { key: 'last_updated', label: 'Last Updated', render: (r: FxRate) => <span className="text-xs font-medium text-slate-500">{fmtDate(r.last_updated) || '—'}</span> },
                   ] as Column<FxRate>[]}
                   data={fxRates}
                   rowKey={(r) => r.id}

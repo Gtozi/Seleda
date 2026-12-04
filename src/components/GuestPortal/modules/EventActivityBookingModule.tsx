@@ -78,6 +78,57 @@ const CATEGORY_LABEL: Record<string, string> = {
   itinerary: 'Day Itinerary',
 };
 
+// ── Response-safety helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'services', 'requests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : 0;
+};
+const fmtDateTime = (v: any): string => {
+  const t = toText(v);
+  const d = new Date(t);
+  return isNaN(d.getTime()) || !t ? '—' : d.toLocaleString();
+};
+
+const normalizeActivity = (s: any, i: number): Activity => {
+  const o = asObject(s);
+  return {
+    id: toText(o.id) || `activity-${i}`,
+    name: toText(o.name ?? o.service_name ?? o.title),
+    category: toText(o.category ?? o.service_category) || 'concierge',
+    description: toText(o.description),
+    price: num(o.price),
+  };
+};
+
+const normalizeBooking = (r: any, i: number): Booking => {
+  const o = asObject(r);
+  const desc = toText(o.description ?? o.request_details ?? o.details);
+  const requestType = toText(o.request_type ?? o.requestType ?? o.type);
+  const status = toText(o.status);
+  return {
+    id: toText(o.id ?? o.request_id) || `booking-${i}`,
+    request_number: o.request_number == null && o.requestNumber == null ? null : toText(o.request_number ?? o.requestNumber),
+    // Server stores "ServiceName · details" in description.
+    activityName: desc.split(' · ')[0] || requestType || 'Experience',
+    description: desc.split(' · ').slice(1).join(' · '),
+    status: STATUS_LABEL[status] || 'Open',
+    submittedAt: toText(o.submitted_at ?? o.submittedAt ?? o.created_at ?? o.createdAt),
+    scheduledAt: toText(o.scheduled_for ?? o.scheduledFor ?? o.scheduled_at) || undefined,
+  };
+};
+
 const EventActivityBookingModule: React.FC<EventActivityBookingModuleProps> = ({
   reservationId,
   guestId
@@ -117,33 +168,20 @@ const EventActivityBookingModule: React.FC<EventActivityBookingModuleProps> = ({
           headers: authHeaders(), credentials: 'include',
         }),
       ]);
-      const catPayload = await catRes.json().catch(() => ({}));
-      const reqPayload = await reqRes.json().catch(() => ({}));
-      if (!catRes.ok) throw new Error(catPayload.error || `Catalog failed (${catRes.status})`);
-      if (!reqRes.ok) throw new Error(reqPayload.error || `Requests failed (${reqRes.status})`);
+      const catPayload = asObject(await catRes.json().catch(() => ({})));
+      const reqPayload = asObject(await reqRes.json().catch(() => ({})));
+      if (!catRes.ok) throw new Error(toText(catPayload.error) || `Catalog failed (${catRes.status})`);
+      if (!reqRes.ok) throw new Error(toText(reqPayload.error) || `Requests failed (${reqRes.status})`);
 
-      setActivities(((catPayload.services || []) as any[])
-        .filter(s => EXPERIENCE_CATEGORIES.includes(s.category))
-        .map(s => ({
-          id: s.id,
-          name: s.name,
-          category: s.category,
-          description: s.description || '',
-          price: Number(s.price) || 0,
-        })));
+      setActivities(asArray(catPayload.services ?? catPayload.data ?? catPayload.items)
+        .map(asObject)
+        .filter(s => EXPERIENCE_CATEGORIES.includes(toText(s.category ?? s.service_category)))
+        .map(normalizeActivity));
 
-      setBookings(((reqPayload.requests || []) as any[])
-        .filter(r => EXPERIENCE_REQUEST_TYPES.includes(r.request_type))
-        .map(r => ({
-          id: r.id,
-          request_number: r.request_number,
-          // Server stores "ServiceName · details" in description.
-          activityName: (r.description || '').split(' · ')[0] || r.request_type,
-          description: (r.description || '').split(' · ').slice(1).join(' · '),
-          status: STATUS_LABEL[r.status] || 'Open',
-          submittedAt: r.submitted_at || r.created_at,
-          scheduledAt: r.scheduled_for || undefined,
-        })));
+      setBookings(asArray(reqPayload.requests ?? reqPayload.data ?? reqPayload.items)
+        .map(asObject)
+        .filter(r => EXPERIENCE_REQUEST_TYPES.includes(toText(r.request_type ?? r.requestType ?? r.type)))
+        .map(normalizeBooking));
     } catch (e: any) {
       setError(e?.message || 'Failed to load activities');
     } finally {
@@ -197,6 +235,11 @@ const EventActivityBookingModule: React.FC<EventActivityBookingModuleProps> = ({
       setSubmitting(true);
       setModalError(null);
       const scheduledFor = new Date(`${newBooking.date}T${newBooking.time}:00`);
+      if (isNaN(scheduledFor.getTime())) {
+        setModalError('Please pick a valid date and time');
+        setSubmitting(false);
+        return;
+      }
       const res = await fetch('/api/guest-portal/concierge/requests', {
         method: 'POST',
         headers: authHeaders(true),
@@ -210,8 +253,8 @@ const EventActivityBookingModule: React.FC<EventActivityBookingModuleProps> = ({
           scheduled_for: scheduledFor.toISOString(),
         }),
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Booking failed (${res.status})`);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Booking failed (${res.status})`);
 
       setShowBookingModal(false);
       setNewBooking({ date: '', time: '', participants: 1 });
@@ -234,8 +277,8 @@ const EventActivityBookingModule: React.FC<EventActivityBookingModuleProps> = ({
         credentials: 'include',
         body: JSON.stringify({ reservationId: reservationId || undefined }),
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Cancel failed (${res.status})`);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Cancel failed (${res.status})`);
       setBookings(prev => prev.map(b =>
         b.id === bookingId ? { ...b, status: 'Cancelled' as const } : b
       ));
@@ -388,12 +431,12 @@ const EventActivityBookingModule: React.FC<EventActivityBookingModuleProps> = ({
                     {booking.scheduledAt && (
                       <div className="flex items-center gap-1">
                         <Calendar size={12} />
-                        <span>Scheduled: {new Date(booking.scheduledAt).toLocaleString()}</span>
+                        <span>Scheduled: {fmtDateTime(booking.scheduledAt)}</span>
                       </div>
                     )}
                     <div className="flex items-center gap-1">
                       <Clock size={12} />
-                      <span>Submitted: {new Date(booking.submittedAt).toLocaleString()}</span>
+                      <span>Submitted: {fmtDateTime(booking.submittedAt)}</span>
                     </div>
                   </div>
                 </div>

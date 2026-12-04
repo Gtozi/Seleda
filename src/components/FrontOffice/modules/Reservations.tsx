@@ -91,8 +91,37 @@ function normalizeStatus(status: string): string {
     'no-show': 'no-show',
     'tentative': 'tentative',
   };
-  return statusMap[status] || status.toLowerCase();
+  const mapped = statusMap[status];
+  if (typeof mapped === 'string') return mapped;
+  return String(status ?? '').toLowerCase();
 }
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reservations', 'guests', 'rooms', 'groups']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const safeNights = (checkIn: any, checkOut: any): number => {
+  const ci = new Date(checkIn).getTime();
+  const co = new Date(checkOut).getTime();
+  if (!Number.isFinite(ci) || !Number.isFinite(co) || co <= ci) return 0;
+  return Math.ceil((co - ci) / (1000 * 60 * 60 * 24));
+};
 
 type ReservationSource = 'website' | 'walk-in' | 'ota' | 'corporate' | 'travel-agent' | 'group' | 'call-center' | 'mobile-app';
 type ReservationStatus = 'confirmed' | 'tentative' | 'waitlist' | 'cancelled' | 'no-show' | 'checked-in' | 'checked-out';
@@ -282,16 +311,16 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
         const findRes = await fetch(`/api/front-office/guests?search=${encodeURIComponent(email)}&limit=5`, { credentials: 'include' });
         if (!findRes.ok) { setSuggestedGroupsLoading(false); return; }
         const findData = await findRes.json();
-        const candidates: any[] = findData.guests || [];
-        const match = candidates.find((c: any) => (c.email || '').toLowerCase() === email);
-        if (!match) { setSuggestedGroupsLoading(false); return; }
+        const candidates: any[] = asArray(findData?.guests ?? findData);
+        const match = candidates.find((c: any) => toText(c?.email).toLowerCase() === email);
+        if (!match || match.id == null) { setSuggestedGroupsLoading(false); return; }
         setMatchedGuestId(match.id);
 
         // Fetch that guest's active group memberships.
         const grpRes = await fetch(`/api/group-profiles/guest/${match.id}/groups`, { credentials: 'include' });
         if (grpRes.ok) {
           const grpData = await grpRes.json();
-          setSuggestedGroups(grpData.groups || []);
+          setSuggestedGroups(asArray(grpData?.groups ?? grpData).filter((g: any) => g && typeof g === 'object'));
         }
       } catch (e) {
         // ignore — auto-suggest is best-effort
@@ -340,8 +369,8 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
       }
       const excludeId = isEditMode && editingReservation ? editingReservation.id : null;
       setBookedRoomNumbers(new Set(
-        (data || [])
-          .filter((r: any) => r.id !== excludeId)
+        (Array.isArray(data) ? data : [])
+          .filter((r: any) => r && r.id !== excludeId && r.room_number != null)
           .map((r: any) => String(r.room_number))
       ));
     })();
@@ -376,7 +405,9 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
           console.error('Error fetching room types:', roomTypesError);
         } else {
           console.log('Room types fetched:', roomTypesData?.length || 0, 'types');
-          setRoomTypes(roomTypesData || []);
+          setRoomTypes(asArray(roomTypesData).map((rt: any, i: number) => rt && typeof rt === 'object'
+            ? { ...rt, id: toText(rt.id) || `rt-${i}`, name: toText(rt.name), base_price: num(rt.base_price, 0), max_occupancy: num(rt.max_occupancy, 0) }
+            : null).filter(Boolean));
         }
 
         // Fetch available rooms
@@ -387,7 +418,9 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
           .order('number');
 
         if (roomsData) {
-          setAvailableRooms(roomsData);
+          setAvailableRooms(asArray(roomsData).map((r: any, i: number) => r && typeof r === 'object'
+            ? { ...r, id: toText(r.id) || `room-${i}`, number: toText(r.number), type: toText(r.type), status: toText(r.status), rate: num(r.rate, 0) }
+            : null).filter(Boolean));
         }
 
         // Fetch ALL rooms (any status) for the calendar matrix view
@@ -397,7 +430,9 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
           .order('number');
 
         if (allRoomsData) {
-          setAllRooms(allRoomsData);
+          setAllRooms(asArray(allRoomsData).map((r: any, i: number) => r && typeof r === 'object'
+            ? { ...r, id: toText(r.id) || `room-${i}`, number: toText(r.number), type: toText(r.type), status: toText(r.status), rate: num(r.rate, 0) }
+            : null).filter(Boolean));
         }
       } catch (error) {
         console.error('Error fetching room data:', error);
@@ -431,7 +466,7 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
 
       // 1. Sellable rooms: exclude rooms that cannot be sold at all.
       const nonSellableStatuses = ['Out of Order', 'Out of Service', 'Blocked'];
-      let sellableRooms = allRooms.filter(r => !nonSellableStatuses.includes(r.status));
+      let sellableRooms = allRooms.filter(r => r && !nonSellableStatuses.includes(r.status));
 
       // Re-fetch rooms in case statuses changed since initial load.
       const { data: freshRooms } = await supabase
@@ -439,7 +474,7 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
         .select('id, number, type, status, rate')
         .order('number');
       if (freshRooms && freshRooms.length > 0) {
-        sellableRooms = freshRooms.filter(r => !nonSellableStatuses.includes(r.status));
+        sellableRooms = freshRooms.filter(r => r && !nonSellableStatuses.includes(r.status));
       }
 
       // 2. Find active reservations overlapping the requested date range.
@@ -455,33 +490,33 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
 
       // Collect occupied room numbers from both the reservation row and its room rows.
       const occupiedRoomNumbers = new Set<string>();
-      (overlappingReservations || []).forEach((res: any) => {
-        if (res.room_number) occupiedRoomNumbers.add(String(res.room_number));
+      (Array.isArray(overlappingReservations) ? overlappingReservations : []).forEach((res: any) => {
+        if (res?.room_number != null) occupiedRoomNumbers.add(String(res.room_number));
       });
 
-      const overlappingIds = (overlappingReservations || []).map((r: any) => r.id);
+      const overlappingIds = (Array.isArray(overlappingReservations) ? overlappingReservations : []).map((r: any) => r?.id).filter(Boolean);
       if (overlappingIds.length > 0) {
         const { data: resRooms } = await supabase
           .from('reservation_rooms')
           .select('room_number')
           .in('reservation_id', overlappingIds);
-        (resRooms || []).forEach((rr: any) => {
-          if (rr.room_number) occupiedRoomNumbers.add(String(rr.room_number));
+        (Array.isArray(resRooms) ? resRooms : []).forEach((rr: any) => {
+          if (rr?.room_number != null) occupiedRoomNumbers.add(String(rr.room_number));
         });
       }
 
       // 3. Available rooms = sellable rooms not occupied during the range.
-      const available = sellableRooms.filter(r => !occupiedRoomNumbers.has(String(r.number)));
+      const available = sellableRooms.filter(r => r && !occupiedRoomNumbers.has(String(r.number)));
 
       // 4. Filter by selected room type and guest capacity, then group by room type.
       let filtered = available;
       if (searchRoomType) {
-        const rtInfo = roomTypes.find(rt => rt.id === searchRoomType);
+        const rtInfo = roomTypes.find(rt => rt?.id === searchRoomType);
         filtered = available.filter(r => r.type === rtInfo?.name);
       }
       if (searchGuests && searchGuests > 0) {
         const allowedTypeNames = new Set(
-          roomTypes.filter(rt => (rt.max_occupancy || 0) >= searchGuests).map(rt => rt.name)
+          roomTypes.filter(rt => (rt?.max_occupancy || 0) >= searchGuests).map(rt => rt?.name)
         );
         filtered = filtered.filter(r => allowedTypeNames.has(r.type));
       }
@@ -489,7 +524,8 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
       // Group by room type name.
       const groupedMap = new Map<string, { rooms: any[]; rate: number }>();
       filtered.forEach(room => {
-        const key = room.type || 'Standard';
+        if (!room || typeof room !== 'object') return;
+        const key = toText(room.type) || 'Standard';
         if (!groupedMap.has(key)) {
           groupedMap.set(key, { rooms: [], rate: Number(room.rate) || 0 });
         }
@@ -643,16 +679,18 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
             .order('created_at', { ascending: true });
           
           if (!roomsError && roomsData) {
-            roomsData.forEach((rr: any) => {
-              if (!reservationRoomsMap[rr.reservation_id]) {
-                reservationRoomsMap[rr.reservation_id] = [];
+            asArray(roomsData).forEach((rr: any) => {
+              if (!rr || typeof rr !== 'object' || rr.reservation_id == null) return;
+              const rid = String(rr.reservation_id);
+              if (!reservationRoomsMap[rid]) {
+                reservationRoomsMap[rid] = [];
               }
-              reservationRoomsMap[rr.reservation_id].push({
-                roomType: rr.room_type || 'Standard',
-                roomNumber: rr.room_number || undefined,
-                adults: rr.adults || 1,
-                children: rr.children || 0,
-                amount: rr.amount || 0
+              reservationRoomsMap[rid].push({
+                roomType: toText(rr.room_type) || 'Standard',
+                roomNumber: rr.room_number != null ? toText(rr.room_number) : undefined,
+                adults: num(rr.adults, 1) || 1,
+                children: num(rr.children, 0),
+                amount: num(rr.amount, 0)
               });
             });
           }
@@ -671,15 +709,17 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
             .select('id, group_name')
             .in('id', groupIds);
           if (!groupError && groupData) {
-            groupData.forEach((g: any) => {
-              groupNameMap[g.id] = g.group_name;
+            asArray(groupData).forEach((g: any) => {
+              if (!g || typeof g !== 'object' || g.id == null) return;
+              groupNameMap[String(g.id)] = toText(g.group_name);
             });
           }
         }
 
         // Transform data to match frontend interface
-        const transformedReservations = reservations?.map((res: any) => {
-          const nights = Math.ceil((new Date(res.check_out_date).getTime() - new Date(res.check_in_date).getTime()) / (1000 * 60 * 60 * 24));
+        const transformedReservations = (Array.isArray(reservations) ? reservations : []).map((res: any) => {
+          if (!res || typeof res !== 'object') return null;
+          const nights = safeNights(res.check_in_date, res.check_out_date);
           
           let groupName = null;
           let primaryContact = null;
@@ -729,46 +769,49 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
           }
 
           // Use rooms from reservation_rooms table if available, otherwise fall back to reservation row
-          const fetchedRooms = reservationRoomsMap[res.id];
+          const fetchedRooms = reservationRoomsMap[res.id != null ? String(res.id) : ''];
           const rooms = fetchedRooms && fetchedRooms.length > 0
             ? fetchedRooms
             : [{
-                roomType: res.room_type || 'Standard',
-                roomNumber: res.room_number || undefined,
-                adults: res.adults || 1,
-                children: res.children || 0,
-                amount: res.total_amount || 0
+                roomType: toText(res.room_type) || 'Standard',
+                roomNumber: res.room_number != null ? toText(res.room_number) : undefined,
+                adults: num(res.adults, 1) || 1,
+                children: num(res.children, 0),
+                amount: num(res.total_amount, 0)
               }];
-          
+
+          const totalAmountNum = num(res.total_amount, 0);
+          const depositNum = num(res.deposit_amount, 0);
+
           return {
-            id: res.id,
-            guestName: guestName,
-            guestEmail: guestEmail,
-            guestPhone: guestPhone,
-            guestStatus: guestStatus,
-            nationality: nationality,
+            id: toText(res.id),
+            guestName: toText(guestName) || 'Guest',
+            guestEmail: toText(guestEmail),
+            guestPhone: toText(guestPhone),
+            guestStatus: toText(guestStatus) || 'Regular',
+            nationality: toText(nationality),
             rooms: rooms,
-            checkIn: res.check_in_date,
-            checkOut: res.check_out_date,
+            checkIn: toText(res.check_in_date),
+            checkOut: toText(res.check_out_date),
             nights: nights,
-            totalAdults: res.adults || 1,
-            totalChildren: res.children || 0,
-            source: res.channel || 'walk-in',
-            status: normalizeStatus(res.status),
-            totalAmount: res.total_amount,
-            deposit: res.deposit_amount,
-            balance: res.total_amount - (res.deposit_amount || 0),
-            groupName: groupName,
-            primaryContact: primaryContact,
-            travelAgency: travelAgency,
-            corporation: corporation,
-            paymentStatus: res.payment_status || 'Unpaid',
-            rate: res.rate || 0,
-            createdAt: res.created_at || '',
-            createdBy: res.created_by || '',
+            totalAdults: num(res.adults, 1) || 1,
+            totalChildren: num(res.children, 0),
+            source: toText(res.channel) || 'walk-in',
+            status: normalizeStatus(res.status) as ReservationStatus,
+            totalAmount: totalAmountNum,
+            deposit: depositNum,
+            balance: totalAmountNum - depositNum,
+            groupName: groupName != null ? toText(groupName) : undefined,
+            primaryContact: primaryContact != null ? toText(primaryContact) : undefined,
+            travelAgency: travelAgency != null ? toText(travelAgency) : undefined,
+            corporation: corporation != null ? toText(corporation) : undefined,
+            paymentStatus: toText(res.payment_status) || 'Unpaid',
+            rate: num(res.rate, 0),
+            createdAt: toText(res.created_at),
+            createdBy: toText(res.created_by),
             booking_group_id: res.booking_group_id || res.group_booking_id || undefined
           };
-        }) || [];
+        }).filter(Boolean) as Reservation[];
 
         setReservations(transformedReservations);
       } catch (error) {
@@ -2536,23 +2579,29 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                     const reservationsResponse = await fetch(`/api/front-office/reservations?${params.toString()}`);
                     if (reservationsResponse.ok) {
                       const data = await reservationsResponse.json();
-                      const transformedReservations = (data.reservations || []).map((res: any) => ({
-                        ...res,
-                        rooms: res.rooms || [{
-                          roomType: res.roomType || 'Standard',
-                          roomNumber: res.roomNumber,
-                          adults: res.adults || 1,
-                          children: res.children || 0,
-                          amount: res.totalAmount || 0
+                      const apiRows = asArray(asObject(data).reservations ?? data);
+                      const transformedReservations = apiRows.map((res: any) => {
+                        if (!res || typeof res !== 'object') return null;
+                        const ro = asObject(res);
+                        return {
+                        ...ro,
+                        id: toText(ro.id),
+                        rooms: Array.isArray(ro.rooms) ? ro.rooms : [{
+                          roomType: toText(ro.roomType) || 'Standard',
+                          roomNumber: ro.roomNumber != null ? toText(ro.roomNumber) : undefined,
+                          adults: num(ro.adults, 1) || 1,
+                          children: num(ro.children, 0),
+                          amount: num(ro.totalAmount, 0)
                         }],
-                        totalAdults: res.totalAdults || res.adults || 1,
-                        totalChildren: res.totalChildren || res.children || 0,
-                        booking_group_id: res.booking_group_id,
-                        groupName: res.groupName,
-                        primaryContact: res.primaryContact,
-                        travelAgency: res.travelAgency,
-                        corporation: res.corporation
-                      }));
+                        totalAdults: num(ro.totalAdults ?? ro.adults, 1) || 1,
+                        totalChildren: num(ro.totalChildren ?? ro.children, 0),
+                        booking_group_id: ro.booking_group_id,
+                        groupName: ro.groupName != null ? toText(ro.groupName) : undefined,
+                        primaryContact: ro.primaryContact != null ? toText(ro.primaryContact) : undefined,
+                        travelAgency: ro.travelAgency != null ? toText(ro.travelAgency) : undefined,
+                        corporation: ro.corporation != null ? toText(ro.corporation) : undefined
+                        };
+                      }).filter(Boolean) as Reservation[];
                       setReservations(transformedReservations);
                     }
                     
@@ -2786,7 +2835,7 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                                   }`}
                                 >
                                   <Building2 size={12} />
-                                  {g.group_name}
+                                  {toText(g.group_name) || 'Unnamed group'}
                                   {g.is_primary_contact && <Star size={10} className="ml-0.5" />}
                                 </button>
                               ))}
@@ -4288,7 +4337,7 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                       .order('check_in_date', { ascending: true });
 
                       // Fetch reservation rooms for refreshed data
-                      const refreshedIds = refreshedReservations?.map((r: any) => r.id) || [];
+                      const refreshedIds = (Array.isArray(refreshedReservations) ? refreshedReservations : []).map((r: any) => r?.id).filter(Boolean);
                       let refreshedRoomsMap: Record<string, any[]> = {};
                       if (refreshedIds.length > 0 && supabase) {
                         const { data: refreshedRoomsData } = await supabase
@@ -4298,16 +4347,18 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                           .order('created_at', { ascending: true });
                         
                         if (refreshedRoomsData) {
-                          refreshedRoomsData.forEach((rr: any) => {
-                            if (!refreshedRoomsMap[rr.reservation_id]) {
-                              refreshedRoomsMap[rr.reservation_id] = [];
+                          asArray(refreshedRoomsData).forEach((rr: any) => {
+                            if (!rr || typeof rr !== 'object' || rr.reservation_id == null) return;
+                            const rid = String(rr.reservation_id);
+                            if (!refreshedRoomsMap[rid]) {
+                              refreshedRoomsMap[rid] = [];
                             }
-                            refreshedRoomsMap[rr.reservation_id].push({
-                              roomType: rr.room_type || 'Standard',
-                              roomNumber: rr.room_number || undefined,
-                              adults: rr.adults || 1,
-                              children: rr.children || 0,
-                              amount: rr.amount || 0
+                            refreshedRoomsMap[rid].push({
+                              roomType: toText(rr.room_type) || 'Standard',
+                              roomNumber: rr.room_number != null ? toText(rr.room_number) : undefined,
+                              adults: num(rr.adults, 1) || 1,
+                              children: num(rr.children, 0),
+                              amount: num(rr.amount, 0)
                             });
                           });
                         }
@@ -4326,14 +4377,16 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                           .select('id, group_name')
                           .in('id', refreshedGroupIds);
                         if (refreshedGroupData) {
-                          refreshedGroupData.forEach((g: any) => {
-                            refreshedGroupNameMap[g.id] = g.group_name;
+                          asArray(refreshedGroupData).forEach((g: any) => {
+                            if (!g || typeof g !== 'object' || g.id == null) return;
+                            refreshedGroupNameMap[String(g.id)] = toText(g.group_name);
                           });
                         }
                       }
 
-                      const transformedReservations = refreshedReservations?.map((res: any) => {
-                        const nights = Math.ceil((new Date(res.check_out_date).getTime() - new Date(res.check_in_date).getTime()) / (1000 * 60 * 60 * 24));
+                      const transformedReservations = (Array.isArray(refreshedReservations) ? refreshedReservations : []).map((res: any) => {
+                        if (!res || typeof res !== 'object') return null;
+                        const nights = safeNights(res.check_in_date, res.check_out_date);
                         
                         let groupName = null;
                         let primaryContact = null;
@@ -4382,45 +4435,48 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                         }
 
                         // Use rooms from reservation_rooms table if available, otherwise fall back to reservation row
-                        const fetchedRooms = refreshedRoomsMap[res.id];
+                        const fetchedRooms = refreshedRoomsMap[res.id != null ? String(res.id) : ''];
                         const rooms = fetchedRooms && fetchedRooms.length > 0
                           ? fetchedRooms
                           : [{
-                              roomType: res.room_type || 'Standard',
-                              roomNumber: res.room_number || undefined,
-                              adults: res.adults || 1,
-                              children: res.children || 0,
-                              amount: res.total_amount || 0
+                              roomType: toText(res.room_type) || 'Standard',
+                              roomNumber: res.room_number != null ? toText(res.room_number) : undefined,
+                              adults: num(res.adults, 1) || 1,
+                              children: num(res.children, 0),
+                              amount: num(res.total_amount, 0)
                             }];
-                        
+
+                        const totalAmountNum = num(res.total_amount, 0);
+                        const depositNum = num(res.deposit_amount, 0);
+
                         return {
-                          id: res.id,
-                          guestName: guestName,
-                          guestEmail: guestEmail,
-                          guestPhone: guestPhone,
-                          guestStatus: guestStatus,
-                          nationality: nationality,
+                          id: toText(res.id),
+                          guestName: toText(guestName) || 'Guest',
+                          guestEmail: toText(guestEmail),
+                          guestPhone: toText(guestPhone),
+                          guestStatus: toText(guestStatus) || 'Regular',
+                          nationality: toText(nationality),
                           rooms: rooms,
-                          checkIn: res.check_in_date,
-                          checkOut: res.check_out_date,
+                          checkIn: toText(res.check_in_date),
+                          checkOut: toText(res.check_out_date),
                           nights: nights,
-                          totalAdults: res.adults || 1,
-                          totalChildren: res.children || 0,
-                          source: res.channel || 'walk-in',
-                          status: normalizeStatus(res.status),
-                          totalAmount: res.total_amount,
-                          deposit: res.deposit_amount,
-                          balance: res.total_amount - (res.deposit_amount || 0),
-                          groupName: groupName,
-                          primaryContact: primaryContact,
-                          travelAgency: travelAgency,
-                          corporation: corporation,
-                          paymentStatus: res.payment_status || 'Unpaid',
-                          rate: res.rate || 0,
-                          createdAt: res.created_at || '',
+                          totalAdults: num(res.adults, 1) || 1,
+                          totalChildren: num(res.children, 0),
+                          source: toText(res.channel) || 'walk-in',
+                          status: normalizeStatus(res.status) as ReservationStatus,
+                          totalAmount: totalAmountNum,
+                          deposit: depositNum,
+                          balance: totalAmountNum - depositNum,
+                          groupName: groupName != null ? toText(groupName) : undefined,
+                          primaryContact: primaryContact != null ? toText(primaryContact) : undefined,
+                          travelAgency: travelAgency != null ? toText(travelAgency) : undefined,
+                          corporation: corporation != null ? toText(corporation) : undefined,
+                          paymentStatus: toText(res.payment_status) || 'Unpaid',
+                          rate: num(res.rate, 0),
+                          createdAt: toText(res.created_at),
                           booking_group_id: res.booking_group_id || res.group_booking_id || undefined
                         };
-                      }) || [];
+                      }).filter(Boolean) as Reservation[];
                       
                       setReservations(transformedReservations);
                       

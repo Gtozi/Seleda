@@ -89,6 +89,22 @@ const STATUS_TONE: Record<UiStatus, StatusTone> = {
 const SCHEDULES: Schedule[] = ['Weekly', 'Monthly', 'Quarterly', 'Annual', 'One-off'];
 const TYPES: DeepTaskType[] = ['Carpet Shampoo', 'Curtain Cleaning', 'Mattress Rotation', 'Upholstery Cleaning', 'Wall Cleaning', 'Air Vent Cleaning'];
 
+// ── Response normalization helpers ─────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'tasks']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -108,37 +124,39 @@ function parseDueDate(raw?: string): string | null {
 }
 
 // Map a DB task row to the deep-cleaning UI shape.
-function toDeepTask(row: TaskRow): DeepTask {
+function toDeepTask(rawRow: TaskRow, i: number): DeepTask {
+  const row = asObject(rawRow) as TaskRow;
   const today = new Date().toISOString().slice(0, 10);
-  const dueDay = parseDueDate(row.dueDate);
+  const dueDay = parseDueDate(toText(row.dueDate));
   const isPastDue = dueDay !== null && dueDay < today;
-  const dbStatus = row.status;
+  const dbStatus = toText(row.status);
   let uiStatus: UiStatus;
   if (dbStatus === 'Completed' || dbStatus === 'Verified') uiStatus = 'Completed';
   else if (dbStatus === 'In Progress') uiStatus = isPastDue ? 'Overdue' : 'In Progress';
   else uiStatus = isPastDue ? 'Overdue' : 'Scheduled';
 
-  const freq = (row.frequency || 'One-off').trim();
+  const freq = toText(row.frequency || 'One-off').trim();
   const schedule: Schedule = SCHEDULES.includes(freq as Schedule) ? (freq as Schedule) : 'One-off';
 
   // The task `type` is always 'Deep Cleaning' from the engine filter; the
   // specific deep-cleaning subtype lives in the dedicated `subtype` column
   // (migration 311). Fall back to the first type if missing.
-  const subtype = (row.subtype && TYPES.includes(row.subtype.trim() as DeepTaskType))
-    ? (row.subtype.trim() as DeepTaskType)
+  const subtypeRaw = toText(row.subtype).trim();
+  const subtype = TYPES.includes(subtypeRaw as DeepTaskType)
+    ? (subtypeRaw as DeepTaskType)
     : TYPES[0];
 
   return {
-    id: row.id,
+    id: toText(row.id) || `dc-task-${i}`,
     type: subtype,
     schedule,
-    location: row.location,
-    assignedTo: row.assignedTo,
-    attendantId: row.attendantId,
-    dueDate: dueDay || (row.dueDate || '').trim(),
+    location: toText(row.location),
+    assignedTo: toText(row.assignedTo) || undefined,
+    attendantId: row.attendantId == null ? null : toText(row.attendantId),
+    dueDate: dueDay || toText(row.dueDate).trim(),
     status: uiStatus,
-    priority: row.priority || 'Medium',
-    notes: row.notes,
+    priority: toText(row.priority) || 'Medium',
+    notes: toText(row.notes) || undefined,
   };
 }
 
@@ -167,8 +185,8 @@ export default function DeepCleaningModule() {
         { headers: authHeaders() }
       );
       if (!res.ok) throw new Error(`Failed to load (${res.status})`);
-      const json = await res.json();
-      setTasks((json.tasks || []).map(toDeepTask));
+      const json = await res.json().catch(() => ({}));
+      setTasks(asArray(asObject(json).tasks ?? json).map(toDeepTask));
     } catch (err) {
       console.error('Error loading deep cleaning tasks:', err);
       addNotification('Failed to load deep cleaning tasks', 'warning', 'Housekeeping');
@@ -201,11 +219,12 @@ export default function DeepCleaningModule() {
         headers: authHeaders(true),
       });
       if (!res.ok) throw new Error(`Failed (${res.status})`);
-      const data = await res.json();
+      const data = asObject(await res.json().catch(() => ({})));
       addNotification(`Deep cleaning task ${id} ${current === 'Scheduled' || current === 'Overdue' ? 'started' : 'completed'}`, current === 'Completed' ? 'success' : 'info', 'Housekeeping');
       // Surface consumption warnings so stock drift is never silent.
-      if (data.consumptionWarnings) {
-        for (const w of data.consumptionWarnings) addNotification(w, 'warning', 'Housekeeping');
+      const warnings = asArray(data.consumptionWarnings);
+      if (warnings.length > 0) {
+        for (const w of warnings) addNotification(toText(w) || 'Stock warning', 'warning', 'Housekeeping');
       }
       loadTasks();
     } catch (err) {
@@ -306,7 +325,7 @@ export default function DeepCleaningModule() {
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {filtered.map(t => {
-          const Icon = TYPE_ICON[t.type] || TYPE_ICON['Carpet'];
+          const Icon = TYPE_ICON[t.type] || TYPE_ICON[TYPES[0]];
           const tone = STATUS_TONE[t.status] || 'neutral';
           return (
             <div key={t.id} className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-200 dark:border-slate-700 card-shadow smooth-transition overflow-hidden">

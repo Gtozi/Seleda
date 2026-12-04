@@ -7,7 +7,7 @@
 
 import { useEffect, useState } from 'react';
 import { Sparkles, Clock, Loader2, AlertTriangle, CheckCircle } from 'lucide-react';
-import { ModuleHeader, HERO } from '../shared';
+import { asArray, asObject, ModuleHeader, num, toText, HERO } from '../shared';
 
 interface Treatment {
   id: string;
@@ -18,6 +18,19 @@ interface Treatment {
   popular?: boolean;
   description: string;
 }
+
+const normTreatment = (t: any, i: number): Treatment => {
+  const x = asObject(t);
+  return {
+    id: toText(x.id) || `treatment-${i}`,
+    name: toText(x.name ?? x.title),
+    category: toText(x.category) || 'Wellness',
+    duration: toText(x.duration),
+    price: num(x.price),
+    popular: x.popular === true || x.is_popular === true,
+    description: toText(x.description),
+  };
+};
 
 const SpaWellnessBookingModule: React.FC = () => {
   const [treatments, setTreatments] = useState<Treatment[]>([]);
@@ -32,8 +45,12 @@ const SpaWellnessBookingModule: React.FC = () => {
 
   useEffect(() => {
     fetch('/api/public/spa-treatments')
-      .then(r => r.json())
-      .then(j => setTreatments(j.treatments || []))
+      .then(async r => {
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(toText(asObject(j).error) || 'Could not load treatments');
+        return j;
+      })
+      .then(j => setTreatments(asArray(asObject(j).treatments ?? j).map(normTreatment)))
       .catch(() => setError('Could not load treatments'))
       .finally(() => setLoading(false));
   }, []);
@@ -61,8 +78,8 @@ const SpaWellnessBookingModule: React.FC = () => {
         }),
       });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || 'Request failed');
-      setBooked(json.booking?.id || 'submitted');
+      if (!res.ok) throw new Error(toText(asObject(json).error) || 'Request failed');
+      setBooked(toText(asObject(asObject(json).booking).id) || 'submitted');
     } catch (e: any) {
       setFormError(e.message || 'Request failed');
     } finally {

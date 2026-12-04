@@ -108,6 +108,105 @@ function authHeaders(json = false): Record<string, string> {
   return headers;
 }
 
+// ── API response normalization helpers ──────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'departments', 'positions', 'teams', 'employees', 'loans', 'cases', 'rules', 'requests', 'balances', 'runs', 'payslips', 'incidents', 'training', 'plans', 'history', 'sessions', 'probation', 'checklists', 'documents', 'approvals', 'roster', 'reviews', 'recruitment']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, d = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v));
+  return Number.isFinite(n) ? n : d;
+};
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const normalizeTeam = (a: any, i: number): Team => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `team-${i}`,
+    name: toText(o.name ?? o.team_name),
+    headName: nullableText(o.headName ?? o.head_name ?? o.headEmployeeName),
+    isActive: o.isActive !== undefined ? Boolean(o.isActive) : o.is_active !== undefined ? Boolean(o.is_active) : true,
+  };
+};
+
+const normalizeDepartment = (a: any, i: number): Department => {
+  const o = asObject(a);
+  const teams = asArray(o.teams).map((t, ti) => normalizeTeam(t, ti));
+  return {
+    ...o,
+    id: toText(o.id) || `dept-${i}`,
+    name: toText(o.name ?? o.department_name ?? o.title),
+    code: nullableText(o.code),
+    parent_id: nullableText(o.parent_id ?? o.parentId),
+    head_employee_id: nullableText(o.head_employee_id ?? o.headEmployeeId),
+    headName: nullableText(o.headName ?? o.head_name ?? o.headEmployeeName),
+    cost_center: nullableText(o.cost_center ?? o.costCenter),
+    description: nullableText(o.description),
+    is_active: o.is_active !== undefined ? Boolean(o.is_active) : o.isActive !== undefined ? Boolean(o.isActive) : true,
+    headcount: num(o.headcount ?? o.head_count ?? o.employee_count),
+    teams,
+  };
+};
+
+const normalizePosition = (a: any, i: number): Position => {
+  const o = asObject(a);
+  const dept = asObject(o.hr_departments ?? o.department);
+  const parent = asObject(o.parent ?? o.reports_to ?? o.reportsTo);
+  return {
+    ...o,
+    id: toText(o.id) || `pos-${i}`,
+    property_id: toText(o.property_id ?? o.propertyId),
+    department_id: nullableText(o.department_id ?? o.departmentId),
+    title: toText(o.title ?? o.name ?? o.position_title),
+    code: nullableText(o.code),
+    grade: toText(o.grade) || 'Staff',
+    reports_to_position_id: nullableText(o.reports_to_position_id ?? o.reportsToPositionId),
+    reports_to_label: nullableText(o.reports_to_label ?? o.reportsToLabel),
+    vacancies: num(o.vacancies),
+    budget: num(o.budget),
+    is_active: o.is_active !== undefined ? Boolean(o.is_active) : o.isActive !== undefined ? Boolean(o.isActive) : true,
+    hr_departments: dept && Object.keys(dept).length ? { name: toText(dept.name ?? dept.department_name) } : (o.hr_departments ?? o.department ?? null),
+    parent: parent && Object.keys(parent).length ? { title: toText(parent.title ?? parent.name ?? parent.position_title) } : (o.parent ?? o.reports_to ?? null),
+  };
+};
+
+const normalizeEmployeeOption = (a: any, i: number): EmployeeOption => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `emp-${i}`,
+    name: toText(o.name ?? o.employee_name ?? o.full_name),
+    department: nullableText(o.department ?? o.department_name),
+    position: nullableText(o.position ?? o.position_title ?? o.job_title),
+  };
+};
+
+const normalizeStats = (v: any): Stats => {
+  const o = asObject(v);
+  return {
+    totalDepartments: num(o.totalDepartments ?? o.total_departments ?? o.departments),
+    totalTeams: num(o.totalTeams ?? o.total_teams ?? o.teams),
+    totalPositions: num(o.totalPositions ?? o.total_positions ?? o.positions),
+    vacantPositions: num(o.vacantPositions ?? o.vacant_positions),
+  };
+};
+
 const inputCls = 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-850 border border-gray-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:ring-1 focus:ring-indigo-500 font-sans';
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -175,8 +274,7 @@ const OrganizationManagement = () => {
     try {
       const res = await fetch(`/api/hr-portal/organization/tree/${currentPropertyId}`, { headers: authHeaders() });
       if (!res.ok) throw new Error(`Failed to load organization (${res.status})`);
-      const data = (await res.json()) as { departments: Department[] };
-      const depts = data.departments || [];
+      const depts = asArray(await res.json()).map((d, i) => normalizeDepartment(d, i));
       setDepartments(depts);
       // Auto-expand all departments on first load.
       setExpandedNodes((prev) => {
@@ -202,8 +300,7 @@ const OrganizationManagement = () => {
     try {
       const res = await fetch(`/api/hr-portal/organization/positions/${currentPropertyId}`, { headers: authHeaders() });
       if (!res.ok) throw new Error(`Failed to load positions (${res.status})`);
-      const data = (await res.json()) as { positions: Position[] };
-      setPositions(data.positions || []);
+      setPositions(asArray(await res.json()).map((p, i) => normalizePosition(p, i)));
     } catch (e: any) {
       addNotification('Failed to load positions', 'warning', 'HR');
     } finally {
@@ -215,7 +312,7 @@ const OrganizationManagement = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/organization/statistics/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setStats(await res.json());
+      if (res.ok) setStats(normalizeStats(await res.json()));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -224,8 +321,7 @@ const OrganizationManagement = () => {
     try {
       const res = await fetch(`/api/hr-portal/organization/employees/${currentPropertyId}`, { headers: authHeaders() });
       if (res.ok) {
-        const data = (await res.json()) as { employees: EmployeeOption[] };
-        setEmployees(data.employees || []);
+        setEmployees(asArray(await res.json()).map((e, i) => normalizeEmployeeOption(e, i)));
       }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
@@ -282,7 +378,7 @@ const OrganizationManagement = () => {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        throw new Error(asObject(err).error || `Failed (${res.status})`);
       }
       addNotification('Department created', 'success', 'HR');
       setDeptModal(null);
@@ -311,7 +407,7 @@ const OrganizationManagement = () => {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        throw new Error(asObject(err).error || `Failed (${res.status})`);
       }
       addNotification('Department updated', 'success', 'HR');
       setDeptModal(null);
@@ -331,7 +427,7 @@ const OrganizationManagement = () => {
       const res = await fetch(base, { method: 'DELETE', headers: authHeaders() });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        throw new Error(asObject(err).error || `Failed (${res.status})`);
       }
       addNotification(`${deleteTarget.kind} removed`, 'success', 'HR');
       if (deleteTarget.kind === 'department' && selectedDept?.id === deleteTarget.id) setSelectedDept(null);
@@ -369,7 +465,7 @@ const OrganizationManagement = () => {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        throw new Error(asObject(err).error || `Failed (${res.status})`);
       }
       addNotification('Team created', 'success', 'HR');
       setTeamModal(null);
@@ -395,7 +491,7 @@ const OrganizationManagement = () => {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        throw new Error(asObject(err).error || `Failed (${res.status})`);
       }
       addNotification('Team updated', 'success', 'HR');
       setTeamModal(null);
@@ -447,7 +543,7 @@ const OrganizationManagement = () => {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        throw new Error(asObject(err).error || `Failed (${res.status})`);
       }
       addNotification('Position created', 'success', 'HR');
       setPosModal(null);
@@ -479,7 +575,7 @@ const OrganizationManagement = () => {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        throw new Error(asObject(err).error || `Failed (${res.status})`);
       }
       addNotification('Position updated', 'success', 'HR');
       setPosModal(null);

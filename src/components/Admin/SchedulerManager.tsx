@@ -8,6 +8,7 @@ import { PageHeader, SectionCard, Badge } from '../FrontOffice/ui';
 import { button } from '../FrontOffice/brandTheme';
 import { ModalSystem } from '../Shared/ModalSystem';
 import { adminAuthHeaders } from './shared/ResourceManager';
+import { asArray, asObject, toText, nullableText, bool, fmtDateTime } from './shared/apiSafety';
 
 interface ScheduledJob {
   id: string;
@@ -53,6 +54,40 @@ const runTone = (s?: string) =>
   : s === 'running' ? 'info' as const
   : 'warning' as const;
 
+const JOB_RUN_STATUSES = ['success', 'completed', 'failed', 'running', 'pending', 'partial'] as const;
+
+const normalizeJob = (j: any, i: number): ScheduledJob => {
+  const o = asObject(j);
+  return {
+    ...o,
+    id: toText(o.id) || `job-${i}`,
+    name: toText(o.name),
+    type: toText(o.type) || 'night_audit',
+    schedule_cron: toText(o.schedule_cron ?? o.scheduleCron ?? o.cron),
+    config: o.config ?? {},
+    enabled: bool(o.enabled, true),
+    last_run: nullableText(o.last_run ?? o.lastRun),
+    next_run: nullableText(o.next_run ?? o.nextRun),
+    created_at: nullableText(o.created_at ?? o.createdAt) ?? undefined,
+  } as ScheduledJob;
+};
+
+const normalizeJobRun = (r: any, i: number): JobRun => {
+  const o = asObject(r);
+  const status = toText(o.status).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `run-${i}`,
+    job_id: toText(o.job_id ?? o.jobId),
+    status: (JOB_RUN_STATUSES as readonly string[]).includes(status) ? status : 'pending',
+    started_at: nullableText(o.started_at ?? o.startedAt),
+    completed_at: nullableText(o.completed_at ?? o.completedAt),
+    result: o.result ?? null,
+    error: nullableText(o.error),
+    created_at: toText(o.created_at ?? o.createdAt),
+  } as JobRun;
+};
+
 const JOB_TYPES = [
   'night_audit',
   'allotment_release',
@@ -89,10 +124,17 @@ const SchedulerManager: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
     setLoading(true); setError(null);
     try {
       const res = await fetch('/api/admin/scheduler/jobs', { headers: adminAuthHeaders() });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error || 'Failed to load jobs');
-      setJobs(data.jobs || []);
-      setStats(data.stats || null);
+      setJobs(asArray(data?.jobs ?? data).map(normalizeJob));
+      const s = asObject(data?.stats);
+      setStats({
+        total: typeof s.total === 'number' ? s.total : asArray(data?.jobs ?? data).length,
+        active: typeof s.active === 'number' ? s.active : 0,
+        disabled: typeof s.disabled === 'number' ? s.disabled : 0,
+        runs24h: typeof s.runs24h === 'number' ? s.runs24h : 0,
+        failed24h: typeof s.failed24h === 'number' ? s.failed24h : 0,
+      });
     } catch (err: any) { setError(err.message || 'Failed to load jobs'); }
     finally { setLoading(false); }
   }, []);
@@ -102,8 +144,8 @@ const SchedulerManager: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
   const loadRuns = async (jobId: string) => {
     try {
       const res = await fetch(`/api/admin/scheduler/jobs/${jobId}/runs`, { headers: adminAuthHeaders() });
-      const data = await res.json();
-      setRuns(prev => ({ ...prev, [jobId]: data.runs || [] }));
+      const data = await res.json().catch(() => ({}));
+      setRuns(prev => ({ ...prev, [jobId]: asArray(data?.runs ?? data).map(normalizeJobRun) }));
     } catch (err: any) { setError(err.message); }
   };
 
@@ -243,8 +285,8 @@ const SchedulerManager: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
                           {j.enabled ? 'Active' : 'Disabled'}
                         </button>
                       </td>
-                      <td className="px-5 py-3 text-xs text-gray-500 dark:text-gray-400">{j.last_run ? new Date(j.last_run).toLocaleString() : 'Never'}</td>
-                      <td className="px-5 py-3 text-xs text-gray-500 dark:text-gray-400">{j.next_run ? new Date(j.next_run).toLocaleString() : '—'}</td>
+                      <td className="px-5 py-3 text-xs text-gray-500 dark:text-gray-400">{j.last_run ? fmtDateTime(j.last_run) : 'Never'}</td>
+                      <td className="px-5 py-3 text-xs text-gray-500 dark:text-gray-400">{j.next_run ? fmtDateTime(j.next_run) : '—'}</td>
                       <td className="px-5 py-3">
                         <div className="flex justify-end gap-1">
                           <button onClick={() => handleTrigger(j)} disabled={busy === `trigger-${j.id}`}
@@ -358,15 +400,19 @@ function RunHistory({ runs, loading }: { runs: JobRun[]; loading: boolean }) {
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <Badge tone={runTone(run.status)}>{run.status}</Badge>
-                <span className="text-[10px] font-bold text-gray-400">{new Date(run.created_at).toLocaleString()}</span>
+                <span className="text-[10px] font-bold text-gray-400">{fmtDateTime(run.created_at)}</span>
               </div>
               {run.error && <p className="text-[10px] font-bold text-rose-600 dark:text-rose-400 mt-1 flex items-center gap-1"><AlertCircle size={9} /> {run.error}</p>}
               {run.result != null && <p className="text-[10px] font-bold text-gray-500 dark:text-gray-400 mt-1 truncate max-w-xl">{typeof run.result === 'string' ? run.result : JSON.stringify(run.result)}</p>}
             </div>
             <span className="text-[9px] font-bold text-gray-400 shrink-0">
-              {run.started_at && run.completed_at
-                ? `${Math.round((new Date(run.completed_at).getTime() - new Date(run.started_at).getTime()) / 1000)}s`
-                : '—'}
+              {(() => {
+                const s = run.started_at ? new Date(run.started_at).getTime() : NaN;
+                const e = run.completed_at ? new Date(run.completed_at).getTime() : NaN;
+                return run.started_at && run.completed_at && !isNaN(s) && !isNaN(e) && e >= s
+                  ? `${Math.round((e - s) / 1000)}s`
+                  : '—';
+              })()}
             </span>
           </div>
         ))}

@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Building, MapPin, Star, Phone, Mail, Bed, Search, Check, X, ArrowRight } from 'lucide-react';
-import { EmptyState, ErrorState, LoadingGrid, ModuleHeader, Reveal, SectionHead, formatMoney, usePublicData, HERO } from '../shared';
+import { asArray, asObject, EmptyState, ErrorState, LoadingGrid, ModuleHeader, num, Reveal, SectionHead, toText, toTextArray, formatMoney, usePublicData, HERO } from '../shared';
 
 interface Property {
   id: string;
@@ -26,8 +26,36 @@ interface Property {
   startingPrice: number;
 }
 
+const normProperty = (p: any, i: number): Property => {
+  const x = asObject(p);
+  const c = asObject(x.contact);
+  const rating = num(x.rating, NaN);
+  const star = num(x.starRating ?? x.star_rating, NaN);
+  return {
+    id: toText(x.id) || `property-${i}`,
+    name: toText(x.name ?? x.property_name),
+    type: toText(x.type ?? x.property_type),
+    location: toText(x.location),
+    country: toText(x.country),
+    rating: Number.isFinite(rating) ? rating : null,
+    reviewCount: num(x.reviewCount ?? x.review_count),
+    starRating: Number.isFinite(star) ? Math.max(0, Math.min(10, Math.round(star))) : null,
+    description: toText(x.description),
+    imageUrl: toText(x.imageUrl ?? x.image_url),
+    amenities: toTextArray(x.amenities),
+    facilities: toTextArray(x.facilities),
+    contact: {
+      phone: toText(c.phone ?? c.contact_phone ?? c.phoneNumber ?? c.phone_number),
+      email: toText(c.email ?? c.contact_email ?? c.emailAddress ?? c.email_address),
+      website: toText(c.website ?? c.url),
+    },
+    roomCount: num(x.roomCount ?? x.room_count),
+    startingPrice: num(x.startingPrice ?? x.starting_price),
+  };
+};
+
 const PropertyDirectoryModule: React.FC = () => {
-  const { data: properties, loading, error, retry } = usePublicData<Property[]>('/api/public/properties', j => j.properties || [], []);
+  const { data: properties, loading, error, retry } = usePublicData<Property[]>('/api/public/properties', j => asArray(asObject(j).properties ?? j).map(normProperty), []);
   const [searchTerm, setSearchTerm] = useState('');
   const [selected, setSelected] = useState<Property | null>(null);
 

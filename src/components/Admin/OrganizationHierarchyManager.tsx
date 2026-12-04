@@ -44,8 +44,100 @@ interface Property {
 
 interface FootprintItem { portal: string; metric: string; table: string; count: number | null }
 
-const fmtAddress = (a: Record<string, string> | null | undefined) =>
-  a ? [a.street, a.city, a.country].filter(Boolean).join(', ') : '';
+// ── API response hardening helpers ──────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'organizations', 'properties', 'orgs', 'footprints']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const pickArray = (o: any, ...keys: string[]): any[] => {
+  for (const k of keys) {
+    const v = asArray(o?.[k]);
+    if (v.length) return v;
+  }
+  return asArray(o);
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, d = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : d;
+};
+
+const boolOr = (v: any, d = false): boolean =>
+  v == null ? d : v === true || v === 'true' || v === 1 || v === '1';
+
+const normalizeOrganization = (o: any, i: number): Organization => {
+  const x = asObject(o);
+  return {
+    ...x,
+    id: toText(x.id) || `org-${i}`,
+    org_name: toText(x.org_name ?? x.orgName ?? x.name),
+    org_code: toText(x.org_code ?? x.orgCode ?? x.code),
+    description: toText(x.description) || null,
+    contact_email: toText(x.contact_email ?? x.contactEmail ?? x.email) || null,
+    contact_phone: toText(x.contact_phone ?? x.contactPhone ?? x.phone) || null,
+    billing_address: asObject(x.billing_address ?? x.billingAddress) as Record<string, string> | null,
+    is_active: boolOr(x.is_active ?? x.isActive, true),
+  } as Organization;
+};
+
+const normalizeProperty = (p: any, i: number): Property => {
+  const x = asObject(p);
+  return {
+    ...x,
+    id: toText(x.id) || `prop-${i}`,
+    organization_id: toText(x.organization_id ?? x.organizationId) || null,
+    property_name: toText(x.property_name ?? x.propertyName ?? x.name),
+    property_code: toText(x.property_code ?? x.propertyCode ?? x.code),
+    property_type: toText(x.property_type ?? x.propertyType) || null,
+    star_rating: (() => { const n = num(x.star_rating ?? x.starRating, NaN); return Number.isFinite(n) ? n : null; })(),
+    address: asObject(x.address) as Record<string, string> | null,
+    timezone: toText(x.timezone) || null,
+    currency_code: toText(x.currency_code ?? x.currencyCode ?? x.currency) || null,
+    contact_email: toText(x.contact_email ?? x.contactEmail ?? x.email) || null,
+    contact_phone: toText(x.contact_phone ?? x.contactPhone ?? x.phone) || null,
+    is_active: boolOr(x.is_active ?? x.isActive, true),
+  } as Property;
+};
+
+const normalizeFootprintItem = (item: any): FootprintItem => {
+  const i = asObject(item);
+  return { portal: toText(i.portal), metric: toText(i.metric ?? i.name ?? i.label), table: toText(i.table ?? i.table_name ?? i.tableName), count: i.count == null ? null : num(i.count, 0) };
+};
+
+const normalizeFootprint = (fp: any): Record<string, FootprintItem[]> => {
+  const out: Record<string, FootprintItem[]> = {};
+  if (Array.isArray(fp)) {
+    // Array form: [{ property_id|id, portal, metric, table, count }]
+    for (const raw of fp) {
+      const i = asObject(raw);
+      const key = toText(i.property_id ?? i.propertyId ?? i.id ?? i.property);
+      if (!key) continue;
+      (out[key] ||= []).push(normalizeFootprintItem(i));
+    }
+    return out;
+  }
+  const src = asObject(fp);
+  for (const [k, v] of Object.entries(src)) {
+    out[k] = asArray(v).map(normalizeFootprintItem);
+  }
+  return out;
+};
+
+const fmtAddress = (a: Record<string, string> | null | undefined) => {
+  const o = asObject(a);
+  return Object.keys(o).length ? [o.street, o.city, o.country].map(toText).filter(Boolean).join(', ') : '';
+};
 
 const OrganizationHierarchyManager: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
   const [organizations, setOrganizations] = useState<Organization[]>([]);
@@ -62,9 +154,11 @@ const OrganizationHierarchyManager: React.FC<{ embedded?: boolean }> = ({ embedd
       const ct = res.headers.get('content-type') || '';
       const body = ct.includes('json') ? await res.json() : null;
       if (!res.ok || !body) throw new Error(body?.error || 'Failed to load data');
-      setOrganizations(body.organizations || []);
-      setProperties(body.properties || []);
-      setFootprints(body.footprints || {});
+      const bodyOrgs = body?.organizations ?? body?.orgs;
+      const bodyProps = body?.properties;
+      setOrganizations(pickArray(bodyOrgs ?? (Array.isArray(body) ? body : []), 'organizations', 'orgs', 'data', 'items').map(normalizeOrganization));
+      setProperties(pickArray(bodyProps ?? (Array.isArray(body) ? body : []), 'properties', 'data', 'items').map(normalizeProperty));
+      setFootprints(normalizeFootprint(body?.footprints));
     } catch (e: any) {
       console.error('Failed to load hierarchy:', e);
     } finally {

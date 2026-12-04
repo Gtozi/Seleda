@@ -53,6 +53,122 @@ import {
   type TaxAuditFE,
 } from '../../services/financePortalService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'returns', 'tax_returns', 'pension', 'customs', 'audits', 'entries', 'accounts', 'transactions', 'taxes']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s === '' ? null : s;
+};
+
+const nullableNum = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = num(v, NaN);
+  return Number.isFinite(n) ? n : null;
+};
+
+const pickEnum = (v: any, allowed: readonly string[], fallback: string): string => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? s : fallback;
+};
+
+const TAX_STATUSES = ['Pending', 'Filed', 'Paid', 'Draft', 'Cancelled', 'Remitted', 'Cleared', 'Open', 'In Progress', 'Resolved', 'Closed'] as const;
+const RISK_LEVELS = ['Low', 'Medium', 'High'] as const;
+
+const baseRow = (o: Record<string, any>, i: number, prefix: string) => ({
+  ...o,
+  id: toText(o.id) || `${prefix}-${i}`,
+  property_id: nullableText(o.property_id),
+  property_name: nullableText(o.property_name),
+});
+
+const normalizeTaxReturn = (v: any, i: number): TaxReturnFE => {
+  const o = baseRow(asObject(v), i, 'tax-ret');
+  return {
+    ...o,
+    return_number: nullableText(o.return_number),
+    tax_type: toText(o.tax_type) || 'VAT',
+    period: toText(o.period),
+    status: pickEnum(o.status, TAX_STATUSES, 'Pending'),
+    filing_date: nullableText(o.filing_date),
+    due_date: nullableText(o.due_date),
+    taxable_base: num(o.taxable_base),
+    tax_collected: num(o.tax_collected),
+    tax_paid: num(o.tax_paid),
+    net_tax: num(o.net_tax),
+    tax_rate: nullableNum(o.tax_rate),
+    metadata: asObject(o.metadata),
+    filed_by: nullableText(o.filed_by),
+    created_at: nullableText(o.created_at),
+    updated_at: nullableText(o.updated_at),
+  } as TaxReturnFE;
+};
+
+const normalizeTaxPension = (v: any, i: number): TaxPensionFE => {
+  const o = baseRow(asObject(v), i, 'tax-pen');
+  return {
+    ...o,
+    period: toText(o.period),
+    employee_amount: num(o.employee_amount),
+    employer_amount: num(o.employer_amount),
+    total_amount: num(o.total_amount),
+    status: pickEnum(o.status, TAX_STATUSES, 'Pending'),
+    remittance_date: nullableText(o.remittance_date),
+    created_at: nullableText(o.created_at),
+    updated_at: nullableText(o.updated_at),
+  } as TaxPensionFE;
+};
+
+const normalizeTaxCustoms = (v: any, i: number): TaxCustomsFE => {
+  const o = baseRow(asObject(v), i, 'tax-cus');
+  return {
+    ...o,
+    declaration_number: nullableText(o.declaration_number),
+    item_description: toText(o.item_description ?? o.description) || 'Unnamed Item',
+    cif_value: num(o.cif_value),
+    duty_rate: nullableText(o.duty_rate),
+    duty_paid: num(o.duty_paid),
+    declaration_date: nullableText(o.declaration_date),
+    status: pickEnum(o.status, TAX_STATUSES, 'Pending'),
+    created_at: nullableText(o.created_at),
+    updated_at: nullableText(o.updated_at),
+  } as TaxCustomsFE;
+};
+
+const normalizeTaxAudit = (v: any, i: number): TaxAuditFE => {
+  const o = baseRow(asObject(v), i, 'tax-aud');
+  return {
+    ...o,
+    finding_number: nullableText(o.finding_number),
+    category: toText(o.category) || 'VAT Compliance',
+    description: nullableText(o.description),
+    risk_level: pickEnum(o.risk_level ?? o.riskLevel, RISK_LEVELS, 'Medium'),
+    status: pickEnum(o.status, TAX_STATUSES, 'Open'),
+    due_date: nullableText(o.due_date),
+    resolved_at: nullableText(o.resolved_at),
+    resolved_by: nullableText(o.resolved_by),
+    created_at: nullableText(o.created_at),
+    updated_at: nullableText(o.updated_at),
+  } as TaxAuditFE;
+};
+
 type TabKey = 'vat' | 'withholding' | 'tot' | 'excise' | 'paye' | 'pension' | 'customs' | 'local' | 'audit' | 'sales_tax' | 'tourism_levy' | 'service_charge' | 'adjustments' | 'tax_rules';
 
 const TABS: { id: TabKey; label: string; icon: typeof FileText }[] = [
@@ -140,10 +256,10 @@ const TaxCompliance = () => {
         fetchTaxCustoms({ propertyId: pid }).catch(() => [] as TaxCustomsFE[]),
         fetchTaxAudits({ propertyId: pid }).catch(() => [] as TaxAuditFE[]),
       ]);
-      setReturns(r);
-      setPension(p);
-      setCustoms(c);
-      setAudits(a);
+      setReturns(asArray(r).map(normalizeTaxReturn));
+      setPension(asArray(p).map(normalizeTaxPension));
+      setCustoms(asArray(c).map(normalizeTaxCustoms));
+      setAudits(asArray(a).map(normalizeTaxAudit));
     } catch (e: any) {
       setError(e?.message || 'Failed to load tax data');
     } finally {
@@ -204,7 +320,7 @@ const TaxCompliance = () => {
     const tourismLevyNetYtd = tourismLevyReturns.reduce((s, r) => s + Number(r.net_tax), 0);
     const serviceChargeYtd = serviceChargeReturns.reduce((s, r) => s + Number(r.tax_collected), 0);
     const serviceChargeNetYtd = serviceChargeReturns.reduce((s, r) => s + Number(r.net_tax), 0);
-    const adjustmentYtd = adjustmentReturns.reduce((s, r) => s + Number(r.metadata?.adjustmentAmount || 0), 0);
+    const adjustmentYtd = adjustmentReturns.reduce((s, r) => s + num(r.metadata?.adjustmentAmount), 0);
     const auditOpen = audits.filter(a => a.status === 'Open' || a.status === 'In Progress').length;
     const auditResolved = audits.filter(a => a.status === 'Resolved').length;
     return {
@@ -498,7 +614,7 @@ const TaxCompliance = () => {
                   <td className={td}><span className="font-mono text-xs text-indigo-500">{r.return_number || '—'}</span></td>
                   <td className={td}><span className="font-medium text-slate-900 dark:text-white">{r.period}</span></td>
                   <td className={tdB}>{formatAmount(Number(r.tax_collected))}</td>
-                  <td className={tdR}>{r.metadata?.vendors || '—'}</td>
+                  <td className={tdR}>{toText(r.metadata?.vendors) || '—'}</td>
                   <td className={td}><span className="text-xs text-slate-500">{r.due_date || '—'}</span></td>
                   <td className={td}><Badge tone={STATUS_COLORS[r.status] || 'neutral'}>{r.status}</Badge></td>
                   <td className={tdR}>
@@ -612,7 +728,7 @@ const TaxCompliance = () => {
                 <tr key={r.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors">
                   <td className={td}><span className="font-mono text-xs text-indigo-500">{r.return_number || '—'}</span></td>
                   <td className={td}><span className="font-medium text-slate-900 dark:text-white">{r.period}</span></td>
-                  <td className={tdR}>{r.metadata?.employees || '—'}</td>
+                  <td className={tdR}>{toText(r.metadata?.employees) || '—'}</td>
                   <td className={tdR}>{formatAmount(Number(r.taxable_base))}</td>
                   <td className={tdB}><span className="text-indigo-600">{formatAmount(Number(r.tax_collected))}</span></td>
                   <td className={td}><span className="text-xs text-slate-500">{r.filing_date || '—'}</span></td>
@@ -765,8 +881,8 @@ const TaxCompliance = () => {
               {filteredLocal.map(r => (
                 <tr key={r.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors">
                   <td className={td}><span className="font-mono text-xs text-indigo-500">{r.return_number || '—'}</span></td>
-                  <td className={td}><span className="font-medium text-slate-900 dark:text-white">{r.metadata?.taxType || '—'}</span></td>
-                  <td className={td}><span className="text-xs text-slate-600 dark:text-slate-400">{r.metadata?.jurisdiction || '—'}</span></td>
+                  <td className={td}><span className="font-medium text-slate-900 dark:text-white">{toText(r.metadata?.taxType) || '—'}</span></td>
+                  <td className={td}><span className="text-xs text-slate-600 dark:text-slate-400">{toText(r.metadata?.jurisdiction) || '—'}</span></td>
                   <td className={tdB}><span className="text-indigo-600">{formatAmount(Number(r.net_tax))}</span></td>
                   <td className={td}><span className="text-xs text-slate-500">{r.period}</span></td>
                   <td className={td}><span className="text-xs text-slate-500">{r.due_date || '—'}</span></td>
@@ -1015,11 +1131,11 @@ const TaxCompliance = () => {
               {filteredAdjustments.map(r => (
                 <tr key={r.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors">
                   <td className={td}><span className="font-mono text-xs text-indigo-500">{r.return_number || '—'}</span></td>
-                  <td className={td}><span className="font-medium text-slate-900 dark:text-white">{r.metadata?.taxType || '—'}</span></td>
+                  <td className={td}><span className="font-medium text-slate-900 dark:text-white">{toText(r.metadata?.taxType) || '—'}</span></td>
                   <td className={td}><span className="text-xs text-slate-500">{r.period}</span></td>
-                  <td className={tdR}>{formatAmount(Number(r.metadata?.originalAmount || 0))}</td>
-                  <td className={tdR}><span className={Number(r.metadata?.adjustmentAmount || 0) >= 0 ? 'text-emerald-600' : 'text-red-600'}>{formatAmount(Number(r.metadata?.adjustmentAmount || 0))}</span></td>
-                  <td className={td}><span className="text-xs text-slate-600 dark:text-slate-400">{r.metadata?.reason || '—'}</span></td>
+                  <td className={tdR}>{formatAmount(num(r.metadata?.originalAmount))}</td>
+                  <td className={tdR}><span className={num(r.metadata?.adjustmentAmount) >= 0 ? 'text-emerald-600' : 'text-red-600'}>{formatAmount(num(r.metadata?.adjustmentAmount))}</span></td>
+                  <td className={td}><span className="text-xs text-slate-600 dark:text-slate-400">{toText(r.metadata?.reason) || '—'}</span></td>
                   <td className={td}><Badge tone={STATUS_COLORS[r.status] || 'neutral'}>{r.status}</Badge></td>
                   <td className={tdR}>
                     <ActionMenu id={r.id} status={r.status} canFile onStatus={handleReturnStatus} onDelete={(id) => handleDelete('return', id)} />
@@ -1075,7 +1191,7 @@ const TaxCompliance = () => {
         {activeTab === 'paye' && (
           <>
             <StatCard title="PAYE Deducted (YTD)" value={formatAmount(stats.payeYtd)} icon={DollarSign} tone="success" />
-            <StatCard title="Employees" value={payeReturns.length > 0 ? (payeReturns[0]?.metadata?.employees || '—') : '—'} icon={FileText} tone="info" />
+            <StatCard title="Employees" value={payeReturns.length > 0 ? (toText(payeReturns[0]?.metadata?.employees) || '—') : '—'} icon={FileText} tone="info" />
             <StatCard title="Gross Salary (YTD)" value={formatAmount(stats.grossSalaryYtd)} icon={BarChart3} tone="neutral" />
             <StatCard title="Filed Returns" value={payeReturns.filter(r => r.status === 'Filed').length} icon={CheckCircle2} tone="warning" />
           </>

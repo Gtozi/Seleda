@@ -53,6 +53,45 @@ const STATUS_LABEL: Record<string, HousekeepingRequest['status']> = {
   Cancelled: 'Cancelled',
 };
 
+// ── Response-safety helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reservations', 'requests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const fmtDateTime = (v: any): string => {
+  const t = toText(v);
+  const d = new Date(t);
+  return isNaN(d.getTime()) || !t ? '—' : d.toLocaleString();
+};
+
+const HK_STATUSES = ['Open', 'In Progress', 'Completed', 'Cancelled'] as const;
+
+const normalizeRequest = (r: any, i: number): HousekeepingRequest => {
+  const o = asObject(r);
+  const status = STATUS_LABEL[toText(o.status)] || 'Open';
+  const priority = toText(o.priority ?? o.priority_level);
+  return {
+    ...o,
+    id: toText(o.id ?? o.request_id) || `request-${i}`,
+    request_number: o.request_number == null && o.requestNumber == null ? null : toText(o.request_number ?? o.requestNumber),
+    type: toText(o.request_type ?? o.requestType ?? o.type ?? o.service_type) || 'Housekeeping',
+    description: toText(o.description ?? o.request_details ?? o.details),
+    priority: ['Urgent', 'High', 'Normal', 'Low'].includes(priority) ? priority : (priority || 'Normal'),
+    status: (HK_STATUSES as readonly string[]).includes(status) ? status : 'Open',
+    submittedAt: toText(o.submitted_at ?? o.submittedAt ?? o.created_at ?? o.createdAt),
+    scheduledAt: toText(o.scheduled_for ?? o.scheduledFor ?? o.scheduled_at) || undefined,
+    completedAt: toText(o.completed_at ?? o.completedAt) || undefined,
+  } as HousekeepingRequest;
+};
+
 const HousekeepingRequestsModule: React.FC<HousekeepingRequestsModuleProps> = ({
   reservationId,
   guestId
@@ -88,19 +127,9 @@ const HousekeepingRequestsModule: React.FC<HousekeepingRequestsModuleProps> = ({
       `/api/guest-portal/housekeeping/requests/${encodeURIComponent(resvId)}?reservationId=${encodeURIComponent(resvId)}`,
       { headers: authHeaders(), credentials: 'include' }
     );
-    const payload = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(payload.error || `Failed to load requests (${res.status})`);
-    setRequests((payload.requests || []).map((r: any) => ({
-      id: r.id,
-      request_number: r.request_number,
-      type: r.request_type || 'Housekeeping',
-      description: r.description || '',
-      priority: r.priority || 'Normal',
-      status: STATUS_LABEL[r.status] || 'Open',
-      submittedAt: r.submitted_at || r.created_at,
-      scheduledAt: r.scheduled_for || undefined,
-      completedAt: r.completed_at || undefined,
-    })));
+    const payload = asObject(await res.json().catch(() => ({})));
+    if (!res.ok) throw new Error(toText(payload.error) || `Failed to load requests (${res.status})`);
+    setRequests(asArray(payload.requests ?? payload.data ?? payload.items).map(normalizeRequest));
   }, []);
 
   const loadData = useCallback(async () => {
@@ -119,16 +148,16 @@ const HousekeepingRequestsModule: React.FC<HousekeepingRequestsModuleProps> = ({
         const res = await fetch(`/api/guest-portal/reservations/${encodeURIComponent(guestId)}`, {
           headers: authHeaders(), credentials: 'include',
         });
-        const payload = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(payload.error || `Failed to resolve stay (${res.status})`);
-        const rows: any[] = payload.reservations || [];
+        const payload = asObject(await res.json().catch(() => ({})));
+        if (!res.ok) throw new Error(toText(payload.error) || `Failed to resolve stay (${res.status})`);
+        const rows = asArray(payload.reservations ?? payload.data).map(asObject);
         const today = new Date().toISOString().slice(0, 10);
         const inHouse = rows.find(r => r.status === 'CheckedIn')
-          || rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(r.status)
-              && r.checkInDate <= today && r.checkOutDate >= today)[0]
-          || rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(r.status))
-              .sort((a, b) => a.checkInDate.localeCompare(b.checkInDate))[0];
-        resvId = inHouse?.id;
+          || rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(toText(r.status))
+              && toText(r.checkInDate ?? r.check_in_date) <= today && toText(r.checkOutDate ?? r.check_out_date) >= today)[0]
+          || rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(toText(r.status)))
+              .sort((a, b) => toText(a.checkInDate ?? a.check_in_date).localeCompare(toText(b.checkInDate ?? b.check_in_date)))[0];
+        resvId = toText(inHouse?.id) || undefined;
       }
 
       if (!resvId) {
@@ -178,11 +207,15 @@ const HousekeepingRequestsModule: React.FC<HousekeepingRequestsModuleProps> = ({
           requestType: requestTypes.find(t => t.id === selectedType)?.name || selectedType,
           description: requestDescription.trim(),
           priority,
-          scheduled_for: requestDateTime ? new Date(requestDateTime).toISOString() : undefined,
+          scheduled_for: (() => {
+            if (!requestDateTime) return undefined;
+            const d = new Date(requestDateTime);
+            return isNaN(d.getTime()) ? undefined : d.toISOString();
+          })(),
         }),
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Request failed (${res.status})`);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Request failed (${res.status})`);
 
       setShowNewRequestModal(false);
       setSelectedType('');
@@ -207,8 +240,8 @@ const HousekeepingRequestsModule: React.FC<HousekeepingRequestsModuleProps> = ({
         credentials: 'include',
         body: JSON.stringify({ reservationId: resolvedReservationId || undefined }),
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Cancel failed (${res.status})`);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Cancel failed (${res.status})`);
       setRequests(prev => prev.map(r =>
         r.id === requestId ? { ...r, status: 'Cancelled' as const } : r
       ));
@@ -326,18 +359,18 @@ const HousekeepingRequestsModule: React.FC<HousekeepingRequestsModuleProps> = ({
                   <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400 flex-wrap">
                     <div className="flex items-center gap-1">
                       <Clock size={12} />
-                      <span>Submitted: {new Date(request.submittedAt).toLocaleString()}</span>
+                      <span>Submitted: {fmtDateTime(request.submittedAt)}</span>
                     </div>
                     {request.scheduledAt && (
                       <div className="flex items-center gap-1">
                         <Calendar size={12} />
-                        <span>Scheduled: {new Date(request.scheduledAt).toLocaleString()}</span>
+                        <span>Scheduled: {fmtDateTime(request.scheduledAt)}</span>
                       </div>
                     )}
                     {request.completedAt && (
                       <div className="flex items-center gap-1">
                         <CheckCircle2 size={12} />
-                        <span>Completed: {new Date(request.completedAt).toLocaleString()}</span>
+                        <span>Completed: {fmtDateTime(request.completedAt)}</span>
                       </div>
                     )}
                   </div>

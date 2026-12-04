@@ -127,6 +127,206 @@ const CLASS_TONE: Record<MenuMetric['classification'], 'success' | 'info' | 'war
 const FC_API = '/api/fb/financial-control';
 const ANALYTICS_API = '/api/fb/analytics';
 
+// ── API response normalization helpers (null/malformed-safe) ──────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'metrics', 'waste', 'production', 'outlets', 'batches']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const bool = (v: any, fallback = false): boolean =>
+  typeof v === 'boolean' ? v : v == null ? fallback : ['true', '1', 'yes'].includes(toText(v).toLowerCase());
+
+const outletJoin = (o: any): { name: string; type?: string } | null => {
+  const j = asObject(o);
+  const name = toText(j.name ?? j.outlet_name ?? j.label);
+  if (!name) return null;
+  const type = toText(j.type ?? j.outlet_type);
+  return type ? { name, type } : { name };
+};
+
+const WASTE_TYPES = ['preparation', 'spoilage', 'expired', 'overproduction', 'plate-waste', 'breakage'] as const;
+const PROD_STATUSES = ['draft', 'completed', 'transferred'] as const;
+const PERIODS = ['Today', 'WTD', 'MTD', 'YTD', 'Custom'] as const;
+const CLASSIFICATIONS = ['Star', 'Plow Horse', 'Puzzle', 'Dog'] as const;
+
+const pickEnum = <T extends string>(v: any, valid: readonly T[], fallback: T): T => {
+  const t = toText(v) as T;
+  return (valid as readonly string[]).includes(t) ? t : fallback;
+};
+
+const normalizeWasteRecord = (r: any, i: number): WasteRecord => {
+  const o = asObject(r);
+  const wl = asObject(o.wastage_logs ?? o.wastageLogs);
+  return {
+    ...o,
+    id: toText(o.id) || `waste-${i}`,
+    outlet_id: nullableText(o.outlet_id ?? o.outletId),
+    record_date: toText(o.record_date ?? o.date ?? o.recordDate),
+    type: pickEnum(o.type, WASTE_TYPES, 'spoilage'),
+    item: toText(o.item ?? o.item_name ?? o.name ?? o.description),
+    quantity: num(o.quantity),
+    unit: toText(o.unit) || 'pcs',
+    cost: num(o.cost ?? o.amount ?? o.total_cost),
+    reason: nullableText(o.reason ?? o.notes),
+    wastage_log_id: nullableText(o.wastage_log_id ?? o.wastageLogId),
+    wastage_logs: o.wastage_logs || o.wastageLogs ? {
+      id: toText(wl.id),
+      ingredient_id: toText(wl.ingredient_id ?? wl.ingredientId),
+      location_id: toText(wl.location_id ?? wl.locationId),
+      logged_by: nullableText(wl.logged_by ?? wl.loggedBy),
+      approved_by: nullableText(wl.approved_by ?? wl.approvedBy),
+      notes: nullableText(wl.notes),
+    } : null,
+    outlets: outletJoin(o.outlets ?? o.outlet),
+  } as WasteRecord;
+};
+
+const normalizeProductionBatch = (r: any, i: number): ProductionBatch => {
+  const o = asObject(r);
+  const fb = asObject(o.fb_batch_production ?? o.batch_production);
+  const hasFb = o.fb_batch_production != null || o.batch_production != null;
+  return {
+    ...o,
+    id: toText(o.id) || `prod-${i}`,
+    outlet_id: nullableText(o.outlet_id ?? o.outletId),
+    batch_date: toText(o.batch_date ?? o.date ?? o.batchDate),
+    batch_number: toText(o.batch_number ?? o.number ?? o.batchNumber),
+    product: toText(o.product ?? o.name ?? o.item_name),
+    quantity: num(o.quantity ?? o.qty ?? o.yield_qty),
+    unit: toText(o.unit ?? o.yield_unit) || 'pcs',
+    raw_cost: num(o.raw_cost ?? o.rawCost),
+    labor_cost: num(o.labor_cost ?? o.laborCost),
+    overhead_cost: num(o.overhead_cost ?? o.overheadCost),
+    total_cost: num(o.total_cost ?? o.totalCost),
+    unit_cost: num(o.unit_cost ?? o.unitCost),
+    status: pickEnum(o.status, PROD_STATUSES, 'draft'),
+    notes: nullableText(o.notes),
+    batch_production_id: nullableText(o.batch_production_id ?? o.batchProductionId),
+    fb_batch_production: hasFb ? {
+      id: toText(fb.id),
+      name: toText(fb.name ?? fb.batch_name),
+      batch_type: toText(fb.batch_type ?? fb.type),
+      yield_qty: num(fb.yield_qty ?? fb.yieldQty),
+      yield_unit: toText(fb.yield_unit ?? fb.unit),
+      status: toText(fb.status),
+    } : null,
+    outlets: outletJoin(o.outlets ?? o.outlet),
+  } as ProductionBatch;
+};
+
+const normalizeFcSummary = (s: any): FinancialSummary => {
+  const o = asObject(s);
+  return {
+    totalWaste: num(o.totalWaste ?? o.total_waste ?? o.waste),
+    totalProductionCost: num(o.totalProductionCost ?? o.total_production_cost ?? o.production_cost),
+  };
+};
+
+const normalizeAnalyticsSummary = (s: any): AnalyticsSummary => {
+  const o = asObject(s);
+  return {
+    period: pickEnum(o.period, PERIODS, 'MTD'),
+    totalRevenue: num(o.totalRevenue ?? o.total_revenue ?? o.revenue),
+    totalCovers: num(o.totalCovers ?? o.total_covers ?? o.covers),
+    avgChange: num(o.avgChange ?? o.avg_change ?? o.change),
+    avgFoodCost: num(o.avgFoodCost ?? o.avg_food_cost),
+    avgBevCost: num(o.avgBevCost ?? o.avg_bev_cost),
+    totalWaste: num(o.totalWaste ?? o.total_waste ?? o.waste),
+    outletCount: num(o.outletCount ?? o.outlet_count ?? o.outlets),
+  };
+};
+
+const normalizeOutletMetric = (m: any, i: number): OutletMetric => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `om-${i}`,
+    outlet_id: nullableText(o.outlet_id ?? o.outletId),
+    period: pickEnum(o.period, PERIODS, 'MTD'),
+    revenue: num(o.revenue),
+    covers: num(o.covers),
+    avg_check: num(o.avg_check ?? o.avgCheck),
+    rev_pash: num(o.rev_pash ?? o.revPash),
+    occupancy: num(o.occupancy),
+    turnover: num(o.turnover),
+    change_percent: num(o.change_percent ?? o.changePercent),
+    outlets: outletJoin(o.outlets ?? o.outlet),
+  } as OutletMetric;
+};
+
+const normalizeMenuMetric = (m: any, i: number): MenuMetric => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `mm-${i}`,
+    menu_item_id: nullableText(o.menu_item_id ?? o.menuItemId ?? o.item_id),
+    outlet_id: nullableText(o.outlet_id ?? o.outletId),
+    period: pickEnum(o.period, PERIODS, 'MTD'),
+    item_name: toText(o.item_name ?? o.name ?? o.itemName),
+    category: toText(o.category),
+    sold: num(o.sold ?? o.quantity ?? o.qty),
+    price: num(o.price),
+    cost: num(o.cost),
+    margin: num(o.margin),
+    food_cost_pct: num(o.food_cost_pct ?? o.foodCostPct),
+    classification: pickEnum(o.classification, CLASSIFICATIONS, 'Dog'),
+    outlets: outletJoin(o.outlets ?? o.outlet),
+  } as MenuMetric;
+};
+
+const normalizeKitchenMetric = (m: any, i: number): KitchenMetric => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `km-${i}`,
+    outlet_id: nullableText(o.outlet_id ?? o.outletId),
+    period: pickEnum(o.period, PERIODS, 'MTD'),
+    station: toText(o.station ?? o.station_name ?? o.name),
+    avg_ticket_time_min: num(o.avg_ticket_time_min ?? o.avgTicketTimeMin),
+    volume: num(o.volume ?? o.orders ?? o.count),
+    accuracy: num(o.accuracy),
+    downtime_min: num(o.downtime_min ?? o.downtimeMin),
+    outlets: outletJoin(o.outlets ?? o.outlet),
+  } as KitchenMetric;
+};
+
+const normalizeCostMetric = (m: any, i: number): CostMetric => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `cm-${i}`,
+    outlet_id: nullableText(o.outlet_id ?? o.outletId),
+    period: pickEnum(o.period, PERIODS, 'MTD'),
+    food_cost_pct: num(o.food_cost_pct ?? o.foodCostPct),
+    bev_cost_pct: num(o.bev_cost_pct ?? o.bevCostPct),
+    waste: num(o.waste),
+    variance: num(o.variance),
+    theoretical: num(o.theoretical),
+    actual: num(o.actual),
+    outlets: outletJoin(o.outlets ?? o.outlet),
+  } as CostMetric;
+};
+
 export default function FBFinancials() {
   const { addNotification, formatAmount } = useERP();
   const [subTab, setSubTab] = useState<SubTab>('waste');
@@ -153,16 +353,6 @@ export default function FBFinancials() {
   const [loadingAnalyticsSummary, setLoadingAnalyticsSummary] = useState(true);
 
   // ── API helpers ──────────────────────────────────────────────────
-  const asArray = (v: any): any[] => {
-    if (Array.isArray(v)) return v;
-    if (v && typeof v === 'object') {
-      for (const k of ['data', 'items', 'records', 'rows', 'results', 'metrics']) {
-        if (Array.isArray(v[k])) return v[k];
-      }
-    }
-    return [];
-  };
-
   const periodDateRange = useCallback((p: Period): { startDate?: string; endDate?: string } => {
     if (p === 'Custom') return { startDate: customStart, endDate: customEnd };
     const now = new Date();
@@ -196,7 +386,7 @@ export default function FBFinancials() {
     setLoadingFcSummary(true);
     try {
       const r = await fetch(`${FC_API}/summary`, { headers: { 'Content-Type': 'application/json' } });
-      if (r.ok) setFcSummary(await r.json());
+      if (r.ok) setFcSummary(normalizeFcSummary(await r.json()));
     } catch { /* ignore */ } finally { setLoadingFcSummary(false); }
   }, []);
 
@@ -209,7 +399,10 @@ export default function FBFinancials() {
       if (dateRange?.endDate) params.set('endDate', dateRange.endDate);
       if (params.toString()) url += `?${params.toString()}`;
       const r = await fetch(url, { headers: { 'Content-Type': 'application/json' } });
-      if (r.ok) setter(asArray(await r.json()));
+      if (r.ok) {
+        const rows = asArray(await r.json());
+        setter(resource === 'waste' ? rows.map(normalizeWasteRecord) : rows.map(normalizeProductionBatch));
+      }
       else addNotification(`Failed to load ${resource}`, 'warning', 'F&B');
     } catch { addNotification(`Failed to load ${resource}`, 'warning', 'F&B'); }
     finally { setLoadingFc(s => ({ ...s, [resource]: false })); }
@@ -220,35 +413,35 @@ export default function FBFinancials() {
 
   const fetchAnalyticsSummary = useCallback(async (p: Period) => {
     setLoadingAnalyticsSummary(true);
-    try { setAnalyticsSummary(await analyticsGet(`/summary?period=${encodeURIComponent(p)}`)); }
+    try { setAnalyticsSummary(normalizeAnalyticsSummary(await analyticsGet(`/summary?period=${encodeURIComponent(p)}`))); }
     catch (e: any) { addNotification(e.message || 'Failed to load analytics summary', 'warning', 'F&B'); }
     finally { setLoadingAnalyticsSummary(false); }
   }, [addNotification]);
 
   const fetchOutletMetrics = useCallback(async (p: Period) => {
     setLoadingAnalytics(s => ({ ...s, 'outlet-analytics': true }));
-    try { setOutletMetrics(asArray(await analyticsGet(`/outlet-analytics?period=${encodeURIComponent(p)}`))); }
+    try { setOutletMetrics(asArray(await analyticsGet(`/outlet-analytics?period=${encodeURIComponent(p)}`)).map(normalizeOutletMetric)); }
     catch (e: any) { addNotification(e.message || 'Failed to load outlet analytics', 'warning', 'F&B'); }
     finally { setLoadingAnalytics(s => ({ ...s, 'outlet-analytics': false })); }
   }, [addNotification]);
 
   const fetchMenu = useCallback(async (p: Period) => {
     setLoadingAnalytics(s => ({ ...s, 'menu-analytics': true }));
-    try { setMenu(asArray(await analyticsGet(`/menu-engineering?period=${encodeURIComponent(p)}`))); }
+    try { setMenu(asArray(await analyticsGet(`/menu-engineering?period=${encodeURIComponent(p)}`)).map(normalizeMenuMetric)); }
     catch (e: any) { addNotification(e.message || 'Failed to load menu analytics', 'warning', 'F&B'); }
     finally { setLoadingAnalytics(s => ({ ...s, 'menu-analytics': false })); }
   }, [addNotification]);
 
   const fetchKitchen = useCallback(async (p: Period) => {
     setLoadingAnalytics(s => ({ ...s, 'kitchen-analytics': true }));
-    try { setKitchen(asArray(await analyticsGet(`/kitchen-analytics?period=${encodeURIComponent(p)}`))); }
+    try { setKitchen(asArray(await analyticsGet(`/kitchen-analytics?period=${encodeURIComponent(p)}`)).map(normalizeKitchenMetric)); }
     catch (e: any) { addNotification(e.message || 'Failed to load kitchen analytics', 'warning', 'F&B'); }
     finally { setLoadingAnalytics(s => ({ ...s, 'kitchen-analytics': false })); }
   }, [addNotification]);
 
   const fetchCosts = useCallback(async (p: Period) => {
     setLoadingAnalytics(s => ({ ...s, 'cost-analytics': true }));
-    try { setCosts(asArray(await analyticsGet(`/cost-analytics?period=${encodeURIComponent(p)}`))); }
+    try { setCosts(asArray(await analyticsGet(`/cost-analytics?period=${encodeURIComponent(p)}`)).map(normalizeCostMetric)); }
     catch (e: any) { addNotification(e.message || 'Failed to load cost analytics', 'warning', 'F&B'); }
     finally { setLoadingAnalytics(s => ({ ...s, 'cost-analytics': false })); }
   }, [addNotification]);
@@ -603,7 +796,7 @@ export default function FBFinancials() {
                             <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{formatAmount(Number(m.cost))}</td>
                             <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{formatAmount(Number(m.margin))}</td>
                             <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{Number(m.food_cost_pct).toFixed(1)}%</td>
-                            <td className="px-6 py-3"><Badge tone={CLASS_TONE[m.classification]}>{m.classification}</Badge></td>
+                            <td className="px-6 py-3"><Badge tone={CLASS_TONE[m.classification] || 'neutral'}>{m.classification}</Badge></td>
                           </tr>
                         ))}
                       </tbody>
@@ -685,7 +878,8 @@ function DataTable({ headers, rows, empty, emptyColSpan }: {
 }
 
 function fmtDate(s: string) {
-  if (!s) return '—';
-  return s.slice(0, 10);
+  const t = toText(s);
+  if (!t) return '—';
+  return t.slice(0, 10);
 }
 

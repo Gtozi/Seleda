@@ -12,6 +12,56 @@ const API = '/api/rms-portal/displacement-analysis';
 type Scenario = { id: string; name: string; dates: string; rooms: number; nights: number; status: string; revenue_lost: number; revenue_gained: number; opportunity_cost: number; ancillary_revenue: number; total_profitability: number; recommendation: 'accept' | 'reject' | 'review'; confidence: number; active: boolean };
 type Formula = { id: string; title: string; formula: string; description: string | null; example: string | null; display_order: number };
 
+// ── API normalization helpers (malformed/null-safe) ──
+const ARR_KEYS = ['data', 'items', 'records', 'rows', 'results', 'list', 'payload', 'scenarios', 'formulas', 'channels', 'rates', 'forecasts', 'competitors', 'segments', 'restrictions', 'recommendations', 'pickup', 'pace'];
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') for (const k of ARR_KEYS) if (Array.isArray(v[k])) return v[k];
+  return [];
+};
+const asObject = (v: any): Record<string, any> => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const nullableText = (v: any): string | null => { const t = toText(v).trim(); return t === '' ? null : t; };
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const boolVal = (v: any, dflt = false): boolean => (v == null ? dflt : typeof v === 'boolean' ? v : v === 'true' || v === 1 || v === '1');
+const enumVal = (v: any, allowed: readonly string[], dflt: string): string => { const t = toText(v); return (allowed as readonly string[]).includes(t) ? t : dflt; };
+
+const RECOMMENDATIONS = ['accept', 'reject', 'review'] as const;
+
+const normalizeScenario = (s: any, i: number): Scenario => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `scenario-${i}`,
+    name: toText(o.name ?? o.title),
+    dates: toText(o.dates ?? o.date_range),
+    rooms: num(o.rooms),
+    nights: num(o.nights),
+    status: toText(o.status),
+    revenue_lost: num(o.revenue_lost),
+    revenue_gained: num(o.revenue_gained),
+    opportunity_cost: num(o.opportunity_cost),
+    ancillary_revenue: num(o.ancillary_revenue),
+    total_profitability: num(o.total_profitability),
+    recommendation: enumVal(o.recommendation, RECOMMENDATIONS, 'review') as Scenario['recommendation'],
+    confidence: num(o.confidence),
+    active: boolVal(o.active, true),
+  } as Scenario;
+};
+
+const normalizeFormula = (f: any, i: number): Formula => {
+  const o = asObject(f);
+  return {
+    ...o,
+    id: toText(o.id) || `formula-${i}`,
+    title: toText(o.title ?? o.name),
+    formula: toText(o.formula ?? o.expression),
+    description: nullableText(o.description),
+    example: nullableText(o.example),
+    display_order: num(o.display_order),
+  } as Formula;
+};
+
 const recommendationColors: Record<string, string> = {
   accept: 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300',
   reject: 'bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300',
@@ -33,7 +83,7 @@ export default function DisplacementAnalysis() {
     setLoading(true); setError(null);
     try {
       const json = await rmsGet(API, { propertyId: currentPropertyId });
-      setScenarios(json.scenarios || []); setFormulas(json.formulas || []);
+      setScenarios(asArray(json?.scenarios ?? json).map(normalizeScenario)); setFormulas(asArray(json?.formulas ?? json).map(normalizeFormula));
     } catch (e: any) { setError(e.message || 'Failed to load displacement analysis'); }
     finally { setLoading(false); }
   }, [currentPropertyId]);
@@ -77,7 +127,7 @@ export default function DisplacementAnalysis() {
     <SectionCard title="Displacement Scenarios" icon={Calculator} pad="md" actions={<button className={button.secondary} onClick={() => setShowForm(true)} disabled={busy}>+ Add Scenario</button>}>
       <div className="space-y-4">
         {activeScenarios.map(s => <div key={s.id} onClick={() => setSelectedScenario(s.id)} className={`p-4 rounded-lg border-2 cursor-pointer transition-all ${selectedScenario === s.id ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20' : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'}`}>
-          <div className="flex items-start justify-between mb-4"><div className="flex-1"><div className="flex items-center gap-2 mb-1"><h4 className="font-semibold text-slate-900 dark:text-white">{s.name}</h4><span className={`px-2 py-0.5 rounded-full text-xs font-medium ${recommendationColors[s.recommendation]}`}>{s.recommendation}</span></div><p className="text-sm text-slate-600 dark:text-slate-400">{s.dates} • {s.rooms} rooms × {s.nights} nights</p></div><div className="text-right"><p className="text-xs text-slate-600 dark:text-slate-400">Confidence</p><p className="text-lg font-bold text-slate-900 dark:text-white">{s.confidence}%</p></div></div>
+          <div className="flex items-start justify-between mb-4"><div className="flex-1"><div className="flex items-center gap-2 mb-1"><h4 className="font-semibold text-slate-900 dark:text-white">{s.name}</h4><span className={`px-2 py-0.5 rounded-full text-xs font-medium ${recommendationColors[s.recommendation] || 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'}`}>{s.recommendation}</span></div><p className="text-sm text-slate-600 dark:text-slate-400">{s.dates} • {s.rooms} rooms × {s.nights} nights</p></div><div className="text-right"><p className="text-xs text-slate-600 dark:text-slate-400">Confidence</p><p className="text-lg font-bold text-slate-900 dark:text-white">{s.confidence}%</p></div></div>
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-sm"><div><p className="text-slate-600 dark:text-slate-400">Revenue Lost</p><p className="font-medium text-red-600 dark:text-red-400">${Number(s.revenue_lost).toLocaleString()}</p></div><div><p className="text-slate-600 dark:text-slate-400">Revenue Gained</p><p className="font-medium text-green-600 dark:text-green-400">${Number(s.revenue_gained).toLocaleString()}</p></div><div><p className="text-slate-600 dark:text-slate-400">Opportunity Cost</p><p className="font-medium text-amber-600 dark:text-amber-400">${Number(s.opportunity_cost).toLocaleString()}</p></div><div><p className="text-slate-600 dark:text-slate-400">Ancillary</p><p className="font-medium text-blue-600 dark:text-blue-400">${Number(s.ancillary_revenue).toLocaleString()}</p></div><div><p className="text-slate-600 dark:text-slate-400">Net Profit</p><p className={`font-medium ${Number(s.total_profitability) >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>${Number(s.total_profitability).toLocaleString()}</p></div></div>
           <div className="flex items-center justify-between mt-4 pt-4 border-t border-slate-200 dark:border-slate-700"><div className="flex items-center gap-2">{s.recommendation === 'accept' ? <CheckCircle2 className="w-5 h-5 text-green-500"/> : <XCircle className="w-5 h-5 text-red-500"/>}<span className="text-sm text-slate-600 dark:text-slate-400">{s.recommendation === 'accept' ? 'Accept this group' : 'Reject this group'}</span></div><button onClick={(e)=>{e.stopPropagation();deleteScenario(s.id)}} disabled={busy} className="p-2 hover:bg-red-100 dark:hover:bg-red-900/30 rounded-lg transition-colors"><XCircle className="w-4 h-4 text-red-600"/></button></div>
         </div>)}

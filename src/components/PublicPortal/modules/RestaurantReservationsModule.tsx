@@ -4,7 +4,7 @@
  */
 
 import { UtensilsCrossed, Clock, Phone, Mail } from 'lucide-react';
-import { EmptyState, ErrorState, LoadingGrid, ModuleHeader, Reveal, SectionHead, usePublicData, usePublicSettings, HERO } from '../shared';
+import { asArray, asObject, EmptyState, ErrorState, LoadingGrid, ModuleHeader, Reveal, SectionHead, toText, usePublicData, usePublicSettings, HERO } from '../shared';
 
 interface Restaurant {
   id: string;
@@ -14,9 +14,20 @@ interface Restaurant {
   openingHours: string;
 }
 
+const normRestaurant = (r: any, i: number): Restaurant => {
+  const x = asObject(r);
+  return {
+    id: toText(x.id) || `restaurant-${i}`,
+    name: toText(x.name ?? x.title),
+    cuisine: toText(x.cuisine ?? x.type) || 'Restaurant',
+    description: toText(x.description),
+    openingHours: toText(x.openingHours ?? x.opening_hours ?? x.hours),
+  };
+};
+
 const RestaurantReservationsModule: React.FC = () => {
   const settings = usePublicSettings();
-  const { data: restaurants, loading, error, retry } = usePublicData<Restaurant[]>('/api/public/restaurants', j => j.restaurants || [], []);
+  const { data: restaurants, loading, error, retry } = usePublicData<Restaurant[]>('/api/public/restaurants', j => asArray(asObject(j).restaurants ?? j).map(normRestaurant), []);
 
   return (
     <div>

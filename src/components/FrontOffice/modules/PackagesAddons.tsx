@@ -37,6 +37,32 @@ type PackageStatus = 'active' | 'inactive' | 'seasonal' | 'limited';
 type PackageCategory = 'dining' | 'wellness' | 'excursion' | 'romance' | 'family' | 'business' | 'transport' | 'other';
 type AddonType = 'per_person' | 'per_room' | 'per_night' | 'flat_rate';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'packages', 'addons', 'bookings']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const PACKAGE_CATEGORIES: readonly string[] = ['dining', 'wellness', 'excursion', 'romance', 'family', 'business', 'transport', 'other'];
+const normalizeCategory = (v: any, fallback: PackageCategory = 'other'): PackageCategory => {
+  const t = toText(v).toLowerCase();
+  return (PACKAGE_CATEGORIES as readonly string[]).includes(t) ? (t as PackageCategory) : fallback;
+};
+
 interface Package {
   id: string;
   name: string;
@@ -119,63 +145,69 @@ const PackagesAddons = () => {
         (supabase as any).from('reservations').select('id, guest_name, room_number, check_in_date, total_amount, status, package_id').not('package_id', 'is', null).order('created_at', { ascending: false }).limit(50),
       ]);
 
-      const rows: any[] = pkgRes.data || [];
+      const rows: any[] = asArray(pkgRes?.data ?? pkgRes);
+      const bookingRows: any[] = asArray(resRes?.data ?? resRes);
       const bookingCounts = new Map<string, number>();
-      (resRes.data || []).forEach((r: any) => {
-        if (r.package_id) bookingCounts.set(r.package_id, (bookingCounts.get(r.package_id) || 0) + 1);
+      bookingRows.forEach((r: any) => {
+        if (r.package_id != null) { const pid = toText(r.package_id); bookingCounts.set(pid, (bookingCounts.get(pid) || 0) + 1); }
       });
 
       const pkgById = new Map<string, any>();
-      rows.forEach((p: any) => pkgById.set(p.id, p));
+      rows.forEach((p: any) => { const po = asObject(p); pkgById.set(toText(po.id), po); });
 
       const mappedPackages: Package[] = [];
       const mappedAddons: Addon[] = [];
 
       for (const row of rows) {
-        const isAddon = String(row.type || '').toLowerCase() === 'addon' || String(row.id || '').startsWith('add_');
+        const ro = asObject(row);
+        const rowId = toText(ro.id) || `pkg-row-${rows.indexOf(row)}`;
+        const isAddon = toText(ro.type).toLowerCase() === 'addon' || rowId.startsWith('add_');
+        const roomTypes = Array.isArray(ro.applicable_room_types) ? ro.applicable_room_types : [];
         if (isAddon) {
           mappedAddons.push({
-            id: row.id,
-            name: row.name,
-            description: row.description || '',
-            category: (row.applicable_room_types?.[0] as PackageCategory) || 'other',
-            price: Number(row.price) || 0,
-            priceType: row.charge_frequency === 'daily' ? 'per_night' : 'flat_rate',
+            id: rowId,
+            name: toText(ro.name),
+            description: toText(ro.description),
+            category: normalizeCategory(roomTypes[0], 'other'),
+            price: num(ro.price, 0),
+            priceType: ro.charge_frequency === 'daily' ? 'per_night' : 'flat_rate',
             available: true,
-            bookingCount: bookingCounts.get(row.id) || 0,
+            bookingCount: bookingCounts.get(rowId) || 0,
           });
         } else {
           mappedPackages.push({
-            id: row.id,
-            name: row.name,
-            description: row.description || '',
-            category: (['dining', 'wellness', 'excursion', 'romance', 'family', 'business', 'transport'].includes(row.type) ? row.type : 'other') as PackageCategory,
+            id: rowId,
+            name: toText(ro.name),
+            description: toText(ro.description),
+            category: normalizeCategory(ro.type, 'other'),
             status: 'active',
-            price: Number(row.price) || 0,
-            priceType: row.charge_frequency === 'daily' ? 'per_night' : 'flat',
-            duration: row.charge_frequency === 'daily' ? 'Per night' : 'Per stay',
-            inclusions: Array.isArray(row.amenities) ? row.amenities : [],
-            restrictions: Array.isArray(row.applicable_room_types) ? row.applicable_room_types : [],
-            availability: { startDate: (row.created_at || new Date().toISOString()).slice(0, 10) },
+            price: num(ro.price, 0),
+            priceType: ro.charge_frequency === 'daily' ? 'per_night' : 'flat',
+            duration: ro.charge_frequency === 'daily' ? 'Per night' : 'Per stay',
+            inclusions: Array.isArray(ro.amenities) ? ro.amenities.map(toText).filter(Boolean) : [],
+            restrictions: roomTypes.map(toText).filter(Boolean),
+            availability: { startDate: toText(ro.created_at).slice(0, 10) || new Date().toISOString().slice(0, 10) },
             featured: false,
-            bookingCount: bookingCounts.get(row.id) || 0,
-            averageRating: 0,
+            bookingCount: bookingCounts.get(rowId) || 0,
+            averageRating: num(ro.average_rating ?? ro.rating, 0),
           });
         }
       }
 
       setPackages(mappedPackages);
       setAddons(mappedAddons);
-      setPackageBookings((resRes.data || []).map((r: any) => {
-        const pkg = pkgById.get(r.package_id);
+      setPackageBookings(bookingRows.map((r: any, idx: number) => {
+        const ro = asObject(r);
+        const pkg = pkgById.get(toText(ro.package_id));
+        const pkgObj = asObject(pkg);
         return {
-          id: r.id,
-          packageName: pkg?.name || r.package_id,
-          guestName: r.guest_name || 'Guest',
-          roomNumber: r.room_number || 'TBA',
-          date: (r.check_in_date || '').slice(0, 10),
-          amount: Number(pkg?.price ?? r.total_amount ?? 0),
-          status: r.status || 'Confirmed',
+          id: toText(ro.id) || `pkg-booking-${idx}`,
+          packageName: toText(pkgObj.name) || toText(ro.package_id) || 'Package',
+          guestName: toText(ro.guest_name) || 'Guest',
+          roomNumber: toText(ro.room_number) || 'TBA',
+          date: toText(ro.check_in_date).slice(0, 10),
+          amount: num(pkgObj.price ?? ro.total_amount ?? 0, 0),
+          status: toText(ro.status) || 'Confirmed',
         };
       }));
     } catch (err) {
@@ -201,9 +233,9 @@ const PackagesAddons = () => {
     if (!searchQuery) return true;
     const q = searchQuery.toLowerCase();
     return (
-      pkg.name.toLowerCase().includes(q) ||
-      pkg.description.toLowerCase().includes(q) ||
-      pkg.category.toLowerCase().includes(q)
+      String(pkg?.name || '').toLowerCase().includes(q) ||
+      String(pkg?.description || '').toLowerCase().includes(q) ||
+      String(pkg?.category || '').toLowerCase().includes(q)
     );
   });
 
@@ -211,9 +243,9 @@ const PackagesAddons = () => {
     if (!searchQuery) return true;
     const q = searchQuery.toLowerCase();
     return (
-      addon.name.toLowerCase().includes(q) ||
-      addon.description.toLowerCase().includes(q) ||
-      addon.category.toLowerCase().includes(q)
+      String(addon?.name || '').toLowerCase().includes(q) ||
+      String(addon?.description || '').toLowerCase().includes(q) ||
+      String(addon?.category || '').toLowerCase().includes(q)
     );
   });
 
@@ -224,7 +256,7 @@ const PackagesAddons = () => {
       seasonal: { bg: 'bg-amber-100', text: 'text-amber-700', label: 'Seasonal' },
       limited: { bg: 'bg-rose-100', text: 'text-rose-700', label: 'Limited' },
     };
-    const c = config[status];
+    const c = config[status] || { bg: 'bg-slate-100', text: 'text-slate-700', label: String(status || 'Unknown') };
     return <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${c.bg} ${c.text}`}>{c.label}</span>;
   };
 
@@ -423,7 +455,7 @@ const PackagesAddons = () => {
                     </td>
                     <td className="px-4 py-3 text-slate-900 font-medium">
                       ${pkg.price}
-                      <span className="text-xs text-slate-500">/{pkg.priceType.replace('_', ' ')}</span>
+                      <span className="text-xs text-slate-500">/{String(pkg?.priceType || '').replace(/_/g, ' ')}</span>
                     </td>
                     <td className="px-4 py-3">{getStatusBadge(pkg.status)}</td>
                     <td className="px-4 py-3 text-slate-600">{pkg.bookingCount}</td>
@@ -486,7 +518,7 @@ const PackagesAddons = () => {
                     </td>
                     <td className="px-4 py-3 text-slate-600 capitalize">{addon.category}</td>
                     <td className="px-4 py-3 text-slate-900 font-medium">${addon.price}</td>
-                    <td className="px-4 py-3 text-slate-600 capitalize">{addon.priceType.replace('_', ' ')}</td>
+                    <td className="px-4 py-3 text-slate-600 capitalize">{String(addon?.priceType || '').replace(/_/g, ' ')}</td>
                     <td className="px-4 py-3">
                       <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${addon.available ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
                         {addon.available ? 'Available' : 'Unavailable'}
@@ -524,7 +556,7 @@ const PackagesAddons = () => {
                       <div className="text-sm text-slate-500">{b.guestName} · Room {b.roomNumber} · {b.date}</div>
                     </div>
                     <div className="text-right">
-                      <div className="font-medium text-slate-900">${b.amount.toFixed(2)}</div>
+                      <div className="font-medium text-slate-900">${(num(b?.amount, 0)).toFixed(2)}</div>
                       <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 text-xs font-semibold rounded">{b.status}</span>
                     </div>
                   </div>

@@ -98,6 +98,111 @@ const TYPE_COLORS: Record<string, 'success' | 'warning' | 'danger' | 'info' | 'n
   asset: 'neutral',
 };
 
+// ── API response hardening helpers ──────────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'requests', 'levels', 'delegations', 'rules', 'approvals']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s || null;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const toTextArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(toText).filter(Boolean);
+  if (typeof v === 'string' && v.trim()) return v.split(',').map((s) => s.trim()).filter(Boolean);
+  return [];
+};
+
+const fmtDate = (v: any): string => {
+  if (v == null || v === '') return '—';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? toText(v) || '—' : d.toLocaleDateString();
+};
+
+const fmtDateTime = (v: any): string => {
+  if (v == null || v === '') return '—';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? toText(v) || '—' : d.toLocaleString();
+};
+
+const normalizeRequest = (r: any, i: number): ApprovalRequestFE => {
+  const o = asObject(r);
+  const type = toText(o.type);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `request-${i}`,
+    request_number: nullableText(o.request_number),
+    type: (REQUEST_TYPES as string[]).includes(type) ? type : 'journal',
+    title: toText(o.title),
+    description: nullableText(o.description),
+    amount: num(o.amount, 0),
+    requested_by: nullableText(o.requested_by),
+    requested_by_name: nullableText(o.requested_by_name),
+    current_level: num(o.current_level, 1),
+    total_levels: Math.max(1, num(o.total_levels, 1)),
+    status: (REQUEST_STATUSES as string[]).includes(status) ? status : 'pending',
+    approved_by: nullableText(o.approved_by),
+    approved_at: nullableText(o.approved_at),
+    rejected_by: nullableText(o.rejected_by),
+    rejected_at: nullableText(o.rejected_at),
+    rejection_reason: nullableText(o.rejection_reason),
+    notes: nullableText(o.notes),
+  } as ApprovalRequestFE;
+};
+
+const normalizeLevel = (l: any, i: number): ApprovalLevelFE => {
+  const o = asObject(l);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `level-${i}`,
+    name: toText(o.name),
+    level: num(o.level, i + 1),
+    requires_unanimous: !!o.requires_unanimous,
+    approvers: toTextArray(o.approvers),
+    spending_limit: o.spending_limit == null || o.spending_limit === '' ? null : num(o.spending_limit),
+    description: nullableText(o.description),
+    status: (LEVEL_STATUSES as string[]).includes(status) ? status : 'active',
+  } as ApprovalLevelFE;
+};
+
+const normalizeDelegation = (d: any, i: number): DelegationRuleFE => {
+  const o = asObject(d);
+  const scope = toText(o.scope);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `delegation-${i}`,
+    rule_name: toText(o.rule_name),
+    delegator: toText(o.delegator),
+    delegatee: toText(o.delegatee),
+    scope: (DELEGATION_SCOPES as string[]).includes(scope) ? scope : 'all',
+    spending_limit: o.spending_limit == null || o.spending_limit === '' ? null : num(o.spending_limit),
+    start_date: toText(o.start_date),
+    end_date: nullableText(o.end_date),
+    status: (DELEGATION_STATUSES as string[]).includes(status) ? status : 'active',
+    notes: nullableText(o.notes),
+  } as DelegationRuleFE;
+};
+
 const ApprovalWorkflow = () => {
   const { formatAmount, addNotification, currentPropertyId } = useERP();
 
@@ -143,9 +248,9 @@ const ApprovalWorkflow = () => {
         fetchApprovalLevels({ propertyId: pid }).catch(() => [] as ApprovalLevelFE[]),
         fetchDelegationRules({ propertyId: pid }).catch(() => [] as DelegationRuleFE[]),
       ]);
-      setRequests(reqs);
-      setLevels(lvls);
-      setDelegations(dels);
+      setRequests(asArray(reqs).map(normalizeRequest));
+      setLevels(asArray(lvls).map(normalizeLevel));
+      setDelegations(asArray(dels).map(normalizeDelegation));
     } catch (e: any) {
       setError(e?.message || 'Failed to load approval workflow data');
     } finally {
@@ -480,7 +585,7 @@ const ApprovalWorkflow = () => {
                 <td className={td}><span className="text-xs">{r.requested_by_name || '—'}</span></td>
                 <td className={tdB}>{formatAmount(Number(r.amount))}</td>
                 <td className={td}><Progress current={r.current_level} total={r.total_levels} /></td>
-                <td className={td}><span className="text-xs text-slate-500">{r.created_at ? new Date(r.created_at).toLocaleDateString() : '—'}</span></td>
+                <td className={td}><span className="text-xs text-slate-500">{fmtDate(r.created_at)}</span></td>
                 <td className={tdR}>
                   <div className="flex items-center gap-1 justify-end">
                     <button onClick={() => handleApprove(r)} className="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-[10px] font-black uppercase hover:bg-emerald-700 transition-colors flex items-center gap-1">
@@ -533,7 +638,7 @@ const ApprovalWorkflow = () => {
                 <td className={td}><Progress current={r.current_level} total={r.total_levels} /></td>
                 <td className={tdC}><Badge tone={STATUS_COLORS[r.status] || 'neutral'}>{r.status}</Badge></td>
                 <td className={td}><span className="text-xs">{r.approved_by || r.rejected_by || '—'}</span></td>
-                <td className={td}><span className="text-xs text-slate-500">{r.created_at ? new Date(r.created_at).toLocaleDateString() : '—'}</span></td>
+                <td className={td}><span className="text-xs text-slate-500">{fmtDate(r.created_at)}</span></td>
                 <td className={tdR}>
                   <ActionMenu id={r.id} status={r.status} statusOptions={REQUEST_STATUSES} onStatus={(id, s) => updateApprovalRequest(id, { status: s }).then(loadAll)} onDelete={handleDeleteRequest} />
                 </td>
@@ -622,8 +727,8 @@ const ApprovalWorkflow = () => {
                 <td className={td}><span className="text-xs">{d.delegatee}</span></td>
                 <td className={td}><Badge tone="info">{d.scope === 'all' ? 'All' : TYPE_LABELS[d.scope] || d.scope}</Badge></td>
                 <td className={tdB}>{d.spending_limit != null ? formatAmount(Number(d.spending_limit)) : '—'}</td>
-                <td className={td}><span className="text-xs text-slate-500">{d.start_date ? new Date(d.start_date).toLocaleDateString() : '—'}</span></td>
-                <td className={td}><span className="text-xs text-slate-500">{d.end_date ? new Date(d.end_date).toLocaleDateString() : '—'}</span></td>
+                <td className={td}><span className="text-xs text-slate-500">{fmtDate(d.start_date)}</span></td>
+                <td className={td}><span className="text-xs text-slate-500">{fmtDate(d.end_date)}</span></td>
                 <td className={tdC}><Badge tone={STATUS_COLORS[d.status] || 'neutral'}>{d.status}</Badge></td>
                 <td className={tdR}>
                   <ActionMenu id={d.id} status={d.status} statusOptions={DELEGATION_STATUSES} onStatus={handleDelegationStatus} onDelete={handleDeleteDelegation} />

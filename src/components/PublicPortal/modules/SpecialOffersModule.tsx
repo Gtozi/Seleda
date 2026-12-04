@@ -5,7 +5,7 @@
 
 import { Link } from 'react-router-dom';
 import { Tag, Clock, Percent, Flame, Gift, ArrowRight } from 'lucide-react';
-import { EmptyState, ErrorState, LoadingGrid, ModuleHeader, Reveal, SectionHead, usePublicData, HERO } from '../shared';
+import { asArray, asObject, EmptyState, ErrorState, LoadingGrid, ModuleHeader, Reveal, SectionHead, toText, usePublicData, HERO } from '../shared';
 
 interface Offer {
   id: string;
@@ -16,6 +16,19 @@ interface Offer {
   type: string;
   code?: string;
 }
+
+const normOffer = (o: any, i: number): Offer => {
+  const x = asObject(o);
+  return {
+    id: toText(x.id) || `offer-${i}`,
+    title: toText(x.title ?? x.name),
+    discount: toText(x.discount),
+    description: toText(x.description),
+    validUntil: toText(x.validUntil ?? x.valid_until ?? x.end_date ?? x.endDate).slice(0, 10),
+    type: toText(x.type ?? x.promo_type ?? x.promoType) || 'special',
+    code: toText(x.code) || undefined,
+  };
+};
 
 const iconFor = (type: string) => {
   switch (type) {
@@ -28,7 +41,7 @@ const iconFor = (type: string) => {
 };
 
 const SpecialOffersModule: React.FC = () => {
-  const { data: offers, loading, error, retry } = usePublicData<Offer[]>('/api/public/special-offers', j => j.offers || [], []);
+  const { data: offers, loading, error, retry } = usePublicData<Offer[]>('/api/public/special-offers', j => asArray(asObject(j).offers ?? j).map(normOffer), []);
 
   return (
     <div>

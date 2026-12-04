@@ -67,7 +67,127 @@ interface Voucher {
 
 type Tab = 'operators' | 'allotments' | 'contracts' | 'vouchers';
 
-const fmt = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// ── API response hardening helpers ──────────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'operators', 'allotments', 'contracts', 'vouchers', 'room_types', 'roomTypes']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableNum = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const toTextArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(toText).filter(Boolean);
+  if (typeof v === 'string' && v.trim()) return v.split(',').map((s) => s.trim()).filter(Boolean);
+  return [];
+};
+
+const fmt = (n: any) => num(n, 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+const normalizeJoin = (v: any): { name: string } | undefined => {
+  const o = asObject(v);
+  if (!o.name && !o.id) return undefined;
+  return { name: toText(o.name) || toText(o.id) };
+};
+
+const normalizeOperator = (op: any, i: number): TourOperator => {
+  const o = asObject(op);
+  const model = toText(o.commission_model);
+  return {
+    ...o,
+    id: toText(o.id) || `operator-${i}`,
+    code: toText(o.code),
+    name: toText(o.name),
+    contact_name: toText(o.contact_name),
+    contact_email: toText(o.contact_email),
+    contact_phone: toText(o.contact_phone),
+    payment_terms: toText(o.payment_terms) || 'Net 30',
+    commission_model: (model === 'commissionable' ? 'commissionable' : 'net') as 'net' | 'commissionable',
+    credit_limit: num(o.credit_limit, 0),
+    is_active: o.is_active !== false,
+  } as TourOperator;
+};
+
+const normalizeAllotment = (a: any, i: number): Allotment => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `allotment-${i}`,
+    operator_id: toText(o.operator_id),
+    room_type_id: toText(o.room_type_id),
+    stay_date: toText(o.stay_date),
+    blocked_qty: num(o.blocked_qty, 0),
+    picked_up_qty: num(o.picked_up_qty, 0),
+    release_date: toText(o.release_date),
+    is_released: !!o.is_released,
+    tour_operators: normalizeJoin(o.tour_operators ?? o.tourOperators),
+    room_types: normalizeJoin(o.room_types ?? o.roomTypes),
+  } as Allotment;
+};
+
+const normalizeContract = (c: any, i: number): Contract => {
+  const o = asObject(c);
+  const model = toText(o.rate_model ?? o.commission_model);
+  return {
+    ...o,
+    id: toText(o.id) || `contract-${i}`,
+    operator_id: toText(o.operator_id),
+    room_type_id: toText(o.room_type_id),
+    board_basis: toText(o.board_basis),
+    rate_model: (model === 'commissionable' ? 'commissionable' : 'net') as 'net' | 'commissionable',
+    net_rate: nullableNum(o.net_rate),
+    sell_rate: nullableNum(o.sell_rate),
+    commission_pct: num(o.commission_pct, 0),
+    valid_from: toText(o.valid_from),
+    valid_to: toText(o.valid_to),
+    is_active: o.is_active !== false,
+    tour_operators: normalizeJoin(o.tour_operators ?? o.tourOperators),
+    room_types: normalizeJoin(o.room_types ?? o.roomTypes),
+  } as Contract;
+};
+
+const normalizeVoucher = (v: any, i: number): Voucher => {
+  const o = asObject(v);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `voucher-${i}`,
+    voucher_no: toText(o.voucher_no),
+    operator_id: toText(o.operator_id),
+    valid_from: toText(o.valid_from),
+    valid_to: toText(o.valid_to),
+    nights: nullableNum(o.nights),
+    board_basis: toText(o.board_basis),
+    pax_count: num(o.pax_count, 0),
+    net_value: nullableNum(o.net_value),
+    status: (['issued', 'redeemed', 'void', 'expired'] as string[]).includes(status) ? (status as Voucher['status']) : 'issued',
+    tour_operators: normalizeJoin(o.tour_operators ?? o.tourOperators),
+    room_types: normalizeJoin(o.room_types ?? o.roomTypes),
+  } as Voucher;
+};
+
+const normalizeRoomType = (rt: any, i: number): { id: string; name: string } => {
+  const o = asObject(rt);
+  return { id: toText(o.id) || `roomtype-${i}`, name: toText(o.name) || toText(o.code) };
+};
 
 // ─── Operator Form ────────────────────────────────────────────────────────────
 
@@ -105,28 +225,38 @@ const B2BOperatorPortal: React.FC = () => {
   // ── Fetch helpers ─────────────────────────────────────────────
 
   const fetchOperators = useCallback(async () => {
-    const r = await fetch('/api/b2b/operators', { credentials: 'include' });
-    if (r.ok) setOperators(await r.json());
+    try {
+      const r = await fetch('/api/b2b/operators', { credentials: 'include' });
+      if (r.ok) setOperators(asArray(await r.json().catch(() => [])).map(normalizeOperator));
+    } catch { /* network error — keep existing data */ }
   }, []);
 
   const fetchAllotments = useCallback(async () => {
-    const r = await fetch('/api/b2b/allotments', { credentials: 'include' });
-    if (r.ok) setAllotments(await r.json());
+    try {
+      const r = await fetch('/api/b2b/allotments', { credentials: 'include' });
+      if (r.ok) setAllotments(asArray(await r.json().catch(() => [])).map(normalizeAllotment));
+    } catch { /* network error — keep existing data */ }
   }, []);
 
   const fetchContracts = useCallback(async () => {
-    const r = await fetch('/api/b2b/contracts', { credentials: 'include' });
-    if (r.ok) setContracts(await r.json());
+    try {
+      const r = await fetch('/api/b2b/contracts', { credentials: 'include' });
+      if (r.ok) setContracts(asArray(await r.json().catch(() => [])).map(normalizeContract));
+    } catch { /* network error — keep existing data */ }
   }, []);
 
   const fetchVouchers = useCallback(async () => {
-    const r = await fetch('/api/b2b/vouchers', { credentials: 'include' });
-    if (r.ok) setVouchers(await r.json());
+    try {
+      const r = await fetch('/api/b2b/vouchers', { credentials: 'include' });
+      if (r.ok) setVouchers(asArray(await r.json().catch(() => [])).map(normalizeVoucher));
+    } catch { /* network error — keep existing data */ }
   }, []);
 
   const fetchRoomTypes = useCallback(async () => {
-    const r = await fetch('/api/room-types', { credentials: 'include' });
-    if (r.ok) setRoomTypes(await r.json());
+    try {
+      const r = await fetch('/api/room-types', { credentials: 'include' });
+      if (r.ok) setRoomTypes(asArray(await r.json().catch(() => [])).map(normalizeRoomType));
+    } catch { /* network error — keep existing data */ }
   }, []);
 
   const loadAll = useCallback(async () => {
@@ -147,30 +277,36 @@ const B2BOperatorPortal: React.FC = () => {
 
   const saveOperator = async () => {
     setSavingOp(true);
-    const url = editOpId ? `/api/b2b/operators/${editOpId}` : '/api/b2b/operators';
-    const method = editOpId ? 'PUT' : 'POST';
-    await fetch(url, { method, credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(opForm) });
-    await fetchOperators();
-    setShowOpForm(false);
-    setEditOpId(null);
-    setOpForm(emptyOperator());
-    setSavingOp(false);
+    try {
+      const url = editOpId ? `/api/b2b/operators/${editOpId}` : '/api/b2b/operators';
+      const method = editOpId ? 'PUT' : 'POST';
+      await fetch(url, { method, credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(opForm) });
+      await fetchOperators();
+      setShowOpForm(false);
+      setEditOpId(null);
+      setOpForm(emptyOperator());
+    } catch { /* keep form open on failure */ }
+    finally { setSavingOp(false); }
   };
 
   // ── Allotment CRUD ─────────────────────────────────────────────
 
   const saveAllotment = async () => {
     setSavingAl(true);
-    await fetch('/api/b2b/allotments', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(alForm) });
-    await fetchAllotments();
-    setShowAlForm(false);
-    setAlForm({ operator_id: '', room_type_id: '', stay_date: '', blocked_qty: 1, release_date: '', release_mode: 'auto' });
-    setSavingAl(false);
+    try {
+      await fetch('/api/b2b/allotments', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(alForm) });
+      await fetchAllotments();
+      setShowAlForm(false);
+      setAlForm({ operator_id: '', room_type_id: '', stay_date: '', blocked_qty: 1, release_date: '', release_mode: 'auto' });
+    } catch { /* keep form open on failure */ }
+    finally { setSavingAl(false); }
   };
 
   const releaseExpired = async () => {
-    await fetch('/api/b2b/allotments/release-expired', { method: 'POST', credentials: 'include' });
-    await fetchAllotments();
+    try {
+      await fetch('/api/b2b/allotments/release-expired', { method: 'POST', credentials: 'include' });
+      await fetchAllotments();
+    } catch { /* ignore */ }
   };
 
   // ── Voucher redeem ─────────────────────────────────────────────
@@ -181,14 +317,18 @@ const B2BOperatorPortal: React.FC = () => {
 
   const redeemVoucher = async () => {
     setRedeemMsg('');
-    const r = await fetch('/api/b2b/vouchers/redeem', {
-      method: 'POST', credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ voucher_no: redeemNo, reservation_id: redeemResId }),
-    });
-    const d = await r.json();
-    if (r.ok) { setRedeemMsg('✓ Voucher redeemed successfully'); await fetchVouchers(); }
-    else setRedeemMsg(`✗ ${d.error}`);
+    try {
+      const r = await fetch('/api/b2b/vouchers/redeem', {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ voucher_no: redeemNo, reservation_id: redeemResId }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok) { setRedeemMsg('✓ Voucher redeemed successfully'); await fetchVouchers(); }
+      else setRedeemMsg(`✗ ${toText(asObject(d).error) || 'Redemption failed'}`);
+    } catch {
+      setRedeemMsg('✗ Network error — please try again');
+    }
   };
 
   // ── Tab navigation ─────────────────────────────────────────────

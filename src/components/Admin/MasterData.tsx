@@ -30,6 +30,30 @@ import { PageHeader } from '../FrontOffice/ui';
 import { button, layout } from '../FrontOffice/brandTheme';
 import { AdminSubTabBar } from './shared/AdminSubTabBar';
 
+// ── Data hardening helpers (context/API-fed collections) ───────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'rooms', 'roomTypes', 'room_types', 'features', 'amenities', 'statuses', 'categories', 'locations', 'units', 'departments', 'floors']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, d = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : d;
+};
+
+const toTextArray = (v: any): string[] =>
+  asArray(v).map(toText).filter(s => s.length > 0);
+
 export default function MasterData() {
   const {
     rooms,
@@ -71,8 +95,8 @@ export default function MasterData() {
     if (!editItem) return;
 
     if (category === 'rooms') {
-      updateRoom(editItem.id, editItem);
-      triggerSuccess(`Room ${editItem.number} configuration synchronized.`);
+      updateRoom(toText(editItem.id), editItem);
+      triggerSuccess(`Room ${toText(editItem.number)} configuration synchronized.`);
     }
     
     setShowEditModal(false);
@@ -89,7 +113,11 @@ export default function MasterData() {
     status: 'Vacant Clean' as RoomStatus,
     features: [] as string[]
   });
-  const availableFeatures = globalHotelSettings.roomFeatures || ['Wifi', 'TV', 'Desk', 'Mini-bar', 'AC', 'Ocean View', 'Garden View', 'Safe', 'Jaccuzi', 'Coffee machine', 'Private Terrace'];
+  const availableFeatures = toTextArray(globalHotelSettings?.roomFeatures).length
+    ? toTextArray(globalHotelSettings?.roomFeatures)
+    : ['Wifi', 'TV', 'Desk', 'Mini-bar', 'AC', 'Ocean View', 'Garden View', 'Safe', 'Jaccuzi', 'Coffee machine', 'Private Terrace'];
+  const safeRooms = asArray(rooms);
+  const safeRoomTypes = asArray(roomTypes);
 
   const handleCreateRoom = (e: React.FormEvent) => {
     e.preventDefault();
@@ -109,11 +137,13 @@ export default function MasterData() {
   };
 
   // Search filtering
-  const filteredRooms = rooms.filter(r =>
-    r.number.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    r.type.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    r.status.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const filteredRooms = safeRooms.filter(r => {
+    const o = asObject(r);
+    const q = searchQuery.toLowerCase();
+    return toText(o.number).toLowerCase().includes(q) ||
+      toText(o.type).toLowerCase().includes(q) ||
+      toText(o.status).toLowerCase().includes(q);
+  });
 
   return (
     <div className="space-y-6 animate-fade-in" id="master-data-module">
@@ -166,10 +196,10 @@ export default function MasterData() {
 
       {/* KPI Cards */}
       <div className={layout.kpiGrid}>
-        <StatCard title="Rooms" value={rooms.length} icon={Home} tone="accent" />
-        <StatCard title="Guests" value={guests.length} icon={Users} tone="info" />
-        <StatCard title="Inventory Items" value={inventoryItems.length} icon={ShoppingCart} tone="success" />
-        <StatCard title="Accounts" value={chartOfAccounts.length} icon={DollarSign} tone="warning" />
+        <StatCard title="Rooms" value={safeRooms.length} icon={Home} tone="accent" />
+        <StatCard title="Guests" value={asArray(guests).length} icon={Users} tone="info" />
+        <StatCard title="Inventory Items" value={asArray(inventoryItems).length} icon={ShoppingCart} tone="success" />
+        <StatCard title="Accounts" value={asArray(chartOfAccounts).length} icon={DollarSign} tone="warning" />
       </div>
 
       {/* Category Tabs */}
@@ -202,22 +232,22 @@ export default function MasterData() {
            {/* INFRASTRUCTURE CATEGORY */}
             {category === 'infrastructure' && (
               <InfrastructureCategory
-                floors={globalHotelSettings.floors}
-                departments={globalHotelSettings.departments}
+                floors={globalHotelSettings?.floors}
+                departments={globalHotelSettings?.departments}
               />
             )}
 
            {/* REGISTRY ATTRIBUTES CATEGORY */}
            {category === 'attributes' && (
              <AttributesCategory
-               roomTypesDetailed={globalHotelSettings.roomTypesDetailed || []}
-               roomFeatures={globalHotelSettings.roomFeatures || []}
-               guestStatuses={globalHotelSettings.guestStatuses || []}
-               inventoryCategories={globalHotelSettings.inventoryCategories || []}
-               inventoryLocations={globalHotelSettings.inventoryLocations || []}
-               inventoryUnits={globalHotelSettings.inventoryUnits || []}
-               departments={globalHotelSettings.departments || []}
-               floors={globalHotelSettings.floors || []}
+               roomTypesDetailed={globalHotelSettings?.roomTypesDetailed || []}
+               roomFeatures={globalHotelSettings?.roomFeatures || []}
+               guestStatuses={globalHotelSettings?.guestStatuses || []}
+               inventoryCategories={globalHotelSettings?.inventoryCategories || []}
+               inventoryLocations={globalHotelSettings?.inventoryLocations || []}
+               inventoryUnits={globalHotelSettings?.inventoryUnits || []}
+               departments={globalHotelSettings?.departments || []}
+               floors={globalHotelSettings?.floors || []}
                onGlobalSettingsChange={submitGlobalSettingsChange}
              />
            )}
@@ -242,29 +272,29 @@ export default function MasterData() {
                     <div className="grid grid-cols-2 gap-4">
                       <div className="p-3 bg-slate-55 dark:bg-slate-950 rounded-xl space-y-1">
                         <span className="text-[8.5px] font-black text-slate-400 uppercase tracking-widest block font-mono">Room Type Code</span>
-                        <strong className="text-xs text-slate-900 dark:text-white block uppercase">{inspectItem.type}</strong>
+                        <strong className="text-xs text-slate-900 dark:text-white block uppercase">{toText(inspectItem.type)}</strong>
                       </div>
                       <div className="p-3 bg-slate-55 dark:bg-slate-950 rounded-xl space-y-1">
                         <span className="text-[8.5px] font-black text-slate-400 uppercase tracking-widest block font-mono">Nightly Rate mapping</span>
-                        <strong className="text-xs text-slate-900 dark:text-white block font-semibold">{formatAmount(inspectItem.rate)}</strong>
+                        <strong className="text-xs text-slate-900 dark:text-white block font-semibold">{formatAmount(num(inspectItem.rate))}</strong>
                       </div>
                       <div className="p-3 bg-slate-55 dark:bg-slate-950 rounded-xl space-y-1">
                         <span className="text-[8.5px] font-black text-slate-400 uppercase tracking-widest block font-mono">Floor Registry</span>
-                        <strong className="text-xs text-slate-900 dark:text-white block font-mono">Level {inspectItem.floor}</strong>
+                        <strong className="text-xs text-slate-900 dark:text-white block font-mono">Level {num(inspectItem.floor, 1)}</strong>
                       </div>
                       <div className="p-3 bg-slate-55 dark:bg-slate-950 rounded-xl space-y-1">
                         <span className="text-[8.5px] font-black text-slate-400 uppercase tracking-widest block font-mono">Current Status Code</span>
-                        <strong className="text-xs text-slate-900 dark:text-white block uppercase">{inspectItem.status}</strong>
+                        <strong className="text-xs text-slate-900 dark:text-white block uppercase">{toText(inspectItem.status)}</strong>
                       </div>
                     </div>
 
                     <div className="space-y-1">
                       <span className="text-[8.5px] font-black text-slate-400 uppercase tracking-widest block font-mono ml-1">Amenities & In-Room Features</span>
                       <div className="flex flex-wrap gap-1.5 p-3.5 bg-slate-50 dark:bg-slate-950 border dark:border-slate-850 rounded-2xl">
-                        {inspectItem.features?.length === 0 ? (
+                        {toTextArray(inspectItem.features).length === 0 ? (
                           <span className="text-[10px] text-slate-400 italic">No special facilities assigned.</span>
                         ) : (
-                          inspectItem.features?.map((f: string) => (
+                          toTextArray(inspectItem.features).map((f: string) => (
                             <span key={f} className="text-[9px] font-bold bg-indigo-50 dark:bg-indigo-900/20 text-indigo-600 dark:text-indigo-400 px-2 py-0.5 rounded-sm uppercase tracking-wide">
                               {f}
                             </span>
@@ -286,10 +316,10 @@ export default function MasterData() {
                       </button>
                       <button 
                         onClick={() => {
-                          if (confirm(`Do you wish to delete Room ${inspectItem.number}? This is permanent.`)) {
-                            deleteRoom(inspectItem.id);
+                          if (confirm(`Do you wish to delete Room ${toText(inspectItem.number)}? This is permanent.`)) {
+                            deleteRoom(toText(inspectItem.id));
                             setInspectItem(null);
-                            triggerSuccess(`Room ${inspectItem.number} deleted permanently.`);
+                            triggerSuccess(`Room ${toText(inspectItem.number)} deleted permanently.`);
                           }
                         }}
                         className="p-3 bg-rose-50 text-rose-600 hover:bg-rose-100 rounded-xl flex items-center justify-center cursor-pointer transition"
@@ -359,18 +389,18 @@ export default function MasterData() {
                         value={roomForm.type}
                         onChange={(e) => {
                           const selectedType = e.target.value;
-                          const selectedRoomType = roomTypes.find(rt => rt.name === selectedType);
+                          const selectedRoomType = safeRoomTypes.find(rt => rt && toText(rt.name) === selectedType);
                           setRoomForm({ 
                             ...roomForm, 
                             type: selectedType as RoomType,
-                            roomTypeId: selectedRoomType?.id || '',
-                            rate: selectedRoomType?.basePrice || roomForm.rate
+                            roomTypeId: toText(selectedRoomType?.id),
+                            rate: num(selectedRoomType?.basePrice, roomForm.rate) || roomForm.rate
                           });
                         }}
                         className="w-full bg-slate-50 dark:bg-slate-950 border-none rounded-xl px-4 py-3 text-xs font-bold outline-none cursor-pointer text-slate-900 dark:text-white"
                       >
-                        {roomTypes.filter(rt => rt.isActive).map(rt => (
-                          <option key={rt.id} value={rt.name}>{rt.name} - ${rt.basePrice}/night</option>
+                        {safeRoomTypes.filter(rt => rt && rt.isActive).map((rt, idx) => (
+                          <option key={toText(rt.id) || idx} value={toText(rt.name)}>{toText(rt.name)} - ${num(rt.basePrice)}/night</option>
                         ))}
                       </select>
                     </div>
@@ -378,31 +408,32 @@ export default function MasterData() {
 
                   {/* Room Type Preview Card */}
                   {roomForm.roomTypeId && (() => {
-                    const selectedRoomType = roomTypes.find(rt => rt.id === roomForm.roomTypeId);
+                    const selectedRoomType = safeRoomTypes.find(rt => rt && rt.id === roomForm.roomTypeId);
                     if (!selectedRoomType) return null;
+                    const rtAmenities = toTextArray(selectedRoomType.amenities);
                     return (
                       <div className="bg-gradient-to-br from-slate-50 to-slate-100 dark:from-slate-900 dark:to-slate-950 rounded-2xl p-4 border border-slate-200 dark:border-slate-700">
                         <div className="flex gap-3">
-                          {selectedRoomType.imageUrl1 && (
+                          {toText(selectedRoomType.imageUrl1) && (
                             <div className="w-24 h-24 rounded-xl overflow-hidden flex-shrink-0">
-                              <img src={selectedRoomType.imageUrl1} alt={selectedRoomType.name} className="w-full h-full object-cover" />
+                              <img src={toText(selectedRoomType.imageUrl1)} alt={toText(selectedRoomType.name)} className="w-full h-full object-cover" />
                             </div>
                           )}
                           <div className="flex-1 min-w-0">
-                            <h4 className="text-sm font-black text-slate-900 dark:text-white uppercase">{selectedRoomType.name}</h4>
-                            <p className="text-[10px] text-slate-500 line-clamp-2 mb-2">{selectedRoomType.description}</p>
+                            <h4 className="text-sm font-black text-slate-900 dark:text-white uppercase">{toText(selectedRoomType.name)}</h4>
+                            <p className="text-[10px] text-slate-500 line-clamp-2 mb-2">{toText(selectedRoomType.description)}</p>
                             <div className="flex items-center gap-3 mb-2">
                               <div className="flex items-center gap-1 text-[9px] text-slate-600">
                                 <DollarSign size={10} className="text-emerald-500" />
-                                <span className="font-bold">${selectedRoomType.basePrice}/night</span>
+                                <span className="font-bold">${num(selectedRoomType.basePrice)}/night</span>
                               </div>
                               <div className="flex items-center gap-1 text-[9px] text-slate-600">
                                 <Users size={10} className="text-indigo-500" />
-                                <span className="font-bold">{selectedRoomType.maxOccupancy} guests</span>
+                                <span className="font-bold">{num(selectedRoomType.maxOccupancy)} guests</span>
                               </div>
                             </div>
                             <div className="flex flex-wrap gap-1">
-                              {selectedRoomType.amenities.slice(0, 4).map((amenity, idx) => (
+                              {rtAmenities.slice(0, 4).map((amenity, idx) => (
                                 <span key={idx} className="px-1.5 py-0.5 bg-indigo-100 text-indigo-700 rounded text-[8px]">
                                   {amenity}
                                 </span>
@@ -471,7 +502,7 @@ export default function MasterData() {
                       <label className="text-[8.5px] font-bold text-slate-400 uppercase tracking-widest">Unit Number</label>
                       <input 
                         type="text" 
-                        value={editItem.number || ''}
+                        value={toText(editItem.number)}
                         onChange={(e) => setEditItem({ ...editItem, number: e.target.value })}
                         className="w-full bg-slate-50 dark:bg-slate-950 border-none rounded-xl px-4 py-3 text-xs font-bold"
                       />
@@ -479,12 +510,12 @@ export default function MasterData() {
                     <div className="space-y-1">
                       <label className="text-[8.5px] font-bold text-slate-400 uppercase tracking-widest">Category Type</label>
                       <select 
-                         value={editItem.type || ''}
+                         value={toText(editItem.type)}
                          onChange={(e) => setEditItem({ ...editItem, type: e.target.value as any })}
                          className="w-full bg-slate-50 dark:bg-slate-950 border-none rounded-xl px-4 py-3 text-xs font-bold"
                       >
-                         {(globalHotelSettings.roomTypes || []).map(t => (
-                           <option key={t} value={t}>{t}</option>
+                         {toTextArray(globalHotelSettings?.roomTypes).map((t, i) => (
+                           <option key={i} value={t}>{t}</option>
                          ))}
                       </select>
                     </div>
@@ -492,7 +523,7 @@ export default function MasterData() {
                       <label className="text-[8.5px] font-bold text-slate-400 uppercase tracking-widest">Base rate ($)</label>
                       <input 
                         type="number" 
-                        value={editItem.rate}
+                        value={num(editItem.rate)}
                         onChange={(e) => setEditItem({ ...editItem, rate: Number(e.target.value) })}
                         className="w-full bg-slate-50 dark:bg-slate-950 border-none rounded-xl px-4 py-3 text-xs font-bold"
                       />
@@ -500,7 +531,7 @@ export default function MasterData() {
                     <div className="space-y-1">
                       <label className="text-[8.5px] font-bold text-slate-400 uppercase tracking-widest">Maintenance Status</label>
                       <select 
-                         value={editItem.status}
+                         value={toText(editItem.status)}
                          onChange={(e) => setEditItem({ ...editItem, status: e.target.value as any })}
                          className="w-full bg-slate-50 dark:bg-slate-950 border-none rounded-xl px-4 py-3 text-xs font-bold"
                       >

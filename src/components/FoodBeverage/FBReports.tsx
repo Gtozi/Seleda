@@ -89,6 +89,146 @@ const FORMAT_TONE: Record<ReportFormat, 'danger' | 'success' | 'info'> = {
 const ALL_STATUSES: ReportStatus[] = ['Ready', 'Scheduled', 'Generating', 'Failed'];
 const ALL_FORMATS: ReportFormat[] = ['PDF', 'Excel', 'CSV'];
 
+// ── API response normalization helpers (null/malformed-safe) ──────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reports', 'metrics']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const joinName = (v: any): string => {
+  const j = asObject(v);
+  return toText(j.name ?? j.label ?? j.title ?? j.item_name ?? j.supplier_name ?? j.outlet_name);
+};
+
+const REPORT_FUNCTIONS: ReportFunction[] = ['outlet', 'menu', 'cost', 'discount', 'labor', 'waste', 'procurement', 'banquet', 'pnl'];
+const REPORT_STATUSES: ReportStatus[] = ['Ready', 'Scheduled', 'Generating', 'Failed'];
+const REPORT_FORMATS: ReportFormat[] = ['PDF', 'Excel', 'CSV'];
+
+const pickEnum = <T extends string>(v: any, valid: readonly T[], fallback: T): T => {
+  const t = toText(v) as T;
+  return (valid as readonly string[]).includes(t) ? t : fallback;
+};
+
+const normalizeReport = (r: any, i: number): Report => {
+  const o = asObject(r);
+  return {
+    id: toText(o.id ?? o.report_id ?? o.key) || `report-${i}`,
+    category: pickEnum(o.category ?? o.function ?? o.type, REPORT_FUNCTIONS, 'outlet'),
+    name: toText(o.name ?? o.title ?? o.report_name),
+    description: toText(o.description ?? o.desc),
+    last_run: nullableText(o.last_run ?? o.lastRun ?? o.last_run_at),
+    status: pickEnum(o.status, REPORT_STATUSES, 'Ready'),
+    format: pickEnum(o.format, REPORT_FORMATS, 'PDF'),
+    frequency: toText(o.frequency ?? o.schedule) || 'Manual',
+    updated_at: nullableText(o.updated_at ?? o.updatedAt),
+  };
+};
+
+const normalizeReportStats = (s: any): ReportStats | null => {
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return null;
+  const o = asObject(s);
+  const byCategory: Record<string, number> = {};
+  const bc = asObject(o.byCategory ?? o.by_category);
+  for (const [k, v] of Object.entries(bc)) byCategory[toText(k)] = num(v);
+  return {
+    total: num(o.total),
+    ready: num(o.ready),
+    scheduled: num(o.scheduled),
+    failed: num(o.failed),
+    byCategory,
+  };
+};
+
+// Normalizes one analytics preview row for the given report kind so every
+// field rendered in the preview tables / exported docs is a safe primitive.
+const normalizePreviewRow = (kind: PreviewKind, r: any, i: number): any => {
+  const o = asObject(r);
+  const base = { ...o, id: toText(o.id) || `row-${i}` };
+  switch (kind) {
+    case 'outlet':
+      return { ...base, outlets: joinName(o.outlets ?? o.outlet) ? { name: joinName(o.outlets ?? o.outlet) } : null,
+        revenue: num(o.revenue), covers: num(o.covers), avg_check: num(o.avg_check ?? o.avgCheck),
+        rev_pash: num(o.rev_pash ?? o.revPash), occupancy: num(o.occupancy), turnover: num(o.turnover),
+        change_percent: num(o.change_percent ?? o.changePercent) };
+    case 'menu':
+      return { ...base, item_name: toText(o.item_name ?? o.name ?? o.itemName), category: toText(o.category),
+        sold: num(o.sold ?? o.quantity), price: num(o.price), cost: num(o.cost), margin: num(o.margin),
+        food_cost_pct: num(o.food_cost_pct ?? o.foodCostPct), classification: toText(o.classification) };
+    case 'cost':
+      return { ...base, outlets: joinName(o.outlets ?? o.outlet) ? { name: joinName(o.outlets ?? o.outlet) } : null,
+        food_cost_pct: num(o.food_cost_pct ?? o.foodCostPct), bev_cost_pct: num(o.bev_cost_pct ?? o.bevCostPct),
+        waste: num(o.waste), variance: num(o.variance), theoretical: num(o.theoretical), actual: num(o.actual) };
+    case 'staffProductivity':
+      return { ...base, employee_id: toText(o.employee_id ?? o.employeeId ?? o.employee_name ?? o.name),
+        outlets: joinName(o.outlets ?? o.outlet) ? { name: joinName(o.outlets ?? o.outlet) } : null,
+        covers_served: num(o.covers_served ?? o.coversServed ?? o.covers), revenue: num(o.revenue),
+        hours: num(o.hours ?? o.hours_worked), rev_per_hour: num(o.rev_per_hour ?? o.revPerHour) };
+    case 'waste':
+      return { ...base,
+        ingredients: joinName(o.ingredients ?? o.ingredient) ? { name: joinName(o.ingredients ?? o.ingredient) } : null,
+        stock_locations: joinName(o.stock_locations ?? o.location) ? { name: joinName(o.stock_locations ?? o.location) } : null,
+        quantity: num(o.quantity), unit: toText(o.unit), reason: toText(o.reason ?? o.type),
+        cost_value: num(o.cost_value ?? o.costValue ?? o.cost), logged_by: toText(o.logged_by ?? o.loggedBy),
+        created_at: toText(o.created_at ?? o.createdAt ?? o.date) };
+    case 'procurement':
+      return { ...base, po_number: toText(o.po_number ?? o.poNumber ?? o.number),
+        fb_suppliers: joinName(o.fb_suppliers ?? o.supplier) ? { name: joinName(o.fb_suppliers ?? o.supplier) } : null,
+        status: toText(o.status), order_date: toText(o.order_date ?? o.orderDate ?? o.created_at),
+        expected_delivery_date: toText(o.expected_delivery_date ?? o.expectedDeliveryDate),
+        total_amount: num(o.total_amount ?? o.totalAmount ?? o.total), payment_status: toText(o.payment_status ?? o.paymentStatus) };
+    case 'banquet':
+      return { ...base, event_name: toText(o.event_name ?? o.name ?? o.eventName), client_name: toText(o.client_name ?? o.clientName),
+        event_date: toText(o.event_date ?? o.eventDate ?? o.date), guest_count: num(o.guest_count ?? o.guestCount ?? o.guests),
+        status: toText(o.status), estimated_revenue: num(o.estimated_revenue ?? o.estimatedRevenue),
+        actual_revenue: num(o.actual_revenue ?? o.actualRevenue) };
+    case 'pnl':
+      return { ...base, outlet_id: toText(o.outlet_id ?? o.outletId), outlet_name: toText(o.outlet_name ?? o.name ?? o.outletName),
+        is_total: o.is_total === true || o.is_total === 'true' || o.isTotal === true,
+        revenue: num(o.revenue), cogs: num(o.cogs), gross_profit: num(o.gross_profit ?? o.grossProfit),
+        gross_margin_pct: num(o.gross_margin_pct ?? o.grossMarginPct), waste: num(o.waste),
+        labor_hours: num(o.labor_hours ?? o.laborHours), labor_cost: num(o.labor_cost ?? o.laborCost),
+        total_operating_cost: num(o.total_operating_cost ?? o.totalOperatingCost),
+        net_profit: num(o.net_profit ?? o.netProfit), net_margin_pct: num(o.net_margin_pct ?? o.netMarginPct) };
+    default:
+      return base;
+  }
+};
+
+const normalizeAnalyticsSummaryData = (s: any): any => {
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return null;
+  const o = asObject(s);
+  return {
+    period: toText(o.period),
+    totalRevenue: num(o.totalRevenue ?? o.total_revenue ?? o.revenue),
+    totalCovers: num(o.totalCovers ?? o.total_covers ?? o.covers),
+    avgChange: num(o.avgChange ?? o.avg_change ?? o.change),
+    avgFoodCost: num(o.avgFoodCost ?? o.avg_food_cost),
+    avgBevCost: num(o.avgBevCost ?? o.avg_bev_cost),
+    totalWaste: num(o.totalWaste ?? o.total_waste ?? o.waste),
+    outletCount: num(o.outletCount ?? o.outlet_count),
+  };
+};
+
 const API = '/api/fb/reports';
 const ANALYTICS_API = '/api/fb/analytics';
 
@@ -382,16 +522,6 @@ export default function FBReports() {
   const [scheduleSaving, setScheduleSaving] = useState(false);
 
   // ── API helpers ───────────────────────────────────────────────────
-  const asArray = (v: any): any[] => {
-    if (Array.isArray(v)) return v;
-    if (v && typeof v === 'object') {
-      for (const k of ['data', 'items', 'records', 'rows', 'results', 'reports']) {
-        if (Array.isArray(v[k])) return v[k];
-      }
-    }
-    return [];
-  };
-
   const apiGet = async (base: string, path: string) => {
     const r = await fetch(`${base}${path}`, { headers: { 'Content-Type': 'application/json' } });
     if (!r.ok) {
@@ -430,8 +560,8 @@ export default function FBReports() {
     setLoading(true);
     try {
       const [reports, s] = await Promise.all([apiGet(API, ''), apiGet(API, '/stats')]);
-      setAllReports(asArray(reports));
-      setStats(s && typeof s === 'object' && !Array.isArray(s) ? s : null);
+      setAllReports(asArray(reports).map(normalizeReport));
+      setStats(normalizeReportStats(s));
     } catch (e: any) {
       addNotification(e.message || 'Failed to load F&B reports', 'warning', 'F&B');
     } finally {
@@ -449,7 +579,7 @@ export default function FBReports() {
     setSummaryLoading(true);
     try {
       const data = await apiGet(ANALYTICS_API, `/summary?period=${apiPeriod(p)}`);
-      setSummary(data && typeof data === 'object' && !Array.isArray(data) ? data : null);
+      setSummary(normalizeAnalyticsSummaryData(data));
     } catch {
       setSummary(null);
     } finally {
@@ -497,7 +627,7 @@ export default function FBReports() {
     setRunningId(r.id);
     setAllReports(prev => prev.map(x => (x.id === r.id ? { ...x, status: 'Generating' } : x)));
     try {
-      const updated: Report = await apiPost(`/${encodeURIComponent(r.id)}/run`);
+      const updated: Report = normalizeReport(await apiPost(`/${encodeURIComponent(r.id)}/run`), 0);
       setAllReports(prev => prev.map(x => (x.id === r.id ? updated : x)));
       setStats(prev =>
         prev
@@ -523,7 +653,7 @@ export default function FBReports() {
     try {
       const result = await apiPost('/run-all');
       await fetchAll();
-      addNotification(`${result.refreshed || 0} report(s) queued for refresh`, 'info', 'F&B');
+      addNotification(`${num(asObject(result).refreshed)} report(s) queued for refresh`, 'info', 'F&B');
     } catch (e: any) {
       addNotification(e.message || 'Failed to run all reports', 'warning', 'F&B');
     } finally {
@@ -697,7 +827,7 @@ export default function FBReports() {
       let data: any[] = [];
       const path = analyticsPath(kind, period, activeRange);
       if (path) {
-        data = asArray(await apiGet(ANALYTICS_API, path));
+        data = asArray(await apiGet(ANALYTICS_API, path)).map((row: any, i: number) => normalizePreviewRow(kind, row, i));
       }
       const doc = buildReportDoc(r, data);
       if (r.format === 'PDF') {
@@ -731,7 +861,7 @@ export default function FBReports() {
     setPreviewLoading(true);
     try {
       const data = await apiGet(ANALYTICS_API, path);
-      setPreviewData(asArray(data));
+      setPreviewData(asArray(data).map((row: any, i: number) => normalizePreviewRow(kind, row, i)));
     } catch (e: any) {
       setPreviewData([]);
     } finally {

@@ -22,6 +22,28 @@ import { rmsGet, rmsPost, rmsRequest } from '../../services/rmsService';
 
 const API = '/api/rms-portal';
 
+// ── Response normalization helpers (malformed/null API safety) ────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'recommendations', 'parity', 'competitors', 'forecast', 'kpis']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : 0;
+};
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t || null;
+};
+
 interface DashboardData {
   kpis: {
     occupancyRate: number; adr: number; revpar: number; goppar: number;
@@ -52,6 +74,94 @@ const SOURCE_LABELS: Record<string, string> = {
   snapshot: 'snapshot',
 };
 
+const KPI_KEYS = [
+  'occupancyRate', 'adr', 'revpar', 'goppar', 'revenuePerGuest', 'totalRevenue',
+  'marketPenetration', 'mpi', 'rgci', 'forecastRevenue', 'revenueGrowth',
+  'pendingRecommendations', 'parityViolations', 'forecastAccuracy',
+] as const;
+
+const normalizeKpis = (v: any): DashboardData['kpis'] => {
+  const o = asObject(v);
+  const k: Record<string, number> = {};
+  for (const key of KPI_KEYS) k[key] = num(o[key]);
+  return k as DashboardData['kpis'];
+};
+
+const normalizeRecommendation = (r: any, i: number) => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `rec-${i}`,
+    room_type: toText(o.room_type ?? o.roomType),
+    title: toText(o.title),
+    reason: toText(o.reason),
+    description: toText(o.description),
+    confidence: Math.max(0, Math.min(100, num(o.confidence))),
+    details: asObject(o.details),
+  };
+};
+
+const normalizeParity = (p: any) => {
+  const o = asObject(p);
+  const st = toText(o.status).toLowerCase();
+  return {
+    channel: toText(o.channel) || '—',
+    status: (st === 'violation' ? 'violation' : 'ok') as 'ok' | 'violation',
+    rate: num(o.rate),
+    channelRate: num(o.channelRate ?? o.channel_rate),
+  };
+};
+
+const normalizeCompetitor = (c: any) => {
+  const o = asObject(c);
+  return {
+    name: toText(o.name) || '—',
+    rate: num(o.rate),
+    occupancy: num(o.occupancy),
+    adr: num(o.adr),
+    revpar: num(o.revpar),
+    isOurs: !!o.isOurs,
+    source: nullableText(o.source) ?? undefined,
+  };
+};
+
+const normalizeForecastDay = (f: any) => {
+  const o = asObject(f);
+  return {
+    day: toText(o.day ?? o.date) || '—',
+    date: toText(o.date),
+    forecast: num(o.forecast),
+    demand: num(o.demand),
+    adr: num(o.adr),
+    confidence: num(o.confidence),
+    level: toText(o.level),
+  };
+};
+
+const normalizeSources = (v: any): DashboardData['sources'] => {
+  const o = asObject(v);
+  if (!Object.keys(o).length) return undefined;
+  return {
+    inventory: toText(o.inventory),
+    roomRevenue: toText(o.roomRevenue),
+    derivedKpis: toText(o.derivedKpis),
+    forecasts: toText(o.forecasts),
+  };
+};
+
+const normalizeDashboard = (json: any): DashboardData => {
+  const o = asObject(json);
+  return {
+    kpis: normalizeKpis(o.kpis),
+    recommendations: asArray(o.recommendations).map(normalizeRecommendation),
+    parity: asArray(o.parity).map(normalizeParity),
+    competitors: asArray(o.competitors).map(normalizeCompetitor),
+    forecast: asArray(o.forecast).map(normalizeForecastDay),
+    live: !!o.live,
+    sources: normalizeSources(o.sources),
+  };
+};
+
 const sourceTone = (source?: string) =>
   source === 'pms_rooms' || source === 'folio_lines' || source === 'reservations' || source === 'feed'
     ? 'success' : 'warning';
@@ -68,7 +178,7 @@ const RMSDashboard = () => {
     setLoading(true); setError(null);
     try {
       const json = await rmsGet(`${API}/dashboard`, { propertyId: currentPropertyId });
-      setData(json);
+      setData(normalizeDashboard(json));
     } catch (e: any) {
       setError(e?.message || 'Failed to load dashboard');
     } finally {

@@ -21,6 +21,66 @@ interface ApiKey {
   disabled: boolean;
 }
 
+// ── API response hardening helpers ──────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'keys', 'apiKeys', 'api_keys']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const pickArray = (o: any, ...keys: string[]): any[] => {
+  for (const k of keys) {
+    const v = asArray(o?.[k]);
+    if (v.length) return v;
+  }
+  return asArray(o);
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, d = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : d;
+};
+
+const toTextArray = (v: any): string[] =>
+  asArray(v).map(toText).filter(s => s.length > 0);
+
+const fmtDate = (v: any): string => {
+  if (!v) return '—';
+  const t = new Date(v).getTime();
+  return Number.isFinite(t) ? new Date(t).toLocaleDateString() : '—';
+};
+
+const fmtDateTime = (v: any): string => {
+  if (!v) return '—';
+  const t = new Date(v).getTime();
+  return Number.isFinite(t) ? new Date(t).toLocaleString() : '—';
+};
+
+const normalizeApiKey = (k: any, i: number): ApiKey => {
+  const o = asObject(k);
+  return {
+    ...o,
+    id: toText(o.id) || `key-${i}`,
+    key_prefix: toText(o.key_prefix ?? o.keyPrefix),
+    name: toText(o.name),
+    scopes: toTextArray(o.scopes),
+    rate_limit: num(o.rate_limit ?? o.rateLimit, 0),
+    created_at: toText(o.created_at ?? o.createdAt),
+    expires_at: toText(o.expires_at ?? o.expiresAt) || null,
+    last_used: toText(o.last_used ?? o.lastUsed) || null,
+    disabled: o.disabled === true || o.disabled === 'true' || o.status === 'revoked',
+  } as ApiKey;
+};
+
 const AVAILABLE_SCOPES = [
   'reservations:read', 'reservations:write',
   'rooms:read', 'rooms:write',
@@ -59,7 +119,7 @@ const APIManagement: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
     setLoading(true); setError(null);
     try {
       const data = await api('/api-keys').catch(() => ({ keys: [] }));
-      setKeys(data.keys || []);
+      setKeys(pickArray(data, 'keys', 'apiKeys', 'api_keys', 'data', 'items').map(normalizeApiKey));
     } catch (err: any) { setError(err.message); }
     finally { setLoading(false); }
   }, []);
@@ -70,8 +130,9 @@ const APIManagement: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
     setBusy('create');
     try {
       const data = await api('/api-keys', { method: 'POST', body: JSON.stringify(newKey) });
-      if (data.rawKey) {
-        setCreatedKey(data.rawKey);
+      const rawKey = toText(asObject(data).rawKey ?? asObject(data).key ?? asObject(data).apiKey);
+      if (rawKey) {
+        setCreatedKey(rawKey);
         notify('API key generated');
         loadData();
       }
@@ -107,7 +168,11 @@ const APIManagement: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
   };
 
   const now = Date.now();
-  const expiringSoon = keys.filter(k => k.expires_at && !k.disabled && new Date(k.expires_at).getTime() - now < 30 * 24 * 60 * 60 * 1000);
+  const expiresInMs = (k: ApiKey) => {
+    const t = k.expires_at ? new Date(k.expires_at).getTime() : NaN;
+    return Number.isFinite(t) ? t - now : null;
+  };
+  const expiringSoon = keys.filter(k => { const d = expiresInMs(k); return d !== null && d < 30 * 24 * 60 * 60 * 1000; });
   const neverUsed = keys.filter(k => !k.last_used && !k.disabled).length;
 
   const cards = [
@@ -184,25 +249,27 @@ const APIManagement: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
               </thead>
               <tbody className="divide-y divide-gray-100 dark:divide-slate-700">
                 {keys.map(k => {
-                  const expired = k.expires_at && new Date(k.expires_at).getTime() < now;
-                  const expiring = k.expires_at && !expired && new Date(k.expires_at).getTime() - now < 30 * 24 * 60 * 60 * 1000;
+                  const expMs = expiresInMs(k);
+                  const expired = expMs !== null && expMs < 0;
+                  const expiring = expMs !== null && !expired && expMs < 30 * 24 * 60 * 60 * 1000;
+                  const scopes = toTextArray(k.scopes);
                   return (
                     <tr key={k.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/30">
-                      <td className="px-5 py-3 text-sm font-bold text-gray-900 dark:text-white">{k.name}</td>
-                      <td className="px-5 py-3"><code className="text-xs font-mono font-bold text-gray-500 dark:text-gray-400">{k.key_prefix}…</code></td>
+                      <td className="px-5 py-3 text-sm font-bold text-gray-900 dark:text-white">{toText(k.name)}</td>
+                      <td className="px-5 py-3"><code className="text-xs font-mono font-bold text-gray-500 dark:text-gray-400">{toText(k.key_prefix)}…</code></td>
                       <td className="px-5 py-3">
                         <div className="flex flex-wrap gap-1">
-                          {k.scopes.length === 0 ? <span className="text-xs text-gray-400">No scopes</span> :
-                            k.scopes.slice(0, 3).map(s => <Badge key={s} tone="info">{s}</Badge>)}
-                          {k.scopes.length > 3 && <Badge tone="neutral">+{k.scopes.length - 3}</Badge>}
+                          {scopes.length === 0 ? <span className="text-xs text-gray-400">No scopes</span> :
+                            scopes.slice(0, 3).map(s => <Badge key={s} tone="info">{s}</Badge>)}
+                          {scopes.length > 3 && <Badge tone="neutral">+{scopes.length - 3}</Badge>}
                         </div>
                       </td>
-                      <td className="px-5 py-3 text-xs font-bold text-gray-600 dark:text-gray-300">{k.rate_limit}/min</td>
-                      <td className="px-5 py-3 text-xs text-gray-500 dark:text-gray-400">{k.last_used ? new Date(k.last_used).toLocaleString() : 'Never'}</td>
+                      <td className="px-5 py-3 text-xs font-bold text-gray-600 dark:text-gray-300">{num(k.rate_limit)}/min</td>
+                      <td className="px-5 py-3 text-xs text-gray-500 dark:text-gray-400">{k.last_used ? fmtDateTime(k.last_used) : 'Never'}</td>
                       <td className="px-5 py-3 text-xs">
                         {expired ? <Badge tone="danger">Expired</Badge>
-                          : expiring ? <Badge tone="warning">{new Date(k.expires_at!).toLocaleDateString()}</Badge>
-                          : <span className="text-gray-500 dark:text-gray-400">{k.expires_at ? new Date(k.expires_at).toLocaleDateString() : 'Never'}</span>}
+                          : expiring ? <Badge tone="warning">{fmtDate(k.expires_at)}</Badge>
+                          : <span className="text-gray-500 dark:text-gray-400">{k.expires_at ? fmtDate(k.expires_at) : 'Never'}</span>}
                       </td>
                       <td className="px-5 py-3">
                         <Badge tone={k.disabled ? 'danger' : 'success'}>{k.disabled ? 'Revoked' : 'Active'}</Badge>

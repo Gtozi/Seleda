@@ -20,6 +20,42 @@ interface RoomsCategoryProps {
   onAddRoom: () => void;
 }
 
+// ── Data hardening helpers ──────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'rooms']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, d = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : d;
+};
+
+const normalizeRoom = (r: any, i: number): Room => {
+  const o = asObject(r);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `room-${i}`,
+    number: toText(o.number ?? o.room_number ?? o.roomNumber),
+    type: toText(o.type ?? o.room_type ?? o.roomType),
+    floor: num(o.floor, 0),
+    rate: num(o.rate ?? o.base_rate ?? o.price, 0),
+    status: (status || 'Vacant Clean') as Room['status'],
+    features: asArray(o.features).map(toText).filter(s => s.length > 0),
+  } as Room;
+};
+
 export default function RoomsCategory({
   rooms,
   filteredRooms,
@@ -29,19 +65,21 @@ export default function RoomsCategory({
   onDelete,
   onAddRoom,
 }: RoomsCategoryProps) {
+  const safeRooms = asArray(rooms).map(normalizeRoom);
+  const safeFilteredRooms = asArray(filteredRooms).map(normalizeRoom);
   return (
     <div className="space-y-6">
       {/* Internal Dashboard metrics */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        <StatCard title="Registered Rooms" value={rooms.length} icon={Home} tone="accent" />
-        <StatCard title="Out of Order Holds" value={rooms.filter(r => r.status === 'Out of Order').length} icon={AlertTriangle} tone="danger" />
-        <StatCard title="Clean Vacant Ready" value={rooms.filter(r => r.status === 'Vacant Clean').length} icon={FileCheck} tone="success" />
+        <StatCard title="Registered Rooms" value={safeRooms.length} icon={Home} tone="accent" />
+        <StatCard title="Out of Order Holds" value={safeRooms.filter(r => r.status === 'Out of Order').length} icon={AlertTriangle} tone="danger" />
+        <StatCard title="Clean Vacant Ready" value={safeRooms.filter(r => r.status === 'Vacant Clean').length} icon={FileCheck} tone="success" />
       </div>
 
       {/* Properties List */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
         <div className="p-6 border-b border-slate-50 dark:border-slate-850 flex justify-between items-center">
-          <h3 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">Registered Property Inventory ({filteredRooms.length})</h3>
+          <h3 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">Registered Property Inventory ({safeFilteredRooms.length})</h3>
           <button
             onClick={onAddRoom}
             className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-600 dark:bg-indigo-900/20 dark:text-indigo-400 rounded-xl text-[9px] font-bold uppercase tracking-widest flex items-center gap-1 cursor-pointer"
@@ -63,14 +101,14 @@ export default function RoomsCategory({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-50 dark:divide-slate-850">
-              {filteredRooms.length === 0 ? (
+              {safeFilteredRooms.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="text-center py-12 text-slate-400 text-xs italic">
                     No physical room records matching query.
                   </td>
                 </tr>
               ) : (
-                filteredRooms.map((room) => (
+                safeFilteredRooms.map((room) => (
                   <tr
                     key={room.id}
                     onClick={() => onInspect(room)}
@@ -78,29 +116,29 @@ export default function RoomsCategory({
                   >
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-lg bg-orange-50 dark:bg-orange-950/20 text-orange-600 flex items-center justify-center font-bold font-mono text-xs">{room.number}</div>
+                        <div className="w-8 h-8 rounded-lg bg-orange-50 dark:bg-orange-950/20 text-orange-600 flex items-center justify-center font-bold font-mono text-xs">{toText(room.number)}</div>
                         <div className="flex flex-col">
-                          <span className="text-xs font-bold text-slate-900 dark:text-white">Suite-{room.id}</span>
-                          <span className="text-[8px] font-bold text-slate-400">UID: #{room.id}</span>
+                          <span className="text-xs font-bold text-slate-900 dark:text-white">Suite-{toText(room.id)}</span>
+                          <span className="text-[8px] font-bold text-slate-400">UID: #{toText(room.id)}</span>
                         </div>
                       </div>
                     </td>
                     <td className="px-6 py-4">
-                      <span className="text-xs font-bold text-slate-850 dark:text-slate-200">{room.type}</span>
+                      <span className="text-xs font-bold text-slate-850 dark:text-slate-200">{toText(room.type)}</span>
                     </td>
                     <td className="px-6 py-4">
-                      <span className="text-xs font-bold text-slate-500 font-mono">Floor {room.floor}</span>
+                      <span className="text-xs font-bold text-slate-500 font-mono">Floor {num(room.floor)}</span>
                     </td>
                     <td className="px-6 py-4">
-                      <span className="text-xs font-bold text-emerald-600 font-mono">{formatAmount(room.rate)}/night</span>
+                      <span className="text-xs font-bold text-emerald-600 font-mono">{formatAmount(num(room.rate))}/night</span>
                     </td>
                     <td className="px-6 py-4">
                       <span className={`px-2 py-0.5 rounded text-[8px] font-bold uppercase tracking-wider ${
-                        room.status.includes('Clean') ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-900/10' :
-                        room.status.includes('Dirty') ? 'bg-amber-50 text-amber-600 dark:bg-amber-900/10' :
+                        toText(room.status).includes('Clean') ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-900/10' :
+                        toText(room.status).includes('Dirty') ? 'bg-amber-50 text-amber-600 dark:bg-amber-900/10' :
                         'bg-rose-50 text-rose-600 dark:bg-rose-900/10'
                       }`}>
-                        {room.status}
+                        {toText(room.status)}
                       </span>
                     </td>
                     <td className="px-6 py-4 text-right">
@@ -117,7 +155,7 @@ export default function RoomsCategory({
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            onDelete(room.id);
+                            onDelete(toText(room.id));
                           }}
                           className="p-1.5 hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition rounded-lg"
                         >

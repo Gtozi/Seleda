@@ -39,6 +39,89 @@ const LOOKBACK_OPTIONS = [
   { label: '90 days', value: 90 },
 ];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'stats', 'config', 'configs']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null || typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const truthy = (v: any): boolean => v === true || v === 'true' || v === 1;
+
+const joinObj = (v: any, keys: string[]): Record<string, any> | undefined => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const out: Record<string, any> = {};
+  for (const k of keys) out[k] = toText(v[k]);
+  return out;
+};
+
+const normalizeDeptBreakdown = (d: any, i: number) => {
+  const o = asObject(d);
+  return {
+    ...o,
+    storeId: toText(o.storeId ?? o.store_id),
+    storeName: toText(o.storeName ?? o.store_name),
+    department: toText(o.department),
+    avgDaily: num(o.avgDaily ?? o.avg_daily),
+    dynamicPar: num(o.dynamicPar ?? o.dynamic_par),
+    dynamicMin: num(o.dynamicMin ?? o.dynamic_min),
+    orderQty: num(o.orderQty ?? o.order_qty),
+  };
+};
+
+const normalizeStat = (s: any, i: number) => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || toText(o.item_id) || `stat-${i}`,
+    item_id: toText(o.item_id),
+    item: joinObj(o.item, ['item_name', 'item_code']),
+    balance: joinObj(o.balance, ['on_hand']),
+    d_total: num(o.d_total),
+    vendor_lead_time_days: num(o.vendor_lead_time_days),
+    ss_central: num(o.ss_central),
+    central_min: num(o.central_min),
+    central_rop: num(o.central_rop),
+    central_par: num(o.central_par),
+    combined_dept_par: num(o.combined_dept_par),
+    safety_stock_method: toText(o.safety_stock_method) || 'bulletproof',
+    dept_breakdown: asArray(o.dept_breakdown).map(normalizeDeptBreakdown),
+  } as CentralStoreStat;
+};
+
+const normalizeConfig = (c: any, i: number) => {
+  const o = asObject(c);
+  return {
+    ...o,
+    id: toText(o.id) || `cfg-${i}`,
+    item_id: toText(o.item_id) || null,
+    store_id: toText(o.store_id) || null,
+    item: joinObj(o.item, ['item_name', 'item_code']),
+    lead_time_days: num(o.lead_time_days),
+    reorder_cycle_days: num(o.reorder_cycle_days),
+    safety_stock_days: num(o.safety_stock_days),
+    lookback_days: num(o.lookback_days),
+    service_level: num(o.service_level),
+    lead_time_stddev_days: num(o.lead_time_stddev_days),
+    min_replenish_threshold: num(o.min_replenish_threshold),
+    safety_stock_method: (toText(o.safety_stock_method) === 'statistical' ? 'statistical' : 'bulletproof') as 'bulletproof' | 'statistical',
+    is_enabled: truthy(o.is_enabled),
+  } as CentralStoreConfig;
+};
+
 const CentralStoreDynamicParPanel: React.FC = () => {
   const { currentPropertyId, addNotification } = useERP();
   const [stats, setStats] = useState<CentralStoreStat[]>([]);
@@ -63,8 +146,8 @@ const CentralStoreDynamicParPanel: React.FC = () => {
         }).catch(() => [] as CentralStoreStat[]),
         fetchCentralStoreConfig().catch(() => [] as CentralStoreConfig[]),
       ]);
-      setStats(statsData);
-      setConfigs(configData);
+      setStats(asArray(statsData).map(normalizeStat));
+      setConfigs(asArray(configData).map(normalizeConfig));
     } catch (e: any) {
       setError(e?.message || 'Failed to load central store par data');
     } finally {
@@ -78,8 +161,9 @@ const CentralStoreDynamicParPanel: React.FC = () => {
     setCalculating(true);
     try {
       const result = await calculateCentralDynamicPar(lookbackDays, currentPropertyId || undefined);
+      const generated = num(asObject(result).generated);
       addNotification(
-        `Central par recalculated: ${result.generated} item(s). ` +
+        `Central par recalculated: ${generated} item(s). ` +
         `ROP = D_Total × LT_Vendor + SS_Central.`,
         'success',
         'Inventory',
@@ -307,7 +391,7 @@ const CentralStoreDynamicParPanel: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {(stats.find(s => s.item_id === expandedRow)!.dept_breakdown || []).map((d, i) => (
+                  {asArray(stats.find(s => s.item_id === expandedRow)?.dept_breakdown).map((d, i) => (
                     <tr key={i} className="border-t border-gray-100 dark:border-slate-700">
                       <td className="px-2 py-1 text-slate-700 dark:text-slate-300">{d.storeName || d.storeId}</td>
                       <td className="px-2 py-1 text-slate-500">{d.department || '—'}</td>

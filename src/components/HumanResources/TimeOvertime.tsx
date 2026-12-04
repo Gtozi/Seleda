@@ -122,6 +122,146 @@ const TYPE_TONE: Record<string, statusTone.StatusTone> = {
   'Regular Overtime': 'neutral',
 };
 
+const REQUEST_STATUSES = ['Pending', 'Approved', 'Rejected'] as const;
+const TOIL_STATUSES_VALID = ['Active', 'Exhausted', 'Expired'] as const;
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const key of ['data', 'items', 'records', 'rows', 'results', 'requests', 'toil', 'history', 'analysis', 'employees', 'overtime']) {
+      if (Array.isArray(v[key])) return v[key];
+    }
+    for (const key of Object.keys(v)) {
+      if (Array.isArray(v[key])) return v[key];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s === '' ? null : s;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const pickEnum = (v: any, allowed: readonly string[], fallback: string): string => {
+  const s = toText(v).toLowerCase();
+  const match = allowed.find((a) => a.toLowerCase() === s);
+  return match || fallback;
+};
+
+const nestedText = (v: any, ...keys: string[]): string => {
+  const o = asObject(v);
+  for (const key of keys) {
+    const value = o[key];
+    const direct = toText(value);
+    if (direct) return direct;
+    const nested = asObject(value);
+    const name = toText(nested.name ?? nested.label ?? nested.title);
+    if (name) return name;
+  }
+  return '';
+};
+
+const normalizeStats = (v: any): Stats => {
+  const o = asObject(v);
+  return {
+    pendingRequests: num(o.pendingRequests ?? o.pending_requests),
+    overtimeHoursMtd: toText(o.overtimeHoursMtd ?? o.overtime_hours_mtd) || '0h',
+    overtimeCostMtd: toText(o.overtimeCostMtd ?? o.overtime_cost_mtd) || '$0',
+    toilBalance: toText(o.toilBalance ?? o.toil_balance) || '0h',
+  };
+};
+
+const normalizeRequest = (v: any, i = 0): OvertimeRequest => {
+  const o = asObject(v);
+  const employee = asObject(o.employee);
+  return {
+    ...o,
+    id: toText(o.id) || `overtime-${i}`,
+    employee_id: toText(o.employee_id ?? o.employeeId) || nestedText(employee, 'id') || 'unknown',
+    employee_name: toText(o.employee_name ?? o.employeeName) || nestedText(employee, 'name') || 'Unknown Employee',
+    department: nestedText(o, 'department') || nestedText(employee, 'department') || 'General',
+    type: toText(o.type ?? o.overtime_type ?? o.category) || 'Regular Overtime',
+    overtime_date: toText(o.overtime_date ?? o.overtimeDate ?? o.date),
+    start_time: nullableText(o.start_time ?? o.startTime),
+    end_time: nullableText(o.end_time ?? o.endTime),
+    hours: num(o.hours),
+    rate: toText(o.rate) || '—',
+    reason: nullableText(o.reason),
+    status: pickEnum(o.status, REQUEST_STATUSES, 'Pending') as OvertimeRequest['status'],
+    reviewed_by: nullableText(o.reviewed_by ?? o.reviewedBy),
+    reviewed_at: nullableText(o.reviewed_at ?? o.reviewedAt),
+  } as OvertimeRequest;
+};
+
+const normalizeToil = (v: any, i = 0): ToilRecord => {
+  const o = asObject(v);
+  const employee = asObject(o.employee);
+  return {
+    ...o,
+    id: toText(o.id) || `toil-${i}`,
+    employee_id: toText(o.employee_id ?? o.employeeId) || nestedText(employee, 'id') || 'unknown',
+    employee_name: toText(o.employee_name ?? o.employeeName) || nestedText(employee, 'name') || 'Unknown Employee',
+    department: nestedText(o, 'department') || nestedText(employee, 'department') || 'General',
+    hours_earned: num(o.hours_earned ?? o.hoursEarned),
+    hours_used: num(o.hours_used ?? o.hoursUsed),
+    balance: o.balance == null || o.balance === ''
+      ? num(o.hours_earned ?? o.hoursEarned) - num(o.hours_used ?? o.hoursUsed)
+      : num(o.balance),
+    expiry_date: nullableText(o.expiry_date ?? o.expiryDate),
+    status: pickEnum(o.status, TOIL_STATUSES_VALID, 'Active') as ToilRecord['status'],
+  } as ToilRecord;
+};
+
+const normalizeHistory = (v: any, i = 0): OvertimeHistory => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `history-${i}`,
+    period: toText(o.period ?? o.label ?? o.month) || `Period ${i + 1}`,
+    total_hours: num(o.total_hours ?? o.totalHours),
+    total_cost: num(o.total_cost ?? o.totalCost),
+    approvals: num(o.approvals),
+    rejections: num(o.rejections),
+  } as OvertimeHistory;
+};
+
+const normalizeAnalysis = (v: any, i = 0): LaborAnalysis => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `analysis-${i}`,
+    department: nestedText(o, 'department') || 'General',
+    period: toText(o.period ?? o.label) || 'Current Period',
+    budget: num(o.budget),
+    actual: num(o.actual),
+    overtime_hours: num(o.overtime_hours ?? o.overtimeHours),
+    overtime_cost: num(o.overtime_cost ?? o.overtimeCost),
+  } as LaborAnalysis;
+};
+
+const normalizeEmployeeOption = (v: any, i = 0): EmployeeOption => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `employee-${i}`,
+    name: toText(o.name ?? o.full_name ?? o.fullName) || 'Unknown Employee',
+    department: nestedText(o, 'department') || 'General',
+    position: nestedText(o, 'position') || '—',
+    employee_number: toText(o.employee_number ?? o.employeeNumber ?? o.id) || `EMP-${i + 1}`,
+  } as EmployeeOption;
+};
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -167,7 +307,7 @@ const TimeOvertime = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/overtime/statistics/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setStats(await res.json());
+      if (res.ok) setStats(normalizeStats(await res.json()));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -178,7 +318,7 @@ const TimeOvertime = () => {
       if (statusFilter !== 'All') params.append('status', statusFilter);
       if (search.trim()) params.append('search', search.trim());
       const res = await fetch(`/api/hr-portal/overtime/requests/${currentPropertyId}?${params.toString()}`, { headers: authHeaders() });
-      if (res.ok) setRequests(((await res.json()) as { requests: OvertimeRequest[] }).requests || []);
+      if (res.ok) setRequests(asArray(await res.json()).map((r, i) => normalizeRequest(r, i)));
     } catch { /* non-fatal */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPropertyId, statusFilter, search]);
@@ -187,7 +327,7 @@ const TimeOvertime = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/overtime/toil/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setToil(((await res.json()) as { toil: ToilRecord[] }).toil || []);
+      if (res.ok) setToil(asArray(await res.json()).map((t, i) => normalizeToil(t, i)));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -195,7 +335,7 @@ const TimeOvertime = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/overtime/history/${currentPropertyId}/${historyRange}`, { headers: authHeaders() });
-      if (res.ok) setHistory(((await res.json()) as { history: OvertimeHistory[] }).history || []);
+      if (res.ok) setHistory(asArray(await res.json()).map((h, i) => normalizeHistory(h, i)));
     } catch { /* non-fatal */ }
   }, [currentPropertyId, historyRange]);
 
@@ -203,7 +343,7 @@ const TimeOvertime = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/overtime/analysis/${currentPropertyId}/${encodeURIComponent(analysisPeriod)}`, { headers: authHeaders() });
-      if (res.ok) setAnalysis(((await res.json()) as { analysis: LaborAnalysis[] }).analysis || []);
+      if (res.ok) setAnalysis(asArray(await res.json()).map((a, i) => normalizeAnalysis(a, i)));
     } catch { /* non-fatal */ }
   }, [currentPropertyId, analysisPeriod]);
 
@@ -211,7 +351,7 @@ const TimeOvertime = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/overtime/employees/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setEmployees(((await res.json()) as { employees: EmployeeOption[] }).employees || []);
+      if (res.ok) setEmployees(asArray(await res.json()).map((e, i) => normalizeEmployeeOption(e, i)));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 

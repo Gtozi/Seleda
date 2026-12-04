@@ -46,12 +46,103 @@ interface Property {
 
 interface FootprintItem { portal: string; metric: string; table: string; count: number | null }
 
+// ── API response hardening helpers ──────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'organizations', 'properties', 'orgs']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const pickArray = (o: any, ...keys: string[]): any[] => {
+  for (const k of keys) {
+    const v = asArray(o?.[k]);
+    if (v.length) return v;
+  }
+  return asArray(o);
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, d = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : d;
+};
+
+const boolOr = (v: any, d = false): boolean =>
+  v == null ? d : v === true || v === 'true' || v === 1 || v === '1';
+
+const normalizeOrganization = (o: any, i: number): Organization => {
+  const x = asObject(o);
+  return {
+    ...x,
+    id: toText(x.id) || `org-${i}`,
+    org_name: toText(x.org_name ?? x.orgName ?? x.name),
+    org_code: toText(x.org_code ?? x.orgCode ?? x.code),
+    description: toText(x.description) || null,
+    contact_email: toText(x.contact_email ?? x.contactEmail ?? x.email) || null,
+    contact_phone: toText(x.contact_phone ?? x.contactPhone ?? x.phone) || null,
+    billing_address: asObject(x.billing_address ?? x.billingAddress) as Record<string, string> | null,
+    is_active: boolOr(x.is_active ?? x.isActive, true),
+  } as Organization;
+};
+
+const normalizeProperty = (p: any, i: number): Property => {
+  const x = asObject(p);
+  return {
+    ...x,
+    id: toText(x.id) || `prop-${i}`,
+    organization_id: toText(x.organization_id ?? x.organizationId) || null,
+    property_name: toText(x.property_name ?? x.propertyName ?? x.name),
+    property_code: toText(x.property_code ?? x.propertyCode ?? x.code),
+    property_type: toText(x.property_type ?? x.propertyType) || null,
+    star_rating: (() => { const n = num(x.star_rating ?? x.starRating, NaN); return Number.isFinite(n) ? n : null; })(),
+    address: asObject(x.address) as Record<string, string> | null,
+    timezone: toText(x.timezone) || null,
+    currency_code: toText(x.currency_code ?? x.currencyCode ?? x.currency) || null,
+    contact_email: toText(x.contact_email ?? x.contactEmail ?? x.email) || null,
+    contact_phone: toText(x.contact_phone ?? x.contactPhone ?? x.phone) || null,
+    is_active: boolOr(x.is_active ?? x.isActive, true),
+  } as Property;
+};
+
+const normalizeFootprintItem = (item: any): FootprintItem => {
+  const i = asObject(item);
+  return { portal: toText(i.portal), metric: toText(i.metric ?? i.name ?? i.label), table: toText(i.table ?? i.table_name ?? i.tableName), count: i.count == null ? null : num(i.count, 0) };
+};
+
+const normalizeFootprint = (fp: any): Record<string, FootprintItem[]> => {
+  const out: Record<string, FootprintItem[]> = {};
+  if (Array.isArray(fp)) {
+    for (const raw of fp) {
+      const i = asObject(raw);
+      const key = toText(i.property_id ?? i.propertyId ?? i.id ?? i.property);
+      if (!key) continue;
+      (out[key] ||= []).push(normalizeFootprintItem(i));
+    }
+    return out;
+  }
+  const src = asObject(fp);
+  for (const [k, v] of Object.entries(src)) {
+    out[k] = asArray(v).map(normalizeFootprintItem);
+  }
+  return out;
+};
+
 const emptyOrg = { name: '', code: '', description: '', email: '', phone: '', street: '', city: '', country: '', isActive: true };
 const emptyProp = { organizationId: '', name: '', code: '', propertyType: 'hotel', starRating: 3, timezone: 'Africa/Addis_Ababa', currency: 'ETB', email: '', phone: '', street: '', city: '', country: '', isActive: true };
 const PROPERTY_TYPES = ['hotel', 'resort', 'lodge', 'guesthouse', 'apartment'];
 
-const fmtAddress = (a: Record<string, string> | null | undefined) =>
-  a ? [a.street, a.city, a.country].filter(Boolean).join(', ') : '';
+const fmtAddress = (a: Record<string, string> | null | undefined) => {
+  const o = asObject(a);
+  return Object.keys(o).length ? [o.street, o.city, o.country].map(toText).filter(Boolean).join(', ') : '';
+};
 
 const inputCls = 'w-full bg-slate-50 dark:bg-slate-950 border border-gray-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[var(--color-accent-operations)]';
 const labelCls = 'text-xs font-medium text-gray-600 dark:text-gray-400 block mb-1.5';
@@ -87,9 +178,11 @@ const PropertyManager: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
       const ct = res.headers.get('content-type') || '';
       const body = ct.includes('json') ? await res.json() : null;
       if (!res.ok || !body) throw new Error(body?.error || `API not available (${res.status}) — is the server running the latest routes?`);
-      setOrganizations(body.organizations || []);
-      setProperties(body.properties || []);
-      setFootprints(body.footprints || {});
+      const bodyOrgs = body?.organizations ?? body?.orgs;
+      const bodyProps = body?.properties;
+      setOrganizations(pickArray(bodyOrgs ?? (Array.isArray(body) ? body : []), 'organizations', 'orgs', 'data', 'items').map(normalizeOrganization));
+      setProperties(pickArray(bodyProps ?? (Array.isArray(body) ? body : []), 'properties', 'data', 'items').map(normalizeProperty));
+      setFootprints(normalizeFootprint(body?.footprints));
     } catch (err: any) { setError(err.message || 'Failed to load data'); }
     finally { setLoading(false); }
   }, []);
@@ -101,7 +194,7 @@ const PropertyManager: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
     try {
       const res = await fetch(url, { method, headers: authHeaders(), body: JSON.stringify(body) });
       const data = (res.headers.get('content-type') || '').includes('json') ? await res.json().catch(() => ({})) : {};
-      if (!res.ok) throw new Error(data.error || `Save failed (${res.status})`);
+      if (!res.ok) throw new Error(asObject(data).error || `Save failed (${res.status})`);
       close();
       await loadData();
     } catch (err: any) { setError(err.message || 'Save failed'); }
@@ -109,20 +202,22 @@ const PropertyManager: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
   };
 
   const openOrg = (o?: Organization) => {
+    const addr = asObject(o?.billing_address);
     setOrgForm(o ? {
-      name: o.org_name, code: o.org_code, description: o.description || '', email: o.contact_email || '', phone: o.contact_phone || '',
-      street: o.billing_address?.street || '', city: o.billing_address?.city || '', country: o.billing_address?.country || '', isActive: o.is_active,
+      name: toText(o.org_name), code: toText(o.org_code), description: toText(o.description), email: toText(o.contact_email), phone: toText(o.contact_phone),
+      street: toText(addr.street), city: toText(addr.city), country: toText(addr.country), isActive: o.is_active,
     } : emptyOrg);
     setOrgModal({ id: o?.id ?? null });
   };
 
   const openProp = (p?: Property) => {
+    const addr = asObject(p?.address);
     setPropForm(p ? {
-      organizationId: p.organization_id || '', name: p.property_name, code: p.property_code, propertyType: p.property_type || 'hotel',
-      starRating: p.star_rating ?? 3, timezone: p.timezone || 'Africa/Addis_Ababa', currency: p.currency_code || 'ETB',
-      email: p.contact_email || '', phone: p.contact_phone || '', street: p.address?.street || '', city: p.address?.city || '',
-      country: p.address?.country || '', isActive: p.is_active,
-    } : { ...emptyProp, organizationId: organizations[0]?.id || '' });
+      organizationId: toText(p.organization_id), name: toText(p.property_name), code: toText(p.property_code), propertyType: toText(p.property_type) || 'hotel',
+      starRating: num(p.star_rating, 3) || 3, timezone: toText(p.timezone) || 'Africa/Addis_Ababa', currency: toText(p.currency_code) || 'ETB',
+      email: toText(p.contact_email), phone: toText(p.contact_phone), street: toText(addr.street), city: toText(addr.city),
+      country: toText(addr.country), isActive: p.is_active,
+    } : { ...emptyProp, organizationId: toText(organizations[0]?.id) });
     setPropModal({ id: p?.id ?? null });
   };
 
@@ -150,7 +245,7 @@ const PropertyManager: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
     try {
       const res = await fetch(`/api/admin/organizations/${o.id}`, { method: 'DELETE', headers: authHeaders() });
       const data = (res.headers.get('content-type') || '').includes('json') ? await res.json().catch(() => ({})) : {};
-      if (!res.ok) throw new Error(data.error || `Delete failed (${res.status})`);
+      if (!res.ok) throw new Error(asObject(data).error || `Delete failed (${res.status})`);
       await loadData();
     } catch (err: any) { setError(err.message || 'Delete failed'); }
   };

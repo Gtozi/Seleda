@@ -57,6 +57,70 @@ function authHeaders(json = false): Record<string, string> {
   return headers;
 }
 
+// ── API response normalization helpers ──────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'loans', 'employees', 'cases', 'rules', 'departments', 'positions', 'teams', 'approvals', 'roster', 'reviews', 'recruitment', 'requests', 'balances', 'runs', 'payslips', 'incidents', 'training', 'plans', 'history', 'sessions', 'probation', 'checklists', 'documents']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, d = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v));
+  return Number.isFinite(n) ? n : d;
+};
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], d: T): T => {
+  const t = toText(v);
+  return (allowed as readonly string[]).includes(t) ? (t as T) : d;
+};
+
+const LOAN_TYPES = ['Loan', 'Salary Advance'] as const;
+const LOAN_STATUSES = ['Active', 'Completed', 'Suspended'] as const;
+
+const normalizeLoan = (a: any, i = 0): Loan => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `loan-${i}`,
+    property_id: toText(o.property_id ?? o.propertyId),
+    employee_id: toText(o.employee_id ?? o.employeeId),
+    employee_name: toText(o.employee_name ?? o.employeeName ?? o.employee),
+    type: pickEnum(o.type, LOAN_TYPES, 'Loan'),
+    principal: num(o.principal),
+    monthly_installment: num(o.monthly_installment ?? o.monthlyInstallment),
+    balance_remaining: num(o.balance_remaining ?? o.balanceRemaining),
+    start_date: toText(o.start_date ?? o.startDate),
+    status: pickEnum(o.status, LOAN_STATUSES, 'Active'),
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at ?? o.createdAt),
+  };
+};
+
+const normalizeEmployee = (a: any, i: number): Employee => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `emp-${i}`,
+    name: toText(o.name),
+    department: toText(o.department),
+    position: toText(o.position),
+  };
+};
+
 const inputCls = 'px-3 py-2 bg-slate-50 dark:bg-slate-850 border border-gray-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:ring-1 focus:ring-indigo-500 font-sans';
 
 const LoanManagement = () => {
@@ -85,7 +149,7 @@ const LoanManagement = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/payroll/loans/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setLoans(((await res.json()) as { loans: Loan[] }).loans || []);
+      if (res.ok) setLoans(asArray(await res.json()).map((l, i) => normalizeLoan(l, i)));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -93,7 +157,7 @@ const LoanManagement = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/leave/employees/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setEmployees(((await res.json()) as { employees: Employee[] }).employees || []);
+      if (res.ok) setEmployees(asArray(await res.json()).map(normalizeEmployee));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -135,8 +199,8 @@ const LoanManagement = () => {
         setNewLoan({ employeeId: '', type: 'Loan', principal: 0, monthlyInstallment: 0, startDate: new Date().toISOString().slice(0, 10), notes: '' });
         refresh();
       } else {
-        const err = await res.json().catch(() => ({}));
-        notify(err.error || 'Failed to create loan', 'warning');
+        const err = asObject(await res.json().catch(() => ({})));
+        notify(toText(err.error) || 'Failed to create loan', 'warning');
       }
     } catch {
       notify('Network error', 'warning');
@@ -157,8 +221,8 @@ const LoanManagement = () => {
         }),
       });
       if (res.ok) {
-        const updated = (await res.json()).loan as Loan;
-        setSelectedLoan(updated);
+        const updated = normalizeLoan(asObject(await res.json()).loan);
+        setSelectedLoan(updated.id ? updated : null);
         notify('Loan updated');
         setEditLoan({});
         refresh();

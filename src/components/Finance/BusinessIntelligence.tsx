@@ -83,6 +83,152 @@ const AGING_COLORS: Record<string, string> = {
   '90+ Days': 'bg-red-500',
 };
 
+// ── API response hardening helpers ──────────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'metrics', 'trends', 'ratios', 'forecasts', 'cost_analysis', 'costAnalysis', 'aging', 'cash_forecasts', 'cashForecasts']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s || null;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const toTextArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(toText).filter(Boolean);
+  if (typeof v === 'string' && v.trim()) return v.split(',').map((s) => s.trim()).filter(Boolean);
+  return [];
+};
+
+const fmtDate = (v: any): string => {
+  if (v == null || v === '') return '—';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? toText(v) || '—' : d.toLocaleDateString();
+};
+
+const fmtDateTime = (v: any): string => {
+  if (v == null || v === '') return '—';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? toText(v) || '—' : d.toLocaleString();
+};
+
+const normalizeMetric = (m: any, i: number): BiMetricFE => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `metric-${i}`,
+    name: toText(o.name),
+    display_name: nullableText(o.display_name),
+    value: num(o.value, 0),
+    previous_value: num(o.previous_value, 0),
+    change_percent: num(o.change_percent, 0),
+    period: nullableText(o.period),
+    unit: toText(o.unit),
+    category: toText(o.category),
+  } as BiMetricFE;
+};
+
+const normalizeTrend = (t: any, i: number): BiTrendFE => {
+  const o = asObject(t);
+  return {
+    ...o,
+    id: toText(o.id) || `trend-${i}`,
+    period: toText(o.period),
+    revenue: num(o.revenue, 0),
+    expenses: num(o.expenses, 0),
+    profit: num(o.profit, 0),
+    period_order: num(o.period_order, i),
+  } as BiTrendFE;
+};
+
+const normalizeRatio = (r: any, i: number): BiRatioFE => {
+  const o = asObject(r);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `ratio-${i}`,
+    name: toText(o.name),
+    display_name: nullableText(o.display_name),
+    value: num(o.value, 0),
+    benchmark: num(o.benchmark, 0),
+    status: (['good', 'warning', 'critical'] as string[]).includes(status) ? status : 'good',
+    category: toText(o.category),
+    unit: toText(o.unit),
+  } as BiRatioFE;
+};
+
+const normalizeForecast = (f: any, i: number): BiForecastFE => {
+  const o = asObject(f);
+  return {
+    ...o,
+    id: toText(o.id) || `forecast-${i}`,
+    metric: toText(o.metric),
+    forecast: num(o.forecast, 0),
+    actual: num(o.actual, 0),
+    variance: num(o.variance, 0),
+    accuracy: num(o.accuracy, 0),
+    period: nullableText(o.period),
+    unit: toText(o.unit),
+  } as BiForecastFE;
+};
+
+const normalizeCostAnalysis = (c: any, i: number): BiCostAnalysisFE => {
+  const o = asObject(c);
+  return {
+    ...o,
+    id: toText(o.id) || `cost-${i}`,
+    category: toText(o.category),
+    budget: num(o.budget, 0),
+    actual: num(o.actual, 0),
+    variance: num(o.variance, 0),
+    variance_percent: num(o.variance_percent, 0),
+    trend: toText(o.trend),
+    period: nullableText(o.period),
+  } as BiCostAnalysisFE;
+};
+
+const normalizeAging = (a: any, i: number): BiAgingFE => {
+  const o = asObject(a);
+  const type = toText(o.type);
+  return {
+    ...o,
+    id: toText(o.id) || `aging-${i}`,
+    type: (type === 'ap' ? 'ap' : 'ar') as BiAgingFE['type'],
+    bucket: toText(o.bucket),
+    amount: num(o.amount, 0),
+    period: nullableText(o.period),
+  } as BiAgingFE;
+};
+
+const normalizeCashForecast = (cf: any, i: number): CashForecast => {
+  const o = asObject(cf);
+  return {
+    ...o,
+    id: toText(o.id) || `cashfc-${i}`,
+    period: toText(o.period),
+    opening_balance: num(o.opening_balance, 0),
+    inflows: num(o.inflows, 0),
+    outflows: num(o.outflows, 0),
+    net_cash_flow: num(o.net_cash_flow, 0),
+    closing_balance: num(o.closing_balance, 0),
+  } as CashForecast;
+};
+
 // ── Cash Flow (spec §24) ───────────────────────────────────────────────
 // No dedicated cash-flow endpoint exists in financePortalService yet, so we
 // derive a representative cash-flow statement from the loaded BI metrics and
@@ -128,13 +274,13 @@ const BusinessIntelligence = () => {
         fetchBiAging({ propertyId: pid }).catch(() => [] as BiAgingFE[]),
         fetchCashForecasts(pid).catch(() => [] as CashForecast[]),
       ]);
-      setMetrics(m);
-      setTrends(t);
-      setRatios(r);
-      setForecasts(f);
-      setCostAnalysis(c);
-      setAging(a);
-      setCashForecasts(cf);
+      setMetrics(asArray(m).map(normalizeMetric));
+      setTrends(asArray(t).map(normalizeTrend));
+      setRatios(asArray(r).map(normalizeRatio));
+      setForecasts(asArray(f).map(normalizeForecast));
+      setCostAnalysis(asArray(c).map(normalizeCostAnalysis));
+      setAging(asArray(a).map(normalizeAging));
+      setCashForecasts(asArray(cf).map(normalizeCashForecast));
     } catch (e: any) {
       setError(e?.message || 'Failed to load BI data');
     } finally {

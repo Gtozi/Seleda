@@ -51,6 +51,67 @@ interface EventInquiry {
   created_at: string;
 }
 
+// ── Response-safety helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'venues', 'events', 'inquiries']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = typeof v === 'number' ? v : parseFloat(String(v));
+  return Number.isFinite(n) ? n : null;
+};
+const toTextArray = (v: any): string[] =>
+  (Array.isArray(v) ? v : []).map(toText).filter(Boolean);
+const fmtDate = (v: any): string => {
+  const t = toText(v);
+  const d = new Date(t);
+  return isNaN(d.getTime()) || !t ? '—' : d.toLocaleDateString();
+};
+
+const normalizeVenue = (v: any, i: number): Venue => {
+  const o = asObject(v);
+  const features = toTextArray(o.features ?? o.amenities);
+  const layouts = toTextArray(o.layouts ?? o.layout_options);
+  return {
+    ...o,
+    id: toText(o.id) || `venue-${i}`,
+    venue_name: toText(o.venue_name ?? o.venueName ?? o.name ?? o.title),
+    venue_type: o.venue_type == null && o.venueType == null ? null : toText(o.venue_type ?? o.venueType),
+    capacity: num(o.capacity ?? o.max_capacity ?? o.maxCapacity),
+    area: num(o.area ?? o.area_sqm ?? o.areaSqm),
+    floor: o.floor == null ? null : toText(o.floor),
+    features: features.length ? features : null,
+    layouts: layouts.length ? layouts : null,
+    hourly_rate: num(o.hourly_rate ?? o.hourlyRate ?? o.rate_per_hour),
+    daily_rate: num(o.daily_rate ?? o.dailyRate ?? o.rate_per_day),
+  } as Venue;
+};
+
+const normalizeInquiry = (e: any, i: number): EventInquiry => {
+  const o = asObject(e);
+  return {
+    ...o,
+    id: toText(o.id) || `event-${i}`,
+    event_name: toText(o.event_name ?? o.eventName ?? o.name ?? o.title),
+    event_type: toText(o.event_type ?? o.eventType ?? o.type) || 'Event',
+    event_date: toText(o.event_date ?? o.eventDate ?? o.date),
+    guest_count: num(o.guest_count ?? o.guestCount ?? o.guests ?? o.attendees),
+    venue_ids: toTextArray(o.venue_ids ?? o.venueIds ?? (o.venue_id ? [o.venue_id] : null)),
+    status: toText(o.status) || 'Inquiry',
+    notes: o.notes == null ? null : toText(o.notes),
+    created_at: toText(o.created_at ?? o.createdAt),
+  } as EventInquiry;
+};
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -100,10 +161,10 @@ const MeetingBanquetServicesModule: React.FC<MeetingBanquetServicesModuleProps> 
       const res = await fetch(`/api/guest-portal/meetings/overview/${encodeURIComponent(guestId)}${qs}`, {
         headers: authHeaders(), credentials: 'include',
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Failed to load (${res.status})`);
-      setVenues(payload.venues || []);
-      setInquiries(payload.events || []);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Failed to load (${res.status})`);
+      setVenues(asArray(payload.venues ?? payload.data?.venues ?? payload.data).map(normalizeVenue));
+      setInquiries(asArray(payload.events ?? payload.inquiries ?? payload.data?.events ?? payload.data).map(normalizeInquiry));
     } catch (e: any) {
       setError(e?.message || 'Failed to load meeting services');
     } finally {
@@ -145,8 +206,8 @@ const MeetingBanquetServicesModule: React.FC<MeetingBanquetServicesModuleProps> 
         ...payload,
       }),
     });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.error || `Inquiry failed (${res.status})`);
+    const body = asObject(await res.json().catch(() => ({})));
+    if (!res.ok) throw new Error(toText(body.error) || `Inquiry failed (${res.status})`);
   };
 
   const handleSubmitBooking = async () => {
@@ -214,8 +275,8 @@ const MeetingBanquetServicesModule: React.FC<MeetingBanquetServicesModuleProps> 
         credentials: 'include',
         body: JSON.stringify({ reservationId: reservationId || undefined }),
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Cancel failed (${res.status})`);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Cancel failed (${res.status})`);
       setInquiries(prev => prev.map(e =>
         e.id === eventId ? { ...e, status: 'Cancelled' } : e
       ));
@@ -375,7 +436,7 @@ const MeetingBanquetServicesModule: React.FC<MeetingBanquetServicesModuleProps> 
                     <div>
                       <div className="text-slate-500 dark:text-slate-400">Date</div>
                       <div className="font-medium text-slate-900 dark:text-white">
-                        {new Date(inquiry.event_date).toLocaleDateString()}
+                        {fmtDate(inquiry.event_date)}
                       </div>
                     </div>
                     <div>
@@ -393,7 +454,7 @@ const MeetingBanquetServicesModule: React.FC<MeetingBanquetServicesModuleProps> 
                     <div>
                       <div className="text-slate-500 dark:text-slate-400">Submitted</div>
                       <div className="font-medium text-slate-900 dark:text-white">
-                        {new Date(inquiry.created_at).toLocaleDateString()}
+                        {fmtDate(inquiry.created_at)}
                       </div>
                     </div>
                   </div>

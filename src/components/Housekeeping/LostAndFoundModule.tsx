@@ -84,6 +84,49 @@ const LIFECYCLE_LABEL: Record<Lifecycle, string> = {
 
 const CATEGORIES: Category[] = ['Electronics', 'Jewelry', 'Clothing', 'Documents', 'Keys', 'Luggage', 'Toiletries', 'Other'];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'lost_found', 'lostFound', 'lostItems']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const LIFECYCLE_VALUES: Lifecycle[] = ['Found', 'Claimed', 'Donated', 'Disposed', 'Returned to Owner', 'Transferred to Lost Property'];
+const CATEGORY_VALUES: Category[] = CATEGORIES;
+
+const normalizeLostItem = (r: any, i: number): LostItem => {
+  const o = asObject(r);
+  const status = toText(o.status);
+  const category = toText(o.item_category ?? o.itemCategory);
+  return {
+    ...o,
+    id: toText(o.id) || `item-${i}`,
+    item_name: toText(o.item_name ?? o.itemName ?? o.name),
+    item_description: toText(o.item_description ?? o.itemDescription) || undefined,
+    item_category: (CATEGORY_VALUES as string[]).includes(category) ? category : 'Other',
+    found_location: toText(o.found_location ?? o.foundLocation ?? o.location),
+    found_date: toText(o.found_date ?? o.foundDate ?? o.date_found ?? o.dateFound),
+    found_time: toText(o.found_time ?? o.foundTime) || undefined,
+    found_by: toText(o.found_by ?? o.foundBy) || undefined,
+    found_by_name: toText(o.found_by_name ?? o.foundByName ?? o.found_by ?? o.foundBy) || undefined,
+    room_number: toText(o.room_number ?? o.roomNumber) || undefined,
+    status: (LIFECYCLE_VALUES as string[]).includes(status) ? (status as Lifecycle) : 'Found',
+    storage_location: toText(o.storage_location ?? o.storageLocation) || undefined,
+    photo_url: toText(o.photo_url ?? o.photoUrl) || undefined,
+    claimed_by: toText(o.claimed_by ?? o.claimedBy) || undefined,
+    claimed_date: toText(o.claimed_date ?? o.claimedDate) || undefined,
+    property_id: toText(o.property_id ?? o.propertyId) || undefined,
+  } as LostItem;
+};
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -116,8 +159,8 @@ export default function LostAndFoundModule() {
     try {
       const res = await fetch(`/api/hk-portal/lost-found/${currentPropertyId}`, { headers: authHeaders() });
       if (!res.ok) throw new Error(`Failed to load (${res.status})`);
-      const json = await res.json();
-      setItems(json.items || []);
+      const json = await res.json().catch(() => ({}));
+      setItems(asArray(asObject(json).items ?? json).map(normalizeLostItem));
     } catch (err) {
       console.error('Error loading lost & found:', err);
       addNotification('Failed to load lost & found items', 'warning', 'Housekeeping');

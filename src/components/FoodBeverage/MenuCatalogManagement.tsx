@@ -222,6 +222,295 @@ interface MenuItemOutlet {
   outlet?: Outlet;
 }
 
+// ── Response-shape hardening helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'options', 'menu_items', 'outlets', 'stations', 'groups']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const toTextOrNull = (v: any): string | null => { const t = toText(v); return t === '' ? null : t; };
+const num = (v: any, d = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+};
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+const bool = (v: any, d = false): boolean => (typeof v === 'boolean' ? v : d);
+const strArrOrNull = (v: any): string[] | null => {
+  if (v == null) return null;
+  if (Array.isArray(v)) { const a = v.map(toText).filter(Boolean); return a.length ? a : null; }
+  if (typeof v === 'string') { const a = v.split(',').map(s => s.trim()).filter(Boolean); return a.length ? a : null; }
+  return null;
+};
+const strArr = (v: any): string[] => strArrOrNull(v) || [];
+const daysArr = (v: any): number[] => asArray(v).map(x => { const n = Number(x); return Number.isFinite(n) ? n : 0; });
+
+const normalizeOutletRef = (o: any): Outlet | undefined => {
+  const obj = asObject(o);
+  if (!Object.keys(obj).length) return undefined;
+  return { id: toText(obj.id), name: toText(obj.name) || 'Outlet', type: toText(obj.type ?? obj.outlet_type) || '—' };
+};
+
+const normalizeMenuItem = (it: any, i: number): MenuItem => {
+  const o = asObject(it);
+  return {
+    id: toText(o.id) || `mi-${i}`,
+    outlet_id: toTextOrNull(o.outlet_id),
+    name: toText(o.name ?? o.item_name) || 'Menu item',
+    category: toText(o.category) || 'Uncategorized',
+    subcategory: toTextOrNull(o.subcategory),
+    item_code: toTextOrNull(o.item_code),
+    sku: toTextOrNull(o.sku),
+    description: toTextOrNull(o.description),
+    images: strArrOrNull(o.images),
+    preparation_time_minutes: numOrNull(o.preparation_time_minutes),
+    selling_price: num(o.selling_price ?? o.price),
+    multiple_price_levels: asObject(o.multiple_price_levels),
+    revenue_account: toTextOrNull(o.revenue_account),
+    tax_code: toTextOrNull(o.tax_code),
+    is_active: bool(o.is_active),
+    pos_button_group: toTextOrNull(o.pos_button_group),
+    meal_periods: strArrOrNull(o.meal_periods),
+    is_fixed_menu: bool(o.is_fixed_menu),
+    default_station_id: toTextOrNull(o.default_station_id),
+    menu_type_id: toTextOrNull(o.menu_type_id),
+    nutritional_info: o.nutritional_info && typeof o.nutritional_info === 'object' && !Array.isArray(o.nutritional_info) ? o.nutritional_info : null,
+    allergen_info: strArrOrNull(o.allergen_info),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  };
+};
+
+const normalizeOutlet = (o: any, i: number): Outlet => {
+  const obj = asObject(o);
+  return { id: toText(obj.id) || `outlet-${i}`, name: toText(obj.name ?? obj.outlet_name) || 'Outlet', type: toText(obj.type ?? obj.outlet_type) || '—' };
+};
+
+const normalizeMenuType = (mt: any, i: number): MenuType => {
+  const o = asObject(mt);
+  return {
+    id: toText(o.id) || `mt-${i}`,
+    name: toText(o.name) || 'Menu type',
+    description: toTextOrNull(o.description),
+    icon: toTextOrNull(o.icon),
+    allows_multiple_courses: bool(o.allows_multiple_courses),
+    allows_substitutions: bool(o.allows_substitutions),
+    is_fixed_price: bool(o.is_fixed_price),
+    is_rotational: bool(o.is_rotational),
+    is_active: bool(o.is_active, true),
+    sort_order: num(o.sort_order, i),
+  };
+};
+
+const normalizeStation = (st: any, i: number): Station => {
+  const o = asObject(st);
+  return {
+    id: toText(o.id) || `st-${i}`,
+    outlet_id: toText(o.outlet_id),
+    name: toText(o.name ?? o.station_name) || 'Station',
+    code: toTextOrNull(o.code),
+    description: toTextOrNull(o.description),
+    station_type: toText(o.station_type) || '—',
+    display_order: num(o.display_order, i),
+    kds_enabled: bool(o.kds_enabled),
+    printer_id: toTextOrNull(o.printer_id),
+    is_active: bool(o.is_active, true),
+    outlet: normalizeOutletRef(o.outlet),
+  };
+};
+
+const normalizeMenu = (m: any, i: number): Menu => {
+  const o = asObject(m);
+  return {
+    id: toText(o.id) || `menu-${i}`,
+    outlet_id: toTextOrNull(o.outlet_id),
+    menu_type_id: toText(o.menu_type_id),
+    name: toText(o.name) || 'Menu',
+    description: toTextOrNull(o.description),
+    base_price: numOrNull(o.base_price),
+    currency: toText(o.currency) || 'USD',
+    course_structure: asArray(o.course_structure),
+    valid_from: toTextOrNull(o.valid_from),
+    valid_to: toTextOrNull(o.valid_to),
+    is_published: bool(o.is_published),
+    is_active: bool(o.is_active, true),
+    sort_order: num(o.sort_order, i),
+    menu_type: o.menu_type && typeof o.menu_type === 'object' ? normalizeMenuType(o.menu_type, 0) : undefined,
+    outlet: normalizeOutletRef(o.outlet),
+  };
+};
+
+const normalizeModifierOption = (op: any, i: number): ModifierOption => {
+  const o = asObject(op);
+  return {
+    id: toText(o.id) || `mo-${i}`,
+    modifier_group_id: toText(o.modifier_group_id),
+    name: toText(o.name) || 'Option',
+    price_adjustment: num(o.price_adjustment),
+    is_default: bool(o.is_default),
+    sort_order: num(o.sort_order, i),
+    is_active: bool(o.is_active, true),
+  };
+};
+
+const MODIFIER_SELECTION_TYPES = ['single', 'multi', 'quantity'];
+
+const normalizeModifierGroup = (g: any, i: number): ModifierGroup => {
+  const o = asObject(g);
+  const sel = toText(o.selection_type).toLowerCase();
+  return {
+    id: toText(o.id) || `mg-${i}`,
+    outlet_id: toTextOrNull(o.outlet_id),
+    name: toText(o.name) || 'Modifier group',
+    description: toTextOrNull(o.description),
+    selection_type: (MODIFIER_SELECTION_TYPES.includes(sel) ? sel : 'single') as ModifierGroup['selection_type'],
+    min_selections: num(o.min_selections, 0),
+    max_selections: numOrNull(o.max_selections),
+    is_required: bool(o.is_required),
+    sort_order: num(o.sort_order, i),
+    is_active: bool(o.is_active, true),
+    options: asArray(o.options).map(normalizeModifierOption),
+  };
+};
+
+const normalizeMenuItemModifier = (link: any, i: number): MenuItemModifier => {
+  const o = asObject(link);
+  const grp = asObject(o.modifier_group);
+  return {
+    id: toText(o.id) || `mim-${i}`,
+    menu_item_id: toText(o.menu_item_id),
+    modifier_group_id: toText(o.modifier_group_id ?? grp.id),
+    modifier_group: grp && Object.keys(grp).length ? normalizeModifierGroup(grp, 0) : undefined,
+  };
+};
+
+const RULE_TYPES = ['time_based', 'seasonal', 'outlet_specific', 'daily'];
+
+const normalizeAvailabilityRule = (r: any, i: number): AvailabilityRule => {
+  const o = asObject(r);
+  const rt = toText(o.rule_type).toLowerCase().replace(/\s+/g, '_');
+  const mi = asObject(o.menu_item);
+  const out = asObject(o.outlet);
+  return {
+    id: toText(o.id) || `rule-${i}`,
+    menu_item_id: toText(o.menu_item_id),
+    outlet_id: toTextOrNull(o.outlet_id),
+    rule_type: (RULE_TYPES.includes(rt) ? rt : 'daily') as AvailabilityRule['rule_type'],
+    applicable_days: daysArr(o.applicable_days),
+    start_time: toTextOrNull(o.start_time),
+    end_time: toTextOrNull(o.end_time),
+    start_date: toTextOrNull(o.start_date),
+    end_date: toTextOrNull(o.end_date),
+    is_available: bool(o.is_available, true),
+    reason: toTextOrNull(o.reason),
+    is_active: bool(o.is_active, true),
+    menu_item: mi && Object.keys(mi).length ? { id: toText(mi.id), name: toText(mi.name ?? mi.item_name) || '—' } : undefined,
+    outlet: out && Object.keys(out).length ? { id: toText(out.id), name: toText(out.name) || 'Outlet' } : undefined,
+  };
+};
+
+const normalizeDigitalMenuItem = (dmi: any, i: number): DigitalMenuItem => {
+  const o = asObject(dmi);
+  const mi = asObject(o.menu_item);
+  return {
+    id: toText(o.id) || `dmi-${i}`,
+    digital_menu_id: toText(o.digital_menu_id),
+    menu_item_id: toText(o.menu_item_id ?? mi.id),
+    display_category: toTextOrNull(o.display_category),
+    sort_order: num(o.sort_order, i),
+    translated_name: asObject(o.translated_name),
+    translated_description: asObject(o.translated_description),
+    is_featured: bool(o.is_featured),
+    is_visible: bool(o.is_visible, true),
+    nutrition_facts: o.nutrition_facts && typeof o.nutrition_facts === 'object' && !Array.isArray(o.nutrition_facts) ? o.nutrition_facts : null,
+    dietary_labels: strArrOrNull(o.dietary_labels),
+    menu_item: mi && Object.keys(mi).length ? normalizeMenuItem(mi, 0) : undefined,
+  };
+};
+
+const normalizeDigitalMenu = (dm: any, i: number): DigitalMenu => {
+  const o = asObject(dm);
+  const out = asObject(o.outlet);
+  return {
+    id: toText(o.id) || `dm-${i}`,
+    outlet_id: toTextOrNull(o.outlet_id ?? out.id),
+    name: toText(o.name) || 'Digital menu',
+    description: toTextOrNull(o.description),
+    qr_code: toTextOrNull(o.qr_code),
+    published_url: toTextOrNull(o.published_url),
+    primary_language: toText(o.primary_language) || 'en',
+    supported_languages: strArr(o.supported_languages),
+    theme: asObject(o.theme),
+    is_published: bool(o.is_published),
+    is_active: bool(o.is_active, true),
+    items: asArray(o.items).map(normalizeDigitalMenuItem),
+    outlet: out && Object.keys(out).length ? { id: toText(out.id), name: toText(out.name) || 'Outlet' } : undefined,
+  };
+};
+
+const normalizeMenuItemMenu = (mim: any, i: number): MenuItemMenu => {
+  const o = asObject(mim);
+  const mn = asObject(o.menu);
+  const mi = asObject(o.menu_item);
+  return {
+    id: toText(o.id) || `mimenu-${i}`,
+    menu_id: toText(o.menu_id ?? mn.id),
+    menu_item_id: toText(o.menu_item_id ?? mi.id),
+    course_name: toTextOrNull(o.course_name),
+    course_order: numOrNull(o.course_order),
+    display_order: num(o.display_order, i),
+    override_price: numOrNull(o.override_price),
+    override_name: toTextOrNull(o.override_name),
+    override_description: toTextOrNull(o.override_description),
+    is_available: bool(o.is_available, true),
+    is_featured: bool(o.is_featured),
+    dietary_tags: strArr(o.dietary_tags),
+    menu: mn && Object.keys(mn).length ? normalizeMenu(mn, 0) : undefined,
+    menu_item: mi && Object.keys(mi).length ? normalizeMenuItem(mi, 0) : undefined,
+  };
+};
+
+const normalizeMenuItemStation = (mis: any, i: number): MenuItemStation => {
+  const o = asObject(mis);
+  const st = asObject(o.station);
+  const mi = asObject(o.menu_item);
+  return {
+    id: toText(o.id) || `mis-${i}`,
+    menu_item_id: toText(o.menu_item_id ?? mi.id),
+    station_id: toText(o.station_id ?? st.id),
+    is_primary: bool(o.is_primary),
+    preparation_time_minutes: numOrNull(o.preparation_time_minutes),
+    display_order: num(o.display_order, i),
+    is_active: bool(o.is_active, true),
+    station: st && Object.keys(st).length ? normalizeStation(st, 0) : undefined,
+    menu_item: mi && Object.keys(mi).length ? normalizeMenuItem(mi, 0) : undefined,
+  };
+};
+
+const normalizeMenuItemOutlet = (mio: any, i: number): MenuItemOutlet => {
+  const o = asObject(mio);
+  const out = asObject(o.outlet);
+  return {
+    id: toText(o.id) || `mio-${i}`,
+    menu_item_id: toText(o.menu_item_id),
+    outlet_id: toText(o.outlet_id ?? out.id),
+    is_primary: bool(o.is_primary),
+    outlet: out && Object.keys(out).length ? { id: toText(out.id), name: toText(out.name) || 'Outlet', type: toText(out.type ?? out.outlet_type) || '—' } : undefined,
+  };
+};
+
+const unwrapRows = (data: any): any[] => asArray(asObject(data).data ?? data);
+
 export default function MenuCatalogManagement() {
   const { formatAmount, addNotification } = useERP();
   const [activeTab, setActiveTab] = useState<'items' | 'modifiers' | 'availability' | 'digital' | 'menus' | 'versions'>('items');
@@ -295,7 +584,7 @@ export default function MenuCatalogManagement() {
       const response = await fetch('/api/fb/menu-items', { headers: getAuthHeaders() });
       if (!response.ok) throw new Error('Failed to fetch menu items');
       const data = await response.json();
-      setMenuItems(data.data || data || []);
+      setMenuItems(unwrapRows(data).map(normalizeMenuItem));
     } catch (error) {
       console.error('Error fetching menu items:', error);
       addNotification('Failed to load menu items', 'warning', 'F&B');
@@ -307,7 +596,7 @@ export default function MenuCatalogManagement() {
       const response = await fetch('/api/fb/outlets', { headers: getAuthHeaders() });
       if (!response.ok) throw new Error('Failed to fetch outlets');
       const data = await response.json();
-      setOutlets(data.data || data || []);
+      setOutlets(unwrapRows(data).map(normalizeOutlet));
     } catch (error) {
       console.error('Error fetching outlets:', error);
     }
@@ -318,7 +607,7 @@ export default function MenuCatalogManagement() {
       const response = await fetch('/api/fb/menu-catalog/modifier-groups', { headers: getAuthHeaders() });
       if (!response.ok) throw new Error('Failed to fetch modifier groups');
       const data = await response.json();
-      setModifierGroups(data || []);
+      setModifierGroups(asArray(data).map(normalizeModifierGroup));
     } catch (error) {
       console.error('Error fetching modifier groups:', error);
       addNotification('Failed to load modifier groups', 'warning', 'F&B');
@@ -333,7 +622,7 @@ export default function MenuCatalogManagement() {
       const response = await fetch(url, { headers: getAuthHeaders() });
       if (!response.ok) throw new Error('Failed to fetch menu item modifiers');
       const data = await response.json();
-      setMenuItemModifiers(data || []);
+      setMenuItemModifiers(asArray(data).map(normalizeMenuItemModifier));
     } catch (error) {
       console.error('Error fetching menu item modifiers:', error);
     }
@@ -347,7 +636,7 @@ export default function MenuCatalogManagement() {
       const response = await fetch(url, { headers: getAuthHeaders() });
       if (!response.ok) throw new Error('Failed to fetch availability rules');
       const data = await response.json();
-      setAvailabilityRules(data || []);
+      setAvailabilityRules(asArray(data).map(normalizeAvailabilityRule));
     } catch (error) {
       console.error('Error fetching availability rules:', error);
     }
@@ -358,7 +647,7 @@ export default function MenuCatalogManagement() {
       const response = await fetch('/api/fb/menu-catalog/digital-menus', { headers: getAuthHeaders() });
       if (!response.ok) throw new Error('Failed to fetch digital menus');
       const data = await response.json();
-      setDigitalMenus(data || []);
+      setDigitalMenus(asArray(data).map(normalizeDigitalMenu));
     } catch (error) {
       console.error('Error fetching digital menus:', error);
     }
@@ -372,7 +661,7 @@ export default function MenuCatalogManagement() {
       const response = await fetch(url, { headers: getAuthHeaders() });
       if (!response.ok) throw new Error('Failed to fetch digital menu items');
       const data = await response.json();
-      setDigitalMenuItems(data || []);
+      setDigitalMenuItems(asArray(data).map(normalizeDigitalMenuItem));
     } catch (error) {
       console.error('Error fetching digital menu items:', error);
     }
@@ -383,7 +672,7 @@ export default function MenuCatalogManagement() {
       const response = await fetch('/api/fb/menu-catalog/menu-types', { headers: getAuthHeaders() });
       if (!response.ok) throw new Error('Failed to fetch menu types');
       const data = await response.json();
-      setMenuTypes(data || []);
+      setMenuTypes(asArray(data).map(normalizeMenuType));
     } catch (error) {
       console.error('Error fetching menu types:', error);
     }
@@ -394,7 +683,7 @@ export default function MenuCatalogManagement() {
       const response = await fetch('/api/fb/menu-catalog/menus', { headers: getAuthHeaders() });
       if (!response.ok) throw new Error('Failed to fetch menus');
       const data = await response.json();
-      setMenus(data || []);
+      setMenus(asArray(data).map(normalizeMenu));
     } catch (error) {
       console.error('Error fetching menus:', error);
     }
@@ -408,7 +697,7 @@ export default function MenuCatalogManagement() {
       const response = await fetch(url, { headers: getAuthHeaders() });
       if (!response.ok) throw new Error('Failed to fetch menu items');
       const data = await response.json();
-      setMenuItemMenus(data || []);
+      setMenuItemMenus(asArray(data).map(normalizeMenuItemMenu));
     } catch (error) {
       console.error('Error fetching menu items:', error);
     }
@@ -419,7 +708,7 @@ export default function MenuCatalogManagement() {
       const response = await fetch('/api/fb/menu-catalog/stations', { headers: getAuthHeaders() });
       if (!response.ok) throw new Error('Failed to fetch stations');
       const data = await response.json();
-      setStations(data || []);
+      setStations(asArray(data).map(normalizeStation));
     } catch (error) {
       console.error('Error fetching stations:', error);
     }
@@ -433,7 +722,7 @@ export default function MenuCatalogManagement() {
       const response = await fetch(url, { headers: getAuthHeaders() });
       if (!response.ok) throw new Error('Failed to fetch menu item stations');
       const data = await response.json();
-      setMenuItemStations(Array.isArray(data) ? data : []);
+      setMenuItemStations(asArray(data).map(normalizeMenuItemStation));
     } catch (error) {
       console.error('Error fetching menu item stations:', error);
     }
@@ -447,7 +736,7 @@ export default function MenuCatalogManagement() {
       const response = await fetch(url, { headers: getAuthHeaders() });
       if (!response.ok) throw new Error('Failed to fetch menu item outlets');
       const data = await response.json();
-      setMenuItemOutlets(Array.isArray(data) ? data : []);
+      setMenuItemOutlets(asArray(data).map(normalizeMenuItemOutlet));
     } catch (error) {
       console.error('Error fetching menu item outlets:', error);
     }
@@ -552,13 +841,15 @@ export default function MenuCatalogManagement() {
         body: JSON.stringify(itemData)
       });
       if (!response.ok) throw new Error('Failed to save menu item');
-      const savedItem = await response.json();
+      const savedItem = asObject(await response.json());
       
       // Then, save outlet assignments
-      const menuItemId = savedItem.id || editingItem?.id;
-      if (menuItemId && assigned_outlets && assigned_outlets.length > 0) {
-        const outletAssignments = assigned_outlets.map((outletId: string, index: number) => ({
-          outlet_id: outletId,
+      const menuItemId = toText(savedItem.id) || toText(editingItem?.id);
+      const assignedOutletsArr = asArray(assigned_outlets);
+      const assignedStationsArr = asArray(assigned_stations);
+      if (menuItemId && assignedOutletsArr.length > 0) {
+        const outletAssignments = assignedOutletsArr.map((outletId: any, index: number) => ({
+          outlet_id: toText(outletId),
           is_primary: index === 0 // First outlet is primary
         }));
         
@@ -577,9 +868,9 @@ export default function MenuCatalogManagement() {
       }
       
       // Then, save station assignments
-      if (menuItemId && assigned_stations && assigned_stations.length > 0) {
-        const stationAssignments = assigned_stations.map((stationId: string, index: number) => ({
-          station_id: stationId,
+      if (menuItemId && assignedStationsArr.length > 0) {
+        const stationAssignments = assignedStationsArr.map((stationId: any, index: number) => ({
+          station_id: toText(stationId),
           is_primary: index === 0, // First station is primary
           display_order: index
         }));

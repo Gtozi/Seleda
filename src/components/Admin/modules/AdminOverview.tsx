@@ -14,6 +14,7 @@ import StatCard from '../../FrontOffice/StatCard';
 import { PageHeader, SectionCard } from '../../FrontOffice/ui';
 import { button, layout } from '../../FrontOffice/brandTheme';
 import { adminAuthHeaders } from '../shared/ResourceManager';
+import { asObject, toText, fmtDateTime } from '../shared/apiSafety';
 
 type Stat = { label: string; value: string; icon: LucideIcon; tone?: 'accent' | 'success' | 'warning' | 'danger' | 'info' | 'neutral' };
 
@@ -29,8 +30,8 @@ const AdminOverview: React.FC = () => {
     try {
       const res = await fetch('/api/admin/control/overview', { headers: adminAuthHeaders() });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || `Request failed (${res.status})`);
-      setData(json);
+      if (!res.ok) throw new Error(toText(asObject(json).error) || `Request failed (${res.status})`);
+      setData(asObject(json));
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -196,7 +197,7 @@ const AdminOverview: React.FC = () => {
           )}
 
           {data && (
-            <p className="text-[11px] text-slate-400">Updated {new Date(data.generatedAt).toLocaleString()}</p>
+            <p className="text-[11px] text-slate-400">Updated {fmtDateTime(data.generatedAt)}</p>
           )}
         </>
       )}

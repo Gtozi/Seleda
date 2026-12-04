@@ -129,6 +129,146 @@ interface GuestProfile {
 
 const PAGE_SIZE = 20;
 
+// ── API response normalization helpers ──────────────────────────────
+const asArray = <T = any>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+const asObject = (v: unknown): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, any>) : {};
+const toText = (v: unknown, fallback = ''): string =>
+  v === null || v === undefined ? fallback : String(v);
+const num = (v: unknown, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const LOYALTY_TIERS: LoyaltyTier[] = ['none', 'silver', 'gold', 'platinum', 'diamond'];
+
+const normalizeGuestProfile = (raw: any): any => {
+  const o = asObject(raw);
+  const hist = asObject(o.history);
+  const prefs = asObject(o.preferences);
+  const nameText = toText(o.name ?? o.full_name ?? o.guest_name);
+  const nameParts = nameText.trim().split(/\s+/).filter(Boolean);
+  const firstName = toText(o.firstName ?? o.first_name ?? nameParts[0], 'Guest');
+  const lastName = toText(o.lastName ?? o.last_name ?? nameParts.slice(1).join(' '));
+  const pts = num(hist.loyaltyPoints ?? o.loyalty_points ?? o.loyaltyPoints, 0);
+  const tierRaw = toText(hist.loyaltyTier ?? o.loyalty_tier ?? o.loyaltyTier);
+  const tier: LoyaltyTier = (LOYALTY_TIERS as string[]).includes(tierRaw)
+    ? (tierRaw as LoyaltyTier)
+    : pts >= 10000 ? 'diamond' : pts >= 5000 ? 'platinum' : pts >= 2500 ? 'gold' : pts >= 1000 ? 'silver' : 'none';
+  const ec = asObject(o.emergencyContact ?? o.emergency_contact ?? prefs.emergencyContact);
+  const comp = asObject(o.company ?? prefs.company);
+  return {
+    ...o,
+    id: toText(o.id, ''),
+    firstName,
+    lastName,
+    name: nameText || `${firstName} ${lastName}`.trim(),
+    email: toText(o.email, ''),
+    phone: toText(o.phone ?? o.mobile, ''),
+    nationality: toText(o.nationality, ''),
+    status: toText(o.status, 'Regular'),
+    specialRequests: o.special_requests != null ? toText(o.special_requests) : o.specialRequests != null ? toText(o.specialRequests) : undefined,
+    emergencyContact: Object.keys(ec).length > 0 ? {
+      name: toText(ec.name),
+      phone: toText(ec.phone),
+      relationship: toText(ec.relationship),
+    } : null,
+    company: Object.keys(comp).length > 0 ? {
+      name: toText(comp.name),
+      position: toText(comp.position),
+      address: toText(comp.address),
+    } : null,
+    preferences: {
+      ...prefs,
+      language: toText(prefs.language, 'English'),
+      roomType: toText(prefs.roomType, 'Standard'),
+      pillowType: toText(prefs.pillowType, 'Medium'),
+      bedType: toText(prefs.bedType, 'Queen'),
+      dietary: toText(prefs.dietary, 'None'),
+      newspaper: toText(prefs.newspaper, 'None'),
+      amenities: asArray(prefs.amenities).map((a: any) => toText(a)),
+    },
+    history: {
+      ...hist,
+      totalStays: num(hist.totalStays ?? o.total_stays, 0),
+      totalNights: num(hist.totalNights ?? o.total_nights, 0),
+      totalRevenue: num(hist.totalRevenue ?? o.total_spent ?? o.total_revenue, 0),
+      lastStay: hist.lastStay ?? o.last_stay ?? null,
+      stayFrequency: toText(hist.stayFrequency, ''),
+      loyaltyTier: tier,
+      loyaltyPoints: pts,
+      complaints: num(hist.complaints, 0),
+      compliments: num(hist.compliments, 0),
+      blacklistStatus: Boolean(hist.blacklistStatus ?? o.blacklisted),
+    },
+    idDocument: o.idDocument ?? o.identification_doc ?? o.identification ?? null,
+  };
+};
+
+const normalizeStayReservation = (r: any) => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id ?? o.reservation_id, ''),
+    guest_name: toText(o.guest_name ?? o.guestName ?? o.name, 'Guest'),
+    room_number: toText(o.room_number ?? o.roomNumber) || undefined,
+    room_type: toText(o.room_type ?? o.roomType) || undefined,
+    check_in_date: toText(o.check_in_date ?? o.checkInDate),
+    check_out_date: toText(o.check_out_date ?? o.checkOutDate),
+    status: toText(o.status, ''),
+    total_amount: num(o.total_amount ?? o.totalAmount, 0),
+    adults: o.adults != null ? num(o.adults) : undefined,
+    children: o.children != null ? num(o.children) : undefined,
+    created_at: toText(o.created_at ?? o.createdAt),
+  };
+};
+
+const normalizeGroupLite = (g: any) => {
+  const o = asObject(g);
+  return {
+    ...o,
+    id: toText(o.id ?? o.group_id, ''),
+    name: toText(o.name ?? o.group_name ?? o.organization_name, 'Group'),
+    code: toText(o.code ?? o.group_code),
+    type: toText(o.type ?? o.group_type),
+    status: toText(o.status, 'Active'),
+    contact_person: toText(o.contact_person ?? o.contactPerson ?? o.contact_name),
+    email: toText(o.email ?? o.contact_email ?? o.contactEmail),
+    phone: toText(o.phone ?? o.contact_phone ?? o.contactPhone),
+    organization_name: toText(o.organization_name ?? o.organizationName),
+  };
+};
+
+const normalizeMembership = (m: any) => {
+  const o = asObject(m);
+  return {
+    ...o,
+    group_id: toText(o.group_id ?? o.groupId, ''),
+    guest_id: toText(o.guest_id ?? o.guestId, ''),
+    group_name: toText(o.group_name ?? o.groupName ?? o.name, 'Group'),
+    group_type: toText(o.group_type ?? o.groupType ?? o.type),
+    relationship_type: toText(o.relationship_type ?? o.relationshipType ?? o.role),
+    is_primary_contact: Boolean(o.is_primary_contact ?? o.isPrimaryContact),
+    total_stays: num(o.total_stays ?? o.totalStays, 0),
+    total_revenue: num(o.total_revenue ?? o.totalRevenue, 0),
+    start_date: toText(o.start_date ?? o.startDate ?? o.joined_at),
+  };
+};
+
+const normalizeGroupMemberLite = (m: any) => {
+  const o = asObject(m);
+  const nameText = toText(o.name ?? o.full_name ?? o.guest_name);
+  const parts = nameText.trim().split(/\s+/).filter(Boolean);
+  return {
+    ...o,
+    id: toText(o.id ?? o.guest_id ?? o.member_id, ''),
+    name: nameText || 'Guest',
+    email: toText(o.email ?? o.guest_email),
+    firstName: toText(o.firstName ?? o.first_name ?? parts[0]),
+    lastName: toText(o.lastName ?? o.last_name ?? parts.slice(1).join(' ')),
+  };
+};
+
 const loyaltyTierTone: Record<LoyaltyTier, StatusTone> = {
   none: 'neutral',
   silver: 'neutral',
@@ -341,7 +481,7 @@ const GuestProfiles = ({ selectedGuestId, selectedGroupId }: { selectedGuestId?:
         }
         return res.json();
       })
-      .then((data) => { if (!cancelled) setFetchedEditGuest(data.guest as GuestProfile); })
+      .then((data) => { if (!cancelled) setFetchedEditGuest(data?.guest ? normalizeGuestProfile(data.guest) : null); })
       .catch((err) => {
         if (!cancelled) {
           console.error('Error loading edit guest:', err);
@@ -427,7 +567,7 @@ const GuestProfiles = ({ selectedGuestId, selectedGroupId }: { selectedGuestId?:
           notes: Array.isArray(g.notes) ? g.notes : [],
         };
       });
-      setGuests(normalizedGuests);
+      setGuests(normalizedGuests.map(normalizeGuestProfile));
       setTotal(data?.total ?? normalizedGuests.length);
     } catch (err: any) {
       if (err.name !== 'AbortError') {
@@ -1424,10 +1564,10 @@ const GuestDetail = ({ guestId, fallbackGuest, onBack, onEdit, onViewGroup }: { 
       }
 
       const data = await response.json();
-      setGuest(data.guest);
-      setReservations(data.reservations || []);
-      setGroupProfile(data.groupProfile || null);
-      setGroupMemberships(data.groupMemberships || []);
+      setGuest(data.guest ? normalizeGuestProfile(data.guest) : null);
+      setReservations(asArray<any>(data.reservations).map(normalizeStayReservation));
+      setGroupProfile(data.groupProfile ? normalizeGroupLite(data.groupProfile) : null);
+      setGroupMemberships(asArray<any>(data.groupMemberships).map(normalizeMembership));
     } catch (error: any) {
       if (error.name === 'AbortError') return;
       console.error('Error fetching guest detail:', error);
@@ -1458,7 +1598,7 @@ const GuestDetail = ({ guestId, fallbackGuest, onBack, onEdit, onViewGroup }: { 
       });
       if (response.ok) {
         const data = await response.json();
-        setGroupMemberships(data.groups || []);
+        setGroupMemberships(asArray<any>(data.groups).map(normalizeMembership));
       }
     } catch (e) {
       // ignore — memberships will refresh on next full detail fetch
@@ -1475,7 +1615,7 @@ const GuestDetail = ({ guestId, fallbackGuest, onBack, onEdit, onViewGroup }: { 
       });
       if (!response.ok) { setGroupSearchResults([]); return; }
       const data = await response.json();
-      const all: any[] = data.groupProfiles || [];
+      const all: any[] = asArray<any>(data?.groupProfiles).map(normalizeGroupLite);
       const q = query.toLowerCase();
       const filtered = all.filter((g: any) =>
         g.name?.toLowerCase().includes(q) ||
@@ -2101,9 +2241,9 @@ const GroupDetail = ({ groupId, onBack }: { groupId: string; onBack: () => void 
         
         const data = await response.json();
         if (cancelled) return;
-        setGroup(data.group);
-        setMembers(data.members || []);
-        setReservations(data.reservations || []);
+        setGroup(data.group ? normalizeGroupLite(data.group) : null);
+        setMembers(asArray<any>(data.members).map(normalizeGroupMemberLite));
+        setReservations(asArray<any>(data.reservations).map(normalizeStayReservation));
       } catch (error) {
         console.error('Error fetching group detail:', error);
       } finally {
@@ -2241,7 +2381,7 @@ const GroupDetail = ({ groupId, onBack }: { groupId: string; onBack: () => void 
                     </p>
                   </div>
                   <div className="text-right">
-                    <p className="font-medium text-gray-900 dark:text-white">${res.total_amount?.toFixed(2) || '0.00'}</p>
+                    <p className="font-medium text-gray-900 dark:text-white">${num(res.total_amount).toFixed(2)}</p>
                     <span className={`px-2 py-0.5 text-xs rounded-full ${
                       res.status === 'Confirmed' ? statusTone.success.soft :
                       res.status === 'CheckedIn' ? statusTone.info.soft :
@@ -2308,7 +2448,10 @@ const GuestForm = ({ guest, onSave, onCancel }: { guest: GuestProfile | null; on
           .order('display_order', { ascending: true })
           .order('name', { ascending: true });
         if (!cancelled && !error && data) {
-          setRoomTypes(data as { id: string; name: string }[]);
+          setRoomTypes(asArray<any>(data).map((rt: any) => {
+            const o = asObject(rt);
+            return { id: toText(o.id), name: toText(o.name) };
+          }));
         }
       } catch (e) {
         console.error('Error fetching room types:', e);
@@ -2345,7 +2488,7 @@ const GuestForm = ({ guest, onSave, onCancel }: { guest: GuestProfile | null; on
 
   const toggleAmenity = (amenity: string) => {
     setFormData((prev) => {
-      const current = prev.preferences?.amenities || [];
+      const current = asArray<string>(prev.preferences?.amenities);
       const amenities = current.includes(amenity)
         ? current.filter((a) => a !== amenity)
         : [...current, amenity];
@@ -2623,7 +2766,7 @@ const GuestForm = ({ guest, onSave, onCancel }: { guest: GuestProfile | null; on
             <label className={labelClass}>Amenities</label>
             <div className="flex flex-wrap gap-2">
               {ALL_AMENITIES.map((amenity) => {
-                const selected = formData.preferences?.amenities?.includes(amenity);
+                const selected = asArray<string>(formData.preferences?.amenities).includes(amenity);
                 return (
                   <button
                     key={amenity}

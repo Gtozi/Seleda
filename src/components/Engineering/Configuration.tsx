@@ -232,6 +232,62 @@ function buildDefaultSectionData(meta: SectionMeta): Record<string, any> {
   return data;
 }
 
+// ── API response hardening ───────────────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'config', 'settings']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): any | null => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+const toText = (v: any): string => (v === null || v === undefined ? '' : String(v));
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+const toBool = (v: any): boolean => v === true || v === 'true' || v === '1' || v === 1 || v === 'yes';
+
+const configPayload = (v: any): Record<string, any> => {
+  const obj = asObject(v);
+  if (!obj) return {};
+  const nested = asObject(obj.data) ?? asObject(obj.config) ?? asObject(obj.settings);
+  return nested ?? obj;
+};
+
+function normalizeConfigRow(v: any, groupKey: string, index: number): Record<string, any> {
+  const row = asObject(v) ?? {};
+  return {
+    ...row,
+    id: toText(row.id) || `${groupKey}-${index}`,
+  };
+}
+
+function normalizeFlatValue(setting: FlatSetting, value: any): string | number | boolean {
+  if (value === undefined || value === null) return setting.value;
+  if (setting.type === 'boolean') return toBool(value);
+  if (setting.type === 'number') return num(value, num(setting.value, 0));
+  const text = toText(value);
+  if (setting.type === 'select' && setting.options && !setting.options.includes(text)) return setting.value;
+  return text;
+}
+
+function normalizeSectionConfig(meta: SectionMeta, raw: any): Record<string, any> {
+  const payload = configPayload(raw);
+  const defaults = buildDefaultSectionData(meta);
+  const normalized: Record<string, any> = { ...payload, ...defaults };
+
+  for (const setting of meta.flatSettings) {
+    normalized[setting.id] = normalizeFlatValue(setting, payload[setting.id]);
+  }
+  for (const rg of meta.rowGroups) {
+    normalized[rg.key] = asArray(payload[rg.key]).map((row, i) => normalizeConfigRow(row, rg.key, i));
+  }
+  return normalized;
+}
+
 // ── Component ────────────────────────────────────────────────────────────
 
 export default function Configuration() {
@@ -284,8 +340,9 @@ export default function Configuration() {
         ENG_CONFIG_SECTIONS.map(async (sec) => {
           try {
             const data = await fetchEngConfig(currentPropertyId, sec);
-            if (data && Object.keys(data).length > 0) {
-              next[sec] = { ...next[sec], ...data };
+            const meta = SECTIONS.find(s => s.id === sec);
+            if (meta) {
+              next[sec] = normalizeSectionConfig(meta, data);
             }
           } catch {
             // Non-fatal — keep seed defaults.
@@ -318,7 +375,7 @@ export default function Configuration() {
       ...prev,
       [sec]: {
         ...prev[sec],
-        [groupKey]: [...(prev[sec][groupKey] || []), newRow()],
+        [groupKey]: [...asArray(prev[sec]?.[groupKey]), newRow()],
       },
     }));
     setDirty(prev => new Set(prev).add(sec));
@@ -329,8 +386,8 @@ export default function Configuration() {
       ...prev,
       [sec]: {
         ...prev[sec],
-        [groupKey]: (prev[sec][groupKey] || []).map((r: any, i: number) =>
-          i === idx ? { ...r, ...values } : r
+        [groupKey]: asArray(prev[sec]?.[groupKey]).map((r: any, i: number) =>
+          i === idx ? { ...(asObject(r) ?? {}), ...values } : r
         ),
       },
     }));
@@ -342,7 +399,7 @@ export default function Configuration() {
       ...prev,
       [sec]: {
         ...prev[sec],
-        [groupKey]: (prev[sec][groupKey] || []).filter((_: any, i: number) => i !== idx),
+        [groupKey]: asArray(prev[sec]?.[groupKey]).filter((_: any, i: number) => i !== idx),
       },
     }));
     setDirty(prev => new Set(prev).add(sec));
@@ -410,7 +467,7 @@ export default function Configuration() {
   );
 
   const renderRowGroup = (meta: SectionMeta, rg: RowGroupMeta) => {
-    const rows: Record<string, any>[] = config[meta.id]?.[rg.key] || [];
+    const rows: Record<string, any>[] = asArray(config[meta.id]?.[rg.key]).map((row, i) => normalizeConfigRow(row, rg.key, i));
     const Icon = rg.icon;
     return (
       <SectionCard
@@ -429,9 +486,9 @@ export default function Configuration() {
           )}
           {rows.map((row, i) => (
             <ConfigRow
-              key={row.id || i}
-              title={rg.rowTitle(row)}
-              sub={rg.rowSub?.(row)}
+              key={toText(row.id) || i}
+              title={toText(rg.rowTitle(row))}
+              sub={rg.rowSub ? toText(rg.rowSub(row)) : undefined}
               onRemove={() => removeRow(meta.id, rg.key, i)}
               onEdit={() => openEditModal(`Edit ${rg.title.slice(0, -1)}`, rg.fields, row, (v) => updateRow(meta.id, rg.key, i, v))}
             />
@@ -469,7 +526,7 @@ export default function Configuration() {
               {setting.type === 'number' && (
                 <input
                   type="number"
-                  value={Number(currentValue ?? 0)}
+                  value={num(currentValue, num(setting.value, 0))}
                   onChange={e => handleFlatChange(meta.id, setting.id, parseInt(e.target.value, 10) || 0)}
                   className="w-full px-3 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-operations)]"
                 />
@@ -627,7 +684,7 @@ export default function Configuration() {
                 {field.type === 'number' && (
                   <input
                     type="number"
-                    value={Number(val ?? 0)}
+                    value={num(val, 0)}
                     onChange={e => setEditState(s => ({ ...s, values: { ...s.values, [field.key]: parseInt(e.target.value, 10) || 0 } }))}
                     className="w-full px-3 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-operations)]"
                   />

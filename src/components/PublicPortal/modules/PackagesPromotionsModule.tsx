@@ -5,12 +5,23 @@
 
 import { Link } from 'react-router-dom';
 import { Sparkles, ArrowRight } from 'lucide-react';
-import { EmptyState, ErrorState, LoadingGrid, ModuleHeader, Reveal, SectionHead, formatMoney, usePublicData, HERO } from '../shared';
+import { asArray, asObject, EmptyState, ErrorState, LoadingGrid, ModuleHeader, num, Reveal, SectionHead, toText, formatMoney, usePublicData, HERO } from '../shared';
 
 interface Pkg { id: string; name: string; description: string; price: number; chargeFrequency: 'once' | 'daily' }
 
+const normPkg = (p: any, i: number): Pkg => {
+  const x = asObject(p);
+  return {
+    id: toText(x.id) || `package-${i}`,
+    name: toText(x.name ?? x.title),
+    description: toText(x.description),
+    price: num(x.price),
+    chargeFrequency: toText(x.chargeFrequency ?? x.charge_frequency).toLowerCase() === 'daily' ? 'daily' : 'once',
+  };
+};
+
 const PackagesPromotionsModule: React.FC = () => {
-  const { data: packages, loading, error, retry } = usePublicData<Pkg[]>('/api/public/packages', j => j.packages || [], []);
+  const { data: packages, loading, error, retry } = usePublicData<Pkg[]>('/api/public/packages', j => asArray(asObject(j).packages ?? j).map(normPkg), []);
 
   return (
     <div>

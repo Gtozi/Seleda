@@ -134,6 +134,149 @@ const DELIVERY_STATUS_TONE: Record<RSDelivery['status'], 'info' | 'warning' | 's
   Collected: 'success',
 };
 
+// ── API response normalization helpers ──────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'menu_items', 'orders', 'deliveries', 'preferences', 'minibar', 'inventory', 'outlets']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const toTextArrayOrNull = (v: any): string[] | null => {
+  if (v == null) return null;
+  const arr = Array.isArray(v) ? v : typeof v === 'string' ? v.split(',') : null;
+  if (!arr) return null;
+  const out = arr.map(x => toText(x)).filter(Boolean);
+  return out.length ? out : null;
+};
+
+const coerceEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const t = toText(v);
+  return (allowed as readonly string[]).includes(t) ? (t as T) : fallback;
+};
+
+const ORDER_TYPE_VALUES = ['Immediate', 'Scheduled'] as const;
+const ORDER_STATUS_VALUES = ['Pending', 'Confirmed', 'In Progress', 'Ready', 'Delivered', 'Cancelled'] as const;
+const DELIVERY_STATUS_VALUES = ['Assigned', 'Picked Up', 'In Transit', 'Delivered', 'Collected'] as const;
+
+const normalizeRSMenuItem = (m: any, i: number): RSMenuItem => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `rsm-${i}`,
+    menu_item_id: toText(o.menu_item_id),
+    menu_item_name: toText(o.menu_item_name),
+    outlet_id: toText(o.outlet_id),
+    outlet_name: toText(o.outlet_name),
+    is_available_24h: !!o.is_available_24h,
+    available_from: nullableText(o.available_from),
+    available_until: nullableText(o.available_until),
+    availability_days: toTextArrayOrNull(o.availability_days),
+    is_active: o.is_active !== false,
+  } as RSMenuItem;
+};
+
+const normalizeRSOrder = (o2: any, i: number): RSOrder => {
+  const o = asObject(o2);
+  return {
+    ...o,
+    id: toText(o.id) || `rso-${i}`,
+    order_id: nullableText(o.order_id),
+    room_number: toText(o.room_number),
+    guest_name: nullableText(o.guest_name),
+    guest_id: nullableText(o.guest_id),
+    reservation_id: nullableText(o.reservation_id),
+    order_type: coerceEnum(o.order_type, ORDER_TYPE_VALUES, 'Immediate'),
+    scheduled_for: nullableText(o.scheduled_for),
+    total_amount: num(o.total_amount),
+    special_instructions: nullableText(o.special_instructions),
+    status: coerceEnum(o.status, ORDER_STATUS_VALUES, 'Pending'),
+    charge_to_room: !!o.charge_to_room,
+    folio_id: nullableText(o.folio_id),
+  } as RSOrder;
+};
+
+const normalizeRSDelivery = (d: any, i: number): RSDelivery => {
+  const o = asObject(d);
+  return {
+    ...o,
+    id: toText(o.id) || `rsd-${i}`,
+    room_service_order_id: toText(o.room_service_order_id),
+    assigned_to: nullableText(o.assigned_to),
+    status: coerceEnum(o.status, DELIVERY_STATUS_VALUES, 'Assigned'),
+    picked_up_at: nullableText(o.picked_up_at),
+    delivered_at: nullableText(o.delivered_at),
+    collected_at: nullableText(o.collected_at),
+    delivery_notes: nullableText(o.delivery_notes),
+  } as RSDelivery;
+};
+
+const normalizeGuestPreference = (p: any, i: number): GuestPreference => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `rsp-${i}`,
+    guest_id: nullableText(o.guest_id),
+    room_number: nullableText(o.room_number),
+    dietary_restrictions: toTextArrayOrNull(o.dietary_restrictions),
+    preferred_temperature: nullableText(o.preferred_temperature),
+    special_requests: nullableText(o.special_requests),
+    favorite_items: toTextArrayOrNull(o.favorite_items),
+    disliked_items: toTextArrayOrNull(o.disliked_items),
+    notes: nullableText(o.notes),
+  } as GuestPreference;
+};
+
+const normalizeMinibar = (m: any, i: number): MinibarInventory => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `mb-${i}`,
+    room_number: toText(o.room_number),
+    menu_item_id: toText(o.menu_item_id),
+    menu_item_name: toText(o.menu_item_name),
+    current_stock: num(o.current_stock),
+    max_stock: num(o.max_stock, 5),
+    last_restocked_at: nullableText(o.last_restocked_at),
+    is_active: o.is_active !== false,
+  } as MinibarInventory;
+};
+
+const normalizeOption = (x: any, i: number): { id: string; name: string } => {
+  const o = asObject(x);
+  return { id: toText(o.id) || `opt-${i}`, name: toText(o.name) };
+};
+
+const fmtTime = (v: any): string => {
+  if (v == null || v === '') return '—';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? toText(v) : d.toLocaleTimeString();
+};
+
+const fmtDate = (v: any): string => {
+  if (v == null || v === '') return 'Never';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? toText(v) : d.toLocaleDateString();
+};
+
 type ModalKind = 'menu' | 'order' | 'delivery' | 'preference' | 'minibar' | null;
 
 export default function RoomServiceManagement() {
@@ -175,21 +318,19 @@ export default function RoomServiceManagement() {
       const toArray = async (res: Response) => {
         if (!res.ok) return [];
         const data = await res.json().catch(() => null);
-        if (Array.isArray(data)) return data;
-        if (data && Array.isArray(data.data)) return data.data;
-        return [];
+        return asArray(data);
       };
       const [menuData, ordersData, deliveryData, prefData, minibarData, miData, outData] = await Promise.all([
         toArray(menuRes), toArray(ordersRes), toArray(deliveryRes), toArray(prefRes),
         toArray(minibarRes), toArray(miRes), toArray(outRes),
       ]);
-      setRSMenuItems(menuData);
-      setRSOrders(ordersData);
-      setRSDeliveries(deliveryData);
-      setGuestPreferences(prefData);
-      setMinibarInventory(minibarData);
-      setMenuItemOptions(miData.map((mi: any) => ({ id: mi?.id, name: mi?.name })));
-      setOutletOptions(outData.map((o: any) => ({ id: o?.id, name: o?.name })));
+      setRSMenuItems(menuData.map(normalizeRSMenuItem));
+      setRSOrders(ordersData.map(normalizeRSOrder));
+      setRSDeliveries(deliveryData.map(normalizeRSDelivery));
+      setGuestPreferences(prefData.map(normalizeGuestPreference));
+      setMinibarInventory(minibarData.map(normalizeMinibar));
+      setMenuItemOptions(miData.map(normalizeOption));
+      setOutletOptions(outData.map(normalizeOption));
     } catch (err) {
       console.error('Failed to fetch room service data:', err);
       addNotification('Failed to load room service data', 'warning', 'F&B');
@@ -337,7 +478,12 @@ export default function RoomServiceManagement() {
       p.availability_days = p.is_available_24h ? null : (p.availability_days?.length ? p.availability_days : null);
     } else if (modalKind === 'order') {
       p.guest_name = p.guest_name || null;
-      p.scheduled_for = p.order_type === 'Scheduled' && p.scheduled_for ? new Date(p.scheduled_for).toISOString() : null;
+      if (p.order_type === 'Scheduled' && p.scheduled_for) {
+        const d = new Date(p.scheduled_for);
+        p.scheduled_for = Number.isNaN(d.getTime()) ? null : d.toISOString();
+      } else {
+        p.scheduled_for = null;
+      }
       p.special_instructions = p.special_instructions || null;
       p.total_amount = Number(p.total_amount) || 0;
     } else if (modalKind === 'delivery') {
@@ -851,7 +997,7 @@ export default function RoomServiceManagement() {
                       <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{o.guest_name || '—'}</td>
                       <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{o.order_type}</td>
                       <td className="px-4 py-3 text-slate-600 dark:text-slate-400 tabular-nums">{formatAmount(o.total_amount)}</td>
-                      <td className="px-4 py-3"><Badge tone={ORDER_STATUS_TONE[o.status]}>{o.status}</Badge></td>
+                      <td className="px-4 py-3"><Badge tone={ORDER_STATUS_TONE[o.status] || 'neutral'}>{o.status}</Badge></td>
                       <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{o.charge_to_room ? 'Yes' : 'No'}</td>
                       <td className="px-4 py-3">{actionCell('order', o)}</td>
                     </tr>
@@ -896,10 +1042,10 @@ export default function RoomServiceManagement() {
                         </div>
                       </td>
                       <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{d.assigned_to || '—'}</td>
-                      <td className="px-4 py-3"><Badge tone={DELIVERY_STATUS_TONE[d.status]}>{d.status}</Badge></td>
-                      <td className="px-4 py-3 text-slate-600 dark:text-slate-400 tabular-nums">{d.picked_up_at ? new Date(d.picked_up_at).toLocaleTimeString() : '—'}</td>
-                      <td className="px-4 py-3 text-slate-600 dark:text-slate-400 tabular-nums">{d.delivered_at ? new Date(d.delivered_at).toLocaleTimeString() : '—'}</td>
-                      <td className="px-4 py-3 text-slate-600 dark:text-slate-400 tabular-nums">{d.collected_at ? new Date(d.collected_at).toLocaleTimeString() : '—'}</td>
+                      <td className="px-4 py-3"><Badge tone={DELIVERY_STATUS_TONE[d.status] || 'neutral'}>{d.status}</Badge></td>
+                      <td className="px-4 py-3 text-slate-600 dark:text-slate-400 tabular-nums">{d.picked_up_at ? fmtTime(d.picked_up_at) : '—'}</td>
+                      <td className="px-4 py-3 text-slate-600 dark:text-slate-400 tabular-nums">{d.delivered_at ? fmtTime(d.delivered_at) : '—'}</td>
+                      <td className="px-4 py-3 text-slate-600 dark:text-slate-400 tabular-nums">{d.collected_at ? fmtTime(d.collected_at) : '—'}</td>
                       <td className="px-4 py-3">{actionCell('delivery', d)}</td>
                     </tr>
                   ))}
@@ -949,7 +1095,7 @@ export default function RoomServiceManagement() {
                         </span>
                       </td>
                       <td className="px-4 py-3 text-slate-600 dark:text-slate-400 tabular-nums">{m.max_stock}</td>
-                      <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{m.last_restocked_at ? new Date(m.last_restocked_at).toLocaleDateString() : 'Never'}</td>
+                      <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{m.last_restocked_at ? fmtDate(m.last_restocked_at) : 'Never'}</td>
                       <td className="px-4 py-3"><Badge tone={m.is_active ? 'success' : 'neutral'}>{m.is_active ? 'Active' : 'Inactive'}</Badge></td>
                       <td className="px-4 py-3">{actionCell('minibar', m)}</td>
                     </tr>

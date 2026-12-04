@@ -58,6 +58,181 @@ import {
   type AssetWarranty,
 } from '../../services/fixedAssetsService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'assets', 'transfers', 'revaluations', 'verifications', 'warranties', 'schedule', 'entries', 'accounts', 'transactions']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s === '' ? null : s;
+};
+
+const nullableNum = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = num(v, NaN);
+  return Number.isFinite(n) ? n : null;
+};
+
+const pickEnum = (v: any, allowed: readonly string[], fallback: string): string => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? s : fallback;
+};
+
+const ASSET_STATUSES_FALLBACK = ['Active', 'Under Maintenance', 'Disposal Pending', 'Disposed', 'Written Off'] as const;
+const TRANSFER_STATUSES = ['Pending', 'Approved', 'Completed', 'Rejected', 'Cancelled'] as const;
+const REVAL_STATUSES = ['Pending', 'Approved', 'Rejected'] as const;
+const VERIF_STATUSES = ['Pending', 'Verified', 'Discrepancy'] as const;
+const DEP_METHODS = ['Straight Line', 'Double Declining Balance', 'Sum of Years Digits'] as const;
+const VERIF_CONDITIONS = ['Excellent', 'Good', 'Fair', 'Poor', 'Damaged'] as const;
+
+const normalizeAssetJoin = (v: any) => {
+  const o = asObject(v);
+  if (!v || typeof v !== 'object') return null;
+  return {
+    asset_code: toText(o.asset_code),
+    asset_name: toText(o.asset_name),
+    asset_category: toText(o.asset_category),
+  };
+};
+
+const normalizeFixedAsset = (v: any, i = 0): FixedAsset => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `asset-${i}`,
+    asset_code: toText(o.asset_code),
+    asset_name: toText(o.asset_name) || 'Unnamed Asset',
+    asset_category: toText(o.asset_category) || 'Other',
+    description: nullableText(o.description),
+    location: nullableText(o.location),
+    purchase_date: toText(o.purchase_date),
+    purchase_cost: num(o.purchase_cost),
+    salvage_value: num(o.salvage_value),
+    useful_life_years: num(o.useful_life_years),
+    depreciation_method: pickEnum(o.depreciation_method, DEP_METHODS, 'Straight Line'),
+    accumulated_depreciation: num(o.accumulated_depreciation),
+    net_book_value: num(o.net_book_value),
+    status: pickEnum(o.status, ASSET_STATUSES_FALLBACK, 'Active'),
+    property_id: nullableText(o.property_id),
+    disposal_date: nullableText(o.disposal_date),
+    disposal_value: nullableNum(o.disposal_value),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as FixedAsset;
+};
+
+const normalizeDepreciationSchedule = (v: any, i = 0): DepreciationSchedule => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `dep-${i}`,
+    asset_id: toText(o.asset_id),
+    fiscal_year: num(o.fiscal_year),
+    depreciation_amount: num(o.depreciation_amount),
+    accumulated_depreciation: num(o.accumulated_depreciation),
+    net_book_value: num(o.net_book_value),
+    created_at: toText(o.created_at),
+  } as DepreciationSchedule;
+};
+
+const normalizeAssetTransfer = (v: any, i = 0): AssetTransfer => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `transfer-${i}`,
+    property_id: nullableText(o.property_id),
+    asset_id: toText(o.asset_id),
+    transfer_number: nullableText(o.transfer_number),
+    from_department: nullableText(o.from_department),
+    to_department: nullableText(o.to_department),
+    from_location: nullableText(o.from_location),
+    to_location: nullableText(o.to_location),
+    transfer_date: toText(o.transfer_date),
+    reason: nullableText(o.reason),
+    status: pickEnum(o.status, TRANSFER_STATUSES, 'Pending'),
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+    fixed_assets: normalizeAssetJoin(o.fixed_assets),
+  } as AssetTransfer;
+};
+
+const normalizeAssetRevaluation = (v: any, i = 0): AssetRevaluation => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `reval-${i}`,
+    property_id: nullableText(o.property_id),
+    asset_id: toText(o.asset_id),
+    revaluation_number: nullableText(o.revaluation_number),
+    revaluation_date: toText(o.revaluation_date),
+    original_value: num(o.original_value),
+    revalued_value: num(o.revalued_value),
+    change_percent: nullableNum(o.change_percent),
+    reason: nullableText(o.reason),
+    status: pickEnum(o.status, REVAL_STATUSES, 'Pending'),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+    fixed_assets: normalizeAssetJoin(o.fixed_assets),
+  } as AssetRevaluation;
+};
+
+const normalizeAssetVerification = (v: any, i = 0): AssetVerification => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `verif-${i}`,
+    property_id: nullableText(o.property_id),
+    asset_id: toText(o.asset_id),
+    verification_number: nullableText(o.verification_number),
+    verification_date: toText(o.verification_date),
+    location: nullableText(o.location),
+    verified_by: nullableText(o.verified_by),
+    condition: nullableText(o.condition),
+    status: pickEnum(o.status, VERIF_STATUSES, 'Pending'),
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+    fixed_assets: normalizeAssetJoin(o.fixed_assets),
+  } as AssetVerification;
+};
+
+const normalizeAssetWarranty = (v: any, i = 0): AssetWarranty => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `warranty-${i}`,
+    property_id: nullableText(o.property_id),
+    asset_id: toText(o.asset_id),
+    warranty_number: nullableText(o.warranty_number),
+    provider: toText(o.provider) || 'Unknown Provider',
+    start_date: toText(o.start_date),
+    end_date: nullableText(o.end_date),
+    coverage: nullableText(o.coverage),
+    contact: nullableText(o.contact),
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+    fixed_assets: normalizeAssetJoin(o.fixed_assets),
+  } as AssetWarranty;
+};
+
 type FixedAssetTab = 'register' | 'depreciation' | 'disposal' | 'transfers' | 'revaluation' | 'verification' | 'warranty';
 
 const TABS: { id: FixedAssetTab; label: string }[] = [
@@ -130,6 +305,7 @@ function fmtDate(s: string | null | undefined): string {
 function warrantyStatus(endDate: string | null | undefined): { label: string; tone: StatusTone } {
   if (!endDate) return { label: 'Active', tone: 'success' };
   const end = new Date(endDate).getTime();
+  if (!Number.isFinite(end)) return { label: 'Active', tone: 'success' };
   const now = Date.now();
   if (end < now) return { label: 'Expired', tone: 'danger' };
   if (end < now + 90 * 24 * 60 * 60 * 1000) return { label: 'Expiring Soon', tone: 'warning' };
@@ -288,11 +464,11 @@ const FixedAssets: React.FC = () => {
         fetchAssetVerifications(currentPropertyId || undefined),
         fetchAssetWarranties(currentPropertyId || undefined),
       ]);
-      setAssets(assetData);
-      setTransfers(transferData);
-      setRevaluations(revalData);
-      setVerifications(verifData);
-      setWarranties(warrantyData);
+      setAssets(asArray(assetData).map(normalizeFixedAsset));
+      setTransfers(asArray(transferData).map(normalizeAssetTransfer));
+      setRevaluations(asArray(revalData).map(normalizeAssetRevaluation));
+      setVerifications(asArray(verifData).map(normalizeAssetVerification));
+      setWarranties(asArray(warrantyData).map(normalizeAssetWarranty));
     } catch (e: any) {
       setError(e?.message || 'Failed to load fixed assets');
     } finally {
@@ -306,7 +482,7 @@ const FixedAssets: React.FC = () => {
     if (!assetId) { setSchedule([]); return; }
     setScheduleLoading(true);
     try {
-      setSchedule(await fetchDepreciationSchedule(assetId));
+      setSchedule(asArray(await fetchDepreciationSchedule(assetId)).map(normalizeDepreciationSchedule));
     } catch (e: any) {
       addNotification(e?.message || 'Failed to load depreciation schedule', 'warning', 'Finance');
     } finally {
@@ -320,7 +496,7 @@ const FixedAssets: React.FC = () => {
 
   const refreshAssets = useCallback(async () => {
     try {
-      setAssets(await fetchFixedAssets(undefined, undefined, currentPropertyId || undefined));
+      setAssets(asArray(await fetchFixedAssets(undefined, undefined, currentPropertyId || undefined)).map(normalizeFixedAsset));
     } catch { /* keep current list on background refresh failure */ }
   }, [currentPropertyId]);
 
@@ -358,7 +534,7 @@ const FixedAssets: React.FC = () => {
         depreciation_method: newAssetForm.depreciationMethod,
         property_id: currentPropertyId,
       });
-      setAssets(prev => [created, ...prev]);
+      setAssets(prev => [normalizeFixedAsset(created, prev.length), ...prev]);
       addNotification(`Asset ${created.asset_code} registered.`, 'success', 'Finance');
       setShowNewAsset(false);
       setNewAssetForm({
@@ -393,7 +569,7 @@ const FixedAssets: React.FC = () => {
     if (!editAsset || !editForm.assetName.trim()) return;
     setSubmitting(true);
     try {
-      const updated = await updateFixedAsset(editAsset.id, {
+      const updated = normalizeFixedAsset(await updateFixedAsset(editAsset.id, {
         assetName: editForm.assetName.trim(),
         assetCategory: editForm.assetCategory,
         description: editForm.description.trim() || null,
@@ -403,7 +579,7 @@ const FixedAssets: React.FC = () => {
         usefulLifeYears: Number(editForm.usefulLifeYears),
         depreciationMethod: editForm.depreciationMethod,
         status: editForm.status,
-      });
+      }), 0);
       setAssets(prev => prev.map(a => (a.id === updated.id ? updated : a)));
       addNotification(`Asset ${updated.asset_code} updated.`, 'success', 'Finance');
       setEditAsset(null);
@@ -449,7 +625,7 @@ const FixedAssets: React.FC = () => {
     try {
       const result = await generateDepreciationSchedule(selectedAssetId);
       await Promise.all([refreshAssets(), loadSchedule(selectedAssetId)]);
-      addNotification(result.message || 'Schedule generated.', 'success', 'Finance');
+      addNotification(toText(result?.message) || 'Schedule generated.', 'success', 'Finance');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to generate schedule', 'warning', 'Finance');
     } finally {
@@ -494,7 +670,7 @@ const FixedAssets: React.FC = () => {
         reason: transferForm.reason.trim() || undefined,
         propertyId: currentPropertyId,
       });
-      setTransfers(await fetchAssetTransfers(currentPropertyId || undefined));
+      setTransfers(asArray(await fetchAssetTransfers(currentPropertyId || undefined)).map(normalizeAssetTransfer));
       addNotification('Asset transfer logged.', 'success', 'Finance');
       setShowTransferForm(false);
       setTransferForm({ assetId: '', fromDepartment: '', toDepartment: '', fromLocation: '', toLocation: '', transferDate: new Date().toISOString().split('T')[0], reason: '' });
@@ -509,12 +685,12 @@ const FixedAssets: React.FC = () => {
     setActingOn(id);
     setMenuOpen(null);
     try {
-      const updated = await updateAssetTransfer(id, { status });
+      const updated = normalizeAssetTransfer(await updateAssetTransfer(id, { status }), 0);
       if (status === 'Completed' && updated.to_location) {
         await updateFixedAsset(updated.asset_id, { location: updated.to_location });
         await refreshAssets();
       }
-      setTransfers(await fetchAssetTransfers(currentPropertyId || undefined));
+      setTransfers(asArray(await fetchAssetTransfers(currentPropertyId || undefined)).map(normalizeAssetTransfer));
       addNotification(`Transfer marked ${status}.`, 'task', 'Finance');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to update transfer', 'warning', 'Finance');
@@ -553,7 +729,7 @@ const FixedAssets: React.FC = () => {
         reason: revalForm.reason.trim() || undefined,
         propertyId: currentPropertyId,
       });
-      setRevaluations(await fetchAssetRevaluations(currentPropertyId || undefined));
+      setRevaluations(asArray(await fetchAssetRevaluations(currentPropertyId || undefined)).map(normalizeAssetRevaluation));
       addNotification('Revaluation logged.', 'success', 'Finance');
       setShowRevalForm(false);
       setRevalForm({ assetId: '', revaluationDate: new Date().toISOString().split('T')[0], originalValue: '', revaluedValue: '', reason: '' });
@@ -569,7 +745,7 @@ const FixedAssets: React.FC = () => {
     setMenuOpen(null);
     try {
       await updateAssetRevaluation(id, { status });
-      setRevaluations(await fetchAssetRevaluations(currentPropertyId || undefined));
+      setRevaluations(asArray(await fetchAssetRevaluations(currentPropertyId || undefined)).map(normalizeAssetRevaluation));
       addNotification(`Revaluation ${status}.`, 'task', 'Finance');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to update revaluation', 'warning', 'Finance');
@@ -609,7 +785,7 @@ const FixedAssets: React.FC = () => {
         notes: verifForm.notes.trim() || undefined,
         propertyId: currentPropertyId,
       });
-      setVerifications(await fetchAssetVerifications(currentPropertyId || undefined));
+      setVerifications(asArray(await fetchAssetVerifications(currentPropertyId || undefined)).map(normalizeAssetVerification));
       addNotification('Verification logged.', 'success', 'Finance');
       setShowVerifForm(false);
       setVerifForm({ assetId: '', verificationDate: new Date().toISOString().split('T')[0], location: '', verifiedBy: '', condition: 'Good', notes: '' });
@@ -625,7 +801,7 @@ const FixedAssets: React.FC = () => {
     setMenuOpen(null);
     try {
       await updateAssetVerification(id, { status });
-      setVerifications(await fetchAssetVerifications(currentPropertyId || undefined));
+      setVerifications(asArray(await fetchAssetVerifications(currentPropertyId || undefined)).map(normalizeAssetVerification));
       addNotification(`Verification ${status}.`, 'task', 'Finance');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to update verification', 'warning', 'Finance');
@@ -665,7 +841,7 @@ const FixedAssets: React.FC = () => {
         contact: warrantyForm.contact.trim() || undefined,
         propertyId: currentPropertyId,
       });
-      setWarranties(await fetchAssetWarranties(currentPropertyId || undefined));
+      setWarranties(asArray(await fetchAssetWarranties(currentPropertyId || undefined)).map(normalizeAssetWarranty));
       addNotification('Warranty added.', 'success', 'Finance');
       setShowWarrantyForm(false);
       setWarrantyForm({ assetId: '', provider: '', startDate: new Date().toISOString().split('T')[0], endDate: '', coverage: '', contact: '' });

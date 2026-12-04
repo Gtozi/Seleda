@@ -66,6 +66,65 @@ const CRITICALITY_TONE: Record<string, StatusTone> = {
   Critical: 'danger',
 };
 
+// ── API response hardening ───────────────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'assets', 'fixed_assets', 'equipment', 'requests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): any | null => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+const toText = (v: any): string => (v === null || v === undefined ? '' : String(v));
+const nullableText = (v: any): string | null => (v === null || v === undefined || v === '' ? null : toText(v));
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+const numOrNull = (v: any): number | null => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+const oneOf = <T extends string>(v: any, options: readonly T[], fallback: T): T =>
+  options.includes(v as T) ? (v as T) : fallback;
+
+function normalizeAsset(v: any, index = 0): Asset {
+  const r = asObject(v) ?? {};
+  return {
+    ...r,
+    id: toText(r.id) || `asset-${index}`,
+    asset_code: nullableText(r.asset_code),
+    asset_name: toText(r.asset_name),
+    asset_category: oneOf(r.asset_category, CATEGORY_OPTIONS, 'Other'),
+    description: nullableText(r.description),
+    location: nullableText(r.location),
+    purchase_date: nullableText(r.purchase_date),
+    purchase_cost: num(r.purchase_cost),
+    salvage_value: num(r.salvage_value),
+    useful_life_years: numOrNull(r.useful_life_years),
+    depreciation_method: toText(r.depreciation_method),
+    accumulated_depreciation: num(r.accumulated_depreciation),
+    net_book_value: num(r.net_book_value),
+    status: oneOf(r.status, STATUS_OPTIONS, 'Active'),
+    serial_number: nullableText(r.serial_number),
+    manufacturer: nullableText(r.manufacturer),
+    model_number: nullableText(r.model_number),
+    warranty_start: nullableText(r.warranty_start),
+    warranty_end: nullableText(r.warranty_end),
+    warranty_provider: nullableText(r.warranty_provider),
+    criticality: oneOf(r.criticality, CRITICALITY_OPTIONS, 'Medium'),
+    parent_asset_id: nullableText(r.parent_asset_id),
+    property_id: nullableText(r.property_id),
+    disposal_date: nullableText(r.disposal_date),
+    disposal_value: numOrNull(r.disposal_value),
+    created_at: toText(r.created_at),
+    updated_at: toText(r.updated_at),
+  };
+}
+
 // ── Field helper ─────────────────────────────────────────────────────────
 const inputClass =
   'w-full px-3 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-operations)]';
@@ -80,19 +139,21 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function fmtDate(s: string | null): string {
-  if (!s) return '—';
-  const d = new Date(s);
-  return isNaN(d.getTime()) ? s : d.toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' });
+  const text = toText(s);
+  if (!text) return '—';
+  const d = new Date(text);
+  return isNaN(d.getTime()) ? text : d.toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
 function fmtCost(n: number | null | undefined): string {
   if (n === null || n === undefined) return '—';
-  return `$${Number(n).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+  return `$${num(n).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
 }
 
 function isWarrantyValid(a: Asset): boolean {
   if (!a.warranty_end) return false;
-  return new Date(a.warranty_end) > new Date();
+  const end = new Date(a.warranty_end).getTime();
+  return !Number.isNaN(end) && end > Date.now();
 }
 
 // ── Component ────────────────────────────────────────────────────────────
@@ -147,7 +208,7 @@ const EquipmentRegistry: React.FC = () => {
     setError(null);
     try {
       const data = await fetchAssets({ propertyId: currentPropertyId || undefined });
-      setAssets(data);
+      setAssets(asArray(data).map(normalizeAsset));
     } catch (e: any) {
       setError(e?.message || 'Failed to load equipment');
     } finally {
@@ -198,9 +259,9 @@ const EquipmentRegistry: React.FC = () => {
         modelNumber: form.modelNumber.trim() || undefined,
         serialNumber: form.serialNumber.trim() || undefined,
         purchaseDate: form.purchaseDate,
-        purchaseCost: parseFloat(form.purchaseCost) || 0,
-        salvageValue: parseFloat(form.salvageValue) || 0,
-        usefulLifeYears: parseInt(form.usefulLifeYears) || 10,
+        purchaseCost: num(form.purchaseCost),
+        salvageValue: num(form.salvageValue),
+        usefulLifeYears: numOrNull(form.usefulLifeYears) ?? 10,
         warrantyStart: form.warrantyStart || undefined,
         warrantyEnd: form.warrantyEnd || undefined,
         warrantyProvider: form.warrantyProvider.trim() || undefined,
@@ -230,7 +291,7 @@ const EquipmentRegistry: React.FC = () => {
     setMenuOpen(null);
     try {
       await updateAsset(id, { status });
-      setAssets(prev => prev.map(a => (a.id === id ? { ...a, status } : a)));
+      setAssets(prev => prev.map((a, i) => (a.id === id ? normalizeAsset({ ...a, status }, i) : a)));
       addNotification(`Equipment status → ${status}.`, 'task', 'Maintenance');
     } catch (e: any) {
       addNotification(e?.message || `Failed to update status to ${status}`, 'warning', 'Maintenance');
@@ -259,7 +320,7 @@ const EquipmentRegistry: React.FC = () => {
     setActingOn(detailAsset.id);
     try {
       await updateAsset(detailAsset.id, patch);
-      setAssets(prev => prev.map(a => (a.id === detailAsset.id ? { ...a, ...patch } : a)));
+      setAssets(prev => prev.map((a, i) => (a.id === detailAsset.id ? normalizeAsset({ ...a, ...patch }, i) : a)));
       addNotification(`Equipment "${detailAsset.asset_name}" updated.`, 'task', 'Maintenance');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to update equipment', 'warning', 'Maintenance');

@@ -65,6 +65,62 @@ interface LOSAdjustment {
   updated_at: string;
 }
 
+// ── API normalization helpers (malformed/null-safe) ──
+const ARR_KEYS = ['data', 'items', 'records', 'rows', 'results', 'list', 'payload', 'rules', 'adjustments', 'losRules', 'los_rules', 'losAdjustments', 'los_adjustments', 'channels', 'rates', 'forecasts', 'competitors', 'segments', 'restrictions', 'recommendations', 'scenarios', 'pickup', 'pace'];
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') for (const k of ARR_KEYS) if (Array.isArray(v[k])) return v[k];
+  return [];
+};
+const asObject = (v: any): Record<string, any> => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const nullableText = (v: any): string | null => { const t = toText(v).trim(); return t === '' ? null : t; };
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const nullableNum = (v: any): number | null => { if (v == null || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
+const boolVal = (v: any, dflt = false): boolean => (v == null ? dflt : typeof v === 'boolean' ? v : v === 'true' || v === 1 || v === '1');
+const enumVal = (v: any, allowed: readonly string[], dflt: string): string => { const t = toText(v); return (allowed as readonly string[]).includes(t) ? t : dflt; };
+const fmtDate = (v: any): string => { if (v == null || v === '') return '—'; const d = new Date(v); if (Number.isNaN(d.getTime())) return toText(v) || '—'; return d.toLocaleDateString(); };
+
+const ADJ_TYPES = ['percentage', 'absolute'] as const;
+
+const normalizeRule = (r: any, i: number): LOSRule => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `los-${i}`,
+    name: toText(o.name ?? o.title ?? o.rule_name),
+    room_type: toText(o.room_type ?? o.roomType) || 'all',
+    start_date: nullableText(o.start_date ?? o.startDate),
+    end_date: nullableText(o.end_date ?? o.endDate),
+    min_los: num(o.min_los ?? o.minLos ?? 1),
+    max_los: nullableNum(o.max_los ?? o.maxLos),
+    cta_closed_days: nullableText(o.cta_closed_days ?? o.ctaClosedDays),
+    ctd_closed_days: nullableText(o.ctd_closed_days ?? o.ctdClosedDays),
+    priority: num(o.priority),
+    active: boolVal(o.active, true),
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at ?? o.createdAt),
+    updated_at: toText(o.updated_at ?? o.updatedAt),
+  } as LOSRule;
+};
+const normalizeAdjustment = (a: any, i: number): LOSAdjustment => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `adj-${i}`,
+    name: toText(o.name ?? o.title),
+    room_type: toText(o.room_type ?? o.roomType) || 'all',
+    los_nights: num(o.los_nights ?? o.losNights),
+    adjustment_type: enumVal(o.adjustment_type ?? o.adjustmentType, ADJ_TYPES, 'percentage') as LOSAdjustment['adjustment_type'],
+    adjustment_value: num(o.adjustment_value ?? o.adjustmentValue ?? o.value),
+    start_date: nullableText(o.start_date ?? o.startDate),
+    end_date: nullableText(o.end_date ?? o.endDate),
+    active: boolVal(o.active, true),
+    created_at: toText(o.created_at ?? o.createdAt),
+    updated_at: toText(o.updated_at ?? o.updatedAt),
+  } as LOSAdjustment;
+};
+
 // ── Helpers ─────────────────────────────────────────────────────────────
 const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -78,8 +134,8 @@ function formatClosedDays(closed: string | null): string {
 
 function formatDateRange(start: string | null, end: string | null): string {
   if (!start && !end) return 'Always';
-  const s = start ? new Date(start).toLocaleDateString() : '…';
-  const e = end ? new Date(end).toLocaleDateString() : '…';
+  const s = start ? fmtDate(start) : '…';
+  const e = end ? fmtDate(end) : '…';
   return `${s} → ${e}`;
 }
 
@@ -102,8 +158,8 @@ const LOSRules = () => {
     setError(null);
     try {
       const json = await rmsGet('/api/rms-portal/los-rules', { propertyId: currentPropertyId });
-      setRules(Array.isArray(json.rules) ? json.rules : []);
-      setAdjustments(Array.isArray(json.adjustments) ? json.adjustments : []);
+      setRules(asArray(json?.rules ?? json?.losRules ?? json?.los_rules ?? json).map(normalizeRule));
+      setAdjustments(asArray(json?.adjustments ?? json?.losAdjustments ?? json?.los_adjustments ?? json).map(normalizeAdjustment));
     } catch (e: any) {
       setError(e.message || 'Failed to load LOS rules');
     } finally {

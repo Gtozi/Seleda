@@ -9,26 +9,62 @@ import { Store, Lock, User, ArrowRight } from 'lucide-react';
 import { login, logout } from '../../lib/auth';
 import { usePublicSettings } from '../PublicPortal/shared';
 
+// ── API response normalization helpers ─────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'outlets']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const normalizeOutletLink = (o: any, i: number): any => {
+  const r = asObject(o);
+  return {
+    ...r,
+    outlet_id: toText(r.outlet_id ?? r.id) || `outlet-${i}`,
+    outlet_name: toText(r.outlet_name ?? r.name),
+    outlet_type: toText(r.outlet_type ?? r.type),
+    outlet_code: toText(r.outlet_code ?? r.code),
+    user_role: toText(r.user_role ?? r.role) || undefined,
+    is_primary: !!(r.is_primary ?? r.isPrimary),
+  };
+};
+
 interface POSLoginProps {
   onLoginSuccess: (user: any) => void;
 }
 
 export async function fetchPOSOutlets(): Promise<any[]> {
-  const res = await fetch('/api/pos/my-outlets', { credentials: 'include' });
-  if (!res.ok) return [];
-  const data = await res.json();
-  return data.outlets || [];
+  try {
+    const res = await fetch('/api/pos/my-outlets', { credentials: 'include' });
+    if (!res.ok) return [];
+    const data = await res.json().catch(() => null);
+    return asArray(asObject(data).outlets ?? data).map(normalizeOutletLink);
+  } catch {
+    return [];
+  }
 }
 
 export function buildPOSUser(user: any, outlets: any[]) {
+  const u = asObject(user);
+  const list = Array.isArray(outlets) ? outlets : [];
+  const email = toText(u.email);
   return {
-    id: user.id,
-    authUserId: user.authUserId,
-    email: user.email,
-    name: user.name || user.email?.split('@')[0] || 'POS User',
-    outlets,
-    primaryOutlet: outlets.find((o: any) => o.is_primary) || outlets[0],
-    erpUser: user,
+    id: toText(u.id),
+    authUserId: u.authUserId ?? u.auth_user_id,
+    email,
+    name: toText(u.name) || email.split('@')[0] || 'POS User',
+    outlets: list,
+    primaryOutlet: list.find((o: any) => asObject(o).is_primary) || list[0],
+    erpUser: u,
   };
 }
 

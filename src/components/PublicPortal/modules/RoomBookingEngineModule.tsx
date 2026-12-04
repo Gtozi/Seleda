@@ -6,6 +6,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../../lib/supabase';
+import { asArray, asObject, num, toText, toTextArray } from '../shared';
 import {
   Calendar,
   Users,
@@ -116,34 +117,49 @@ const RoomBookingEngineModule: React.FC<RoomBookingEngineModuleProps> = () => {
         supabase.from('packages').select('id, name, description, price, charge_frequency'),
       ]);
 
-      const rooms = roomsRes.data || [];
-      const mappedRooms: RoomType[] = (rtRes.data || []).map((rt: any) => {
-        const matchingRooms = rooms.filter(
-          (rm: any) => rm.room_type_id === rt.id || String(rm.type || '').toLowerCase() === String(rt.name || '').toLowerCase()
+      const roomRows = asArray(roomsRes.data).map((rm: any) => {
+        const o = asObject(rm);
+        return {
+          id: toText(o.id),
+          type: toText(o.type),
+          room_type_id: toText(o.room_type_id ?? o.roomTypeId),
+          status: toText(o.status),
+        };
+      });
+      const roomTypeRows = asArray(rtRes.data);
+      const mappedRooms: RoomType[] = roomTypeRows.map((rtRaw: any, rtIdx: number) => {
+        const rt = asObject(rtRaw);
+        const rtId = toText(rt.id) || `room-type-${rtIdx}`;
+        const rtName = toText(rt.name ?? rt.title);
+        const matchingRooms = roomRows.filter(
+          rm => (rm.room_type_id && rm.room_type_id === rtId) ||
+            (rm.type && rtName && rm.type.toLowerCase() === rtName.toLowerCase())
         );
         const availableCount = matchingRooms.filter(
-          (rm: any) => !['occupied', 'out of order', 'maintenance'].includes(String(rm.status || '').toLowerCase())
+          rm => !['occupied', 'out of order', 'maintenance'].includes(rm.status.toLowerCase())
         ).length;
-        const rate = Number(rt.base_price ?? rt.rate ?? 0);
+        const rate = num(rt.base_price ?? rt.rate ?? rt.basePrice ?? rt.daily_rate ?? rt.dailyRate);
+        const totalRooms = num(rt.total_rooms ?? rt.totalRooms);
+        const features = toTextArray(rt.amenities ?? rt.features);
         return {
-          id: rt.id,
-          title: rt.name || rt.title || 'Room',
-          description: rt.description || '',
+          id: rtId,
+          title: rtName || 'Room',
+          description: toText(rt.description),
           rate,
           baseRate: rate,
-          capacity: Number(rt.max_occupancy ?? rt.capacity ?? 2),
-          available: availableCount || Number(rt.total_rooms ?? 0),
-          features: Array.isArray(rt.amenities) ? rt.amenities : [],
-          imageUrl: rt.image_url || 'https://images.unsplash.com/photo-1631049307264-da0ec9d70304?auto=format&fit=crop&q=80&w=600',
-          imageUrl2: rt.image_url_2 || null,
-          imageUrl3: rt.image_url_3 || null,
-          roomSizeSqm: rt.size_sqm || undefined,
-          bedConfiguration: rt.bed_configuration || undefined,
-          displayOrder: rt.display_order || 0,
-          totalRooms: matchingRooms.length || rt.total_rooms || 0,
-          isActive: rt.is_active !== false,
-          cancellationPolicy: rt.cancellation_policy || 'Free cancellation up to 24 hours before check-in',
-          amenities: Array.isArray(rt.amenities) ? rt.amenities : [],
+          capacity: num(rt.max_occupancy ?? rt.capacity ?? rt.maxOccupancy, 2),
+          available: availableCount || totalRooms,
+          features,
+          imageUrl: toText(rt.image_url ?? rt.imageUrl) || 'https://images.unsplash.com/photo-1631049307264-da0ec9d70304?auto=format&fit=crop&q=80&w=600',
+          imageUrl2: toText(rt.image_url_2 ?? rt.imageUrl2) || null,
+          imageUrl3: toText(rt.image_url_3 ?? rt.imageUrl3) || null,
+          roomSizeSqm: num(rt.size_sqm ?? rt.sizeSqm ?? rt.room_size_sqm, NaN) || undefined,
+          bedConfiguration: toText(rt.bed_configuration ?? rt.bedConfiguration) || undefined,
+          displayOrder: num(rt.display_order ?? rt.displayOrder),
+          totalRooms: matchingRooms.length || totalRooms,
+          isActive: rt.is_active !== false && rt.isActive !== false,
+          cancellationPolicy: toText(rt.cancellation_policy ?? rt.cancellationPolicy) || 'Free cancellation up to 24 hours before check-in',
+          amenities: features,
         };
       }).filter((r: RoomType) =>
         r.isActive !== false &&
@@ -151,13 +167,16 @@ const RoomBookingEngineModule: React.FC<RoomBookingEngineModuleProps> = () => {
       );
 
       setSearchResults(mappedRooms);
-      setLivePackages((pkgRes.data || []).map((p: any) => ({
-        id: p.id,
-        name: p.name,
-        description: p.description || '',
-        price: Number(p.price) || 0,
-        chargeFrequency: p.charge_frequency === 'daily' ? 'daily' : 'once',
-      })));
+      setLivePackages(asArray(pkgRes.data).map((pRaw: any, pIdx: number) => {
+        const p = asObject(pRaw);
+        return {
+          id: toText(p.id) || `package-${pIdx}`,
+          name: toText(p.name ?? p.title),
+          description: toText(p.description),
+          price: num(p.price),
+          chargeFrequency: toText(p.charge_frequency ?? p.chargeFrequency).toLowerCase() === 'daily' ? 'daily' as const : 'once' as const,
+        };
+      }));
     } catch (err) {
       console.error('Failed to load room booking inventory:', err);
     } finally {
@@ -269,8 +288,14 @@ const RoomBookingEngineModule: React.FC<RoomBookingEngineModuleProps> = () => {
               <select
                 value={`${searchParams.adults} Adults, ${searchParams.children} Children`}
                 onChange={(e) => {
-                  const [adults, children] = e.target.value.split(', ').map(s => parseInt(s));
-                  setSearchParams({ ...searchParams, adults, children });
+                  const parts = e.target.value.split(', ');
+                  const adults = parseInt(parts[0] ?? '', 10);
+                  const children = parseInt(parts[1] ?? '0', 10);
+                  setSearchParams({
+                    ...searchParams,
+                    adults: Number.isFinite(adults) ? adults : 2,
+                    children: Number.isFinite(children) ? children : 0,
+                  });
                 }}
                 className="w-full pl-10 pr-4 py-2 border border-stone-300 dark:border-stone-600 rounded-lg focus:ring-2 focus:ring-amber-400 outline-none dark:bg-stone-700 dark:text-white appearance-none"
               >

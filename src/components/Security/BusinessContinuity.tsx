@@ -69,6 +69,100 @@ const RESULT_TONE: Record<SecBcpExerciseResult, StatusTone> = {
   Pass: 'success', 'Issues Found': 'warning', Fail: 'danger',
 };
 
+// ── Response hardening helpers ────────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'plans', 'exercises', 'staff', 'assets', 'logs', 'risks', 'actions', 'incidents', 'alerts', 'visitors', 'patrols', 'cameras', 'keys', 'evidence', 'investigations', 'reports', 'shifts', 'events', 'cases', 'messages', 'requests', 'timeline']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null ? null : typeof v === 'object' ? null : String(v));
+
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const normalizeBcpPlan = (row: any, i: number): SecBcpPlan => {
+  const o = asObject(row);
+  const planType = toText(o.plan_type ?? o.planType);
+  const status = toText(o.status);
+  const criticality = toText(o.criticality);
+  return {
+    ...o,
+    id: toText(o.id) || `plan-${i}`,
+    title: toText(o.title),
+    plan_type: (PLAN_TYPES as readonly string[]).includes(planType) ? (planType as SecBcpPlanType) : 'Other',
+    status: (PLAN_STATUSES as readonly string[]).includes(status) ? (status as SecBcpPlanStatus) : 'Draft',
+    criticality: (CRITICALITIES as readonly string[]).includes(criticality) ? (criticality as SecPriority) : 'Medium',
+    owner: nullableText(o.owner),
+    scope: nullableText(o.scope),
+    activation_trigger: nullableText(o.activation_trigger ?? o.activationTrigger),
+    recovery_steps: nullableText(o.recovery_steps ?? o.recoverySteps),
+    rto_hours: numOrNull(o.rto_hours ?? o.rtoHours),
+    rpo_hours: numOrNull(o.rpo_hours ?? o.rpoHours),
+    version: toText(o.version) || '1.0',
+    last_tested: nullableText(o.last_tested ?? o.lastTested),
+    next_test_due: nullableText(o.next_test_due ?? o.nextTestDue),
+    review_date: nullableText(o.review_date ?? o.reviewDate),
+    created_by: nullableText(o.created_by ?? o.createdBy),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SecBcpPlan;
+};
+
+const normalizeBcpExercise = (row: any, i: number): SecBcpExercise => {
+  const o = asObject(row);
+  const exType = toText(o.exercise_type ?? o.exerciseType);
+  const status = toText(o.status);
+  const result = toText(o.result);
+  const plans = o.sec_bcp_plans && typeof o.sec_bcp_plans === 'object' ? o.sec_bcp_plans : null;
+  return {
+    ...o,
+    id: toText(o.id) || `exercise-${i}`,
+    plan_id: toText(o.plan_id ?? o.planId),
+    exercise_type: (EXERCISE_TYPES as readonly string[]).includes(exType) ? (exType as SecBcpExerciseType) : 'Review',
+    title: toText(o.title),
+    status: (EXERCISE_STATUSES as readonly string[]).includes(status) ? (status as SecBcpExerciseStatus) : 'Scheduled',
+    result: (EXERCISE_RESULTS as readonly string[]).includes(result) ? (result as SecBcpExerciseResult) : null,
+    conducted_by: nullableText(o.conducted_by ?? o.conductedBy),
+    scheduled_at: nullableText(o.scheduled_at ?? o.scheduledAt),
+    completed_at: nullableText(o.completed_at ?? o.completedAt),
+    participants: numOrNull(o.participants),
+    findings: nullableText(o.findings),
+    created_by: nullableText(o.created_by ?? o.createdBy),
+    created_at: toText(o.created_at),
+    sec_bcp_plans: plans ? { title: toText((plans as any).title) } : null,
+  } as SecBcpExercise;
+};
+
+const normalizeBcpDetail = (raw: any): SecBcpPlanDetail | null => {
+  const o = asObject(raw);
+  const p = o.plan ?? o;
+  if (!p || typeof p !== 'object') return null;
+  return {
+    ...o,
+    plan: normalizeBcpPlan(p, 0),
+    exercises: asArray(o.exercises).map((x, i) => normalizeBcpExercise(x, i)),
+  } as SecBcpPlanDetail;
+};
+
+const normalizeStaffRow = (row: any, i: number): SecStaff => {
+  const o = asObject(row);
+  return { ...o, id: toText(o.id) || `staff-${i}`, name: toText(o.name), role: toText(o.role) } as SecStaff;
+};
+
 // ── UI helpers ───────────────────────────────────────────────────────────
 
 const inputClass =
@@ -105,7 +199,8 @@ function fmtDateTime(iso: string | null | undefined): string {
 
 function testOverdue(nextTestDue: string | null | undefined): boolean {
   if (!nextTestDue) return false;
-  return new Date(nextTestDue) < new Date();
+  const t = new Date(nextTestDue).getTime();
+  return !isNaN(t) && t < Date.now();
 }
 
 function fmtHours(h: number | null | undefined): string {
@@ -218,9 +313,9 @@ const BusinessContinuity: React.FC = () => {
         fetchSecBcpExercises(currentPropertyId),
         fetchSecStaff(currentPropertyId),
       ]);
-      setPlans(p);
-      setExercises(e);
-      setStaff(s);
+      setPlans(asArray(p).map((x, i) => normalizeBcpPlan(x, i)));
+      setExercises(asArray(e).map((x, i) => normalizeBcpExercise(x, i)));
+      setStaff(asArray(s).map((x, i) => normalizeStaffRow(x, i)));
     } catch (e2: any) {
       setError(e2?.message || 'Failed to load continuity data');
     } finally {
@@ -231,7 +326,8 @@ const BusinessContinuity: React.FC = () => {
   const loadDetail = useCallback(async (id: string) => {
     setDetailLoading(true);
     try {
-      setDetail(await fetchSecBcpPlan(id));
+      const detail = normalizeBcpDetail(await fetchSecBcpPlan(id));
+      if (detail) setDetail(detail);
     } catch (e: any) {
       addNotification(e?.message || 'Failed to load plan detail', 'warning', 'Security');
     } finally {
@@ -267,10 +363,10 @@ const BusinessContinuity: React.FC = () => {
       const matchesStatus = filterStatus === 'all' || p.status === filterStatus;
       const matchesType = filterType === 'all' || p.plan_type === filterType;
       const matchesSearch = !q ||
-        p.id.toLowerCase().includes(q) ||
-        p.title.toLowerCase().includes(q) ||
-        (p.scope?.toLowerCase().includes(q) ?? false) ||
-        (p.owner?.toLowerCase().includes(q) ?? false);
+        toText(p.id).toLowerCase().includes(q) ||
+        toText(p.title).toLowerCase().includes(q) ||
+        toText(p.scope).toLowerCase().includes(q) ||
+        toText(p.owner).toLowerCase().includes(q);
       return matchesStatus && matchesType && matchesSearch;
     });
   }, [plans, filterStatus, filterType, search]);
@@ -281,10 +377,10 @@ const BusinessContinuity: React.FC = () => {
       const matchesStatus = exFilterStatus === 'all' || e.status === exFilterStatus;
       const matchesType = exFilterType === 'all' || e.exercise_type === exFilterType;
       const matchesSearch = !q ||
-        e.id.toLowerCase().includes(q) ||
-        e.title.toLowerCase().includes(q) ||
-        (e.sec_bcp_plans?.title?.toLowerCase().includes(q) ?? false) ||
-        (e.conducted_by?.toLowerCase().includes(q) ?? false);
+        toText(e.id).toLowerCase().includes(q) ||
+        toText(e.title).toLowerCase().includes(q) ||
+        toText(e.sec_bcp_plans?.title).toLowerCase().includes(q) ||
+        toText(e.conducted_by).toLowerCase().includes(q);
       return matchesStatus && matchesType && matchesSearch;
     });
   }, [exercises, exFilterStatus, exFilterType, exSearch]);
@@ -339,13 +435,19 @@ const BusinessContinuity: React.FC = () => {
       };
       if (editingPlan) {
         const res = await updateSecBcpPlan(editingPlan.id, payload);
-        setPlans(prev => prev.map(p => (p.id === editingPlan.id ? res.plan : p)));
-        if (detail?.plan.id === editingPlan.id) loadDetail(editingPlan.id);
-        addNotification(`Plan ${editingPlan.id} updated`, 'task', 'Security');
+        const updated = res?.plan ? normalizeBcpPlan(res.plan, 0) : null;
+        if (updated) {
+          setPlans(prev => (Array.isArray(prev) ? prev.map(p => (p.id === editingPlan.id ? updated : p)) : prev));
+          if (detail?.plan.id === editingPlan.id) loadDetail(editingPlan.id);
+          addNotification(`Plan ${toText(editingPlan.id)} updated`, 'task', 'Security');
+        }
       } else {
-        const created = await createSecBcpPlan({ propertyId: currentPropertyId, ...payload });
-        setPlans(prev => [created, ...prev]);
-        addNotification(`Plan registered — ${created.id}`, 'task', 'Security');
+        const createdRaw = await createSecBcpPlan({ propertyId: currentPropertyId, ...payload });
+        const created = createdRaw ? normalizeBcpPlan(createdRaw, 0) : null;
+        if (created) {
+          setPlans(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
+          addNotification(`Plan registered — ${toText(created.id)}`, 'task', 'Security');
+        }
       }
       setShowPlanForm(false);
       setEditingPlan(null);
@@ -360,7 +462,8 @@ const BusinessContinuity: React.FC = () => {
     setActingOn(p.id);
     try {
       const res = await updateSecBcpPlan(p.id, patch);
-      setPlans(prev => prev.map(x => (x.id === p.id ? res.plan : x)));
+      const updated = res?.plan ? normalizeBcpPlan(res.plan, 0) : null;
+      if (updated) setPlans(prev => (Array.isArray(prev) ? prev.map(x => (x.id === p.id ? updated : x)) : prev));
       if (detail?.plan.id === p.id) loadDetail(p.id);
       addNotification(toast || `Plan ${p.id} updated`, 'task', 'Security');
     } catch (e: any) {
@@ -375,7 +478,7 @@ const BusinessContinuity: React.FC = () => {
     setActingOn(deletePlanTarget.id);
     try {
       await deleteSecBcpPlan(deletePlanTarget.id);
-      setPlans(prev => prev.filter(p => p.id !== deletePlanTarget.id));
+      setPlans(prev => (Array.isArray(prev) ? prev.filter(p => p.id !== deletePlanTarget.id) : prev));
       if (detail?.plan.id === deletePlanTarget.id) setDetail(null);
       addNotification(`Plan ${deletePlanTarget.id} removed`, 'task', 'Security');
       setDeletePlanTarget(null);
@@ -405,7 +508,7 @@ const BusinessContinuity: React.FC = () => {
     }
     setSubmitting(true);
     try {
-      const created = await createSecBcpExercise(exercisePlanId, {
+      const createdRaw = await createSecBcpExercise(exercisePlanId, {
         propertyId: currentPropertyId,
         exerciseType: exerciseForm.exerciseType,
         title: exerciseForm.title.trim(),
@@ -413,9 +516,12 @@ const BusinessContinuity: React.FC = () => {
         scheduledAt: exerciseForm.scheduledAt || null,
         findings: exerciseForm.findings || null,
       });
-      setExercises(prev => [created, ...prev]);
-      if (detail?.plan.id === exercisePlanId) loadDetail(exercisePlanId);
-      addNotification(`Exercise scheduled — ${created.id}`, 'task', 'Security');
+      const created = createdRaw ? normalizeBcpExercise(createdRaw, 0) : null;
+      if (created) {
+        setExercises(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
+        if (detail?.plan.id === exercisePlanId) loadDetail(exercisePlanId);
+        addNotification(`Exercise scheduled — ${toText(created.id)}`, 'task', 'Security');
+      }
       setShowExerciseForm(false);
     } catch (e: any) {
       addNotification(e?.message || 'Failed to schedule exercise', 'warning', 'Security');
@@ -428,7 +534,8 @@ const BusinessContinuity: React.FC = () => {
     setActingOn(ex.id);
     try {
       const res = await updateSecBcpExercise(ex.id, patch);
-      setExercises(prev => prev.map(x => (x.id === ex.id ? res.exercise : x)));
+      const updated = res?.exercise ? normalizeBcpExercise(res.exercise, 0) : null;
+      if (updated) setExercises(prev => (Array.isArray(prev) ? prev.map(x => (x.id === ex.id ? updated : x)) : prev));
       if (detail?.plan.id === ex.plan_id) loadDetail(ex.plan_id);
       if (patch.status === 'Completed') await load(); // plan test dates changed
       addNotification(toast || `Exercise ${ex.id} updated`, 'task', 'Security');
@@ -456,7 +563,8 @@ const BusinessContinuity: React.FC = () => {
         participants: exParticipants === '' ? null : parseInt(exParticipants),
         findings: exFindings || null,
       });
-      setExercises(prev => prev.map(x => (x.id === completeTarget.id ? res.exercise : x)));
+      const updated = res?.exercise ? normalizeBcpExercise(res.exercise, 0) : null;
+      if (updated) setExercises(prev => (Array.isArray(prev) ? prev.map(x => (x.id === completeTarget.id ? updated : x)) : prev));
       await load(); // plan last_tested / next_test_due updated server-side
       if (detail?.plan.id === completeTarget.plan_id) await loadDetail(completeTarget.plan_id);
       addNotification(`Exercise ${completeTarget.id} completed — ${exResult}`, 'task', 'Security');
@@ -473,7 +581,7 @@ const BusinessContinuity: React.FC = () => {
     setActingOn(deleteExerciseTarget.id);
     try {
       await deleteSecBcpExercise(deleteExerciseTarget.id);
-      setExercises(prev => prev.filter(x => x.id !== deleteExerciseTarget.id));
+      setExercises(prev => (Array.isArray(prev) ? prev.filter(x => x.id !== deleteExerciseTarget.id) : prev));
       if (detail?.plan.id === deleteExerciseTarget.plan_id) loadDetail(deleteExerciseTarget.plan_id);
       addNotification(`Exercise ${deleteExerciseTarget.id} removed`, 'task', 'Security');
       setDeleteExerciseTarget(null);
@@ -592,7 +700,7 @@ const BusinessContinuity: React.FC = () => {
                     </div>
                   </div>,
                   <Badge tone="neutral">{p.plan_type}</Badge>,
-                  <Badge tone={CRIT_TONE[p.criticality]}>{p.criticality}</Badge>,
+                  <Badge tone={CRIT_TONE[p.criticality] || 'neutral'}>{p.criticality}</Badge>,
                   <span className="font-mono text-xs">{fmtHours(p.rto_hours)} / {fmtHours(p.rpo_hours)}</span>,
                   <select
                     value={p.status}
@@ -681,7 +789,7 @@ const BusinessContinuity: React.FC = () => {
                       </button>
                     )}
                   </div>,
-                  ex.result ? <Badge tone={RESULT_TONE[ex.result]}>{ex.result}</Badge> : <span className="text-xs text-slate-400">—</span>,
+                  ex.result ? <Badge tone={RESULT_TONE[ex.result] || 'neutral'}>{ex.result}</Badge> : <span className="text-xs text-slate-400">—</span>,
                   <div className="inline-flex gap-2">
                     <button onClick={() => setDeleteExerciseTarget(ex)} disabled={actingOn === ex.id} className="p-1 text-slate-400 hover:text-[var(--color-danger)]" title="Delete">
                       {actingOn === ex.id ? <Loader2 size={14} className="animate-spin" /> : <Trash2 className="w-4 h-4" />}
@@ -755,7 +863,7 @@ const BusinessContinuity: React.FC = () => {
                 placeholder="Select or type owner"
               />
               <datalist id="sec-bcp-owners">
-                {staff.map(s => <option key={s.id} value={s.name}>{s.role}</option>)}
+                {staff.map(s => <option key={toText(s.id)} value={toText(s.name)}>{toText(s.role)}</option>)}
               </datalist>
             </Field>
             <Field label="Next Test Due">
@@ -783,11 +891,11 @@ const BusinessContinuity: React.FC = () => {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Status</p>
-                <Badge tone={PLAN_STATUS_TONE[detail.plan.status]}>{detail.plan.status}</Badge>
+                <Badge tone={PLAN_STATUS_TONE[detail.plan.status] || 'neutral'}>{detail.plan.status}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Criticality</p>
-                <Badge tone={CRIT_TONE[detail.plan.criticality]}>{detail.plan.criticality}</Badge>
+                <Badge tone={CRIT_TONE[detail.plan.criticality] || 'neutral'}>{detail.plan.criticality}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">RTO / RPO</p>
@@ -881,7 +989,7 @@ const BusinessContinuity: React.FC = () => {
                 <History className="w-4 h-4 text-[var(--color-accent-operations)]" /> Exercise History
               </h4>
               <div className="space-y-0 max-h-64 overflow-y-auto">
-                {detail.exercises.map((ex, idx) => (
+                {asArray(detail.exercises).map((ex, idx) => (
                   <div key={ex.id} className="flex gap-3">
                     <div className="flex flex-col items-center">
                       <span className={`mt-1.5 inline-block w-2.5 h-2.5 rounded-full shrink-0 ${
@@ -893,8 +1001,8 @@ const BusinessContinuity: React.FC = () => {
                       <div className="flex items-center gap-2 flex-wrap">
                         <p className="text-sm font-medium text-slate-900 dark:text-white">{ex.title}</p>
                         <Badge tone="neutral">{ex.exercise_type}</Badge>
-                        <Badge tone={EXERCISE_STATUS_TONE[ex.status]}>{ex.status}</Badge>
-                        {ex.result && <Badge tone={RESULT_TONE[ex.result]}>{ex.result}</Badge>}
+                        <Badge tone={EXERCISE_STATUS_TONE[ex.status] || 'neutral'}>{ex.status}</Badge>
+                        {ex.result && <Badge tone={RESULT_TONE[ex.result] || 'neutral'}>{ex.result}</Badge>}
                       </div>
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-slate-400 mt-0.5">
                         <span className="font-mono">{ex.id}</span>
@@ -951,7 +1059,7 @@ const BusinessContinuity: React.FC = () => {
                 placeholder="Select or type conductor"
               />
               <datalist id="sec-bcp-conductors">
-                {staff.map(s => <option key={s.id} value={s.name}>{s.role}</option>)}
+                {staff.map(s => <option key={toText(s.id)} value={toText(s.name)}>{toText(s.role)}</option>)}
               </datalist>
             </Field>
             <Field label="Scheduled At">

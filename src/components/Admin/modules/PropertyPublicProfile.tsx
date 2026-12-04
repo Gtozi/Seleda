@@ -11,6 +11,7 @@ import StatCard from '../../FrontOffice/StatCard';
 import { PageHeader, SectionCard, Badge } from '../../FrontOffice/ui';
 import { card, button } from '../../FrontOffice/brandTheme';
 import { adminAuthHeaders } from '../shared/ResourceManager';
+import { asArray, asObject, toText, nullableText, toTextArray, num } from '../shared/apiSafety';
 
 interface PropertyRow {
   id: string;
@@ -54,6 +55,43 @@ const toDraft = (p: PropertyRow): Draft => ({
 
 const splitList = (v: string) => Array.from(new Set(v.split(',').map(s => s.trim()).filter(Boolean)));
 const authHeaders = adminAuthHeaders;
+
+const normalizeProperty = (p: any, i: number): PropertyRow => {
+  const o = asObject(p);
+  const meta = asObject(o.metadata);
+  const addr = asObject(o.address);
+  const star = num(o.star_rating ?? o.starRating, NaN);
+  return {
+    ...o,
+    id: toText(o.id) || `prop-${i}`,
+    property_name: toText(o.property_name ?? o.name ?? o.propertyName),
+    property_code: toText(o.property_code ?? o.code),
+    property_type: nullableText(o.property_type ?? o.type),
+    star_rating: Number.isFinite(star) ? Math.min(5, Math.max(0, Math.round(star))) : null,
+    contact_email: nullableText(o.contact_email ?? o.contactEmail ?? o.email),
+    contact_phone: nullableText(o.contact_phone ?? o.contactPhone ?? o.phone),
+    address: Object.keys(addr).length
+      ? { street: toText(addr.street), city: toText(addr.city), country: toText(addr.country) }
+      : null,
+    metadata: Object.keys(meta).length ? ({
+      description: toText(meta.description),
+      imageUrl: toText(meta.imageUrl ?? meta.image_url ?? meta.photo ?? meta.photoUrl),
+      amenities: toTextArray(meta.amenities),
+      facilities: toTextArray(meta.facilities),
+      website: toText(meta.website),
+    } as PropertyRow['metadata']) : null,
+  } as PropertyRow;
+};
+
+const normalizePublicPage = (s: any): PublicPageDraft => {
+  const o = asObject(s);
+  const out: PublicPageDraft = { ...EMPTY_PUBLIC_PAGE };
+  (Object.keys(EMPTY_PUBLIC_PAGE) as (keyof PublicPageDraft)[]).forEach(k => {
+    const v = o[k];
+    (out as any)[k] = v == null ? EMPTY_PUBLIC_PAGE[k] : toText(v);
+  });
+  return out;
+};
 
 const inputCls = 'w-full bg-slate-50 dark:bg-slate-950 border border-gray-200 dark:border-slate-700 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[var(--color-accent-operations)]';
 const labelCls = 'text-xs font-medium text-gray-600 dark:text-gray-400 block mb-1.5';
@@ -112,14 +150,18 @@ const PropertyPublicProfile: React.FC<{ embedded?: boolean }> = ({ embedded }) =
     try {
       const res = await fetch('/api/sales/public-page', { credentials: 'include', headers: authHeaders() });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || 'Failed to load public page settings');
-      if (json.settings) {
-        const nextPage: PublicPageDraft = { ...EMPTY_PUBLIC_PAGE, ...json.settings };
+      if (!res.ok) throw new Error(toText(asObject(json).error) || 'Failed to load public page settings');
+      const settings = asObject(json).settings;
+      if (settings && typeof settings === 'object') {
+        const nextPage = normalizePublicPage(settings);
         setPageInitial(nextPage);
         setPageDraft(nextPage);
       }
-      setTenantInfo(json.tenant || null);
-      const list: PropertyRow[] = json.properties || [];
+      const t = asObject(asObject(json).tenant);
+      setTenantInfo((toText(t.id) || toText(t.name) || toText(t.code))
+        ? { id: toText(t.id), name: toText(t.name ?? t.tenant_name ?? t.tenantName), code: toText(t.code ?? t.tenant_code ?? t.tenantCode) }
+        : null);
+      const list = asArray(asObject(json).properties ?? json).map(normalizeProperty);
       setProperties(list);
       setSelectedId(prev => prev || list[0]?.id || '');
     } catch (e: any) {
@@ -168,8 +210,8 @@ const PropertyPublicProfile: React.FC<{ embedded?: boolean }> = ({ embedded }) =
         body: JSON.stringify(pageDraft),
       });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || 'Failed to save public page');
-      const saved: PublicPageDraft = { ...EMPTY_PUBLIC_PAGE, ...(json.settings || pageDraft) };
+      if (!res.ok) throw new Error(toText(asObject(json).error) || 'Failed to save public page');
+      const saved = normalizePublicPage(asObject(json).settings && typeof asObject(json).settings === 'object' ? asObject(json).settings : pageDraft);
       setPageInitial(saved);
       setPageDraft(saved);
       setMessage({ type: 'ok', text: 'Subdomain public page saved — changes are live on the public website.' });
@@ -214,8 +256,9 @@ const PropertyPublicProfile: React.FC<{ embedded?: boolean }> = ({ embedded }) =
         }),
       });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || 'Failed to save');
-      setProperties(list => list.map(p => (p.id === selected.id ? { ...p, ...json.property } : p)));
+      if (!res.ok) throw new Error(toText(asObject(json).error) || 'Failed to save');
+      const respProp = asObject(asObject(json).property);
+      setProperties(list => list.map(p => (p.id === selected.id ? normalizeProperty({ ...p, ...respProp, id: selected.id }, 0) : p)));
       setMessage({ type: 'ok', text: 'Saved — the public website updates within seconds.' });
     } catch (err: any) {
       setMessage({ type: 'error', text: err.message || 'Failed to save' });

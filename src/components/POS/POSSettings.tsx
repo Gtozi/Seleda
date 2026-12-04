@@ -23,6 +23,79 @@ import {
 } from 'lucide-react';
 import { useERP } from '../../context/ERPContext';
 
+// ── API response normalization helpers ─────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of [
+      'data', 'items', 'records', 'rows', 'results',
+      'printers', 'payment_terminals', 'terminals', 'taxes', 'additional',
+    ]) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const PRINTER_TYPES = ['kitchen', 'receipt', 'bar'] as const;
+const normalizePrinter = (p: any, i: number): Printer => {
+  const o = asObject(p);
+  const type = toText(o.type);
+  return {
+    id: toText(o.id) || `printer-${i}`,
+    name: toText(o.name),
+    type: (PRINTER_TYPES as readonly string[]).includes(type) ? (type as Printer['type']) : 'receipt',
+    station: toText(o.station) || undefined,
+    ip_address: toText(o.ip_address ?? o.ipAddress) || undefined,
+    is_active: !!o.is_active,
+  };
+};
+
+const normalizeTerminal = (t: any, i: number): PaymentTerminal => {
+  const o = asObject(t);
+  return {
+    id: toText(o.id) || `terminal-${i}`,
+    type: toText(o.type) || 'card',
+    model: toText(o.model),
+    serial_number: toText(o.serial_number ?? o.serialNumber) || undefined,
+    is_active: !!o.is_active,
+  };
+};
+
+const rateOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const normalizeEffectiveTax = (v: any): EffectiveTaxRates => {
+  const o = asObject(v);
+  return {
+    vat: rateOrNull(o.vat ?? o.vat_rate ?? o.vatRate ?? o.valueAddedTax),
+    serviceCharge: rateOrNull(o.serviceCharge ?? o.service_charge ?? o.serviceChargeRate),
+    additional: asArray(o.additional ?? o.additionalTaxes ?? o.taxes).map((t: any, i: number) => {
+      const r = asObject(t);
+      return {
+        code: toText(r.code) || `tax-${i}`,
+        name: toText(r.name),
+        taxType: toText(r.taxType ?? r.tax_type),
+        rate: num(r.rate ?? r.rate_percent ?? r.percent),
+        calcBase: toText(r.calcBase ?? r.calc_base) || undefined,
+      };
+    }),
+  };
+};
+
 interface POSSettingsProps {
   outletId?: string;
   outletName?: string;
@@ -109,27 +182,70 @@ export default function POSSettings({ outletId, outletName }: POSSettingsProps) 
         fetch('/api/pos/hardware/payment-terminals', opts),
         fetch('/api/admin/control/runtime/tax-rates?appliesTo=f%26b', opts),
       ]);
-      if (printersRes.ok) setPrinters(await printersRes.json());
-      if (terminalsRes.ok) setPaymentTerminals(await terminalsRes.json());
-      if (taxRes.ok) setEffectiveTax(await taxRes.json());
+      if (printersRes.ok) setPrinters(asArray(await printersRes.json().catch(() => [])).map(normalizePrinter));
+      if (terminalsRes.ok) setPaymentTerminals(asArray(await terminalsRes.json().catch(() => [])).map(normalizeTerminal));
+      if (taxRes.ok) setEffectiveTax(normalizeEffectiveTax(await taxRes.json().catch(() => null)));
 
       // Load the outlet record — general fields + persisted settings jsonb
       if (outletId) {
         const outletRes = await fetch(`/api/pos/outlets/${outletId}`, opts);
         if (outletRes.ok) {
-          const outlet = await outletRes.json();
-          setGeneralSettings(prev => ({
-            ...prev,
-            outletName: outlet.name || prev.outletName,
-            serviceChargePercent: outlet.default_service_charge ?? prev.serviceChargePercent,
-            operatingHours: {
-              open: outlet.operating_hours?.open || prev.operatingHours.open,
-              close: outlet.operating_hours?.close || prev.operatingHours.close,
-            },
-            ...(outlet.settings?.general || {}),
-          }));
-          if (outlet.settings?.display) setDisplaySettings(prev => ({ ...prev, ...outlet.settings.display }));
-          if (outlet.settings?.paymentMethods) setEnabledPaymentMethods(prev => ({ ...prev, ...outlet.settings.paymentMethods }));
+          const outlet = asObject(await outletRes.json().catch(() => null));
+          const outletSettings = asObject(outlet.settings);
+          const savedGeneral = asObject(outletSettings.general);
+          const savedDisplay = asObject(outletSettings.display);
+          const savedPaymentMethods = asObject(outletSettings.paymentMethods ?? outletSettings.payment_methods);
+          const operatingHours = asObject(outlet.operating_hours ?? outlet.operatingHours);
+
+          setGeneralSettings(prev => {
+            const merged = {
+              ...prev,
+              outletName: toText(outlet.name) || prev.outletName,
+              serviceChargePercent: outlet.default_service_charge != null
+                ? num(outlet.default_service_charge)
+                : prev.serviceChargePercent,
+              operatingHours: {
+                open: toText(operatingHours.open) || prev.operatingHours.open,
+                close: toText(operatingHours.close) || prev.operatingHours.close,
+              },
+              ...savedGeneral,
+            };
+            const moh = asObject(merged.operatingHours);
+            return {
+              ...merged,
+              defaultTipPercent: num(merged.defaultTipPercent),
+              serviceChargePercent: num(merged.serviceChargePercent),
+              operatingHours: {
+                open: toText(moh.open) || prev.operatingHours.open,
+                close: toText(moh.close) || prev.operatingHours.close,
+              },
+            };
+          });
+
+          if (Object.keys(savedDisplay).length > 0) {
+            setDisplaySettings(prev => ({
+              ...prev,
+              ...savedDisplay,
+              showImages: typeof savedDisplay.showImages === 'boolean' ? savedDisplay.showImages : prev.showImages,
+              showQuickActions: typeof savedDisplay.showQuickActions === 'boolean' ? savedDisplay.showQuickActions : prev.showQuickActions,
+              gridColumns: [3, 4, 5, 6].includes(num(savedDisplay.gridColumns)) ? num(savedDisplay.gridColumns) : prev.gridColumns,
+              fontSize: ['small', 'medium', 'large'].includes(toText(savedDisplay.fontSize))
+                ? (toText(savedDisplay.fontSize) as 'small' | 'medium' | 'large')
+                : prev.fontSize,
+              theme: ['light', 'dark'].includes(toText(savedDisplay.theme))
+                ? (toText(savedDisplay.theme) as 'light' | 'dark')
+                : prev.theme,
+            }));
+          }
+
+          if (Object.keys(savedPaymentMethods).length > 0) {
+            setEnabledPaymentMethods(prev => ({
+              cash: typeof savedPaymentMethods.cash === 'boolean' ? savedPaymentMethods.cash : prev.cash,
+              card: typeof savedPaymentMethods.card === 'boolean' ? savedPaymentMethods.card : prev.card,
+              mobile: typeof savedPaymentMethods.mobile === 'boolean' ? savedPaymentMethods.mobile : prev.mobile,
+              roomCharge: typeof savedPaymentMethods.roomCharge === 'boolean' ? savedPaymentMethods.roomCharge : prev.roomCharge,
+            }));
+          }
         }
       }
     } catch (error) {
@@ -142,11 +258,49 @@ export default function POSSettings({ outletId, outletName }: POSSettingsProps) 
     // Restore locally persisted UI preferences
     try {
       const g = localStorage.getItem('pos_general_settings');
-      if (g) setGeneralSettings(prev => ({ ...prev, ...JSON.parse(g) }));
+      if (g) {
+        const patch = asObject(JSON.parse(g));
+        setGeneralSettings(prev => {
+          const merged = { ...prev, ...patch };
+          const moh = asObject(merged.operatingHours);
+          return {
+            ...merged,
+            defaultTipPercent: num(merged.defaultTipPercent),
+            serviceChargePercent: num(merged.serviceChargePercent),
+            operatingHours: {
+              open: toText(moh.open) || prev.operatingHours.open,
+              close: toText(moh.close) || prev.operatingHours.close,
+            },
+          };
+        });
+      }
       const d = localStorage.getItem('pos_display_settings');
-      if (d) setDisplaySettings(prev => ({ ...prev, ...JSON.parse(d) }));
+      if (d) {
+        const patch = asObject(JSON.parse(d));
+        setDisplaySettings(prev => ({
+          ...prev,
+          ...patch,
+          showImages: typeof patch.showImages === 'boolean' ? patch.showImages : prev.showImages,
+          showQuickActions: typeof patch.showQuickActions === 'boolean' ? patch.showQuickActions : prev.showQuickActions,
+          gridColumns: [3, 4, 5, 6].includes(num(patch.gridColumns)) ? num(patch.gridColumns) : prev.gridColumns,
+          fontSize: ['small', 'medium', 'large'].includes(toText(patch.fontSize))
+            ? (toText(patch.fontSize) as 'small' | 'medium' | 'large')
+            : prev.fontSize,
+          theme: ['light', 'dark'].includes(toText(patch.theme))
+            ? (toText(patch.theme) as 'light' | 'dark')
+            : prev.theme,
+        }));
+      }
       const p = localStorage.getItem('pos_payment_methods');
-      if (p) setEnabledPaymentMethods(prev => ({ ...prev, ...JSON.parse(p) }));
+      if (p) {
+        const patch = asObject(JSON.parse(p));
+        setEnabledPaymentMethods(prev => ({
+          cash: typeof patch.cash === 'boolean' ? patch.cash : prev.cash,
+          card: typeof patch.card === 'boolean' ? patch.card : prev.card,
+          mobile: typeof patch.mobile === 'boolean' ? patch.mobile : prev.mobile,
+          roomCharge: typeof patch.roomCharge === 'boolean' ? patch.roomCharge : prev.roomCharge,
+        }));
+      }
     } catch { /* ignore corrupt stored prefs */ }
   }, [fetchConfig]);
 
@@ -158,8 +312,8 @@ export default function POSSettings({ outletId, outletName }: POSSettingsProps) 
       body: JSON.stringify(body),
     });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || `Request failed (${res.status})`);
+      const err = asObject(await res.json().catch(() => ({})));
+      throw new Error(toText(err.error) || `Request failed (${res.status})`);
     }
     return res.json();
   };
@@ -229,8 +383,8 @@ export default function POSSettings({ outletId, outletName }: POSSettingsProps) 
           }),
         });
         if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.error || `Save failed (${res.status})`);
+          const err = asObject(await res.json().catch(() => ({})));
+          throw new Error(toText(err.error) || `Save failed (${res.status})`);
         }
       }
 

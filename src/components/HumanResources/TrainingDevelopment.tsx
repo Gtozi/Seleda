@@ -75,6 +75,85 @@ const CERT_COLOR_TONE: Record<string, statusTone.StatusTone> = {
   blue: 'info',
 };
 
+const SESSION_STATUSES = ['Upcoming', 'Open', 'Full', 'Completed', 'Cancelled'] as const;
+const CERT_COLORS = ['emerald', 'rose', 'indigo', 'amber', 'blue'] as const;
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const key of ['data', 'items', 'records', 'rows', 'results', 'sessions', 'certifications', 'training']) {
+      if (Array.isArray(v[key])) return v[key];
+    }
+    for (const key of Object.keys(v)) {
+      if (Array.isArray(v[key])) return v[key];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s === '' ? null : s;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableNum = (v: any): number | null =>
+  v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v);
+
+const pickEnum = (v: any, allowed: readonly string[], fallback: string): string => {
+  const s = toText(v).toLowerCase();
+  const match = allowed.find((a) => a.toLowerCase() === s);
+  return match || fallback;
+};
+
+const normalizeStats = (v: any): Stats => {
+  const o = asObject(v);
+  return {
+    coursesActive: num(o.coursesActive ?? o.courses_active),
+    coursesCompleted: num(o.coursesCompleted ?? o.courses_completed),
+    staffCertified: num(o.staffCertified ?? o.staff_certified),
+    certificationsDue: num(o.certificationsDue ?? o.certifications_due),
+    skillsIndex: toText(o.skillsIndex ?? o.skills_index) || '0.0/5',
+    sessionCount: num(o.sessionCount ?? o.session_count),
+    certCount: num(o.certCount ?? o.cert_count),
+  };
+};
+
+const normalizeSession = (v: any, i = 0): TrainingSession => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `session-${i}`,
+    title: toText(o.title ?? o.name ?? o.subject) || 'Untitled Session',
+    type: toText(o.type ?? o.category ?? o.training_type) || 'Training',
+    staff_count: num(o.staff_count ?? o.staffCount ?? o.attendees),
+    session_date: nullableText(o.session_date ?? o.sessionDate ?? o.date),
+    status: pickEnum(o.status, SESSION_STATUSES, 'Upcoming'),
+  } as TrainingSession;
+};
+
+const normalizeCertification = (v: any, i = 0): Certification => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `certification-${i}`,
+    label: toText(o.label ?? o.name ?? o.title) || 'Certification',
+    status_text: toText(o.status_text ?? o.statusText ?? o.status) || 'Pending',
+    rate: nullableNum(o.rate),
+    target: nullableNum(o.target),
+    color: pickEnum(o.color, CERT_COLORS, 'emerald'),
+  } as Certification;
+};
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -116,7 +195,7 @@ const TrainingDevelopment = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/training/statistics/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setStats(await res.json());
+      if (res.ok) setStats(normalizeStats(await res.json()));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -126,7 +205,7 @@ const TrainingDevelopment = () => {
       const params = new URLSearchParams();
       if (statusFilter !== 'All') params.append('status', statusFilter);
       const res = await fetch(`/api/hr-portal/training/sessions/${currentPropertyId}?${params.toString()}`, { headers: authHeaders() });
-      if (res.ok) setSessions(((await res.json()) as { sessions: TrainingSession[] }).sessions || []);
+      if (res.ok) setSessions(asArray(await res.json()).map((s, i) => normalizeSession(s, i)));
     } catch { /* non-fatal */ }
   }, [currentPropertyId, statusFilter]);
 
@@ -134,7 +213,7 @@ const TrainingDevelopment = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/training/certifications/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setCertifications(((await res.json()) as { certifications: Certification[] }).certifications || []);
+      if (res.ok) setCertifications(asArray(await res.json()).map((c, i) => normalizeCertification(c, i)));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -230,6 +309,7 @@ const TrainingDevelopment = () => {
   const formatDate = (d: string | null) => {
     if (!d) return '—';
     const date = new Date(d);
+    if (Number.isNaN(date.getTime())) return '—';
     return date.toLocaleDateString('en-US', { month: 'short', day: '2-digit' });
   };
 

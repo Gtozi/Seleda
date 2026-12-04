@@ -110,6 +110,132 @@ const READINESS_TONE: Record<string, statusTone.StatusTone> = { 'Ready Now': 'su
 const RISK_TONE: Record<string, statusTone.StatusTone> = { Low: 'success', Medium: 'warning', High: 'danger' };
 const MOBILITY_TONE: Record<string, statusTone.StatusTone> = { Completed: 'success', Approved: 'accent', 'In Progress': 'warning', Rejected: 'danger' };
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'paths', 'talent', 'plans', 'succession', 'mobility', 'levels', 'successors']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const nullableText = (v: any): string | null => { const t = toText(v); return t ? t : null; };
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const toTextArray = (v: any): string[] =>
+  asArray(v).map((s) => toText(s)).filter(Boolean);
+
+const POTENTIALS = ['High', 'Medium', 'Low'] as const;
+const READINESSES = ['Ready Now', 'Ready in 6-12 Months', 'Ready in 1-2 Years', 'Ready in 2-3 Years'] as const;
+const RISKS = ['Low', 'Medium', 'High'] as const;
+const SUCC_STATUSES = ['Primary', 'Backup'] as const;
+const MOBILITY_STATUSES = ['In Progress', 'Approved', 'Completed', 'Rejected'] as const;
+
+const pick = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const t = toText(v);
+  return (allowed as readonly string[]).includes(t) ? (t as T) : fallback;
+};
+
+const normalizeLevel = (l: any, i: number): CareerLevel => {
+  const o = asObject(l);
+  const skillsRaw = o.skills;
+  const skills = Array.isArray(skillsRaw) ? toTextArray(skillsRaw) : toTextArray(toText(skillsRaw).split(','));
+  return {
+    title: toText(o.title ?? o.name) || `Level ${i + 1}`,
+    duration: toText(o.duration ?? o.timeframe),
+    skills,
+  };
+};
+
+const normalizePath = (p: any, i: number): CareerPath => {
+  const o = asObject(p);
+  const dept = asObject(o.department);
+  return {
+    id: toText(o.id) || `path-${i}`,
+    name: toText(o.name ?? o.path_name ?? o.title),
+    department: nullableText(dept.name ?? o.department ?? o.department_name),
+    levels: asArray(o.levels ?? o.career_levels).map(normalizeLevel),
+    active_employees: num(o.active_employees ?? o.activeEmployees),
+    total_positions: num(o.total_positions ?? o.totalPositions),
+  };
+};
+
+const normalizeTalent = (t: any, i: number): Talent => {
+  const o = asObject(t);
+  const emp = asObject(o.employee ?? o.employee_name);
+  const cp = asObject(o.career_path);
+  const rating = o.performance_rating ?? o.performanceRating;
+  const ratingNum = rating == null || rating === '' ? null : (Number.isFinite(Number(rating)) ? Number(rating) : null);
+  return {
+    id: toText(o.id) || `talent-${i}`,
+    employee: toText(o.employee ?? o.employee_name ?? emp.name ?? o.name),
+    current_position: nullableText(o.current_position ?? o.currentPosition ?? o.position),
+    department: nullableText(asObject(o.department).name ?? o.department ?? o.department_name),
+    potential: pick(o.potential, POTENTIALS, 'Medium'),
+    readiness: pick(o.readiness, READINESSES, 'Ready in 2-3 Years'),
+    target_position: nullableText(o.target_position ?? o.targetPosition),
+    career_path: nullableText(o.career_path ?? o.careerPath ?? cp.name),
+    performance_rating: ratingNum,
+    last_review: nullableText(o.last_review ?? o.lastReview),
+  };
+};
+
+const normalizeSuccessor = (s: any): Successor => {
+  const o = asObject(s);
+  const emp = asObject(o.employee ?? o.employee_name);
+  return {
+    employee: toText(o.employee ?? o.employee_name ?? emp.name ?? o.name),
+    readiness: pick(o.readiness, READINESSES, 'Ready Now'),
+    status: pick(o.status, SUCC_STATUSES, 'Primary'),
+  };
+};
+
+const normalizePlan = (p: any, i: number): SuccessionPlan => {
+  const o = asObject(p);
+  const dept = asObject(o.department);
+  return {
+    id: toText(o.id) || `plan-${i}`,
+    position: toText(o.position ?? o.position_title ?? o.title ?? o.role),
+    incumbent: nullableText(o.incumbent ?? o.incumbent_name ?? asObject(o.incumbent).name),
+    department: nullableText(dept.name ?? o.department ?? o.department_name),
+    successors: asArray(o.successors).map(normalizeSuccessor),
+    risk_level: pick(o.risk_level ?? o.riskLevel, RISKS, 'Low'),
+    last_updated: nullableText(o.last_updated ?? o.lastUpdated),
+  };
+};
+
+const normalizeMobility = (m: any, i: number): Mobility => {
+  const o = asObject(m);
+  const emp = asObject(o.employee ?? o.employee_name);
+  const dept = asObject(o.department);
+  return {
+    id: toText(o.id) || `mobility-${i}`,
+    employee: toText(o.employee ?? o.employee_name ?? emp.name ?? o.name),
+    from_position: nullableText(o.from_position ?? o.fromPosition),
+    to_position: nullableText(o.to_position ?? o.toPosition),
+    department: nullableText(dept.name ?? o.department ?? o.department_name),
+    status: pick(o.status, MOBILITY_STATUSES, 'In Progress'),
+    initiated_date: nullableText(o.initiated_date ?? o.initiatedDate),
+    expected_completion: nullableText(o.expected_completion ?? o.expectedCompletion),
+  };
+};
+
+const normalizeStats = (s: any): Stats => {
+  const o = asObject(s);
+  return {
+    careerPaths: num(o.careerPaths ?? o.career_paths ?? o.paths),
+    talentPool: num(o.talentPool ?? o.talent_pool ?? o.talent),
+    successionPlans: num(o.successionPlans ?? o.succession_plans ?? o.plans),
+    internalMobility: num(o.internalMobility ?? o.internal_mobility ?? o.mobility),
+    activeHighPotential: num(o.activeHighPotential ?? o.active_high_potential),
+    avgPerformance: num(o.avgPerformance ?? o.avg_performance),
+  };
+};
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -154,7 +280,10 @@ const CareerSuccession = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/career/statistics/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setStats(await res.json());
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        setStats(normalizeStats(asObject(body).stats ?? body));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -162,7 +291,11 @@ const CareerSuccession = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/career/paths/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setPaths(((await res.json()) as { paths: CareerPath[] }).paths || []);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setPaths(asArray(raw.paths ?? body).map(normalizePath));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -170,7 +303,11 @@ const CareerSuccession = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/career/talent/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setTalent(((await res.json()) as { talent: Talent[] }).talent || []);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setTalent(asArray(raw.talent ?? body).map(normalizeTalent));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -178,7 +315,11 @@ const CareerSuccession = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/career/succession/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setSuccession(((await res.json()) as { plans: SuccessionPlan[] }).plans || []);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setSuccession(asArray(raw.plans ?? raw.succession ?? body).map(normalizePlan));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -186,7 +327,11 @@ const CareerSuccession = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/career/mobility/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setMobility(((await res.json()) as { mobility: Mobility[] }).mobility || []);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setMobility(asArray(raw.mobility ?? body).map(normalizeMobility));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 

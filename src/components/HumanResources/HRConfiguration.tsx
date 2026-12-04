@@ -81,6 +81,28 @@ const asArray = (v: any): any[] => {
 const asObject = (v: any): any | null =>
   v && typeof v === 'object' && !Array.isArray(v) ? v : null;
 
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+
+const SETTING_TYPES: SettingType[] = ['text', 'number', 'boolean', 'select'];
+
+const CONFIG_GROUPS: ConfigGroup[] = ['organization', 'attendance', 'payroll', 'performance'];
+
+const normalizeSetting = (s: any, i: number): HRSetting => {
+  const o = asObject(s) ?? {};
+  const rawType = toText(o.setting_type ?? o.type).toLowerCase();
+  const rawGroup = toText(o.config_group ?? o.configGroup ?? o.group).toLowerCase();
+  return {
+    id: toText(o.id) || `setting-${i}`,
+    config_group: (CONFIG_GROUPS as string[]).includes(rawGroup) ? (rawGroup as ConfigGroup) : 'organization',
+    category: toText(o.category) || 'General',
+    setting_name: toText(o.setting_name ?? o.name ?? o.key),
+    setting_value: toText(o.setting_value ?? o.value),
+    setting_type: (SETTING_TYPES as string[]).includes(rawType) ? (rawType as SettingType) : 'text',
+    sort_order: num(o.sort_order ?? o.sortOrder),
+  };
+};
+
 const HRConfiguration = () => {
   const { currentPropertyId, addNotification } = useERP();
   const [activeTab, setActiveTab] = useState<ConfigGroup>('organization');
@@ -100,7 +122,16 @@ const HRConfiguration = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/configuration/statistics/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setStats(asObject(await res.json()) ?? { total: 0, groups: {}, booleans: 0, numbers: 0 });
+      if (res.ok) {
+        const body: any = await res.json().catch(() => null);
+      const bs = asObject(body);
+      setStats({
+        total: num(bs?.total),
+        groups: asObject(bs?.groups) ?? {},
+        booleans: num(bs?.booleans),
+        numbers: num(bs?.numbers),
+      });
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -109,8 +140,9 @@ const HRConfiguration = () => {
     try {
       const res = await fetch(`/api/hr-portal/configuration/${activeTab}/${currentPropertyId}`, { headers: authHeaders() });
       if (res.ok) {
-        const data: any = await res.json();
-        setSettings(asArray(data?.settings ?? data));
+        const data: any = await res.json().catch(() => null);
+        const raw = asObject(data);
+        setSettings(asArray(raw?.settings ?? data).map(normalizeSetting));
       }
     } catch { /* non-fatal */ }
   }, [currentPropertyId, activeTab]);

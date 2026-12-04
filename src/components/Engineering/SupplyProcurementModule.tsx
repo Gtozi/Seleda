@@ -57,6 +57,123 @@ function authHeaders(json = false): Record<string, string> {
   return headers;
 }
 
+// ── Null-safety helpers (malformed API responses) ────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'forecast', 'requisitions', 'suppliers', 'demand']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+
+const toText = (v: any): string =>
+  v == null ? '' : (typeof v === 'string' ? v : String(v));
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v).trim();
+  return t ? t : null;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const pick = <T extends string>(v: any, allowed: readonly T[], fallback: T): T =>
+  (allowed as readonly string[]).includes(v) ? (v as T) : fallback;
+
+const normalizeForecastDemand = (v: any, i: number): EngForecastDemand => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as EngForecastDemand),
+    id: toText(o.id) || `fc-${i}`,
+    part_name: toText(o.part_name ?? o.partName ?? o.name) || 'Unnamed Part',
+    part_number: nullableText(o.part_number ?? o.partNumber) || '',
+    category: toText(o.category) || '—',
+    unit: toText(o.unit) || 'pc',
+    current_stock: num(o.current_stock ?? o.currentStock, 0),
+    reorder_point: num(o.reorder_point ?? o.reorderPoint, 0),
+    shortage: num(o.shortage, 0),
+    reorder_qty: num(o.reorder_qty ?? o.reorderQty, 0),
+    unit_cost: num(o.unit_cost ?? o.unitCost, 0),
+    supplier: toText(o.supplier),
+    requisition_id: nullableText(o.requisition_id ?? o.requisitionId),
+    requisition_status: nullableText(o.requisition_status ?? o.requisitionStatus),
+  };
+};
+
+const normalizeReqItem = (v: any, i: number): EngPurchaseRequisition['items'][number] => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as any),
+    id: toText(o.id) || `item-${i}`,
+    item_name: toText(o.item_name ?? o.itemName ?? o.name) || 'Item',
+    category: toText(o.category) || '—',
+    requested_quantity: num(o.requested_quantity ?? o.requestedQuantity ?? o.quantity, 0),
+    unit: toText(o.unit) || 'pc',
+    estimated_unit_cost: num(o.estimated_unit_cost ?? o.estimatedUnitCost ?? o.unitCost, 0),
+    estimated_total: num(o.estimated_total ?? o.estimatedTotal, 0),
+    required_by: toText(o.required_by ?? o.requiredBy),
+    reason: toText(o.reason),
+  } as EngPurchaseRequisition['items'][number];
+};
+
+const PO_STATUSES = ['draft', 'submitted', 'acknowledged', 'partial', 'received', 'closed', 'cancelled'] as const;
+const REQ_PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const;
+const REQ_STATUSES = ['draft', 'submitted', 'approved', 'rejected', 'processing'] as const;
+
+const normalizeEngRequisition = (v: any, i: number): EngPurchaseRequisition => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as EngPurchaseRequisition),
+    id: toText(o.id) || `req-${i}`,
+    requisition_number: toText(o.requisition_number ?? o.requisitionNumber ?? o.po_number ?? o.poNumber) || `REQ-${i + 1}`,
+    requested_by: toText(o.requested_by ?? o.requestedBy) || '—',
+    request_date: toText(o.request_date ?? o.requestDate ?? o.created_at),
+    department: toText(o.department) || 'Engineering',
+    priority: pick(o.priority, REQ_PRIORITIES, 'medium'),
+    status: pick(o.status, REQ_STATUSES, 'draft'),
+    po_status: pick(o.po_status ?? o.poStatus, PO_STATUSES, 'draft'),
+    items: asArray(o.items).map(normalizeReqItem),
+    total_cost: num(o.total_cost ?? o.totalCost, 0),
+    notes: toText(o.notes),
+    supplier_name: nullableText(o.supplier_name ?? o.supplierName),
+  };
+};
+
+const normalizeSupplierRequirement = (v: any, i: number): EngSupplierRequirement => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as EngSupplierRequirement),
+    id: toText(o.id) || `sup-${i}`,
+    supplier_id: toText(o.supplier_id ?? o.supplierId) || '—',
+    supplier_name: toText(o.supplier_name ?? o.supplierName ?? o.name) || 'Unnamed Supplier',
+    category: toText(o.category) || '—',
+    item_name: toText(o.item_name ?? o.itemName) || '—',
+    minimum_order_qty: num(o.minimum_order_qty ?? o.minimumOrderQty, 0),
+    unit: toText(o.unit) || 'pc',
+    lead_time_days: num(o.lead_time_days ?? o.leadTimeDays, 0),
+    payment_terms: toText(o.payment_terms ?? o.paymentTerms) || '—',
+    status: pick(o.status, ['active', 'inactive', 'on-hold'] as const, 'active'),
+    last_order_date: nullableText(o.last_order_date ?? o.lastOrderDate),
+  };
+};
+
+const normalizeProcurementStats = (v: any): EngProcurementStats => {
+  const o = asObject(v) ?? {};
+  return {
+    openRequisitions: num(o.openRequisitions ?? o.open_requisitions, 0),
+    pendingApproval: num(o.pendingApproval ?? o.pending_approval, 0),
+    activeSuppliers: num(o.activeSuppliers ?? o.active_suppliers, 0),
+    avgLeadTimeDays: num(o.avgLeadTimeDays ?? o.avg_lead_time_days, 0),
+  };
+};
+
 export default function SupplyProcurementModule() {
   const { formatAmount, addNotification, currentPropertyId } = useERP();
   const [activeTab, setActiveTab] = useState<'forecast' | 'requisitions' | 'suppliers'>('forecast');
@@ -92,7 +209,7 @@ export default function SupplyProcurementModule() {
       const res = await fetch(url, { headers: authHeaders() });
       if (res.ok) {
         const data = await res.json();
-        setRequisitions(Array.isArray(data) ? data : (data?.requisitions || data?.data || []));
+        setRequisitions(asArray(data?.requisitions ?? data).map(normalizeEngRequisition));
       }
     } catch (err) {
       console.error('Error fetching requisitions:', err);
@@ -111,17 +228,17 @@ export default function SupplyProcurementModule() {
       ]);
       if (fcRes.ok) {
         const fcData = await fcRes.json();
-        setForecasts(Array.isArray(fcData) ? fcData : (fcData?.forecast || fcData?.data || []));
+        setForecasts(asArray(fcData?.forecast ?? fcData).map(normalizeForecastDemand));
       }
       if (reqRes.ok) {
         const reqData = await reqRes.json();
-        setRequisitions(Array.isArray(reqData) ? reqData : (reqData?.requisitions || reqData?.data || []));
+        setRequisitions(asArray(reqData?.requisitions ?? reqData).map(normalizeEngRequisition));
       }
       if (supRes.ok) {
         const supData = await supRes.json();
-        setSuppliers(Array.isArray(supData) ? supData : (supData?.suppliers || supData?.data || []));
+        setSuppliers(asArray(supData?.suppliers ?? supData).map(normalizeSupplierRequirement));
       }
-      if (statsRes.ok) setStatsData(await statsRes.json());
+      if (statsRes.ok) setStatsData(normalizeProcurementStats(await statsRes.json()));
     } catch (error) {
       addNotification('Failed to load procurement data', 'warning', 'Maintenance');
     } finally {
@@ -165,7 +282,7 @@ export default function SupplyProcurementModule() {
         throw new Error(err.error || 'Failed to create requisition');
       }
       const data = await res.json();
-      addNotification(`Purchase requisition ${data.po_number} submitted to Procurement`, 'task', 'Maintenance');
+      addNotification(`Purchase requisition ${toText(asObject(data)?.po_number ?? asObject(data)?.poNumber ?? asObject(data)?.requisition_number) || 'created'} submitted to Procurement`, 'task', 'Maintenance');
       setShowRequisitionModal(false);
       setRequisitionForm({ supplierId: '', priority: 'medium', notes: '', items: [] });
       fetchData();
@@ -232,8 +349,8 @@ export default function SupplyProcurementModule() {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `Failed (${res.status})`);
       }
-      const data = await res.json();
-      addNotification(`Goods received for ${poNumber} — ${data.fullyReceived ? 'fully received' : 'partial'}. ${data.transactionsLogged} restock tx logged.`, 'task', 'Maintenance');
+      const data = asObject(await res.json()) ?? {};
+      addNotification(`Goods received for ${poNumber} — ${data.fullyReceived || data.fully_received ? 'fully received' : 'partial'}. ${num(data.transactionsLogged ?? data.transactions_logged, 0)} restock tx logged.`, 'task', 'Maintenance');
       fetchData();
     } catch (err: any) {
       addNotification(err.message || 'Failed to process goods receipt', 'warning', 'Maintenance');

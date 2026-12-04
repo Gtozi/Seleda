@@ -77,6 +77,90 @@ const SUB_TABS: { id: TabId; label: string; icon: typeof ShieldAlert }[] = [
   { id: 'alerts', label: 'Payment Alerts', icon: Bell },
 ];
 
+// ── Response hardening helpers ────────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'cases', 'alerts', 'staff', 'investigations', 'incidents', 'visitors', 'patrols', 'cameras', 'keys', 'evidence', 'risks', 'reports', 'shifts', 'events', 'messages', 'requests', 'timeline', 'logs']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null ? null : typeof v === 'object' ? null : String(v));
+
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const normalizeFraudCase = (row: any, i: number): SecFraudCase => {
+  const o = asObject(row);
+  const fraudType = toText(o.fraud_type ?? o.fraudType);
+  const status = toText(o.status);
+  const severity = toText(o.severity);
+  const source = toText(o.source);
+  return {
+    ...o,
+    id: toText(o.id) || `case-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    title: toText(o.title),
+    fraud_type: (CASE_TYPES as readonly string[]).includes(fraudType) ? (fraudType as SecFraudType) : 'Other',
+    amount: numOrNull(o.amount),
+    severity: (SEVERITIES as readonly string[]).includes(severity) ? (severity as SecPriority) : 'Medium',
+    status: (CASE_STATUSES as readonly string[]).includes(status) ? (status as SecFraudStatus) : 'Flagged',
+    source: (CASE_SOURCES as readonly string[]).includes(source) ? (source as SecFraudSource) : 'Manual Report',
+    description: nullableText(o.description),
+    assigned_to: nullableText(o.assigned_to ?? o.assignedTo),
+    investigation_id: nullableText(o.investigation_id ?? o.investigationId),
+    resolution: nullableText(o.resolution),
+    reported_at: toText(o.reported_at ?? o.reportedAt),
+    resolved_at: nullableText(o.resolved_at ?? o.resolvedAt),
+    created_by: nullableText(o.created_by ?? o.createdBy),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SecFraudCase;
+};
+
+const normalizeFraudAlert = (row: any, i: number): SecFraudAlert => {
+  const o = asObject(row);
+  const alertType = toText(o.alert_type ?? o.alertType);
+  const status = toText(o.status);
+  const severity = toText(o.severity);
+  return {
+    ...o,
+    id: toText(o.id) || `alert-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    alert_type: (ALERT_TYPES as readonly string[]).includes(alertType) ? (alertType as SecFraudAlertType) : 'Other',
+    title: toText(o.title),
+    description: nullableText(o.description),
+    amount: numOrNull(o.amount),
+    source: nullableText(o.source),
+    severity: (SEVERITIES as readonly string[]).includes(severity) ? (severity as SecPriority) : 'Medium',
+    status: (ALERT_STATUSES as readonly string[]).includes(status) ? (status as SecFraudAlertStatus) : 'New',
+    case_id: nullableText(o.case_id ?? o.caseId),
+    created_at: toText(o.created_at),
+  } as SecFraudAlert;
+};
+
+const normalizeStaffRow = (row: any, i: number): SecStaff => {
+  const o = asObject(row);
+  return { ...o, id: toText(o.id) || `staff-${i}`, name: toText(o.name), role: toText(o.role) } as SecStaff;
+};
+
+const normalizeInvestigationRow = (row: any, i: number): SecInvestigation => {
+  const o = asObject(row);
+  return { ...o, id: toText(o.id) || `inv-${i}`, title: toText(o.title) } as SecInvestigation;
+};
+
 // ── UI helpers ───────────────────────────────────────────────────────────
 
 const inputClass =
@@ -106,7 +190,9 @@ function fmtDateTime(iso: string | null | undefined): string {
 
 function fmtMoney(v: number | null | undefined): string {
   if (v == null) return '—';
-  return Number(v).toLocaleString([], { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '—';
+  return n.toLocaleString([], { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 }
 
 function DataTable({ headers, rows, empty, emptyColSpan, emptyLabel = 'No records found.' }: {
@@ -203,10 +289,10 @@ const FraudPrevention: React.FC = () => {
         fetchSecStaff(currentPropertyId).catch(() => [] as SecStaff[]),
         fetchSecInvestigations(currentPropertyId).catch(() => [] as SecInvestigation[]),
       ]);
-      setCases(c);
-      setAlerts(a);
-      setStaff(s);
-      setInvestigations(inv);
+      setCases(asArray(c).map((x, i) => normalizeFraudCase(x, i)));
+      setAlerts(asArray(a).map((x, i) => normalizeFraudAlert(x, i)));
+      setStaff(asArray(s).map((x, i) => normalizeStaffRow(x, i)));
+      setInvestigations(asArray(inv).map((x, i) => normalizeInvestigationRow(x, i)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load fraud prevention data');
     } finally {
@@ -240,10 +326,10 @@ const FraudPrevention: React.FC = () => {
       const matchesStatus = caseStatusFilter === 'all' || c.status === caseStatusFilter;
       const matchesType = caseTypeFilter === 'all' || c.fraud_type === caseTypeFilter;
       const matchesSearch = !q ||
-        c.id.toLowerCase().includes(q) ||
-        c.title.toLowerCase().includes(q) ||
-        (c.assigned_to?.toLowerCase().includes(q) ?? false) ||
-        (c.investigation_id?.toLowerCase().includes(q) ?? false);
+        toText(c.id).toLowerCase().includes(q) ||
+        toText(c.title).toLowerCase().includes(q) ||
+        toText(c.assigned_to).toLowerCase().includes(q) ||
+        toText(c.investigation_id).toLowerCase().includes(q);
       return matchesStatus && matchesType && matchesSearch;
     });
   }, [cases, caseStatusFilter, caseTypeFilter, search]);
@@ -254,9 +340,9 @@ const FraudPrevention: React.FC = () => {
       const matchesStatus = alertStatusFilter === 'all' || a.status === alertStatusFilter;
       const matchesType = alertTypeFilter === 'all' || a.alert_type === alertTypeFilter;
       const matchesSearch = !q ||
-        a.id.toLowerCase().includes(q) ||
-        a.title.toLowerCase().includes(q) ||
-        (a.source?.toLowerCase().includes(q) ?? false);
+        toText(a.id).toLowerCase().includes(q) ||
+        toText(a.title).toLowerCase().includes(q) ||
+        toText(a.source).toLowerCase().includes(q);
       return matchesStatus && matchesType && matchesSearch;
     });
   }, [alerts, alertStatusFilter, alertTypeFilter, search]);
@@ -305,13 +391,19 @@ const FraudPrevention: React.FC = () => {
       };
       if (editingCase) {
         const res = await updateSecFraudCase(editingCase.id, payload);
-        setCases(prev => prev.map(c => (c.id === editingCase.id ? res.case : c)));
-        if (viewingCase?.id === editingCase.id) setViewingCase(res.case);
-        addNotification(`Fraud case ${editingCase.id} updated`, 'task', 'Security');
+        const updated = res?.case ? normalizeFraudCase(res.case, 0) : null;
+        if (updated) {
+          setCases(prev => (Array.isArray(prev) ? prev.map(c => (c.id === editingCase.id ? updated : c)) : prev));
+          if (viewingCase?.id === editingCase.id) setViewingCase(updated);
+          addNotification(`Fraud case ${toText(editingCase.id)} updated`, 'task', 'Security');
+        }
       } else {
-        const created = await createSecFraudCase({ propertyId: currentPropertyId, ...payload });
-        setCases(prev => [created, ...prev]);
-        addNotification(`Fraud case opened — ${created.id}`, 'task', 'Security');
+        const createdRaw = await createSecFraudCase({ propertyId: currentPropertyId, ...payload });
+        const created = createdRaw ? normalizeFraudCase(createdRaw, 0) : null;
+        if (created) {
+          setCases(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
+          addNotification(`Fraud case opened — ${toText(created.id)}`, 'task', 'Security');
+        }
       }
       setShowCaseForm(false);
       setEditingCase(null);
@@ -326,9 +418,12 @@ const FraudPrevention: React.FC = () => {
     setActingOn(c.id);
     try {
       const res = await updateSecFraudCase(c.id, patch);
-      setCases(prev => prev.map(x => (x.id === c.id ? res.case : x)));
-      if (viewingCase?.id === c.id) setViewingCase(res.case);
-      addNotification(toast || `Case ${c.id} updated`, 'task', 'Security');
+      const updated = res?.case ? normalizeFraudCase(res.case, 0) : null;
+      if (updated) {
+        setCases(prev => (Array.isArray(prev) ? prev.map(x => (x.id === c.id ? updated : x)) : prev));
+        if (viewingCase?.id === c.id) setViewingCase(updated);
+      }
+      addNotification(toast || `Case ${toText(c.id)} updated`, 'task', 'Security');
     } catch (e: any) {
       addNotification(e?.message || 'Update failed', 'warning', 'Security');
     } finally {
@@ -341,10 +436,10 @@ const FraudPrevention: React.FC = () => {
     setActingOn(deleteCaseTarget.id);
     try {
       await deleteSecFraudCase(deleteCaseTarget.id);
-      setCases(prev => prev.filter(c => c.id !== deleteCaseTarget.id));
-      setAlerts(prev => prev.map(a => (a.case_id === deleteCaseTarget.id ? { ...a, case_id: null, sec_fraud_cases: null } : a)));
+      setCases(prev => (Array.isArray(prev) ? prev.filter(c => c.id !== deleteCaseTarget.id) : prev));
+      setAlerts(prev => (Array.isArray(prev) ? prev.map(a => (a.case_id === deleteCaseTarget.id ? { ...a, case_id: null, sec_fraud_cases: null } : a)) : prev));
       if (viewingCase?.id === deleteCaseTarget.id) setViewingCase(null);
-      addNotification(`Fraud case ${deleteCaseTarget.id} removed`, 'task', 'Security');
+      addNotification(`Fraud case ${toText(deleteCaseTarget.id)} removed`, 'task', 'Security');
       setDeleteCaseTarget(null);
     } catch (e: any) {
       addNotification(e?.message || 'Delete failed', 'warning', 'Security');
@@ -360,7 +455,7 @@ const FraudPrevention: React.FC = () => {
     }
     setSubmitting(true);
     try {
-      const created = await createSecFraudAlert({
+      const createdRaw = await createSecFraudAlert({
         propertyId: currentPropertyId,
         alertType: alertForm.alertType,
         title: alertForm.title.trim(),
@@ -369,8 +464,11 @@ const FraudPrevention: React.FC = () => {
         source: alertForm.source || null,
         severity: alertForm.severity,
       });
-      setAlerts(prev => [created, ...prev]);
-      addNotification(`Alert logged — ${created.id}`, 'task', 'Security');
+      const created = createdRaw ? normalizeFraudAlert(createdRaw, 0) : null;
+      if (created) {
+        setAlerts(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
+        addNotification(`Alert logged — ${toText(created.id)}`, 'task', 'Security');
+      }
       setShowAlertForm(false);
       setAlertForm({ ...emptyAlertForm });
     } catch (e: any) {
@@ -384,9 +482,12 @@ const FraudPrevention: React.FC = () => {
     setActingOn(a.id);
     try {
       const res = await updateSecFraudAlert(a.id, patch);
-      setAlerts(prev => prev.map(x => (x.id === a.id ? res.alert : x)));
-      if (viewingAlert?.id === a.id) setViewingAlert(res.alert);
-      addNotification(toast || `Alert ${a.id} updated`, 'task', 'Security');
+      const updated = res?.alert ? normalizeFraudAlert(res.alert, 0) : null;
+      if (updated) {
+        setAlerts(prev => (Array.isArray(prev) ? prev.map(x => (x.id === a.id ? updated : x)) : prev));
+        if (viewingAlert?.id === a.id) setViewingAlert(updated);
+      }
+      addNotification(toast || `Alert ${toText(a.id)} updated`, 'task', 'Security');
     } catch (e: any) {
       addNotification(e?.message || 'Update failed', 'warning', 'Security');
     } finally {
@@ -402,11 +503,14 @@ const FraudPrevention: React.FC = () => {
         assignedTo: escalateAssignee || null,
         fraudType: escalateType,
       });
-      setCases(prev => [res.case, ...prev]);
-      setAlerts(prev => prev.map(a => (a.id === escalateTarget.id
-        ? { ...a, status: 'Escalated', case_id: res.case.id, sec_fraud_cases: { id: res.case.id, title: res.case.title } }
-        : a)));
-      addNotification(`Alert ${escalateTarget.id} escalated → case ${res.case.id}`, 'task', 'Security');
+      const newCase = res?.case ? normalizeFraudCase(res.case, 0) : null;
+      if (newCase) {
+        setCases(prev => (Array.isArray(prev) ? [newCase, ...prev] : [newCase]));
+        setAlerts(prev => (Array.isArray(prev) ? prev.map(a => (a.id === escalateTarget.id
+          ? { ...a, status: 'Escalated' as SecFraudAlertStatus, case_id: newCase.id, sec_fraud_cases: { id: newCase.id, title: newCase.title } }
+          : a)) : prev));
+        addNotification(`Alert ${toText(escalateTarget.id)} escalated → case ${toText(newCase.id)}`, 'task', 'Security');
+      }
       setEscalateTarget(null);
       setViewingAlert(null);
     } catch (e: any) {
@@ -421,9 +525,9 @@ const FraudPrevention: React.FC = () => {
     setActingOn(deleteAlertTarget.id);
     try {
       await deleteSecFraudAlert(deleteAlertTarget.id);
-      setAlerts(prev => prev.filter(a => a.id !== deleteAlertTarget.id));
+      setAlerts(prev => (Array.isArray(prev) ? prev.filter(a => a.id !== deleteAlertTarget.id) : prev));
       if (viewingAlert?.id === deleteAlertTarget.id) setViewingAlert(null);
-      addNotification(`Alert ${deleteAlertTarget.id} removed`, 'task', 'Security');
+      addNotification(`Alert ${toText(deleteAlertTarget.id)} removed`, 'task', 'Security');
       setDeleteAlertTarget(null);
     } catch (e: any) {
       addNotification(e?.message || 'Delete failed', 'warning', 'Security');
@@ -563,24 +667,24 @@ const FraudPrevention: React.FC = () => {
                     <ShieldAlert className={`w-4 h-4 ${['Critical', 'High'].includes(c.severity) ? 'text-red-500' : 'text-[var(--color-accent-operations)]'}`} />
                   </div>
                   <div className="min-w-0">
-                    <button onClick={() => setViewingCase(c)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{c.title}</button>
+                    <button onClick={() => setViewingCase(c)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{toText(c.title)}</button>
                     <div className="text-[10px] text-slate-400 font-mono">
-                      {c.id} · {c.source}{c.sec_investigations ? ` · ${c.sec_investigations.id}` : ''}
+                      {toText(c.id)} · {toText(c.source)}{c.sec_investigations ? ` · ${toText(c.sec_investigations.id)}` : ''}
                     </div>
                   </div>
                 </div>,
-                <Badge tone="neutral">{c.fraud_type}</Badge>,
+                <Badge tone="neutral">{toText(c.fraud_type)}</Badge>,
                 <span className="font-mono text-xs font-semibold text-slate-900 dark:text-white">{fmtMoney(c.amount)}</span>,
-                <Badge tone={SEV_TONE[c.severity]}>{c.severity}</Badge>,
+                <Badge tone={SEV_TONE[c.severity] || 'neutral'}>{toText(c.severity)}</Badge>,
                 <select
                   value={c.status}
-                  onChange={e => patchCase(c, { status: e.target.value as SecFraudStatus }, `Case ${c.id} → ${e.target.value}`)}
+                  onChange={e => patchCase(c, { status: e.target.value as SecFraudStatus }, `Case ${toText(c.id)} → ${e.target.value}`)}
                   disabled={actingOn === c.id}
                   className={inlineStatusSelect}
                 >
                   {CASE_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
                 </select>,
-                <span className="text-xs flex items-center gap-1"><User size={11} className="text-slate-400" />{c.assigned_to || '—'}</span>,
+                <span className="text-xs flex items-center gap-1"><User size={11} className="text-slate-400" />{toText(c.assigned_to) || '—'}</span>,
                 <span className="text-xs text-slate-500 flex items-center gap-1"><Clock size={11} className="text-slate-400" />{fmtDateTime(c.reported_at)}</span>,
                 <div className="inline-flex gap-2">
                   <button onClick={() => setViewingCase(c)} className="p-1 text-slate-400 hover:text-[var(--color-accent-operations)]" title="View"><Eye className="w-4 h-4" /></button>
@@ -610,23 +714,23 @@ const FraudPrevention: React.FC = () => {
                     <CreditCard className={`w-4 h-4 ${a.status === 'New' ? 'text-amber-500' : 'text-[var(--color-accent-operations)]'}`} />
                   </div>
                   <div className="min-w-0">
-                    <button onClick={() => setViewingAlert(a)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{a.title}</button>
-                    <div className="text-[10px] text-slate-400 font-mono">{a.id}{a.source ? ` · ${a.source}` : ''}</div>
+                    <button onClick={() => setViewingAlert(a)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{toText(a.title)}</button>
+                    <div className="text-[10px] text-slate-400 font-mono">{toText(a.id)}{a.source ? ` · ${toText(a.source)}` : ''}</div>
                   </div>
                 </div>,
-                <Badge tone="info">{a.alert_type}</Badge>,
+                <Badge tone="info">{toText(a.alert_type)}</Badge>,
                 <span className="font-mono text-xs font-semibold text-slate-900 dark:text-white">{fmtMoney(a.amount)}</span>,
-                <Badge tone={SEV_TONE[a.severity]}>{a.severity}</Badge>,
+                <Badge tone={SEV_TONE[a.severity] || 'neutral'}>{toText(a.severity)}</Badge>,
                 <select
                   value={a.status}
-                  onChange={e => patchAlert(a, { status: e.target.value as SecFraudAlertStatus }, `Alert ${a.id} → ${e.target.value}`)}
+                  onChange={e => patchAlert(a, { status: e.target.value as SecFraudAlertStatus }, `Alert ${toText(a.id)} → ${e.target.value}`)}
                   disabled={actingOn === a.id}
                   className={inlineStatusSelect}
                 >
                   {ALERT_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
                 </select>,
                 a.sec_fraud_cases
-                  ? <span className="text-xs font-mono text-[var(--color-accent-operations)]">{a.sec_fraud_cases.id}</span>
+                  ? <span className="text-xs font-mono text-[var(--color-accent-operations)]">{toText(a.sec_fraud_cases.id)}</span>
                   : <span className="text-xs text-slate-400">—</span>,
                 <span className="text-xs text-slate-500 flex items-center gap-1"><Clock size={11} className="text-slate-400" />{fmtDateTime(a.created_at)}</span>,
                 <div className="inline-flex gap-2">
@@ -655,8 +759,8 @@ const FraudPrevention: React.FC = () => {
         isOpen={showCaseForm}
         onClose={() => { setShowCaseForm(false); setEditingCase(null); }}
         onConfirm={saveCase}
-        title={editingCase ? `Edit ${editingCase.id}` : 'New Fraud Case'}
-        subtitle={editingCase ? editingCase.title : 'Record a fraud case for review and investigation'}
+        title={editingCase ? `Edit ${toText(editingCase.id)}` : 'New Fraud Case'}
+        subtitle={editingCase ? toText(editingCase.title) : 'Record a fraud case for review and investigation'}
         variant="form"
         size="lg"
         loading={submitting}
@@ -698,13 +802,13 @@ const FraudPrevention: React.FC = () => {
                 placeholder="Select or type case owner"
               />
               <datalist id="sec-fraud-assignees">
-                {staff.map(s => <option key={s.id} value={s.name}>{s.role}</option>)}
+                {staff.map(s => <option key={toText(s.id)} value={toText(s.name)}>{toText(s.role)}</option>)}
               </datalist>
             </Field>
             <Field label="Linked Investigation">
               <select className={inputClass} value={caseForm.investigationId} onChange={e => setCaseForm(f => ({ ...f, investigationId: e.target.value }))}>
                 <option value="">None</option>
-                {investigations.map(i => <option key={i.id} value={i.id}>{i.id} — {i.title}</option>)}
+                {investigations.map(i => <option key={toText(i.id)} value={toText(i.id)}>{toText(i.id)} — {toText(i.title)}</option>)}
               </select>
             </Field>
           </div>
@@ -721,8 +825,8 @@ const FraudPrevention: React.FC = () => {
       <ModalSystem
         isOpen={!!viewingCase}
         onClose={() => setViewingCase(null)}
-        title={viewingCase ? `Fraud Case ${viewingCase.id}` : 'Case Detail'}
-        subtitle={viewingCase ? `${viewingCase.title} · ${viewingCase.fraud_type}` : ''}
+        title={viewingCase ? `Fraud Case ${toText(viewingCase.id)}` : 'Case Detail'}
+        subtitle={viewingCase ? `${toText(viewingCase.title)} · ${toText(viewingCase.fraud_type)}` : ''}
         variant="info"
         size="lg"
         showFooter={false}
@@ -732,11 +836,11 @@ const FraudPrevention: React.FC = () => {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Status</p>
-                <Badge tone={CASE_STATUS_TONE[viewingCase.status]}>{viewingCase.status}</Badge>
+                <Badge tone={CASE_STATUS_TONE[viewingCase.status] || 'neutral'}>{toText(viewingCase.status)}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Severity</p>
-                <Badge tone={SEV_TONE[viewingCase.severity]}>{viewingCase.severity}</Badge>
+                <Badge tone={SEV_TONE[viewingCase.severity] || 'neutral'}>{toText(viewingCase.severity)}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Amount</p>
@@ -744,11 +848,11 @@ const FraudPrevention: React.FC = () => {
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Source</p>
-                <Badge tone="neutral">{viewingCase.source}</Badge>
+                <Badge tone="neutral">{toText(viewingCase.source)}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Assigned To</p>
-                <p className="font-medium text-slate-900 dark:text-white flex items-center gap-1"><User size={11} />{viewingCase.assigned_to || '—'}</p>
+                <p className="font-medium text-slate-900 dark:text-white flex items-center gap-1"><User size={11} />{toText(viewingCase.assigned_to) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Reported</p>
@@ -761,19 +865,19 @@ const FraudPrevention: React.FC = () => {
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Investigation</p>
                 <p className="font-mono text-xs text-slate-600 dark:text-slate-300">
-                  {viewingCase.sec_investigations ? `${viewingCase.sec_investigations.id} — ${viewingCase.sec_investigations.title}` : '—'}
+                  {viewingCase.sec_investigations ? `${toText(viewingCase.sec_investigations.id)} — ${toText(viewingCase.sec_investigations.title)}` : '—'}
                 </p>
               </div>
-              {viewingCase.description && (
+              {toText(viewingCase.description) && (
                 <div className="col-span-2 sm:col-span-4">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Description</p>
-                  <p className="text-sm text-slate-600 dark:text-slate-300">{viewingCase.description}</p>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">{toText(viewingCase.description)}</p>
                 </div>
               )}
-              {viewingCase.resolution && (
+              {toText(viewingCase.resolution) && (
                 <div className="col-span-2 sm:col-span-4">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Resolution</p>
-                  <p className="text-sm text-slate-600 dark:text-slate-300">{viewingCase.resolution}</p>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">{toText(viewingCase.resolution)}</p>
                 </div>
               )}
             </div>
@@ -867,8 +971,8 @@ const FraudPrevention: React.FC = () => {
       <ModalSystem
         isOpen={!!viewingAlert}
         onClose={() => setViewingAlert(null)}
-        title={viewingAlert ? `Alert ${viewingAlert.id}` : 'Alert Detail'}
-        subtitle={viewingAlert ? `${viewingAlert.title} · ${viewingAlert.alert_type}` : ''}
+        title={viewingAlert ? `Alert ${toText(viewingAlert.id)}` : 'Alert Detail'}
+        subtitle={viewingAlert ? `${toText(viewingAlert.title)} · ${toText(viewingAlert.alert_type)}` : ''}
         variant="info"
         size="md"
         showFooter={false}
@@ -878,11 +982,11 @@ const FraudPrevention: React.FC = () => {
             <div className="grid grid-cols-2 gap-4 text-sm">
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Status</p>
-                <Badge tone={ALERT_STATUS_TONE[viewingAlert.status]}>{viewingAlert.status}</Badge>
+                <Badge tone={ALERT_STATUS_TONE[viewingAlert.status] || 'neutral'}>{toText(viewingAlert.status)}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Severity</p>
-                <Badge tone={SEV_TONE[viewingAlert.severity]}>{viewingAlert.severity}</Badge>
+                <Badge tone={SEV_TONE[viewingAlert.severity] || 'neutral'}>{toText(viewingAlert.severity)}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Amount</p>
@@ -890,7 +994,7 @@ const FraudPrevention: React.FC = () => {
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Source</p>
-                <p className="text-slate-600 dark:text-slate-300">{viewingAlert.source || '—'}</p>
+                <p className="text-slate-600 dark:text-slate-300">{toText(viewingAlert.source) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Raised</p>
@@ -899,19 +1003,19 @@ const FraudPrevention: React.FC = () => {
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Linked Case</p>
                 <p className="font-mono text-xs text-slate-600 dark:text-slate-300">
-                  {viewingAlert.sec_fraud_cases ? `${viewingAlert.sec_fraud_cases.id} — ${viewingAlert.sec_fraud_cases.title}` : '—'}
+                  {viewingAlert.sec_fraud_cases ? `${toText(viewingAlert.sec_fraud_cases.id)} — ${toText(viewingAlert.sec_fraud_cases.title)}` : '—'}
                 </p>
               </div>
-              {viewingAlert.description && (
+              {toText(viewingAlert.description) && (
                 <div className="col-span-2">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Description</p>
-                  <p className="text-sm text-slate-600 dark:text-slate-300">{viewingAlert.description}</p>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">{toText(viewingAlert.description)}</p>
                 </div>
               )}
             </div>
             <div className="flex flex-wrap gap-2">
               {viewingAlert.status === 'New' && (
-                <button onClick={() => patchAlert(viewingAlert, { status: 'Reviewed' }, `Alert ${viewingAlert.id} reviewed`)} disabled={actingOn === viewingAlert.id} className={button.secondary + ' disabled:opacity-50'}>
+                <button onClick={() => patchAlert(viewingAlert, { status: 'Reviewed' }, `Alert ${toText(viewingAlert.id)} reviewed`)} disabled={actingOn === viewingAlert.id} className={button.secondary + ' disabled:opacity-50'}>
                   <Eye className="w-4 h-4" /> Mark Reviewed
                 </button>
               )}
@@ -921,7 +1025,7 @@ const FraudPrevention: React.FC = () => {
                 </button>
               )}
               {viewingAlert.status !== 'Dismissed' && (
-                <button onClick={() => patchAlert(viewingAlert, { status: 'Dismissed' }, `Alert ${viewingAlert.id} dismissed`)} disabled={actingOn === viewingAlert.id} className={button.secondary + ' disabled:opacity-50'}>
+                <button onClick={() => patchAlert(viewingAlert, { status: 'Dismissed' }, `Alert ${toText(viewingAlert.id)} dismissed`)} disabled={actingOn === viewingAlert.id} className={button.secondary + ' disabled:opacity-50'}>
                   Dismiss
                 </button>
               )}
@@ -939,7 +1043,7 @@ const FraudPrevention: React.FC = () => {
         onClose={() => setEscalateTarget(null)}
         onConfirm={doEscalate}
         title="Escalate Alert to Fraud Case"
-        subtitle={escalateTarget ? `Creates a case from ${escalateTarget.id} — ${escalateTarget.title} and links the alert to it` : ''}
+        subtitle={escalateTarget ? `Creates a case from ${toText(escalateTarget.id)} — ${toText(escalateTarget.title)} and links the alert to it` : ''}
         variant="form"
         size="md"
         loading={submitting}
@@ -969,7 +1073,7 @@ const FraudPrevention: React.FC = () => {
         onClose={() => setDeleteCaseTarget(null)}
         onConfirm={removeCase}
         title="Delete Fraud Case"
-        subtitle={deleteCaseTarget ? `Permanently delete case ${deleteCaseTarget.id} (${deleteCaseTarget.title})? Linked alerts will be kept but unlinked.` : ''}
+        subtitle={deleteCaseTarget ? `Permanently delete case ${toText(deleteCaseTarget.id)} (${toText(deleteCaseTarget.title)})? Linked alerts will be kept but unlinked.` : ''}
         variant="confirm"
         loading={actingOn === deleteCaseTarget?.id}
         confirmLabel="Delete"
@@ -980,7 +1084,7 @@ const FraudPrevention: React.FC = () => {
         onClose={() => setDeleteAlertTarget(null)}
         onConfirm={removeAlert}
         title="Delete Alert"
-        subtitle={deleteAlertTarget ? `Permanently delete alert ${deleteAlertTarget.id} (${deleteAlertTarget.title})?` : ''}
+        subtitle={deleteAlertTarget ? `Permanently delete alert ${toText(deleteAlertTarget.id)} (${toText(deleteAlertTarget.title)})?` : ''}
         variant="confirm"
         loading={actingOn === deleteAlertTarget?.id}
         confirmLabel="Delete"

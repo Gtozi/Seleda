@@ -90,6 +90,109 @@ interface ReservationListItem {
 const IN_HOUSE_STATUSES = new Set(['CheckedIn', 'Checked In', 'InHouse', 'In House']);
 const ORDERABLE_STATUSES = new Set([...IN_HOUSE_STATUSES, 'Reserved', 'Pending', 'Confirmed']);
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reservations', 'menu', 'menu_items', 'orders', 'order_items']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const toTextArray = (v: any): string[] =>
+  asArray(v).map(x => toText(x)).filter(Boolean);
+
+const normalizeMenuItem = (m: any, i: number): MenuItem => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `menu-${i}`,
+    menuItemId: toText(o.menuItemId ?? o.menu_item_id ?? o.menuItem?.id ?? o.id),
+    name: toText(o.name ?? o.title ?? o.menuItem?.name),
+    description: toText(o.description),
+    price: num(o.price ?? o.unit_price ?? o.unitPrice),
+    category: toText(o.category ?? o.menu_category ?? o.section) || 'Other',
+    dietary: toTextArray(o.dietary ?? o.dietary_tags ?? o.dietaryTags),
+    allergens: toTextArray(o.allergens),
+    image: toText(o.image ?? o.image_url ?? o.imageUrl) || null,
+    preparationTime: num(o.preparationTime ?? o.preparation_time ?? o.prep_time),
+    availableNow: o.availableNow ?? o.available_now ?? o.is_available ?? true,
+    availableFrom: toText(o.availableFrom ?? o.available_from) || null,
+    availableUntil: toText(o.availableUntil ?? o.available_until) || null,
+  } as MenuItem;
+};
+
+const normalizeOrderItem = (it: any, i: number): OrderItem => {
+  const o = asObject(it);
+  return {
+    ...o,
+    id: toText(o.id) || `order-item-${i}`,
+    name: toText(o.name ?? o.item_name ?? o.menuItem?.name),
+    quantity: num(o.quantity) || 1,
+    unitPrice: num(o.unitPrice ?? o.unit_price ?? o.price),
+    totalPrice: num(o.totalPrice ?? o.total_price ?? o.line_total),
+    specialInstructions: toText(o.specialInstructions ?? o.special_instructions ?? o.instructions) || null,
+  } as OrderItem;
+};
+
+const normalizeOrder = (o0: any, i: number): Order => {
+  const o = asObject(o0);
+  return {
+    ...o,
+    id: toText(o.id) || `order-${i}`,
+    orderNumber: toText(o.orderNumber ?? o.order_number ?? o.orderNo) || undefined,
+    roomNumber: toText(o.roomNumber ?? o.room_number) || undefined,
+    status: toText(o.status) || 'Pending',
+    orderType: toText(o.orderType ?? o.order_type ?? o.type) || undefined,
+    scheduledFor: toText(o.scheduledFor ?? o.scheduled_for) || null,
+    totalAmount: num(o.totalAmount ?? o.total_amount ?? o.total),
+    specialInstructions: toText(o.specialInstructions ?? o.special_instructions) || null,
+    chargeToRoom: o.chargeToRoom ?? o.charge_to_room ?? false,
+    createdAt: toText(o.createdAt ?? o.created_at) || undefined,
+    items: asArray(o.items ?? o.order_items ?? o.orderItems).map((it, j) => normalizeOrderItem(it, j)),
+  } as Order;
+};
+
+const normalizeRsReservation = (r: any): RsReservation | null => {
+  const o = asObject(r);
+  if (!Object.keys(o).length) return null;
+  return {
+    ...o,
+    id: toText(o.id),
+    guestId: toText(o.guestId ?? o.guest_id) || undefined,
+    guestName: toText(o.guestName ?? o.guest_name ?? o.name ?? o.guest?.name) || undefined,
+    roomNumber: toText(o.roomNumber ?? o.room_number ?? o.room?.number) || null,
+    propertyId: toText(o.propertyId ?? o.property_id) || undefined,
+    status: toText(o.status) || undefined,
+  } as RsReservation;
+};
+
+const normalizeReservationListItem = (r: any): ReservationListItem => {
+  const o = asObject(r);
+  return {
+    id: toText(o.id),
+    status: toText(o.status) || undefined,
+    checkOutDate: toText(o.checkOutDate ?? o.check_out_date ?? o.checkOut ?? o.check_out) || undefined,
+  };
+};
+
+function formatOrderDateTime(value?: string | null): string {
+  if (!value) return '';
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString();
+}
+
 function authHeaders(): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -132,15 +235,15 @@ const RoomServiceModule: React.FC<RoomServiceModuleProps> = ({
       })
     ]);
     if (!menuRes.ok) {
-      const body = await menuRes.json().catch(() => ({}));
-      throw new Error(body.error || `Failed to load menu (${menuRes.status})`);
+      const body = asObject(await menuRes.json().catch(() => ({})));
+      throw new Error(toText(body.error) || `Failed to load menu (${menuRes.status})`);
     }
-    const menuBody = await menuRes.json();
-    setReservation(menuBody.reservation || null);
-    setMenuItems(menuBody.menu || []);
+    const menuBody = asObject(await menuRes.json());
+    setReservation(normalizeRsReservation(menuBody.reservation));
+    setMenuItems(asArray(menuBody.menu ?? menuBody.menu_items ?? menuBody.items).map((m, i) => normalizeMenuItem(m, i)));
     if (ordersRes.ok) {
-      const ordersBody = await ordersRes.json();
-      setOrders(ordersBody.orders || []);
+      const ordersBody = asObject(await ordersRes.json());
+      setOrders(asArray(ordersBody.orders ?? ordersBody.data).map((o, i) => normalizeOrder(o, i)));
     }
   }, []);
 
@@ -157,11 +260,11 @@ const RoomServiceModule: React.FC<RoomServiceModuleProps> = ({
             { headers: authHeaders(), credentials: 'include' }
           );
           if (!res.ok) {
-            const body = await res.json().catch(() => ({}));
-            throw new Error(body.error || `Failed to load reservations (${res.status})`);
+            const body = asObject(await res.json().catch(() => ({})));
+            throw new Error(toText(body.error) || `Failed to load reservations (${res.status})`);
           }
-          const body = await res.json();
-          const list: ReservationListItem[] = body.reservations || [];
+          const body = asObject(await res.json());
+          const list: ReservationListItem[] = asArray(body.reservations).map(normalizeReservationListItem);
           const today = new Date().toISOString().slice(0, 10);
           const inHouse = list.find(r => IN_HOUSE_STATUSES.has(String(r.status)));
           const upcoming = list
@@ -262,8 +365,8 @@ const RoomServiceModule: React.FC<RoomServiceModuleProps> = ({
           chargeToRoom: true
         })
       });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || `Order failed (${res.status})`);
+      const body = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(body.error) || `Order failed (${res.status})`);
       setCart([]);
       setShowCart(false);
       setScheduling(false);
@@ -288,8 +391,8 @@ const RoomServiceModule: React.FC<RoomServiceModuleProps> = ({
         credentials: 'include',
         body: JSON.stringify({ reservationId })
       });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || `Cancel failed (${res.status})`);
+      const body = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(body.error) || `Cancel failed (${res.status})`);
       setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: 'Cancelled' } : o));
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'Failed to cancel order');
@@ -532,12 +635,12 @@ const RoomServiceModule: React.FC<RoomServiceModuleProps> = ({
                       Order {order.orderNumber || `#${order.id.slice(0, 8)}`}
                       {order.orderType === 'Scheduled' && order.scheduledFor && (
                         <span className="ml-2 text-xs text-indigo-600 dark:text-indigo-400">
-                          scheduled {new Date(order.scheduledFor).toLocaleString()}
+                          scheduled {formatOrderDateTime(order.scheduledFor)}
                         </span>
                       )}
                     </div>
                     <div className="text-sm text-slate-600 dark:text-slate-400">
-                      {order.createdAt ? new Date(order.createdAt).toLocaleString() : ''}
+                      {formatOrderDateTime(order.createdAt)}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">

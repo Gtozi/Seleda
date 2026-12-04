@@ -113,6 +113,164 @@ const PROD_STATUS = ['draft', 'completed', 'transferred'] as const;
 
 const API = '/api/fb/financial-control';
 
+// ── API response normalization helpers (null/malformed-safe) ──────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'outlets']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const outletJoin = (o: any): { name: string } | null => {
+  const j = asObject(o);
+  const name = toText(j.name ?? j.outlet_name ?? j.label);
+  return name ? { name } : null;
+};
+
+const pickEnum = <T extends string>(v: any, valid: readonly T[], fallback: T): T => {
+  const t = toText(v) as T;
+  return (valid as readonly string[]).includes(t) ? t : fallback;
+};
+
+const normalizeOutlet = (o: any, i: number): Outlet => {
+  const j = asObject(o);
+  return {
+    id: toText(j.id ?? j.outlet_id) || `outlet-${i}`,
+    name: toText(j.name ?? j.outlet_name ?? j.label),
+    type: toText(j.type ?? j.outlet_type ?? j.category),
+  };
+};
+
+const commonRow = (o: any, i: number, fallbackId: string) => ({
+  ...o,
+  id: toText(o.id) || `${fallbackId}-${i}`,
+  outlet_id: nullableText(o.outlet_id ?? o.outletId),
+  record_date: toText(o.record_date ?? o.date ?? o.recordDate),
+  outlets: outletJoin(o.outlets ?? o.outlet),
+});
+
+const normalizeRevenueRecord = (r: any, i: number): RevenueRecord => {
+  const o = asObject(r);
+  return {
+    ...commonRow(o, i, 'rev'),
+    category: pickEnum(o.category, REV_CATEGORIES, 'other'),
+    gross_revenue: num(o.gross_revenue ?? o.grossRevenue),
+    tax: num(o.tax),
+    net_revenue: num(o.net_revenue ?? o.netRevenue),
+    covers: num(o.covers),
+    avg_check: num(o.avg_check ?? o.avgCheck),
+  } as RevenueRecord;
+};
+
+const normalizeCogsRecord = (r: any, i: number): COGSRecord => {
+  const o = asObject(r);
+  return {
+    ...commonRow(o, i, 'cogs'),
+    category: pickEnum(o.category, COGS_CATEGORIES, 'food'),
+    actual_cost: num(o.actual_cost ?? o.actualCost),
+    theoretical_cost: num(o.theoretical_cost ?? o.theoreticalCost),
+    variance: num(o.variance),
+    variance_percent: num(o.variance_percent ?? o.variancePercent),
+    cost_percentage: num(o.cost_percentage ?? o.costPercentage),
+  } as COGSRecord;
+};
+
+const normalizeLaborRecord = (r: any, i: number): LaborRecord => {
+  const o = asObject(r);
+  return {
+    ...commonRow(o, i, 'lab'),
+    regular_hours: num(o.regular_hours ?? o.regularHours),
+    overtime_hours: num(o.overtime_hours ?? o.overtimeHours),
+    total_hours: num(o.total_hours ?? o.totalHours),
+    labor_cost: num(o.labor_cost ?? o.laborCost),
+    revenue: num(o.revenue),
+    labor_percent: num(o.labor_percent ?? o.laborPercent),
+  } as LaborRecord;
+};
+
+const normalizeDiscountRecord = (r: any, i: number): DiscountRecord => {
+  const o = asObject(r);
+  return {
+    ...commonRow(o, i, 'dsc'),
+    type: pickEnum(o.type, DISCOUNT_TYPES, 'discount'),
+    reason: toText(o.reason ?? o.description),
+    amount: num(o.amount),
+    approved_by: nullableText(o.approved_by ?? o.approvedBy),
+    reference: nullableText(o.reference ?? o.ref),
+  } as DiscountRecord;
+};
+
+const normalizeWasteRecord = (r: any, i: number): WasteRecord => {
+  const o = asObject(r);
+  return {
+    ...commonRow(o, i, 'wst'),
+    type: pickEnum(o.type, WASTE_TYPES, 'spoilage'),
+    item: toText(o.item ?? o.item_name ?? o.name ?? o.description),
+    quantity: num(o.quantity),
+    unit: toText(o.unit) || 'pcs',
+    cost: num(o.cost ?? o.amount ?? o.cost_value),
+    reason: nullableText(o.reason ?? o.notes),
+  } as WasteRecord;
+};
+
+const normalizeProductionBatch = (r: any, i: number): ProductionBatch => {
+  const o = asObject(r);
+  return {
+    ...commonRow(o, i, 'prd'),
+    batch_date: toText(o.batch_date ?? o.date ?? o.batchDate) || toText(o.record_date),
+    batch_number: toText(o.batch_number ?? o.number ?? o.batchNumber),
+    product: toText(o.product ?? o.name ?? o.item_name),
+    quantity: num(o.quantity ?? o.qty),
+    unit: toText(o.unit) || 'pcs',
+    raw_cost: num(o.raw_cost ?? o.rawCost),
+    labor_cost: num(o.labor_cost ?? o.laborCost),
+    overhead_cost: num(o.overhead_cost ?? o.overheadCost),
+    total_cost: num(o.total_cost ?? o.totalCost),
+    unit_cost: num(o.unit_cost ?? o.unitCost),
+    status: pickEnum(o.status, PROD_STATUS, 'draft'),
+    notes: nullableText(o.notes),
+  } as ProductionBatch;
+};
+
+const NORMALIZERS: Record<ResourceType, (r: any, i: number) => any> = {
+  revenue: normalizeRevenueRecord,
+  cogs: normalizeCogsRecord,
+  labor: normalizeLaborRecord,
+  discounts: normalizeDiscountRecord,
+  waste: normalizeWasteRecord,
+  production: normalizeProductionBatch,
+};
+
+const normalizeSummary = (s: any): any => {
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return null;
+  const o = asObject(s);
+  return {
+    ...o,
+    totalRevenue: num(o.totalRevenue ?? o.total_revenue),
+    totalCogs: num(o.totalCogs ?? o.total_cogs),
+    grossMargin: num(o.grossMargin ?? o.gross_margin),
+    totalWaste: num(o.totalWaste ?? o.total_waste),
+  };
+};
+
 export default function FinancialControl() {
   const { addNotification, formatAmount } = useERP();
   const [subTab, setSubTab] = useState<SubTab>('sales');
@@ -154,7 +312,7 @@ export default function FinancialControl() {
     setLoadingOutlets(true);
     try {
       const r = await fetch(`${API}/outlets`, { headers: { 'Content-Type': 'application/json' } });
-      if (r.ok) setOutlets(await r.json());
+      if (r.ok) setOutlets(asArray(await r.json()).map(normalizeOutlet));
     } catch { /* ignore */ } finally { setLoadingOutlets(false); }
   }, []);
 
@@ -162,7 +320,7 @@ export default function FinancialControl() {
     setLoadingSummary(true);
     try {
       const r = await fetch(`${API}/summary`, { headers: { 'Content-Type': 'application/json' } });
-      if (r.ok) setSummary(await r.json());
+      if (r.ok) setSummary(normalizeSummary(await r.json()));
     } catch { /* ignore */ } finally { setLoadingSummary(false); }
   }, []);
 
@@ -170,7 +328,7 @@ export default function FinancialControl() {
     setLoading(s => ({ ...s, [resource]: true }));
     try {
       const r = await fetch(`${API}/${resource}`, { headers: { 'Content-Type': 'application/json' } });
-      if (r.ok) setter(await r.json());
+      if (r.ok) setter(asArray(await r.json()).map(NORMALIZERS[resource]));
       else addNotification(`Failed to load ${resource}`, 'warning', 'F&B');
     } catch {
       addNotification(`Failed to load ${resource}`, 'warning', 'F&B');
@@ -614,8 +772,9 @@ function DataTable({ headers, rows, empty, emptyColSpan }: {
 }
 
 function fmtDate(s: string) {
-  if (!s) return '—';
-  return s.slice(0, 10);
+  const t = toText(s);
+  if (!t) return '—';
+  return t.slice(0, 10);
 }
 
 // ── Modal ──────────────────────────────────────────────────────────

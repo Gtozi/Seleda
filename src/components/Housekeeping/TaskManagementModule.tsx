@@ -54,8 +54,8 @@ import { useHKDocs, getChecklistForType } from '../../config/hkDocs';
 import { useERP } from '../../context/ERPContext';
 
 // Format an ISO timestamp (or legacy time label) for compact display.
-function fmtTime(ts: string | undefined): string {
-  if (!ts) return '';
+function fmtTime(ts: string | undefined | null): string {
+  if (!ts || typeof ts !== 'string') return '';
   // Legacy time-only labels ("09:41 AM") pass through unchanged.
   if (!ts.includes('T')) return ts;
   const d = new Date(ts);
@@ -192,7 +192,7 @@ function dueDateDisplay(dueDate: string): { label: string; overdue: boolean; due
 const HOTEL_LABEL = 'SELEDA ERP — Housekeeping';
 
 function escapeHtml(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 function printTaskSheet(task: Task, docs: ReturnType<typeof useHKDocs>['docs']) {
@@ -444,6 +444,84 @@ interface BatchRow {
   floor?: string;
 }
 
+// ── Response normalization helpers ────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'tasks', 'staff']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => toText(v) || null;
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const pickEnum = <T extends string>(v: any, valid: readonly T[], fallback: T): T => {
+  const s = toText(v);
+  return (valid as readonly string[]).includes(s) ? (s as T) : fallback;
+};
+
+const ALL_STATUSES: Status[] = ['Pending', 'In Progress', 'Completed', 'Verified'];
+const ALL_PRIORITIES: Priority[] = ['Low', 'Medium', 'High', 'Critical'];
+
+const normalizeChecklist = (v: any): Record<string, boolean> | undefined => {
+  if (v == null) return undefined;
+  const o = asObject(v);
+  const out: Record<string, boolean> = {};
+  for (const [k, val] of Object.entries(o)) out[k] = !!val;
+  return out;
+};
+
+const normalizeTask = (r: any, i: number): Task => {
+  const o = asObject(r);
+  const type = toText(o.type ?? o.task_type ?? o.taskType ?? o.title ?? o.name);
+  const category = pickEnum(o.category, ['Automatic', 'Manual'] as Category[], categoryOf(type as TaskType));
+  return {
+    ...o,
+    id: toText(o.id ?? o.task_id ?? o.taskId) || `task-${i}`,
+    type: type as TaskType,
+    category,
+    location: toText(o.location ?? o.room ?? o.room_number ?? o.area ?? o.place),
+    assignedTo: nullableText(o.assignedTo ?? o.assigned_to ?? o.assignee) ?? undefined,
+    attendantId: nullableText(o.attendantId ?? o.attendant_id ?? o.staff_id) ?? null,
+    priority: pickEnum(o.priority, ALL_PRIORITIES, 'Medium'),
+    dueDate: toText(o.dueDate ?? o.due_date ?? o.due ?? o.scheduled_for),
+    status: pickEnum(o.status, ALL_STATUSES, 'Pending'),
+    progress: num(o.progress ?? o.completion ?? o.percent_complete, 0),
+    checklist: normalizeChecklist(o.checklist ?? o.check_list ?? o.steps),
+    serviceType: ((ALL_SERVICE_TYPES as string[]).includes(toText(o.serviceType ?? o.service_type))
+      ? toText(o.serviceType ?? o.service_type)
+      : undefined) as ServiceType | undefined,
+    floor: nullableText(o.floor) ?? undefined,
+    startedAt: nullableText(o.startedAt ?? o.started_at) ?? undefined,
+    completedAt: nullableText(o.completedAt ?? o.completed_at) ?? undefined,
+    notes: nullableText(o.notes ?? o.note ?? o.description) ?? undefined,
+    frequency: nullableText(o.frequency) ?? undefined,
+    lastCleaned: nullableText(o.lastCleaned ?? o.last_cleaned) ?? undefined,
+  } as Task;
+};
+
+const normalizeTaskStaff = (r: any, i: number): TaskStaff => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id ?? o.staff_id ?? o.staffId ?? o.employee_id ?? o.employeeId) || `staff-${i}`,
+    name: toText(o.name ?? o.staff_name ?? o.staffName ?? o.full_name ?? o.employee_name),
+    status: toText(o.status ?? o.availability ?? o.shift_status) || 'Available',
+  } as TaskStaff;
+};
+
 export default function TaskManagementModule() {
   const { currentPropertyId, addNotification } = useERP();
 
@@ -482,8 +560,8 @@ export default function TaskManagementModule() {
         headers: authHeaders(),
       });
       if (!res.ok) throw new Error(`Failed to load tasks (${res.status})`);
-      const data = (await res.json()) as { tasks: Task[] };
-      setTasks(data.tasks || []);
+      const data = await res.json().catch(() => ({}));
+      setTasks(asArray(asObject(data).tasks ?? data).map(normalizeTask));
     } catch (e: any) {
       setError(e?.message || 'Failed to load tasks');
     } finally {
@@ -498,8 +576,8 @@ export default function TaskManagementModule() {
         headers: authHeaders(),
       });
       if (!res.ok) return;
-      const data = (await res.json()) as { staff: TaskStaff[] };
-      setStaff(data.staff || []);
+      const data = await res.json().catch(() => ({}));
+      setStaff(asArray(asObject(data).staff ?? data).map(normalizeTaskStaff).filter(s => s.name !== ''));
     } catch {
       /* non-fatal — assignee dropdown falls back to free text */
     }
@@ -625,7 +703,9 @@ export default function TaskManagementModule() {
         headers: authHeaders(true),
       });
       if (!res.ok) throw new Error('Failed to advance task');
-      const updated = (await res.json()) as Task & { consumptionWarnings?: string[] };
+      const rawUpdated = asObject(await res.json().catch(() => ({})));
+      const updated = normalizeTask({ ...rawUpdated, id: toText(rawUpdated.id) || id }, 0) as Task & { consumptionWarnings?: string[] };
+      if (Array.isArray(rawUpdated.consumptionWarnings)) (updated as any).consumptionWarnings = rawUpdated.consumptionWarnings.map(toText);
       patchTask(id, updated);
       addNotification(`${current.type || 'Task'} ${current.location || ''} advanced to ${next}`, 'success', 'Housekeeping');
       // Surface consumption warnings so stock drift is never silent.
@@ -651,7 +731,8 @@ export default function TaskManagementModule() {
         headers: authHeaders(true),
       });
       if (!res.ok) throw new Error('Failed to start task');
-      const updated = (await res.json()) as Task;
+      const rawUpdated = asObject(await res.json().catch(() => ({})));
+      const updated = normalizeTask({ ...rawUpdated, id: toText(rawUpdated.id) || id }, 0);
       patchTask(id, updated);
       addNotification(`${current.type || 'Task'} ${current.location || ''} started`, 'info', 'Housekeeping');
     } catch {
@@ -698,7 +779,8 @@ export default function TaskManagementModule() {
         body: JSON.stringify({ step, value: nextValue!, status: optimisticStatus! }),
       });
       if (!res.ok) throw new Error('Failed to update checklist');
-      const updated = (await res.json()) as Task;
+      const rawUpdated = asObject(await res.json().catch(() => ({})));
+      const updated = normalizeTask({ ...rawUpdated, id: toText(rawUpdated.id) || taskId }, 0);
       // Merge server response but preserve any checklist items toggled
       // concurrently that the server might not know about yet
       setTasks(prev => prev.map(t => {
@@ -734,7 +816,9 @@ export default function TaskManagementModule() {
         body: JSON.stringify({ checklist: fullChecklist, status: 'Completed' }),
       });
       if (!res.ok) throw new Error('Failed to complete task');
-      const updated = (await res.json()) as Task & { consumptionWarnings?: string[] };
+      const rawUpdated = asObject(await res.json().catch(() => ({})));
+      const updated = normalizeTask({ ...rawUpdated, id: toText(rawUpdated.id) || taskId }, 0) as Task & { consumptionWarnings?: string[] };
+      if (Array.isArray(rawUpdated.consumptionWarnings)) (updated as any).consumptionWarnings = rawUpdated.consumptionWarnings.map(toText);
       patchTask(taskId, updated);
       addNotification(`${task.type} ${task.location} completed — ready for inspection`, 'success', 'Housekeeping');
       // Surface consumption warnings so stock drift is never silent.
@@ -851,10 +935,11 @@ export default function TaskManagementModule() {
         body: JSON.stringify(payload),
       });
       if (!res.ok) throw new Error('Failed to create tasks');
-      const data = (await res.json()) as { tasks: Task[] };
-      setTasks(prev => [...(data.tasks || []), ...prev]);
+      const data = await res.json().catch(() => ({}));
+      const created = asArray(asObject(data).tasks ?? data).map(normalizeTask);
+      setTasks(prev => [...created, ...prev]);
       setShowForm(false);
-      addNotification(`${(data.tasks || []).length} task(s) created`, 'success', 'Housekeeping');
+      addNotification(`${created.length} task(s) created`, 'success', 'Housekeeping');
     } catch {
       addNotification('Failed to create tasks', 'error', 'Housekeeping');
       return;

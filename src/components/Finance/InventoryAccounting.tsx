@@ -71,6 +71,163 @@ import {
 } from '../../services/financePortalService';
 import { syncAssetsToFinance } from '../../services/inventoryService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'valuations', 'entries', 'cogs', 'adjustments', 'writeoffs', 'write_offs', 'revaluations', 'accounts', 'transactions', 'journals']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableNum = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = num(v, NaN);
+  return Number.isFinite(n) ? n : null;
+};
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s === '' ? null : s;
+};
+
+const boolVal = (v: any): boolean => v === true || v === 'true' || v === 1 || v === '1';
+
+const fmtDate = (v: any): string => {
+  if (v == null || v === '') return '';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString();
+};
+
+const pickEnum = (v: any, allowed: readonly string[], fallback: string): string => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? s : fallback;
+};
+
+const DOC_STATUSES = ['Pending', 'Approved', 'Rejected', 'Posted'] as const;
+
+const baseRow = (o: Record<string, any>, i: number, prefix: string) => ({
+  ...o,
+  id: toText(o.id) || `${prefix}-${i}`,
+  property_id: nullableText(o.property_id),
+  property_name: nullableText(o.property_name),
+});
+
+const normalizeInventoryValuation = (v: any, i: number): InventoryValuationFE => {
+  const o = baseRow(asObject(v), i, 'inv-val');
+  return {
+    ...o,
+    item_code: nullableText(o.item_code),
+    item_name: toText(o.item_name ?? o.name) || 'Unnamed Item',
+    category: toText(o.category) || 'General',
+    quantity: num(o.quantity),
+    unit_cost: num(o.unit_cost),
+    total_value: num(o.total_value),
+    valuation_method: pickEnum(o.valuation_method, VALUATION_METHODS_FALLBACK, 'weighted_average'),
+    last_revalued: nullableText(o.last_revalued),
+    valuation_date: nullableText(o.valuation_date),
+    created_at: nullableText(o.created_at),
+    updated_at: nullableText(o.updated_at),
+  } as InventoryValuationFE;
+};
+
+const VALUATION_METHODS_FALLBACK = ['fifo', 'lifo', 'weighted_average'] as const;
+
+const normalizeCogsEntry = (v: any, i: number): CogsEntryFE => {
+  const o = baseRow(asObject(v), i, 'cogs');
+  return {
+    ...o,
+    entry_date: toText(o.entry_date ?? o.date),
+    department: toText(o.department) || 'General',
+    item_category: toText(o.item_category ?? o.category) || 'General',
+    item_name: nullableText(o.item_name),
+    quantity_used: num(o.quantity_used),
+    unit_cost: num(o.unit_cost),
+    total_cogs: num(o.total_cogs),
+    reference: nullableText(o.reference),
+    period: toText(o.period),
+    created_at: nullableText(o.created_at),
+  } as CogsEntryFE;
+};
+
+const normalizeInventoryAdjustment = (v: any, i: number): InventoryAdjustmentFE => {
+  const o = baseRow(asObject(v), i, 'inv-adj');
+  return {
+    ...o,
+    adjustment_number: nullableText(o.adjustment_number),
+    adjustment_date: toText(o.adjustment_date ?? o.date),
+    item_name: toText(o.item_name ?? o.name) || 'Unnamed Item',
+    category: toText(o.category) || 'General',
+    adjustment_type: pickEnum(o.adjustment_type, ADJUSTMENT_TYPES_FALLBACK, 'quantity'),
+    old_quantity: nullableNum(o.old_quantity),
+    new_quantity: nullableNum(o.new_quantity),
+    old_unit_cost: nullableNum(o.old_unit_cost),
+    new_unit_cost: nullableNum(o.new_unit_cost),
+    adjustment_qty: nullableNum(o.adjustment_qty),
+    value_impact: num(o.value_impact),
+    reason: nullableText(o.reason),
+    status: pickEnum(o.status, DOC_STATUSES, 'Pending'),
+    created_at: nullableText(o.created_at),
+    updated_at: nullableText(o.updated_at),
+  } as InventoryAdjustmentFE;
+};
+
+const ADJUSTMENT_TYPES_FALLBACK = ['quantity', 'value', 'reclassification'] as const;
+
+const normalizeStockWriteoff = (v: any, i: number): StockWriteoffFE => {
+  const o = baseRow(asObject(v), i, 'writeoff');
+  return {
+    ...o,
+    writeoff_number: nullableText(o.writeoff_number),
+    writeoff_date: toText(o.writeoff_date ?? o.date),
+    item_name: toText(o.item_name ?? o.name) || 'Unnamed Item',
+    category: toText(o.category) || 'General',
+    quantity: num(o.quantity),
+    unit_cost: num(o.unit_cost),
+    total_value: num(o.total_value),
+    writeoff_type: pickEnum(o.writeoff_type, WRITEOFF_TYPES_FALLBACK, 'other'),
+    reason: nullableText(o.reason),
+    status: pickEnum(o.status, DOC_STATUSES, 'Pending'),
+    gl_posted: boolVal(o.gl_posted),
+    created_at: nullableText(o.created_at),
+    updated_at: nullableText(o.updated_at),
+  } as StockWriteoffFE;
+};
+
+const WRITEOFF_TYPES_FALLBACK = ['damage', 'spoilage', 'expiry', 'theft', 'obsolescence', 'other'] as const;
+
+const normalizeStockRevaluation = (v: any, i: number): StockRevaluationFE => {
+  const o = baseRow(asObject(v), i, 'reval');
+  return {
+    ...o,
+    revaluation_number: nullableText(o.revaluation_number),
+    revaluation_date: toText(o.revaluation_date ?? o.date),
+    item_name: toText(o.item_name ?? o.name) || 'Unnamed Item',
+    category: toText(o.category) || 'General',
+    old_cost: num(o.old_cost),
+    new_cost: num(o.new_cost),
+    quantity: num(o.quantity),
+    old_total_value: num(o.old_total_value),
+    new_total_value: num(o.new_total_value),
+    variance: num(o.variance),
+    reason: nullableText(o.reason),
+    status: pickEnum(o.status, DOC_STATUSES, 'Pending'),
+    created_at: nullableText(o.created_at),
+    updated_at: nullableText(o.updated_at),
+  } as StockRevaluationFE;
+};
+
 // ── Types ──────────────────────────────────────────────────────────────────
 
 type TabKey = 'valuation' | 'cogs' | 'adjustments' | 'writeoffs' | 'revaluation';
@@ -150,11 +307,11 @@ const InventoryAccounting = () => {
         fetchStockWriteoffs({ propertyId: pid }).catch(() => [] as StockWriteoffFE[]),
         fetchStockRevaluations({ propertyId: pid }).catch(() => [] as StockRevaluationFE[]),
       ]);
-      setValuations(val);
-      setCogsEntries(cogs);
-      setAdjustments(adj);
-      setWriteoffs(wo);
-      setRevaluations(rev);
+      setValuations(asArray(val).map(normalizeInventoryValuation));
+      setCogsEntries(asArray(cogs).map(normalizeCogsEntry));
+      setAdjustments(asArray(adj).map(normalizeInventoryAdjustment));
+      setWriteoffs(asArray(wo).map(normalizeStockWriteoff));
+      setRevaluations(asArray(rev).map(normalizeStockRevaluation));
     } catch (e: any) {
       setError(e?.message || 'Failed to load inventory accounting data');
     } finally {
@@ -785,7 +942,7 @@ const InventoryAccounting = () => {
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                   {filteredCogs.map(c => (
                     <tr key={c.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors">
-                      <td className={td}><span className="text-xs">{new Date(c.entry_date).toLocaleDateString()}</span></td>
+                      <td className={td}><span className="text-xs">{fmtDate(c.entry_date) || '—'}</span></td>
                       <td className={td}><Badge tone="neutral">{c.department}</Badge></td>
                       <td className={td}><span className="text-xs">{c.item_category}</span></td>
                       <td className={td}><span className="font-medium">{c.item_name || '—'}</span></td>
@@ -842,7 +999,7 @@ const InventoryAccounting = () => {
                   {filteredAdjustments.map(a => (
                     <tr key={a.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors">
                       <td className={td}><span className="font-mono text-xs text-indigo-500">{a.adjustment_number || '—'}</span></td>
-                      <td className={td}><span className="text-xs">{new Date(a.adjustment_date).toLocaleDateString()}</span></td>
+                      <td className={td}><span className="text-xs">{fmtDate(a.adjustment_date) || '—'}</span></td>
                       <td className={td}><span className="font-medium">{a.item_name}</span><div className="text-[10px] text-slate-400">{a.category}</div></td>
                       <td className={td}><Badge tone="info">{a.adjustment_type.replace('_', ' ')}</Badge></td>
                       <td className={tdR}>{a.old_quantity !== null ? Number(a.old_quantity).toLocaleString() : '—'}</td>
@@ -903,7 +1060,7 @@ const InventoryAccounting = () => {
                   {filteredWriteoffs.map(w => (
                     <tr key={w.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors">
                       <td className={td}><span className="font-mono text-xs text-indigo-500">{w.writeoff_number || '—'}</span></td>
-                      <td className={td}><span className="text-xs">{new Date(w.writeoff_date).toLocaleDateString()}</span></td>
+                      <td className={td}><span className="text-xs">{fmtDate(w.writeoff_date) || '—'}</span></td>
                       <td className={td}><span className="font-medium">{w.item_name}</span><div className="text-[10px] text-slate-400">{w.category}</div></td>
                       <td className={td}><Badge tone="danger">{w.writeoff_type}</Badge></td>
                       <td className={tdR}>{Number(w.quantity).toLocaleString()}</td>
@@ -962,7 +1119,7 @@ const InventoryAccounting = () => {
                   {filteredRevaluations.map(r => (
                     <tr key={r.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors">
                       <td className={td}><span className="font-mono text-xs text-indigo-500">{r.revaluation_number || '—'}</span></td>
-                      <td className={td}><span className="text-xs">{new Date(r.revaluation_date).toLocaleDateString()}</span></td>
+                      <td className={td}><span className="text-xs">{fmtDate(r.revaluation_date) || '—'}</span></td>
                       <td className={td}><span className="font-medium">{r.item_name}</span></td>
                       <td className={td}><Badge tone="neutral">{r.category}</Badge></td>
                       <td className={tdR}>{formatAmount(Number(r.old_cost))}</td>

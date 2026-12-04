@@ -136,6 +136,106 @@ const INTERVIEW_TYPES = ['HR Interview', 'Technical Interview', 'Practical Asses
 const INTERVIEW_STATUSES = ['Scheduled', 'Completed', 'Cancelled', 'No Show'] as const;
 const OFFER_STATUSES = ['Pending', 'Accepted', 'Declined', 'Withdrawn'] as const;
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'pipeline', 'candidates', 'interviews', 'offers', 'stages']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const nullableText = (v: any): string | null => { const t = toText(v); return t ? t : null; };
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+
+const pick = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const t = toText(v);
+  return (allowed as readonly string[]).includes(t) ? (t as T) : fallback;
+};
+
+const normalizePipeline = (s: any, i: number): PipelineStage => {
+  const o = asObject(s);
+  return {
+    stage: toText(o.stage ?? o.name ?? o.label) || `Stage ${i + 1}`,
+    count: num(o.count ?? o.total ?? o.value),
+    color: toText(o.color ?? o.dot ?? o.dotColor) || 'bg-slate-300',
+  };
+};
+
+const normalizeCandidate = (c: any, i: number): Candidate => {
+  const o = asObject(c);
+  const dept = asObject(o.department);
+  const pos = asObject(o.position);
+  return {
+    id: toText(o.id) || `candidate-${i}`,
+    property_id: toText(o.property_id ?? o.propertyId),
+    job_opening_id: nullableText(o.job_opening_id ?? o.jobOpeningId ?? o.opening_id),
+    name: toText(o.name ?? o.full_name ?? o.candidate_name ?? o.applicant_name) || 'Unknown',
+    email: nullableText(o.email),
+    phone: nullableText(o.phone ?? o.phone_number),
+    location: nullableText(o.location ?? o.city),
+    position: nullableText(pos.title ?? o.position ?? o.position_title ?? o.job_title ?? pos.name),
+    department: nullableText(dept.name ?? o.department ?? o.department_name),
+    stage: toText(o.stage ?? o.pipeline_stage ?? o.current_stage) || 'Application Received',
+    rating: num(o.rating ?? o.score),
+    status: toText(o.status) || 'Active',
+    applied_date: toText(o.applied_date ?? o.appliedDate ?? o.created_at ?? o.date),
+  };
+};
+
+const normalizeInterview = (iv: any, i: number): Interview => {
+  const o = asObject(iv);
+  const cand = asObject(o.candidate ?? o.applicant);
+  return {
+    id: toText(o.id) || `interview-${i}`,
+    property_id: toText(o.property_id ?? o.propertyId),
+    candidate_id: nullableText(o.candidate_id ?? o.candidateId ?? cand.id),
+    candidate_name: toText(o.candidate_name ?? o.candidateName ?? cand.name ?? o.name) || 'Unknown',
+    position: nullableText(o.position ?? o.position_title ?? o.job_title),
+    type: pick(o.type ?? o.interview_type, INTERVIEW_TYPES, 'HR Interview'),
+    scheduled_date: toText(o.scheduled_date ?? o.scheduledDate ?? o.date),
+    scheduled_time: toText(o.scheduled_time ?? o.scheduledTime ?? o.time),
+    interviewer: nullableText(o.interviewer ?? o.interviewer_name ?? asObject(o.interviewer).name),
+    location: nullableText(o.location ?? o.venue),
+    status: pick(o.status, INTERVIEW_STATUSES, 'Scheduled'),
+    notes: nullableText(o.notes ?? o.comments),
+  };
+};
+
+const normalizeOffer = (of: any, i: number): Offer => {
+  const o = asObject(of);
+  const cand = asObject(o.candidate ?? o.applicant);
+  const dept = asObject(o.department);
+  return {
+    id: toText(o.id) || `offer-${i}`,
+    property_id: toText(o.property_id ?? o.propertyId),
+    candidate_id: nullableText(o.candidate_id ?? o.candidateId ?? cand.id),
+    candidate_name: toText(o.candidate_name ?? o.candidateName ?? cand.name ?? o.name) || 'Unknown',
+    position: nullableText(o.position ?? o.position_title ?? o.job_title),
+    department: nullableText(dept.name ?? o.department ?? o.department_name),
+    salary: num(o.salary ?? o.offer_salary ?? o.amount),
+    start_date: nullableText(o.start_date ?? o.startDate),
+    status: pick(o.status, OFFER_STATUSES, 'Pending'),
+    sent_date: toText(o.sent_date ?? o.sentDate ?? o.created_at ?? o.date),
+    response_date: nullableText(o.response_date ?? o.responseDate),
+  };
+};
+
+const normalizeStats = (s: any): Stats => {
+  const o = asObject(s);
+  return {
+    totalCandidates: num(o.totalCandidates ?? o.total_candidates),
+    activeInterviews: num(o.activeInterviews ?? o.active_interviews ?? o.interviews),
+    offersSent: num(o.offersSent ?? o.offers_sent ?? o.offers),
+    hiredThisMonth: num(o.hiredThisMonth ?? o.hired_this_month ?? o.hired),
+  };
+};
+
 // ── Auth headers ─────────────────────────────────────────────────────────
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
@@ -210,8 +310,9 @@ const ApplicantTracking = () => {
     try {
       const res = await fetch(`/api/hr-portal/ats/pipeline/${currentPropertyId}`, { headers: authHeaders() });
       if (res.ok) {
-        const data = (await res.json()) as { pipeline: PipelineStage[] };
-        setPipeline(data.pipeline || []);
+        const data: any = await res.json().catch(() => null);
+        const raw = asObject(data);
+        setPipeline(asArray(raw.pipeline ?? raw.stages ?? data).map(normalizePipeline));
       }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
@@ -222,8 +323,9 @@ const ApplicantTracking = () => {
       const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
       const res = await fetch(`/api/hr-portal/ats/candidates/${currentPropertyId}${qs}`, { headers: authHeaders() });
       if (res.ok) {
-        const data = (await res.json()) as { candidates: Candidate[] };
-        setCandidates(data.candidates || []);
+        const data: any = await res.json().catch(() => null);
+        const raw = asObject(data);
+        setCandidates(asArray(raw.candidates ?? data).map(normalizeCandidate));
       }
     } catch (e: any) {
       addNotification('Failed to load candidates', 'warning', 'HR');
@@ -236,8 +338,9 @@ const ApplicantTracking = () => {
       const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
       const res = await fetch(`/api/hr-portal/ats/interviews/${currentPropertyId}${qs}`, { headers: authHeaders() });
       if (res.ok) {
-        const data = (await res.json()) as { interviews: Interview[] };
-        setInterviews(data.interviews || []);
+        const data: any = await res.json().catch(() => null);
+        const raw = asObject(data);
+        setInterviews(asArray(raw.interviews ?? data).map(normalizeInterview));
       }
     } catch (e: any) {
       addNotification('Failed to load interviews', 'warning', 'HR');
@@ -250,8 +353,9 @@ const ApplicantTracking = () => {
       const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
       const res = await fetch(`/api/hr-portal/ats/offers/${currentPropertyId}${qs}`, { headers: authHeaders() });
       if (res.ok) {
-        const data = (await res.json()) as { offers: Offer[] };
-        setOffers(data.offers || []);
+        const data: any = await res.json().catch(() => null);
+        const raw = asObject(data);
+        setOffers(asArray(raw.offers ?? data).map(normalizeOffer));
       }
     } catch (e: any) {
       addNotification('Failed to load offers', 'warning', 'HR');
@@ -262,7 +366,11 @@ const ApplicantTracking = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/ats/statistics/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setStats(await res.json());
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setStats(normalizeStats(raw.stats ?? body));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 

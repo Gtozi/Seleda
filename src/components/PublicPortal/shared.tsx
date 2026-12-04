@@ -3,6 +3,53 @@ import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { LandingConfig } from '../../config/landingConfig';
 
+// ── API response hardening ──────────────────────────────────────────────
+// Public endpoints are external input: lists may arrive wrapped in an
+// envelope ({data|items|records|rows|results|<domain key>: [...]}) and
+// fields may be missing or the wrong type. These helpers keep rendering safe.
+
+/** Array straight from the API, or the first array found under common envelope/domain keys. */
+export const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of [
+      'data', 'items', 'records', 'rows', 'results',
+      'properties', 'rooms', 'room_types', 'rate_plans', 'packages', 'offers',
+      'experiences', 'guest_services', 'restaurants', 'spa_treatments', 'treatments',
+      'events', 'testimonials', 'reviews', 'guides', 'partners', 'venues',
+      'services', 'images', 'gallery', 'amenities', 'features', 'benefits',
+      'policySections', 'sections', 'tiers', 'faqs', 'rooms', 'treatments',
+    ]) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+export const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+export const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+export const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t || null;
+};
+
+export const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+  return Number.isFinite(n) ? n : fallback;
+};
+
+export const toTextArray = (v: any): string[] => asArray(v).map(toText).filter(Boolean);
+
+/** ISO yyyy-mm-dd for a parseable date; '' for missing/invalid input. */
+export const safeISODate = (v: any): string => {
+  if (v == null || v === '') return '';
+  const d = new Date(v);
+  return Number.isNaN(+d) ? '' : d.toISOString().slice(0, 10);
+};
+
 export interface PublicSettings {
   customHotelName?: string;
   customHotelAddress?: string;
@@ -34,12 +81,54 @@ export interface PublicSettings {
   tenant?: { id: string; name: string; code: string; logoUrl?: string | null } | null;
 }
 
+const SETTINGS_STRING_FIELDS = [
+  'customHotelName', 'customHotelAddress', 'publicTagline', 'heroImageUrl', 'hotelLogo',
+  'erpLogo', 'erpName', 'erpFavicon', 'publicFavicon', 'contactPhone', 'contactEmail',
+  'checkInTime', 'checkOutTime', 'starRating', 'maintenanceMessage', 'bookingTerms',
+  'bookingHeroTitle', 'bookingHeroDescription',
+] as const;
+const SETTINGS_BOOL_FIELDS = ['publicBookingEnabled', 'guestPortalEnabled', 'maintenanceMode'] as const;
+
+/** Coerce the /api/public/settings payload into the PublicSettings shape — never trust raw JSON types. */
+const normalizeSettings = (raw: any): PublicSettings => {
+  const s = asObject(raw);
+  const out: any = { ...s };
+  for (const k of SETTINGS_STRING_FIELDS) {
+    const t = toText(s[k]);
+    if (t) out[k] = t; else delete out[k];
+  }
+  for (const k of SETTINGS_BOOL_FIELDS) {
+    const v = s[k];
+    if (typeof v === 'boolean') out[k] = v; else delete out[k];
+  }
+  const grace = num(s.cancellationGraceHours, NaN);
+  if (Number.isFinite(grace)) out.cancellationGraceHours = grace; else delete out.cancellationGraceHours;
+  const penalty = num(s.cancellationPenaltyPercent, NaN);
+  if (Number.isFinite(penalty)) out.cancellationPenaltyPercent = penalty; else delete out.cancellationPenaltyPercent;
+  if (s.moduleToggles && typeof s.moduleToggles === 'object' && !Array.isArray(s.moduleToggles)) out.moduleToggles = s.moduleToggles;
+  else delete out.moduleToggles;
+  out.policySections = asArray(s.policySections).map((p: any, i: number) => {
+    const o = asObject(p);
+    return { id: toText(o.id) || `policy-${i}`, title: toText(o.title), content: toText(o.content) };
+  });
+  if (s.landingConfig && typeof s.landingConfig === 'object' && !Array.isArray(s.landingConfig)) out.landingConfig = s.landingConfig;
+  else delete out.landingConfig;
+  const t = asObject(s.tenant);
+  if (Object.keys(t).length) {
+    out.tenant = { id: toText(t.id), name: toText(t.name), code: toText(t.code), logoUrl: nullableText(t.logoUrl) };
+  } else {
+    out.tenant = s.tenant === null ? null : undefined;
+    if (out.tenant === undefined) delete out.tenant;
+  }
+  return out as PublicSettings;
+};
+
 let settingsPromise: Promise<PublicSettings> | null = null;
 const loadSettings = () => {
   if (!settingsPromise) {
     settingsPromise = fetch('/api/public/settings', { cache: 'no-cache' })
       .then(r => (r.ok ? r.json() : { settings: {} }))
-      .then(d => (d.settings || {}) as PublicSettings)
+      .then(d => normalizeSettings(asObject(d).settings))
       .catch(() => {
         settingsPromise = null;
         return {} as PublicSettings;
@@ -137,20 +226,25 @@ const getJson = (url: string, fresh = false): Promise<any> => {
 
 /** GET a public endpoint (cached, stale-while-revalidate) and pick data out of the response. */
 export const usePublicData = <T,>(url: string, pick: (json: any) => T, initial: T) => {
+  // A malformed payload or a throwing pick must never take the page down —
+  // fall back to the last good/initial value instead.
+  const safePick = (j: any): T => {
+    try { return pick(j); } catch { return initial; }
+  };
   const cached = responseCache.get(url);
-  const [data, setData] = useState<T>(cached ? pick(cached.json) : initial);
+  const [data, setData] = useState<T>(cached ? safePick(cached.json) : initial);
   const [loading, setLoading] = useState(!cached);
   const [error, setError] = useState('');
   const [nonce, setNonce] = useState(0);
   useEffect(() => {
     let alive = true;
     const hit = responseCache.get(url);
-    if (hit) setData(pick(hit.json));
+    if (hit) setData(safePick(hit.json));
     setLoading(!hit);
     setError('');
     if (hit && nonce === 0 && Date.now() - hit.at < CACHE_TTL_MS) return () => { alive = false; };
     getJson(url)
-      .then(j => alive && setData(pick(j)))
+      .then(j => alive && setData(safePick(j)))
       .catch(e => alive && !hit && setError(e.message || 'Failed to load'))
       .finally(() => alive && setLoading(false));
     return () => { alive = false; };
@@ -158,7 +252,7 @@ export const usePublicData = <T,>(url: string, pick: (json: any) => T, initial: 
   }, [url, nonce]);
   useEffect(() => subscribeLive(urls => {
     if (!urls.includes(url)) return;
-    getJson(url, true).then(j => setData(pick(j))).catch(() => { /* keep showing the last good data */ });
+    getJson(url, true).then(j => setData(safePick(j))).catch(() => { /* keep showing the last good data */ });
   }),
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [url]);

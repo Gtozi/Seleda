@@ -35,6 +35,28 @@ type PricingStatus = 'active' | 'inactive' | 'scheduled' | 'expired';
 type PricingType = 'dynamic' | 'fixed' | 'seasonal' | 'promotional' | 'corporate';
 type RestrictionType = 'min_stay' | 'max_stay' | 'closed_to_arrival' | 'closed_to_departure' | 'check_in_only' | 'check_out_only';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'rate_plans', 'restrictions', 'rules']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const PRICING_TYPES: readonly string[] = ['dynamic', 'fixed', 'seasonal', 'promotional', 'corporate'];
+
 interface RatePlan {
   id: string;
   name: string;
@@ -123,19 +145,23 @@ const RevenueControls = () => {
         supabase.from('reservations').select('rate, status').in('status', ['CheckedIn', 'InHouse', 'Confirmed']),
       ]);
 
-      setRatePlans((plansRes.data || []).map((p: any) => ({
-        id: p.id,
-        name: p.name,
-        type: (['dynamic', 'fixed', 'seasonal', 'promotional', 'corporate'].includes(String(p.plan_type).toLowerCase()) ? String(p.plan_type).toLowerCase() : 'fixed') as PricingType,
-        status: (p.active === false ? 'inactive' : 'active') as PricingStatus,
-        baseRate: Number(p.base_rate) || 0,
-        currentRate: Number(p.base_rate) || 0,
+      setRatePlans(asArray(plansRes?.data ?? plansRes).map((p: any, idx: number) => {
+        const po = asObject(p);
+        const pt = toText(po.plan_type).toLowerCase();
+        return {
+        id: toText(po.id) || `rate-${idx}`,
+        name: toText(po.name),
+        type: (PRICING_TYPES as readonly string[]).includes(pt) ? (pt as PricingType) : 'fixed',
+        status: (po.active === false ? 'inactive' : 'active') as PricingStatus,
+        baseRate: num(po.base_rate, 0),
+        currentRate: num(po.base_rate, 0),
         occupancyThreshold: 0,
         markupPercent: 0,
-        roomTypes: Array.isArray(p.features) && p.features.length ? p.features : ['All'],
-        validFrom: (p.created_at || new Date().toISOString()).slice(0, 10),
-        description: p.description || '',
-      })));
+        roomTypes: Array.isArray(po.features) ? po.features.map(toText).filter(Boolean) : ['All'],
+        validFrom: toText(po.created_at).slice(0, 10) || new Date().toISOString().slice(0, 10),
+        description: toText(po.description),
+        };
+      }));
 
       const mapRestType = (t: string): RestrictionType => {
         if (t === 'los' || t === 'min_stay') return 'min_stay';
@@ -146,34 +172,39 @@ const RevenueControls = () => {
         return 'min_stay';
       };
 
-      setRestrictions((restRes.data || []).map((r: any) => {
-        const parts = String(r.dates || '').split(' to ');
+      setRestrictions(asArray(restRes?.data ?? restRes).map((r: any, idx: number) => {
+        const ro = asObject(r);
+        const parts = toText(ro.dates).split(' to ');
         return {
-          id: r.id,
-          roomType: r.room_type || 'All Room Types',
-          type: mapRestType(r.restriction_type),
-          value: Number(r.min_nights || r.max_nights || 0),
-          startDate: parts[0] || 'All dates',
-          endDate: parts[1] || undefined,
-          active: r.active !== false,
-          description: r.reason || r.dates || '',
+          id: toText(ro.id) || `rest-${idx}`,
+          roomType: toText(ro.room_type) || 'All Room Types',
+          type: mapRestType(toText(ro.restriction_type)),
+          value: num(ro.min_nights ?? ro.max_nights, 0),
+          startDate: toText(parts[0]) || 'All dates',
+          endDate: parts[1] ? toText(parts[1]) : undefined,
+          active: ro.active !== false,
+          description: toText(ro.reason ?? ro.dates),
         };
       }));
 
-      setPricingRules((rulesRes.data || []).map((rule: any, idx: number) => ({
-        id: rule.id,
-        name: `${rule.room_type || 'All'} — ${rule.strategy_code || 'Dynamic'}`,
-        condition: rule.threshold_label || `${rule.condition_type || 'Occupancy'} >= ${rule.threshold_value ?? 0}`,
-        action: Number(rule.adjustment) >= 0 ? 'Increase rate by' : 'Decrease rate by',
-        value: Math.abs(Number(rule.adjustment) || 0),
-        active: rule.active !== false,
+      setPricingRules(asArray(rulesRes?.data ?? rulesRes).map((rule: any, idx: number) => {
+        const qo = asObject(rule);
+        return {
+        id: toText(qo.id) || `rule-${idx}`,
+        name: `${toText(qo.room_type) || 'All'} — ${toText(qo.strategy_code) || 'Dynamic'}`,
+        condition: toText(qo.threshold_label) || `${toText(qo.condition_type) || 'Occupancy'} >= ${qo.threshold_value ?? 0}`,
+        action: num(qo.adjustment, 0) >= 0 ? 'Increase rate by' : 'Decrease rate by',
+        value: Math.abs(num(qo.adjustment, 0)),
+        active: qo.active !== false,
         priority: idx + 1,
-      })));
+        };
+      }));
 
-      const totalRooms = (roomsRes.data || []).length;
-      const occupiedRooms = (roomsRes.data || []).filter((rm: any) => String(rm.status).toLowerCase() === 'occupied').length;
+      const roomRows = asArray(roomsRes?.data ?? roomsRes);
+      const totalRooms = roomRows.length;
+      const occupiedRooms = roomRows.filter((rm: any) => toText(rm?.status).toLowerCase() === 'occupied').length;
       const occPct = totalRooms > 0 ? Math.round((occupiedRooms / totalRooms) * 100) : 0;
-      const activeRates = (resRes.data || []).map((r: any) => Number(r.rate) || 0).filter((v: number) => v > 0);
+      const activeRates = asArray(resRes?.data ?? resRes).map((r: any) => num(r?.rate, 0)).filter((v: number) => v > 0);
       const adr = activeRates.length ? Math.round(activeRates.reduce((a: number, b: number) => a + b, 0) / activeRates.length) : 0;
       const revpar = Math.round(adr * (occPct / 100));
       setKpiStats({ adr, occupancy: occPct, revpar });
@@ -194,9 +225,9 @@ const RevenueControls = () => {
     if (!searchQuery) return true;
     const q = searchQuery.toLowerCase();
     return (
-      rate.name.toLowerCase().includes(q) ||
-      rate.type.toLowerCase().includes(q) ||
-      rate.description.toLowerCase().includes(q)
+      String(rate?.name || '').toLowerCase().includes(q) ||
+      String(rate?.type || '').toLowerCase().includes(q) ||
+      String(rate?.description || '').toLowerCase().includes(q)
     );
   });
 
@@ -207,7 +238,7 @@ const RevenueControls = () => {
       scheduled: { bg: 'bg-amber-100', text: 'text-amber-700', label: 'Scheduled' },
       expired: { bg: 'bg-rose-100', text: 'text-rose-700', label: 'Expired' },
     };
-    const c = config[status];
+    const c = config[status] || { bg: 'bg-slate-100', text: 'text-slate-700', label: String(status || 'Unknown') };
     return <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${c.bg} ${c.text}`}>{c.label}</span>;
   };
 
@@ -219,7 +250,7 @@ const RevenueControls = () => {
       promotional: { bg: 'bg-rose-100', text: 'text-rose-700', label: 'Promotional' },
       corporate: { bg: 'bg-blue-100', text: 'text-blue-700', label: 'Corporate' },
     };
-    const c = config[type];
+    const c = config[type] || { bg: 'bg-slate-100', text: 'text-slate-700', label: String(type || 'Unknown') };
     return <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${c.bg} ${c.text}`}>{c.label}</span>;
   };
 
@@ -465,7 +496,7 @@ const RevenueControls = () => {
                 {restrictions.map((res) => (
                   <tr key={res.id} className="hover:bg-slate-50 transition-colors">
                     <td className="px-4 py-3 text-slate-900 font-medium">{res.roomType}</td>
-                    <td className="px-4 py-3 text-slate-600 capitalize">{res.type.replace('_', ' ')}</td>
+                    <td className="px-4 py-3 text-slate-600 capitalize">{String(res?.type || '').replace(/_/g, ' ')}</td>
                     <td className="px-4 py-3 text-slate-900">{res.value > 0 ? res.value : '-'}</td>
                     <td className="px-4 py-3 text-slate-600">
                       {res.startDate}

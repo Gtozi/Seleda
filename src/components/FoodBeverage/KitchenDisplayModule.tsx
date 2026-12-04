@@ -72,6 +72,135 @@ interface KDSInstance {
   external_pos_systems?: any[];
 }
 
+// ── Response-shape hardening helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'tickets', 'stations', 'instances', 'expo', 'performance']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const toTextArray = (v: any): string[] => asArray(v).map(toText).filter(s => s !== '');
+const num = (v: any, d = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+};
+const fmtClock = (v: any): string => {
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+};
+const TICKET_STATUSES = ['fired', 'in_progress', 'ready', 'served', 'recalled', 'voided', 'cancelled'] as const;
+const coerceStatus = (v: any, fallback = 'fired'): string => {
+  const s = toText(v);
+  return s === '' ? fallback : ((TICKET_STATUSES as readonly string[]).includes(s) ? s : s);
+};
+
+const normalizeTicketItem = (it: any): { name: string; quantity: number; notes?: string; modifiers?: string[] } => {
+  const o = asObject(it);
+  return {
+    name: toText(o.name) || 'Item',
+    quantity: num(o.quantity, 1),
+    notes: toText(o.notes) || undefined,
+    modifiers: toTextArray(o.modifiers),
+  };
+};
+
+const normalizeTicket = (t: any, i: number): KDSTicket => {
+  const o = asObject(t);
+  return {
+    ...o,
+    id: toText(o.id) || `ticket-${i}`,
+    order_id: toText(o.order_id),
+    outlet_id: o.outlet_id ?? null,
+    station_id: o.station_id ?? null,
+    table_number: toText(o.table_number) || null,
+    room_number: toText(o.room_number) || null,
+    customer_name: toText(o.customer_name) || null,
+    order_type: toText(o.order_type) || 'dine_in',
+    items: asArray(o.items).map(normalizeTicketItem),
+    course_group: toText(o.course_group),
+    priority: toText(o.priority),
+    status: coerceStatus(o.status),
+    fired_at: o.fired_at ?? null,
+    in_progress_at: o.in_progress_at ?? null,
+    ready_at: o.ready_at ?? null,
+    served_at: o.served_at ?? null,
+    recalled_at: o.recalled_at ?? null,
+    recalled_reason: toText(o.recalled_reason) || null,
+    bumped_by: toText(o.bumped_by) || null,
+    target_prep_time_minutes: num(o.target_prep_time_minutes, 15),
+    notes: toText(o.notes) || null,
+    created_at: toText(o.created_at),
+  } as KDSTicket;
+};
+
+const normalizeStation = (s: any, i: number): PrepStation => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `station-${i}`,
+    station_name: toText(o.station_name) || 'Station',
+    station_type: toText(o.station_type),
+    target_prep_time_minutes: num(o.target_prep_time_minutes, 15),
+    is_active: o.is_active !== false,
+  } as PrepStation;
+};
+
+const normalizeInstance = (inst: any, i: number): KDSInstance => {
+  const o = asObject(inst);
+  return {
+    ...o,
+    id: toText(o.id) || `kds-${i}`,
+    name: toText(o.name) || 'KDS',
+    instance_type: toText(o.instance_type),
+    is_active: o.is_active !== false,
+    last_seen_at: toText(o.last_seen_at) || null,
+    display_device_id: toText(o.display_device_id) || null,
+    pos_connections: asArray(o.pos_connections),
+    external_pos_systems: asArray(o.external_pos_systems),
+  } as KDSInstance;
+};
+
+const normalizeExpo = (e: any, i: number): any => {
+  const o = asObject(e);
+  return {
+    ...o,
+    order_id: toText(o.order_id) || `order-${i}`,
+    table_number: toText(o.table_number) || null,
+    course_group: toText(o.course_group),
+    all_ready: !!o.all_ready,
+    ready_count: num(o.ready_count),
+    station_count: num(o.station_count),
+    customer_name: toText(o.customer_name) || null,
+    tickets: asArray(o.tickets).map((t: any, j: number) => {
+      const to = asObject(t);
+      return { ...to, id: toText(to.id) || `et-${j}`, station_id: toText(to.station_id), status: toText(to.status) || 'fired' };
+    }),
+  };
+};
+
+const normalizePerf = (p: any, i: number): any => {
+  const o = asObject(p);
+  return {
+    ...o,
+    station_id: toText(o.station_id) || `perf-${i}`,
+    station_name: toText(o.station_name) || 'Station',
+    station_type: toText(o.station_type),
+    total_tickets: num(o.total_tickets),
+    avg_prep_time_minutes: num(o.avg_prep_time_minutes),
+    on_time_rate: num(o.on_time_rate),
+    recall_rate: num(o.recall_rate),
+    served_tickets: num(o.served_tickets),
+    voided_tickets: num(o.voided_tickets),
+    recalled_tickets: num(o.recalled_tickets),
+  };
+};
+
 // Cookie session is the primary credential; a bearer token is only attached when one exists.
 const kdsFetch = (url: string, init: RequestInit = {}) => {
   const token = localStorage.getItem('auth_token');
@@ -130,8 +259,8 @@ export default function KitchenDisplayModule({ standalone = false, userName, onE
       try {
         const res = await kdsFetch('/api/kds?is_active=true');
         if (res.ok) {
-          const data = await res.json();
-          setKdsInstances(data.instances || []);
+          const data = await res.json().catch(() => ({}));
+          setKdsInstances(asArray(data?.instances ?? data).map(normalizeInstance));
         }
       } catch (err) {
         console.error('Failed to fetch KDS instances:', err);
@@ -148,8 +277,8 @@ export default function KitchenDisplayModule({ standalone = false, userName, onE
       try {
         const res = await kdsFetch('/api/pos/prep-stations?is_active=true');
         if (res.ok) {
-          const data = await res.json();
-          setStations(data.stations || []);
+          const data = await res.json().catch(() => ({}));
+          setStations(asArray(data?.stations ?? data).map(normalizeStation));
         }
       } catch (err) {
         console.error('Failed to fetch prep stations:', err);
@@ -171,8 +300,8 @@ export default function KitchenDisplayModule({ standalone = false, userName, onE
         setConnection(c => ({ ok: false, failures: c.failures + 1, authError: res.status === 401 || res.status === 403, lastUpdated: c.lastUpdated }));
         return false;
       }
-      const data = await res.json();
-      const list: KDSTicket[] = data.tickets || [];
+      const data = await res.json().catch(() => ({}));
+      const list: KDSTicket[] = asArray(data?.tickets ?? data).map(normalizeTicket);
       const ids = new Set(list.map(t => t.id));
       if (knownTicketIds.current && soundOnRef.current && list.some(t => t.status === 'fired' && !knownTicketIds.current!.has(t.id))) playBeep();
       knownTicketIds.current = ids;
@@ -251,8 +380,8 @@ export default function KitchenDisplayModule({ standalone = false, userName, onE
           addNotification('Order served successfully', 'success', 'F&B');
         }
       } else {
-        const err = await res.json();
-        addNotification(err.error || 'Failed to update ticket', 'warning', 'F&B');
+        const err = await res.json().catch(() => ({}));
+        addNotification(toText(asObject(err)?.error) || 'Failed to update ticket', 'warning', 'F&B');
       }
     } catch (err) {
       addNotification('Failed to update ticket status', 'warning', 'F&B');
@@ -316,8 +445,8 @@ export default function KitchenDisplayModule({ standalone = false, userName, onE
         body: JSON.stringify({ course_group: courseGroup }),
       });
       if (res.ok) {
-        const data = await res.json();
-        addNotification(`${data.fired} ${courseGroup} ticket(s) fired`, 'info', 'F&B');
+        const data = await res.json().catch(() => ({}));
+        addNotification(`${num(asObject(data)?.fired)} ${courseGroup} ticket(s) fired`, 'info', 'F&B');
         fetchTickets();
         if (viewMode === 'expo') fetchExpoData();
       }
@@ -333,8 +462,8 @@ export default function KitchenDisplayModule({ standalone = false, userName, onE
         : '/api/pos/kds/expo';
       const res = await kdsFetch(url);
       if (res.ok) {
-        const data = await res.json();
-        setExpoData(data.expo || []);
+        const data = await res.json().catch(() => ({}));
+        setExpoData(asArray(data?.expo ?? data).map(normalizeExpo));
       }
     } catch (err) {
       console.error('Failed to fetch expo data:', err);
@@ -348,8 +477,8 @@ export default function KitchenDisplayModule({ standalone = false, userName, onE
         : '/api/pos/kds/station-performance?hours=24';
       const res = await kdsFetch(url);
       if (res.ok) {
-        const data = await res.json();
-        setPerfData(data.performance || []);
+        const data = await res.json().catch(() => ({}));
+        setPerfData(asArray(data?.performance ?? data).map(normalizePerf));
       }
     } catch (err) {
       console.error('Failed to fetch performance data:', err);
@@ -363,8 +492,11 @@ export default function KitchenDisplayModule({ standalone = false, userName, onE
 
   const getElapsedMinutes = (ticket: KDSTicket): number => {
     const startTime = ticket.fired_at || ticket.created_at;
-    const endTime = ticket.served_at || ticket.ready_at ? new Date(ticket.served_at || ticket.ready_at || '').getTime() : now;
-    return Math.floor((endTime - new Date(startTime).getTime()) / 60000);
+    const endRaw = ticket.served_at || ticket.ready_at;
+    const endTime = endRaw ? new Date(endRaw).getTime() : now;
+    const startMs = new Date(startTime).getTime();
+    if (isNaN(startMs) || isNaN(endTime)) return 0;
+    return Math.max(0, Math.floor((endTime - startMs) / 60000));
   };
 
   const getTimerColor = (elapsed: number, target: number) => {
@@ -382,8 +514,11 @@ export default function KitchenDisplayModule({ standalone = false, userName, onE
 
   const getElapsedString = (ticket: KDSTicket): string => {
     const startTime = ticket.fired_at || ticket.created_at;
-    const endTime = ticket.served_at || ticket.ready_at ? new Date(ticket.served_at || ticket.ready_at || '').getTime() : now;
-    const totalSec = Math.floor((endTime - new Date(startTime).getTime()) / 1000);
+    const endRaw = ticket.served_at || ticket.ready_at;
+    const endTime = endRaw ? new Date(endRaw).getTime() : now;
+    const startMs = new Date(startTime).getTime();
+    if (isNaN(startMs) || isNaN(endTime)) return '0:00';
+    const totalSec = Math.max(0, Math.floor((endTime - startMs) / 1000));
     const min = Math.floor(totalSec / 60);
     const sec = totalSec % 60;
     return `${min}:${sec.toString().padStart(2, '0')}`;
@@ -837,7 +972,7 @@ export default function KitchenDisplayModule({ standalone = false, userName, onE
                   <div className="flex justify-between items-start">
                     <div className="flex items-center gap-1 text-[10px] text-slate-400 font-mono">
                       <Clock size={12} />
-                      <span>{new Date(ticket.fired_at || ticket.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                      <span>{fmtClock(ticket.fired_at || ticket.created_at)}</span>
                     </div>
                     <div className={'flex items-center gap-1 text-xs ' + getTimerColor(elapsed, ticket.target_prep_time_minutes)}>
                       <Timer size={14} />

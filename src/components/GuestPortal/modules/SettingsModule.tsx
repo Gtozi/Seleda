@@ -56,6 +56,60 @@ const DEFAULT_SETTINGS: SettingsState = {
   accessibility: { fontSize: 'medium', highContrast: false, reducedMotion: false },
 };
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reservations']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const asBool = (v: any, fallback: boolean): boolean =>
+  typeof v === 'boolean' ? v : fallback;
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? (s as T) : fallback;
+};
+
+const LANGUAGES = ['en', 'am', 'ti'] as const;
+const THEMES = ['light', 'dark', 'system'] as const;
+const VISIBILITIES = ['public', 'private'] as const;
+const FONT_SIZES = ['small', 'medium', 'large'] as const;
+
+function normalizeSettingsState(v: any): SettingsState {
+  const o = asObject(v);
+  const n = asObject(o.notifications ?? o.notification_preferences);
+  const p = asObject(o.privacy ?? o.privacy_settings);
+  const a = asObject(o.accessibility ?? o.accessibility_settings);
+  return {
+    notifications: {
+      email: asBool(n.email ?? n.emailNotifications, DEFAULT_SETTINGS.notifications.email),
+      sms: asBool(n.sms ?? n.smsNotifications ?? n.text, DEFAULT_SETTINGS.notifications.sms),
+      push: asBool(n.push ?? n.pushNotifications ?? n.push_notifications, DEFAULT_SETTINGS.notifications.push),
+      marketing: asBool(n.marketing ?? n.marketingCommunications, DEFAULT_SETTINGS.notifications.marketing),
+    },
+    language: pickEnum(o.language ?? o.preferred_language, LANGUAGES, DEFAULT_SETTINGS.language),
+    theme: pickEnum(o.theme ?? o.color_theme, THEMES, DEFAULT_SETTINGS.theme),
+    privacy: {
+      profileVisibility: pickEnum(p.profileVisibility ?? p.profile_visibility, VISIBILITIES, DEFAULT_SETTINGS.privacy.profileVisibility),
+      dataSharing: asBool(p.dataSharing ?? p.data_sharing, DEFAULT_SETTINGS.privacy.dataSharing),
+    },
+    accessibility: {
+      fontSize: pickEnum(a.fontSize ?? a.font_size, FONT_SIZES, DEFAULT_SETTINGS.accessibility.fontSize),
+      highContrast: asBool(a.highContrast ?? a.high_contrast, DEFAULT_SETTINGS.accessibility.highContrast),
+      reducedMotion: asBool(a.reducedMotion ?? a.reduced_motion, DEFAULT_SETTINGS.accessibility.reducedMotion),
+    },
+  };
+}
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -115,15 +169,17 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({
         const res = await fetch(`/api/guest-portal/reservations/${encodeURIComponent(guestId)}`, {
           headers: authHeaders(), credentials: 'include',
         });
-        const payload = await res.json().catch(() => ({}));
+        const payload = asObject(await res.json().catch(() => ({})));
         if (res.ok) {
-          const rows: any[] = payload.reservations || [];
+          const rows: any[] = asArray(payload.reservations);
           const today = new Date().toISOString().slice(0, 10);
-          resvId = rows.find(r => r.status === 'CheckedIn')?.id
-            || rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(r.status)
-                && r.checkInDate <= today && r.checkOutDate >= today)[0]?.id
-            || rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(r.status))
-                .sort((a, b) => a.checkInDate.localeCompare(b.checkInDate))[0]?.id;
+          resvId = rows.find(r => toText(asObject(r).status) === 'CheckedIn')?.id
+            || rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(toText(asObject(r).status))
+                && toText(asObject(r).checkInDate ?? asObject(r).check_in_date) <= today
+                && toText(asObject(r).checkOutDate ?? asObject(r).check_out_date) >= today)[0]?.id
+            || rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(toText(asObject(r).status)))
+                .sort((a, b) => String(asObject(a).checkInDate ?? asObject(a).check_in_date ?? '')
+                  .localeCompare(String(asObject(b).checkInDate ?? asObject(b).check_in_date ?? '')))[0]?.id;
         }
       }
       setResolvedReservationId(resvId);
@@ -133,9 +189,9 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({
         headers: authHeaders(),
         credentials: 'include',
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Failed to load settings (${res.status})`);
-      setSettings({ ...DEFAULT_SETTINGS, ...(payload.settings || {}) });
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Failed to load settings (${res.status})`);
+      setSettings(normalizeSettingsState(payload.settings ?? payload.preferences ?? payload.data));
     } catch (e: any) {
       setError(e?.message || 'Failed to load settings');
     } finally {
@@ -157,8 +213,9 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({
         credentials: 'include',
         body: JSON.stringify({ settings, reservationId: resolvedReservationId }),
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Failed to save (${res.status})`);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Failed to save (${res.status})`);
+      if (payload.settings != null) setSettings(normalizeSettingsState(payload.settings));
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 3000);
     } catch (e: any) {
@@ -223,7 +280,7 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({
       const text = await res.text();
       let payload: any;
       try {
-        payload = JSON.parse(text);
+        payload = asObject(JSON.parse(text));
       } catch {
         // Fallback: if HTML returned, show generic error
         if (!res.ok) {
@@ -232,7 +289,7 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({
         }
         payload = {};
       }
-      if (!res.ok) throw new Error(payload.error || `Failed to change password (${res.status})`);
+      if (!res.ok) throw new Error(toText(payload.error) || `Failed to change password (${res.status})`);
       setPasswordSuccess(true);
       setTimeout(() => {
         setShowPasswordModal(false);

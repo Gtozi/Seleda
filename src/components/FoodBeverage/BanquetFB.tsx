@@ -215,6 +215,175 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
+// ── API response normalization helpers (null/malformed-safe) ──────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'menus', 'packages', 'requirements']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const toTextArray = (v: any): string[] =>
+  asArray(v).map(toText).filter(s => s !== '');
+
+const toNumberRecord = (v: any): Record<string, number> => {
+  const o = asObject(v);
+  const out: Record<string, number> = {};
+  for (const [k, val] of Object.entries(o)) out[k] = num(val, 0);
+  return out;
+};
+
+const pickEnum = <T extends string>(v: any, valid: readonly T[], fallback: T): T => {
+  const t = toText(v) as T;
+  return (valid as readonly string[]).includes(t) ? t : fallback;
+};
+
+const bool = (v: any, fallback = false): boolean =>
+  typeof v === 'boolean' ? v : v == null ? fallback : ['true', '1', 'yes'].includes(toText(v).toLowerCase());
+
+const MENU_TYPE_VALUES = MENU_TYPES;
+const PACKAGE_TYPE_VALUES = PACKAGE_TYPES;
+const BAR_SETUP_VALUES = BAR_SETUP_TYPES;
+const COMPONENT_TYPE_VALUES = COMPONENT_TYPES;
+const PREP_STATUS_VALUES = PREP_STATUS_TYPES;
+
+const normalizeBanquetMenu = (m: any, i: number): BanquetMenu => {
+  const o = asObject(m);
+  const courses = toTextArray(o.courses);
+  return {
+    ...o,
+    id: toText(o.id) || `menu-${i}`,
+    name: toText(o.name ?? o.menu_name ?? o.title),
+    description: nullableText(o.description),
+    menu_type: pickEnum(o.menu_type ?? o.type, MENU_TYPE_VALUES, 'Custom'),
+    price_per_person: num(o.price_per_person ?? o.pricePerPerson ?? o.price, 0),
+    min_guests: Math.max(1, Math.round(num(o.min_guests ?? o.minGuests, 1))),
+    max_guests: o.max_guests == null || o.max_guests === '' ? null : Math.max(0, Math.round(num(o.max_guests ?? o.maxGuests, 0))),
+    courses: courses.length > 0 ? courses : null,
+    is_active: bool(o.is_active ?? o.active ?? o.isActive, true),
+  } as BanquetMenu;
+};
+
+const normalizeBanquetPackage = (p: any, i: number): BanquetPackage => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `pkg-${i}`,
+    name: toText(o.name ?? o.package_name ?? o.title),
+    description: nullableText(o.description),
+    package_type: pickEnum(o.package_type ?? o.type, PACKAGE_TYPE_VALUES, 'Standard'),
+    price_per_person: num(o.price_per_person ?? o.pricePerPerson ?? o.price, 0),
+    min_guests: Math.max(1, Math.round(num(o.min_guests ?? o.minGuests, 1))),
+    max_guests: o.max_guests == null || o.max_guests === '' ? null : Math.max(0, Math.round(num(o.max_guests ?? o.maxGuests, 0))),
+    includes_food: bool(o.includes_food ?? o.includesFood, true),
+    includes_beverage: bool(o.includes_beverage ?? o.includesBeverage, true),
+    includes_service: bool(o.includes_service ?? o.includesService, true),
+    inclusions: o.inclusions && typeof o.inclusions === 'object' && !Array.isArray(o.inclusions) ? o.inclusions : null,
+    is_active: bool(o.is_active ?? o.active ?? o.isActive, true),
+  } as BanquetPackage;
+};
+
+const normalizeProductionRequirement = (r: any, i: number): ProductionRequirement => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `preq-${i}`,
+    banquet_event_id: nullableText(o.banquet_event_id ?? o.banquetEventId ?? o.event_id),
+    menu_id: nullableText(o.menu_id ?? o.menuId),
+    preparation_area: toText(o.preparation_area ?? o.area ?? o.name),
+    prep_start_hours_before: num(o.prep_start_hours_before ?? o.prepStartHoursBefore, 0),
+    prep_duration_minutes: num(o.prep_duration_minutes ?? o.prepDurationMinutes, 0),
+    staff_count: Math.max(0, Math.round(num(o.staff_count ?? o.staffCount, 0))),
+    equipment_needed: o.equipment_needed && typeof o.equipment_needed === 'object' && !Array.isArray(o.equipment_needed) ? o.equipment_needed : null,
+    special_instructions: nullableText(o.special_instructions ?? o.instructions ?? o.notes),
+  } as ProductionRequirement;
+};
+
+const normalizeBeverageRequirement = (r: any, i: number): BeverageRequirement => {
+  const o = asObject(r);
+  const specialDrinks = asArray(o.special_drinks ?? o.specialDrinks)
+    .map(d => {
+      const od = asObject(d);
+      return { name: toText(od.name ?? od.drink ?? od.item), qty: num(od.qty ?? od.quantity, 0) };
+    })
+    .filter(d => d.name !== '');
+  const glassware = o.glassware_needed ?? o.glasswareNeeded;
+  return {
+    ...o,
+    id: toText(o.id) || `breq-${i}`,
+    banquet_event_id: nullableText(o.banquet_event_id ?? o.banquetEventId ?? o.event_id),
+    beverage_package_id: nullableText(o.beverage_package_id ?? o.beveragePackageId ?? o.package_id),
+    bar_setup_type: pickEnum(o.bar_setup_type ?? o.barSetupType ?? o.setup_type, BAR_SETUP_VALUES, 'Full Bar'),
+    bartender_count: Math.max(0, Math.round(num(o.bartender_count ?? o.bartenders, 1))),
+    bar_start_hours_before: num(o.bar_start_hours_before ?? o.barStartHoursBefore, 1),
+    special_drinks: specialDrinks.length > 0 ? (specialDrinks as any) : null,
+    glassware_needed: glassware && typeof glassware === 'object' && !Array.isArray(glassware) ? toNumberRecord(glassware) : null,
+  } as BeverageRequirement;
+};
+
+const normalizeBanquetMenuItem = (x: any, i: number): BanquetMenuItem => {
+  const o = asObject(x);
+  return {
+    ...o,
+    id: toText(o.id) || `bmi-${i}`,
+    banquet_menu_id: toText(o.banquet_menu_id ?? o.menu_id ?? o.banquetMenuId),
+    menu_item_id: nullableText(o.menu_item_id ?? o.menuItemId ?? o.item_id),
+    course: toText(o.course ?? o.course_name ?? o.name),
+    sequence: Math.round(num(o.sequence ?? o.sort_order ?? o.position, 0)),
+    quantity_per_person: num(o.quantity_per_person ?? o.qty_per_person ?? o.quantity, 1),
+    is_optional: bool(o.is_optional ?? o.optional, false),
+    options: toTextArray(o.options).length > 0 ? toTextArray(o.options) : null,
+  } as BanquetMenuItem;
+};
+
+const normalizeBanquetPackageComponent = (x: any, i: number): BanquetPackageComponent => {
+  const o = asObject(x);
+  return {
+    ...o,
+    id: toText(o.id) || `bpc-${i}`,
+    package_id: toText(o.package_id ?? o.packageId ?? o.banquet_package_id),
+    menu_item_id: nullableText(o.menu_item_id ?? o.menuItemId ?? o.item_id),
+    component_type: pickEnum(o.component_type ?? o.type, COMPONENT_TYPE_VALUES, 'Food'),
+    quantity_per_person: num(o.quantity_per_person ?? o.qty_per_person ?? o.quantity, 1),
+  } as BanquetPackageComponent;
+};
+
+const normalizeBanquetProductionMenuItem = (x: any, i: number): BanquetProductionMenuItem => {
+  const o = asObject(x);
+  return {
+    ...o,
+    id: toText(o.id) || `bpmi-${i}`,
+    production_requirement_id: toText(o.production_requirement_id ?? o.requirement_id ?? o.productionRequirementId),
+    menu_item_id: nullableText(o.menu_item_id ?? o.menuItemId ?? o.item_id),
+    quantity_per_guest: num(o.quantity_per_guest ?? o.qty_per_guest, 1),
+    total_quantity: num(o.total_quantity ?? o.totalQuantity, 0),
+    prep_status: pickEnum(o.prep_status ?? o.status, PREP_STATUS_VALUES, 'Pending'),
+  } as BanquetProductionMenuItem;
+};
+
+const normalizeCatalogMenuItem = (x: any, i: number) => {
+  const o = asObject(x);
+  return { id: toText(o.id) || `cmi-${i}`, name: toText(o.name ?? o.item_name ?? o.title), category: nullableText(o.category) };
+};
+
 // ── Component ───────────────────────────────────────────────────────
 export default function BanquetFB() {
   const { formatAmount, addNotification } = useERP();
@@ -285,20 +454,20 @@ export default function BanquetFB() {
       const toArray = async (res: Response) => {
         if (!res.ok || !res.headers.get('content-type')?.includes('json')) return [];
         const data = await res.json();
-        return Array.isArray(data) ? data : [];
+        return asArray(data);
       };
       const [menusData, packagesData, prodData, bevData, menuItemsData, compData, prodMenuItemsData, catalogData] = await Promise.all([
         toArray(menusRes), toArray(packagesRes), toArray(prodRes), toArray(bevRes),
         toArray(menuItemsRes), toArray(compRes), toArray(prodMenuItemsRes), toArray(catalogRes),
       ]);
-      setMenus(menusData);
-      setPackages(packagesData);
-      setProductionReqs(prodData);
-      setBeverageReqs(bevData);
-      setMenuItems(menuItemsData);
-      setPackageComponents(compData);
-      setProductionMenuItems(prodMenuItemsData);
-      setCatalogMenuItems(catalogData.map((x: any) => ({ id: x?.id, name: x?.name, category: x?.category ?? null })));
+      setMenus(menusData.map(normalizeBanquetMenu));
+      setPackages(packagesData.map(normalizeBanquetPackage));
+      setProductionReqs(prodData.map(normalizeProductionRequirement));
+      setBeverageReqs(bevData.map(normalizeBeverageRequirement));
+      setMenuItems(menuItemsData.map(normalizeBanquetMenuItem));
+      setPackageComponents(compData.map(normalizeBanquetPackageComponent));
+      setProductionMenuItems(prodMenuItemsData.map(normalizeBanquetProductionMenuItem));
+      setCatalogMenuItems(catalogData.map(normalizeCatalogMenuItem));
     } catch (err) {
       console.error('Failed to fetch banquet F&B data:', err);
       addNotification('Failed to load banquet F&B data', 'warning', 'F&B');
@@ -452,8 +621,8 @@ export default function BanquetFB() {
         bar_setup_type: bevForm.bar_setup_type,
         bartender_count: Number(bevForm.bartender_count) || 0,
         bar_start_hours_before: Number(bevForm.bar_start_hours_before) || 0,
-        special_drinks: bevForm.special_drinks && bevForm.special_drinks.filter(d => d.name && d.name.trim()).length > 0
-          ? bevForm.special_drinks.filter(d => d.name && d.name.trim())
+        special_drinks: bevForm.special_drinks && bevForm.special_drinks.filter((d: any) => d && toText(d.name ?? d).trim() !== '').length > 0
+          ? bevForm.special_drinks.filter((d: any) => d && toText(d.name ?? d).trim() !== '')
           : null,
         glassware_needed: bevForm.glassware_needed && Object.keys(bevForm.glassware_needed).filter(k => k.trim()).length > 0
           ? Object.fromEntries(Object.entries(bevForm.glassware_needed).filter(([k]) => k.trim()))
@@ -624,7 +793,8 @@ export default function BanquetFB() {
       });
       if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || `HTTP ${res.status}`); }
       const data = await res.json();
-      addNotification(`Pushed to Price Lists: "${data.price_list?.name || pushPriceTarget.label}" (${formatAmount(pushPriceTarget.price)}/person)`, 'success', 'F&B');
+      const priceList = asObject(asObject(data).price_list);
+      addNotification(`Pushed to Price Lists: "${toText(priceList.name) || pushPriceTarget.label}" (${formatAmount(pushPriceTarget.price)}/person)`, 'success', 'F&B');
       setPushPriceTarget(null);
     } catch (err: any) { addNotification(`Failed to push to price list: ${err.message}`, 'danger', 'F&B'); }
     finally { setSaving(false); }
@@ -647,7 +817,8 @@ export default function BanquetFB() {
       });
       if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || `HTTP ${res.status}`); }
       const data = await res.json();
-      addNotification(`Pushed to Production Coordination: ${data.prep_count} prep item(s) created for plan ${data.production_plan?.id?.substring(0, 8)}`, 'success', 'F&B');
+      const prodPlanId = toText(asObject(asObject(data).production_plan).id);
+      addNotification(`Pushed to Production Coordination: ${num(asObject(data).prep_count, 0)} prep item(s) created for plan ${prodPlanId.substring(0, 8)}`, 'success', 'F&B');
       setPushProdTarget(null);
     } catch (err: any) { addNotification(`Failed to push to production plan: ${err.message}`, 'danger', 'F&B'); }
     finally { setSaving(false); }
@@ -703,9 +874,10 @@ export default function BanquetFB() {
 
   // Helper to render the menu name for a production requirement
   const menuNameFor = (menuId: string | null) => {
-    if (!menuId) return '—';
-    const m = menus.find(x => x.id === menuId);
-    return m ? m.name : menuId.substring(0, 8);
+    const mid = toText(menuId);
+    if (!mid) return '—';
+    const m = menus.find(x => x.id === mid);
+    return m ? m.name : mid.substring(0, 8);
   };
 
   // Count helpers for inline relational badges
@@ -715,16 +887,18 @@ export default function BanquetFB() {
 
   // Catalog menu item name lookup (for dropdown labels + table display)
   const catalogNameFor = (id: string | null) => {
-    if (!id) return '—';
-    const m = catalogMenuItems.find(x => x.id === id);
-    return m ? m.name : id.substring(0, 8);
+    const cid = toText(id);
+    if (!cid) return '—';
+    const m = catalogMenuItems.find(x => x.id === cid);
+    return m ? m.name : cid.substring(0, 8);
   };
 
   // Beverage package name lookup
   const packageNameFor = (id: string | null) => {
-    if (!id) return '—';
-    const p = packages.find(x => x.id === id);
-    return p ? p.name : id.substring(0, 8);
+    const pid = toText(id);
+    if (!pid) return '—';
+    const p = packages.find(x => x.id === pid);
+    return p ? p.name : pid.substring(0, 8);
   };
   const renderMenuItemSelect = (value: string | null, onChange: (v: string | null) => void) => (
     <select className={inputCls} value={value || ''} onChange={e => onChange(e.target.value || null)}>
@@ -838,7 +1012,7 @@ export default function BanquetFB() {
                       {m.name}
                       {m.description && <div className="text-xs text-slate-400 mt-0.5">{m.description}</div>}
                     </td>
-                    <td className="px-6 py-3"><Badge tone={MENU_TYPE_TONE[m.menu_type]}>{m.menu_type}</Badge></td>
+                    <td className="px-6 py-3"><Badge tone={MENU_TYPE_TONE[m.menu_type] || 'neutral'}>{m.menu_type}</Badge></td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{formatAmount(m.price_per_person)}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{m.min_guests} - {m.max_guests || 'Unlimited'}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{m.courses?.join(', ') || '—'}</td>
@@ -893,7 +1067,7 @@ export default function BanquetFB() {
                       {p.name}
                       {p.description && <div className="text-xs text-slate-400 mt-0.5">{p.description}</div>}
                     </td>
-                    <td className="px-6 py-3"><Badge tone={PACKAGE_TYPE_TONE[p.package_type]}>{p.package_type}</Badge></td>
+                    <td className="px-6 py-3"><Badge tone={PACKAGE_TYPE_TONE[p.package_type] || 'neutral'}>{p.package_type}</Badge></td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{formatAmount(p.price_per_person)}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{p.min_guests} - {p.max_guests || 'Unlimited'}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">
@@ -1011,8 +1185,8 @@ export default function BanquetFB() {
                       {Array.isArray(r.special_drinks) && r.special_drinks.length > 0 ? (
                         <div>
                           <span className="font-medium">{r.special_drinks.length} drinks</span>
-                          <div className="text-xs text-slate-400 mt-0.5 truncate" title={r.special_drinks.map(d => `${d.name} (x${d.qty})`).join(', ')}>
-                            {r.special_drinks.map(d => `${d.name} (x${d.qty})`).join(', ')}
+                          <div className="text-xs text-slate-400 mt-0.5 truncate" title={r.special_drinks.map((d: any) => `${toText(asObject(d).name)} (x${num(asObject(d).qty, 0)})`).join(', ')}>
+                            {r.special_drinks.map((d: any) => `${toText(asObject(d).name)} (x${num(asObject(d).qty, 0)})`).join(', ')}
                           </div>
                         </div>
                       ) : '—'}
@@ -1694,7 +1868,7 @@ export default function BanquetFB() {
                       <td className="px-3 py-2 text-slate-600 dark:text-slate-400">{catalogNameFor(i.menu_item_id)}</td>
                       <td className="px-3 py-2 text-slate-600 dark:text-slate-400">{i.quantity_per_guest}</td>
                       <td className="px-3 py-2 text-slate-600 dark:text-slate-400">{i.total_quantity}</td>
-                      <td className="px-3 py-2"><Badge tone={PREP_STATUS_TONE[i.prep_status]}>{i.prep_status}</Badge></td>
+                      <td className="px-3 py-2"><Badge tone={PREP_STATUS_TONE[i.prep_status] || 'neutral'}>{i.prep_status}</Badge></td>
                       <td className="px-3 py-2 text-right">
                         <div className="inline-flex gap-2">
                           <button onClick={() => { setProdMenuItemForm({ menu_item_id: i.menu_item_id, quantity_per_guest: i.quantity_per_guest, total_quantity: i.total_quantity, prep_status: i.prep_status }); setProdMenuItemFormId(i.id); }} className="p-1 text-slate-400 hover:text-[var(--color-accent-banquet)]" title="Edit"><Pencil className="w-4 h-4" /></button>

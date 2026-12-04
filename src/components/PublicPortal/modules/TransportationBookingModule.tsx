@@ -7,7 +7,7 @@
 
 import { useEffect, useState } from 'react';
 import { Car, Loader2, AlertTriangle, CheckCircle, Users } from 'lucide-react';
-import { ModuleHeader, HERO } from '../shared';
+import { asArray, asObject, ModuleHeader, num, toText, HERO } from '../shared';
 
 interface TransportService {
   id: string;
@@ -17,6 +17,18 @@ interface TransportService {
   vehicle: string;
   description: string;
 }
+
+const normService = (s: any, i: number): TransportService => {
+  const x = asObject(s);
+  return {
+    id: toText(x.id) || `service-${i}`,
+    name: toText(x.name ?? x.title ?? x.type),
+    price: num(x.price ?? x.base_rate ?? x.baseRate ?? x.rate),
+    capacity: toText(x.capacity),
+    vehicle: toText(x.vehicle ?? x.vehicle_type ?? x.vehicleType) || toText(x.name ?? x.title ?? x.type),
+    description: toText(x.description),
+  };
+};
 
 const TransportationBookingModule: React.FC = () => {
   const [services, setServices] = useState<TransportService[]>([]);
@@ -34,8 +46,12 @@ const TransportationBookingModule: React.FC = () => {
 
   useEffect(() => {
     fetch('/api/public/transportation')
-      .then(r => r.json())
-      .then(j => setServices(j.services || []))
+      .then(async r => {
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(toText(asObject(j).error) || 'Could not load transportation services');
+        return j;
+      })
+      .then(j => setServices(asArray(asObject(j).services ?? j).map(normService)))
       .catch(() => setError('Could not load transportation services'))
       .finally(() => setLoading(false));
   }, []);
@@ -67,8 +83,8 @@ const TransportationBookingModule: React.FC = () => {
         }),
       });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || 'Request failed');
-      setBooked(json.booking?.request_number || 'submitted');
+      if (!res.ok) throw new Error(toText(asObject(json).error) || 'Request failed');
+      setBooked(toText(asObject(asObject(json).booking).request_number ?? asObject(asObject(json).booking).requestNumber) || 'submitted');
     } catch (e: any) {
       setFormError(e.message || 'Request failed');
     } finally {

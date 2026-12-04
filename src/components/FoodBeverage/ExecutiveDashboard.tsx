@@ -47,6 +47,115 @@ import { button, layout, statusTone, type StatusTone } from '../FrontOffice/bran
 
 const API = '/api/fb/analytics';
 
+// ── API response normalization helpers (null/malformed-safe) ──────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'outlets', 'items_sold', 'top_items', 'slow_items', 'revenue_trend']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const safeTime = (v: any): string => {
+  const t = toText(v);
+  if (!t) return '';
+  const d = new Date(t);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString();
+};
+
+const normRevenueRow = (r: any): { outletName: string; revenue: number; percentage: string } => {
+  const o = asObject(r);
+  return {
+    outletName: toText(o.outletName ?? o.outlet_name ?? o.name ?? o.mealPeriod ?? o.meal_period),
+    revenue: num(o.revenue ?? o.total ?? o.amount, 0),
+    percentage: toText(o.percentage ?? o.percent ?? o.pct),
+  };
+};
+
+const normTrendRow = (r: any): { date: string; label: string; revenue: number; [key: string]: any } => {
+  const o = asObject(r);
+  return { ...o, date: toText(o.date ?? o.day), label: toText(o.label ?? o.date ?? o.day), revenue: num(o.revenue ?? o.total, 0) };
+};
+
+const normItemRow = (r: any): { name: string; quantity: number; revenue: number } => {
+  const o = asObject(r);
+  return {
+    name: toText(o.name ?? o.item_name ?? o.itemName ?? o.menu_item),
+    quantity: num(o.quantity ?? o.qty ?? o.sold ?? o.units, 0),
+    revenue: num(o.revenue ?? o.total ?? o.amount, 0),
+  };
+};
+
+const normalizeExecutiveDashboard = (d: any): ExecutiveDashboardData => {
+  const o = asObject(d);
+  const kpis = asObject(o.kpis ?? o.kpi ?? o.summary);
+  const weekly = asObject(o.weekly ?? o.week ?? o.trend);
+  return {
+    period: toText(o.period) || 'Today',
+    generatedAt: toText(o.generatedAt ?? o.generated_at ?? o.timestamp),
+    kpis: {
+      todayRevenue: num(kpis.todayRevenue ?? kpis.today_revenue ?? kpis.revenue),
+      coversServed: num(kpis.coversServed ?? kpis.covers_served ?? kpis.covers),
+      averageCheck: num(kpis.averageCheck ?? kpis.average_check ?? kpis.avg_check),
+      grossMarginPct: num(kpis.grossMarginPct ?? kpis.gross_margin_pct),
+      foodCostPct: num(kpis.foodCostPct ?? kpis.food_cost_pct),
+      bevCostPct: num(kpis.bevCostPct ?? kpis.bev_cost_pct ?? kpis.beverage_cost_pct),
+      inventoryValue: num(kpis.inventoryValue ?? kpis.inventory_value),
+      wasteCost: num(kpis.wasteCost ?? kpis.waste_cost),
+      purchaseCommitments: num(kpis.purchaseCommitments ?? kpis.purchase_commitments),
+      banquetRevenue: num(kpis.banquetRevenue ?? kpis.banquet_revenue),
+      roomServiceRevenue: num(kpis.roomServiceRevenue ?? kpis.room_service_revenue),
+      guestSatisfaction: num(kpis.guestSatisfaction ?? kpis.guest_satisfaction ?? kpis.satisfaction),
+      guestSatisfactionCount: num(kpis.guestSatisfactionCount ?? kpis.guest_satisfaction_count ?? kpis.feedback_count),
+    },
+    revenueByOutlet: asArray(o.revenueByOutlet ?? o.revenue_by_outlet).map(normRevenueRow),
+    revenueByMealPeriod: asArray(o.revenueByMealPeriod ?? o.revenue_by_meal_period).map(normRevenueRow),
+    weekly: {
+      totalRevenue: num(weekly.totalRevenue ?? weekly.total_revenue, 0),
+      revenueTrend: asArray(weekly.revenueTrend ?? weekly.revenue_trend ?? o.revenueTrend).map(normTrendRow),
+      outletNames: asArray(weekly.outletNames ?? weekly.outlet_names).map(toText).filter(Boolean),
+      mealPeriods: asArray(weekly.mealPeriods ?? weekly.meal_periods).map(toText).filter(Boolean),
+      revenueByOutlet: asArray(weekly.revenueByOutlet ?? weekly.revenue_by_outlet).map(normRevenueRow),
+      revenueByMealPeriod: asArray(weekly.revenueByMealPeriod ?? weekly.revenue_by_meal_period).map(normRevenueRow),
+    },
+    inventoryAlerts: {
+      lowStock: num(asObject(o.inventoryAlerts ?? o.inventory_alerts).lowStock ?? asObject(o.inventoryAlerts ?? o.inventory_alerts).low_stock),
+      expiring: num(asObject(o.inventoryAlerts ?? o.inventory_alerts).expiring ?? asObject(o.inventoryAlerts ?? o.inventory_alerts).expiring_items),
+      stockouts: num(asObject(o.inventoryAlerts ?? o.inventory_alerts).stockouts ?? asObject(o.inventoryAlerts ?? o.inventory_alerts).stock_outs),
+    },
+    productionStatus: {
+      pendingOrders: num(asObject(o.productionStatus ?? o.production_status).pendingOrders ?? asObject(o.productionStatus ?? o.production_status).pending_orders),
+      inProgress: num(asObject(o.productionStatus ?? o.production_status).inProgress ?? asObject(o.productionStatus ?? o.production_status).in_progress),
+      ready: num(asObject(o.productionStatus ?? o.production_status).ready),
+    },
+    staffProductivity: {
+      activeStaff: num(asObject(o.staffProductivity ?? o.staff_productivity).activeStaff ?? asObject(o.staffProductivity ?? o.staff_productivity).active_staff),
+      ordersPerStaff: num(asObject(o.staffProductivity ?? o.staff_productivity).ordersPerStaff ?? asObject(o.staffProductivity ?? o.staff_productivity).orders_per_staff),
+      avgServiceTimeMin: num(asObject(o.staffProductivity ?? o.staff_productivity).avgServiceTimeMin ?? asObject(o.staffProductivity ?? o.staff_productivity).avg_service_time_min),
+    },
+    topSellingItems: asArray(o.topSellingItems ?? o.top_selling_items ?? o.topItems).map(normItemRow),
+    slowMovingItems: asArray(o.slowMovingItems ?? o.slow_moving_items ?? o.slowItems).map(normItemRow),
+    exceptions: {
+      voidRatePct: num(asObject(o.exceptions).voidRatePct ?? asObject(o.exceptions).void_rate_pct),
+      voidThresholdPct: num(asObject(o.exceptions).voidThresholdPct ?? asObject(o.exceptions).void_threshold_pct),
+      lowInventoryCount: num(asObject(o.exceptions).lowInventoryCount ?? asObject(o.exceptions).low_inventory_count),
+      serviceDelays: num(asObject(o.exceptions).serviceDelays ?? asObject(o.exceptions).service_delays),
+    },
+  };
+};
+
 type TrendView = 'total' | 'outlet' | 'mealPeriod';
 const SERIES_COLORS = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#06b6d4', '#8b5cf6', '#ef4444', '#14b8a6'];
 
@@ -134,7 +243,7 @@ export default function ExecutiveDashboard() {
         throw new Error(err.error || `Request failed (${r.status})`);
       }
       const json = await r.json();
-      setData(json as ExecutiveDashboardData);
+      setData(normalizeExecutiveDashboard(json));
     } catch (e: any) {
       setError(e.message || 'Failed to load executive dashboard');
       addNotification(e.message || 'Failed to load executive dashboard', 'warning', 'F&B');
@@ -161,7 +270,7 @@ export default function ExecutiveDashboard() {
         title="Executive Dashboard"
         subtitle={
           data
-            ? `Today's operational view across all F&B outlets · Updated ${new Date(data.generatedAt).toLocaleTimeString()}`
+            ? `Today's operational view across all F&B outlets${safeTime(data.generatedAt) ? ` · Updated ${safeTime(data.generatedAt)}` : ''}`
             : "Today's operational view across all F&B outlets"
         }
         icon={BarChart3}

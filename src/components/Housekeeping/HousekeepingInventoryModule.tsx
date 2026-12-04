@@ -180,6 +180,222 @@ function authHeaders(json = false): Record<string, string> {
   return headers;
 }
 
+// ── Response normalization helpers ─────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'transfers', 'transactions', 'requisitions', 'locations', 'stock']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const CATEGORIES_BY_ID = new Map(CATEGORIES.map(c => [c.id, c.label]));
+
+const normalizeItem = (raw: any, i: number): InventoryItem => {
+  const o = asObject(raw);
+  const category = toText(o.category ?? o.category_id ?? 'other');
+  const isLinen = o.isLinen === true || o.is_linen === true || o.item_type === 'linen' || category === 'linens';
+  return {
+    ...o,
+    id: toText(o.id ?? o.item_id) || `item-${i}`,
+    name: toText(o.name ?? o.item_name) || `Item ${i + 1}`,
+    category,
+    categoryCode: toText(o.categoryCode ?? o.category_code) || category,
+    categoryLabel: toText(o.categoryLabel ?? o.category_label) || CATEGORIES_BY_ID.get(category) || category || 'Other',
+    currentQuantity: num(o.currentQuantity ?? o.current_quantity ?? o.quantity ?? o.stock),
+    minimumQuantity: num(o.minimumQuantity ?? o.minimum_quantity ?? o.min_quantity),
+    maximumStock: numOrNull(o.maximumStock ?? o.maximum_stock),
+    unitOfMeasure: toText(o.unitOfMeasure ?? o.unit_of_measure ?? o.unit) || 'PCS',
+    reorderPoint: num(o.reorderPoint ?? o.reorder_point),
+    reorderQuantity: num(o.reorderQuantity ?? o.reorder_quantity),
+    parLevel: num(o.parLevel ?? o.par_level),
+    lastRestocked: nullableText(o.lastRestocked ?? o.last_restocked),
+    supplier: toText(o.supplier ?? o.vendor),
+    costPerUnit: num(o.costPerUnit ?? o.cost_per_unit ?? o.unit_cost),
+    location: toText(o.location ?? o.location_name ?? o.store_location),
+    propertyId: nullableText(o.propertyId ?? o.property_id),
+    updatedAt: toText(o.updatedAt ?? o.updated_at),
+    isLinen,
+    linenInUse: num(o.linenInUse ?? o.linen_in_use),
+    linenAtLaundry: num(o.linenAtLaundry ?? o.linen_at_laundry),
+    linenDamaged: num(o.linenDamaged ?? o.linen_damaged),
+    linenLost: num(o.linenLost ?? o.linen_lost),
+    linenType: nullableText(o.linenType ?? o.linen_type),
+  } as InventoryItem;
+};
+
+const normalizeTransaction = (raw: any, i: number): Transaction => {
+  const o = asObject(raw);
+  const t = asObject(o.transaction ?? o);
+  const src = Object.keys(t).length ? t : o;
+  return {
+    ...src,
+    id: toText(src.id ?? src.transaction_id) || `txn-${i}`,
+    propertyId: nullableText(src.propertyId ?? src.property_id),
+    itemId: toText(src.itemId ?? src.item_id),
+    itemName: toText(src.itemName ?? src.item_name ?? src.name) || 'Unknown item',
+    transactionType: toText(src.transactionType ?? src.transaction_type ?? src.type) || 'adjustment',
+    quantity: num(src.quantity ?? src.qty),
+    unit: toText(src.unit ?? src.unit_of_measure) || 'PCS',
+    unitCost: num(src.unitCost ?? src.unit_cost),
+    totalCost: num(src.totalCost ?? src.total_cost),
+    reason: toText(src.reason ?? src.notes),
+    performedBy: toText(src.performedBy ?? src.performed_by ?? src.staff ?? src.user),
+    transactionDate: toText(src.transactionDate ?? src.transaction_date ?? src.created_at ?? src.date),
+    createdAt: toText(src.createdAt ?? src.created_at),
+    theoreticalQty: num(src.theoreticalQty ?? src.theoretical_qty),
+    actualQty: num(src.actualQty ?? src.actual_qty),
+    varianceQty: num(src.varianceQty ?? src.variance_qty),
+    wasteType: nullableText(src.wasteType ?? src.waste_type),
+    referenceNumber: nullableText(src.referenceNumber ?? src.reference_number ?? src.reference),
+  } as Transaction;
+};
+
+const normalizeReqLine = (raw: any, i: number): RequisitionLine => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.line_id) || `req-line-${i}`,
+    itemId: toText(o.itemId ?? o.item_id),
+    itemName: toText(o.itemName ?? o.item_name ?? o.name) || 'Item',
+    requestedQuantity: num(o.requestedQuantity ?? o.requested_quantity ?? o.quantity),
+    approvedQuantity: numOrNull(o.approvedQuantity ?? o.approved_quantity),
+    unit: toText(o.unit ?? o.unit_of_measure) || 'PCS',
+    unitCost: num(o.unitCost ?? o.unit_cost),
+    reason: toText(o.reason ?? o.notes),
+  } as RequisitionLine;
+};
+
+const normalizeRequisition = (raw: any, i: number): Requisition => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.requisition_id) || `req-${i}`,
+    number: toText(o.number ?? o.requisition_number ?? o.req_number) || `REQ-${i + 1}`,
+    requestedBy: toText(o.requestedBy ?? o.requested_by ?? o.requester),
+    requestDate: toText(o.requestDate ?? o.request_date ?? o.created_at),
+    fromLocation: toText(o.fromLocation ?? o.from_location),
+    toLocation: toText(o.toLocation ?? o.to_location),
+    status: toText(o.status ?? o.approval_status) || 'pending',
+    totalCost: num(o.totalCost ?? o.total_cost),
+    notes: toText(o.notes ?? o.description),
+    items: asArray(o.items ?? o.lines ?? o.requisition_items).map(normalizeReqLine),
+  } as Requisition;
+};
+
+const normalizeMainStoreItem = (raw: any, i: number): MainStoreItem => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.item_id) || `msi-${i}`,
+    name: toText(o.name ?? o.item_name) || `Item ${i + 1}`,
+    currentQuantity: num(o.currentQuantity ?? o.current_quantity ?? o.quantity),
+    unitOfMeasure: toText(o.unitOfMeasure ?? o.unit_of_measure ?? o.unit) || 'PCS',
+    unitCost: num(o.unitCost ?? o.unit_cost ?? o.cost_per_unit),
+  } as MainStoreItem;
+};
+
+const normalizeLocation = (raw: any, i: number) => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.location_id) || `loc-${i}`,
+    locationName: toText(o.locationName ?? o.location_name ?? o.name) || `Location ${i + 1}`,
+    locationType: toText(o.locationType ?? o.location_type) || 'store',
+  };
+};
+
+const normalizeVarianceRecord = (raw: any, i: number): VarianceRecord => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.record_id) || `var-${i}`,
+    date: toText(o.date ?? o.created_at),
+    itemId: toText(o.itemId ?? o.item_id),
+    itemName: toText(o.itemName ?? o.item_name ?? o.name) || 'Item',
+    category: toText(o.category),
+    theoreticalQty: num(o.theoreticalQty ?? o.theoretical_qty),
+    actualQty: num(o.actualQty ?? o.actual_qty),
+    varianceQty: num(o.varianceQty ?? o.variance_qty),
+    variancePercent: num(o.variancePercent ?? o.variance_percent),
+    unit: toText(o.unit ?? o.unit_of_measure) || 'PCS',
+    cost: num(o.cost ?? o.total_cost),
+    transactionType: toText(o.transactionType ?? o.transaction_type ?? o.type),
+  } as VarianceRecord;
+};
+
+const SEVERITIES = ['high', 'medium', 'low', 'na'] as const;
+
+const normalizeVarianceData = (raw: any) => {
+  const o = asObject(raw);
+  const s = asObject(o.summary);
+  return {
+    records: asArray(o.records ?? o.variance ?? o.data).map(normalizeVarianceRecord),
+    aggregated: asArray(o.aggregated ?? o.summary_rows).map((a, i) => {
+      const r = asObject(a);
+      const severity = toText(r.severity).toLowerCase();
+      return {
+        ...r,
+        itemId: toText(r.itemId ?? r.item_id) || `agg-${i}`,
+        itemName: toText(r.itemName ?? r.item_name ?? r.name) || `Item ${i + 1}`,
+        category: toText(r.category),
+        theoretical: num(r.theoretical),
+        actual: num(r.actual),
+        varianceQty: num(r.varianceQty ?? r.variance_qty),
+        variancePercent: numOrNull(r.variancePercent ?? r.variance_percent),
+        unit: toText(r.unit ?? r.unit_of_measure) || 'PCS',
+        records: num(r.records ?? r.count),
+        severity: (SEVERITIES as readonly string[]).includes(severity) ? (severity as 'high' | 'medium' | 'low' | 'na') : 'na',
+      };
+    }),
+    summary: {
+      high: num(s.high), medium: num(s.medium), low: num(s.low), na: num(s.na), total: num(s.total),
+    },
+  };
+};
+
+const normalizeInventoryData = (raw: any): InventoryData => {
+  const o = asObject(raw);
+  const s = asObject(o.summary);
+  const items = asArray(o.items ?? o.inventory ?? o.data).map(normalizeItem);
+  const lowStock = asArray(o.lowStock ?? o.low_stock).map(normalizeItem);
+  const critical = asArray(o.critical ?? o.critical_stock).map(normalizeItem);
+  return {
+    ...o,
+    propertyId: toText(o.propertyId ?? o.property_id),
+    items,
+    lowStock,
+    critical,
+    summary: {
+      total: num(s.total ?? items.length),
+      totalValue: num(s.totalValue ?? s.total_value),
+      lowStock: num(s.lowStock ?? s.low_stock),
+      critical: num(s.critical),
+    },
+    generatedAt: toText(o.generatedAt ?? o.generated_at),
+  } as InventoryData;
+};
+
 export default function HousekeepingInventoryModule() {
   const { currentPropertyId, addNotification, formatAmount } = useERP();
   const [data, setData] = useState<InventoryData | null>(null);
@@ -297,29 +513,22 @@ export default function HousekeepingInventoryModule() {
         fetch(`/api/hk-portal/inventory/requisitions/${currentPropertyId}`, { headers: authHeaders() }),
       ]);
       if (!invRes.ok) throw new Error(`Failed to load inventory (${invRes.status})`);
-      const invJson = (await invRes.json()) as InventoryData;
-      // Normalize data to ensure arrays exist
-      setData({
-        ...invJson,
-        items: Array.isArray(invJson.items) ? invJson.items : [],
-        lowStock: Array.isArray(invJson.lowStock) ? invJson.lowStock : [],
-        critical: Array.isArray(invJson.critical) ? invJson.critical : [],
-        summary: invJson.summary || { total: 0, totalValue: 0, lowStock: 0, critical: 0 },
-      });
+      const invJson = await invRes.json().catch(() => ({}));
+      setData(normalizeInventoryData(invJson));
       if (trRes.ok) {
-        const trJson = await trRes.json();
-        setTransactions(Array.isArray(trJson.transfers) ? trJson.transfers : []);
+        const trJson = await trRes.json().catch(() => ({}));
+        setTransactions(asArray(asObject(trJson).transfers ?? trJson).map(normalizeTransaction));
       }
       if (reqRes.ok) {
-        const reqJson = await reqRes.json();
-        setRequisitions(Array.isArray(reqJson.requisitions) ? reqJson.requisitions : []);
+        const reqJson = await reqRes.json().catch(() => ({}));
+        setRequisitions(asArray(asObject(reqJson).requisitions ?? reqJson).map(normalizeRequisition));
       }
       // Fetch HK and property secondary locations
       try {
         const locRes = await fetch(`/api/hk-portal/inventory/locations/${currentPropertyId}`, { headers: authHeaders() });
         if (locRes.ok) {
-          const locJson = await locRes.json();
-          if (Array.isArray(locJson)) setLocations(locJson);
+          const locJson = await locRes.json().catch(() => ({}));
+          setLocations(asArray(locJson).map(normalizeLocation));
         }
       } catch {
         // Fallback defaults will be used
@@ -328,12 +537,8 @@ export default function HousekeepingInventoryModule() {
       try {
         const varRes = await fetch(`/api/hk-portal/inventory/variance/${currentPropertyId}`, { headers: authHeaders() });
         if (varRes.ok) {
-          const varJson = await varRes.json();
-          setVarianceData({
-            records: Array.isArray(varJson?.records) ? varJson.records : [],
-            aggregated: Array.isArray(varJson?.aggregated) ? varJson.aggregated : [],
-            summary: varJson?.summary || { high: 0, medium: 0, low: 0, na: 0, total: 0 },
-          });
+          const varJson = await varRes.json().catch(() => ({}));
+          setVarianceData(normalizeVarianceData(varJson));
         }
       } catch {
         // Variance may not exist yet
@@ -466,13 +671,14 @@ export default function HousekeepingInventoryModule() {
         }),
       });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Linen operation failed (${res.status})`);
+        const err = asObject(await res.json().catch(() => ({})));
+        throw new Error(toText(err.error) || `Linen operation failed (${res.status})`);
       }
-      const json = await res.json();
+      const json = asObject(await res.json().catch(() => ({})));
+      const inventoryWarning = toText(json.inventoryWarning ?? json.inventory_warning);
       addNotification(
-        `${linenOpForm.operation} — ${qty} ${linenOpItem.unitOfMeasure}${json.inventoryWarning ? ` ⚠ ${json.inventoryWarning}` : ''}`,
-        json.inventoryWarning ? 'warning' : 'success',
+        `${linenOpForm.operation} — ${qty} ${linenOpItem.unitOfMeasure}${inventoryWarning ? ` ⚠ ${inventoryWarning}` : ''}`,
+        inventoryWarning ? 'warning' : 'success',
         'Housekeeping',
       );
       setLinenOpItem(null);
@@ -494,8 +700,8 @@ export default function HousekeepingInventoryModule() {
     try {
       const res = await fetch('/api/hk-portal/inventory/main-store-items', { headers: authHeaders() });
       if (res.ok) {
-        const json = await res.json();
-        setMainStoreItems(json.items || []);
+        const json = await res.json().catch(() => ({}));
+        setMainStoreItems(asArray(asObject(json).items ?? json).map(normalizeMainStoreItem));
       }
     } catch { /* ignore */ }
   };

@@ -98,7 +98,103 @@ function parseCurrency(value?: string): number {
   return Number.isNaN(n) ? 0 : n;
 }
 
-const arr = (v: any): any[] => (Array.isArray(v) ? v : []);
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'kpis', 'alerts', 'trend', 'revenue_expense_trend', 'dept_revenue', 'ar_aging', 'ap_aging', 'bank_accounts', 'ratios']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const ALERT_SEVERITIES = ['high', 'medium', 'low'] as const;
+
+const normalizeKpi = (k: any) => {
+  const o = asObject(k);
+  return {
+    ...o,
+    label: toText(o.label),
+    value: toText(o.value),
+    trend: o.trend != null ? toText(o.trend) : undefined,
+    is_positive: o.is_positive !== false,
+    icon: toText(o.icon),
+    color_class: o.color_class != null ? toText(o.color_class) : undefined,
+    bg_class: o.bg_class != null ? toText(o.bg_class) : undefined,
+  };
+};
+
+const normalizeTrend = (t: any) => {
+  const o = asObject(t);
+  return { ...o, month: toText(o.month ?? o.label ?? o.date), revenue: num(o.revenue), expense: num(o.expense) };
+};
+
+const normalizeDept = (d: any) => {
+  const o = asObject(d);
+  return { ...o, name: toText(o.name ?? o.department ?? o.label), value: num(o.value ?? o.revenue ?? o.amount), color: toText(o.color) || '#6366f1' };
+};
+
+const normalizeAging = (b: any) => {
+  const o = asObject(b);
+  return { ...o, range: toText(o.range ?? o.bucket ?? o.label), amount: num(o.amount) };
+};
+
+const normalizeAlert = (a: any) => {
+  const o = asObject(a);
+  const sev = toText(o.severity).toLowerCase();
+  return {
+    ...o,
+    type: toText(o.type),
+    message: toText(o.message),
+    severity: (ALERT_SEVERITIES as readonly string[]).includes(sev) ? sev : 'medium',
+    icon: toText(o.icon),
+    color: toText(o.color),
+    bg: toText(o.bg),
+    border: toText(o.border),
+  };
+};
+
+const normalizeBankAccount = (b: any) => {
+  const o = asObject(b);
+  return { ...o, bank: toText(o.bank), acc: toText(o.acc ?? o.account ?? o.account_number), type: toText(o.type), bal: toText(o.bal ?? o.balance), color: toText(o.color) };
+};
+
+const normalizeRatio = (r: any) => {
+  const o = asObject(r);
+  return { ...o, name: toText(o.name ?? o.label), value: toText(o.value) };
+};
+
+const normalizeDashboardSnapshot = (data: any): FinDashboardSnapshotFE => {
+  const o = asObject(data);
+  const fallback = EMPTY_SNAPSHOT;
+  return {
+    ...fallback,
+    ...o,
+    id: toText(o.id) || fallback.id,
+    property_id: o.property_id != null ? toText(o.property_id) : fallback.property_id,
+    snapshot_date: toText(o.snapshot_date ?? o.snapshotDate) || fallback.snapshot_date,
+    kpis: asArray(o.kpis).map(normalizeKpi) as any,
+    revenue_expense_trend: asArray(o.revenue_expense_trend ?? o.trend).map(normalizeTrend) as any,
+    dept_revenue: asArray(o.dept_revenue).map(normalizeDept) as any,
+    ar_aging: asArray(o.ar_aging).map(normalizeAging) as any,
+    ap_aging: asArray(o.ap_aging).map(normalizeAging) as any,
+    alerts: asArray(o.alerts).map(normalizeAlert) as any,
+    bank_accounts: asArray(o.bank_accounts).map(normalizeBankAccount) as any,
+    ratios: asArray(o.ratios).map(normalizeRatio) as any,
+    created_at: toText(o.created_at) || fallback.created_at,
+    updated_at: toText(o.updated_at) || fallback.updated_at,
+  } as FinDashboardSnapshotFE;
+};
 
 // Empty snapshot used when the backend has no data yet, so the UI still renders.
 const EMPTY_SNAPSHOT: FinDashboardSnapshotFE = {
@@ -152,7 +248,7 @@ export default function FinanceDashboard() {
     setLoading(true);
     try {
       const data = await fetchFinanceDashboard({ propertyId: currentPropertyId || undefined });
-      setSnapshot(data && typeof data === 'object' && !Array.isArray(data) ? data : EMPTY_SNAPSHOT);
+      setSnapshot(data && typeof data === 'object' && !Array.isArray(data) ? normalizeDashboardSnapshot(data) : EMPTY_SNAPSHOT);
       setLastUpdated(new Date());
     } catch (err: any) {
       // Keep the UI rendered with empty state — don't blank out the page.
@@ -174,7 +270,7 @@ export default function FinanceDashboard() {
     addNotification('Dashboard refreshed', 'success', 'Finance');
   };
 
-  const kpiTiles = useMemo(() => arr(snapshot?.kpis), [snapshot]);
+  const kpiTiles = useMemo(() => asArray(snapshot?.kpis), [snapshot]);
   // Merge DB KPIs over the default definitions so StatCards always render.
   const mergedKpis = useMemo(() => {
     const byLabel = new Map(kpiTiles.map(k => [k.label, k]));
@@ -191,13 +287,13 @@ export default function FinanceDashboard() {
       };
     });
   }, [kpiTiles]);
-  const trendData = useMemo(() => arr(snapshot?.revenue_expense_trend), [snapshot]);
-  const deptData = useMemo(() => arr(snapshot?.dept_revenue), [snapshot]);
-  const arAging = useMemo(() => arr(snapshot?.ar_aging), [snapshot]);
-  const apAging = useMemo(() => arr(snapshot?.ap_aging), [snapshot]);
-  const alerts = useMemo(() => arr(snapshot?.alerts), [snapshot]);
-  const bankAccounts = useMemo(() => arr(snapshot?.bank_accounts), [snapshot]);
-  const ratios = useMemo(() => arr(snapshot?.ratios), [snapshot]);
+  const trendData = useMemo(() => asArray(snapshot?.revenue_expense_trend), [snapshot]);
+  const deptData = useMemo(() => asArray(snapshot?.dept_revenue), [snapshot]);
+  const arAging = useMemo(() => asArray(snapshot?.ar_aging), [snapshot]);
+  const apAging = useMemo(() => asArray(snapshot?.ap_aging), [snapshot]);
+  const alerts = useMemo(() => asArray(snapshot?.alerts), [snapshot]);
+  const bankAccounts = useMemo(() => asArray(snapshot?.bank_accounts), [snapshot]);
+  const ratios = useMemo(() => asArray(snapshot?.ratios), [snapshot]);
 
   const totalAr = useMemo(() => arAging.reduce((sum, b) => sum + (b.amount || 0), 0), [arAging]);
   const maxAr = useMemo(() => Math.max(...arAging.map(b => b.amount || 0), 1), [arAging]);

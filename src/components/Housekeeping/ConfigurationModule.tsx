@@ -40,6 +40,16 @@ interface Shift { id: string; name: string; start: string; end: string; }
 interface Skill { id: string; name: string; }
 interface Certification { id: string; name: string; validMonths: number; }
 
+interface ConsumptionProfile {
+  id: string;
+  propertyId: string | null;
+  taskType: string;
+  subtype: string | null;
+  itemName: string;
+  itemCategory: string;
+  quantity: number;
+}
+
 interface PropertyEntity {
   id: string;
   entity_type: 'building' | 'floor' | 'zone' | 'public_area';
@@ -47,6 +57,160 @@ interface PropertyEntity {
   parent_id: string | null;
   sort_order: number;
 }
+
+// ── Response normalization helpers ─────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'entities', 'profiles', 'statusCodes', 'priorities', 'inspectionRules', 'taskTypes', 'serviceLevels', 'standards', 'teams', 'shifts', 'skills', 'certifications']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const normalizeStatusCode = (s: any, i: number): StatusCode => {
+  const o = asObject(s);
+  return {
+    ...o,
+    code: toText(o.code ?? o.id) || `SC-${i + 1}`,
+    label: toText(o.label ?? o.name ?? o.code) || `Status ${i + 1}`,
+    color: toText(o.color) || 'bg-slate-500',
+  } as StatusCode;
+};
+
+const normalizePriority = (p: any, i: number): CleaningPriority => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `P-${i + 1}`,
+    label: toText(o.label ?? o.name) || `Priority ${i + 1}`,
+    weight: num(o.weight ?? o.value ?? o.level),
+  } as CleaningPriority;
+};
+
+const normalizeInspectionRule = (r: any, i: number): InspectionRule => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `IR-${i + 1}`,
+    name: toText(o.name ?? o.label ?? o.rule) || `Rule ${i + 1}`,
+    threshold: num(o.threshold ?? o.value ?? o.percent),
+  } as InspectionRule;
+};
+
+const normalizeTaskType = (t: any, i: number): TaskType => {
+  const o = asObject(t);
+  const cat = toText(o.category);
+  return {
+    ...o,
+    id: toText(o.id) || `TT-${i + 1}`,
+    name: toText(o.name ?? o.label ?? o.type) || `Task ${i + 1}`,
+    category: cat === 'Automatic' ? 'Automatic' : 'Manual',
+    estMinutes: num(o.estMinutes ?? o.est_minutes ?? o.estimated_minutes ?? o.minutes),
+  } as TaskType;
+};
+
+const normalizeServiceLevel = (s: any, i: number): ServiceLevel => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `SL-${i + 1}`,
+    name: toText(o.name ?? o.label ?? o.level) || `Level ${i + 1}`,
+    sla: toText(o.sla ?? o.sla_minutes ?? o.target),
+  } as ServiceLevel;
+};
+
+const normalizeCleaningStandard = (s: any, i: number): CleaningStandard => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `CS-${i + 1}`,
+    name: toText(o.name ?? o.label ?? o.standard) || `Standard ${i + 1}`,
+    steps: num(o.steps ?? o.step_count ?? o.checklist_count),
+  } as CleaningStandard;
+};
+
+const normalizeTeam = (t: any, i: number): Team => {
+  const o = asObject(t);
+  return {
+    ...o,
+    id: toText(o.id) || `T-${i + 1}`,
+    name: toText(o.name ?? o.team_name ?? o.label) || `Team ${i + 1}`,
+    members: num(o.members ?? o.member_count ?? o.size),
+  } as Team;
+};
+
+const normalizeShift = (s: any, i: number): Shift => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `S-${i + 1}`,
+    name: toText(o.name ?? o.label ?? o.shift_name) || `Shift ${i + 1}`,
+    start: toText(o.start ?? o.start_time ?? o.from),
+    end: toText(o.end ?? o.end_time ?? o.to),
+  } as Shift;
+};
+
+const normalizeSkill = (s: any, i: number): Skill => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `SK-${i + 1}`,
+    name: toText(o.name ?? o.skill ?? o.label) || `Skill ${i + 1}`,
+  } as Skill;
+};
+
+const normalizeCertification = (c: any, i: number): Certification => {
+  const o = asObject(c);
+  return {
+    ...o,
+    id: toText(o.id) || `C-${i + 1}`,
+    name: toText(o.name ?? o.certification ?? o.label) || `Certification ${i + 1}`,
+    validMonths: num(o.validMonths ?? o.valid_months ?? o.validity_months ?? o.months, 12),
+  } as Certification;
+};
+
+const ENTITY_TYPES = ['building', 'floor', 'zone', 'public_area'] as const;
+
+const normalizePropEntity = (e: any, i: number): PropertyEntity => {
+  const o = asObject(e);
+  const et = toText(o.entity_type ?? o.entityType ?? o.type).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id ?? o.entity_id) || `pe-${i}`,
+    entity_type: (ENTITY_TYPES as readonly string[]).includes(et) ? (et as PropertyEntity['entity_type']) : 'public_area',
+    name: toText(o.name ?? o.label ?? o.entity_name) || `Entity ${i + 1}`,
+    parent_id: nullableText(o.parent_id ?? o.parentId),
+    sort_order: num(o.sort_order ?? o.sortOrder ?? o.sort),
+  } as PropertyEntity;
+};
+
+const normalizeProfile = (p: any, i: number): ConsumptionProfile => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id ?? o.profile_id) || `profile-${i}`,
+    propertyId: nullableText(o.propertyId ?? o.property_id),
+    taskType: toText(o.taskType ?? o.task_type ?? o.type) || 'Checkout Cleaning',
+    subtype: nullableText(o.subtype),
+    itemName: toText(o.itemName ?? o.item_name ?? o.name) || `Item ${i + 1}`,
+    itemCategory: toText(o.itemCategory ?? o.item_category ?? o.category) || 'cleaning_supplies',
+    quantity: num(o.quantity ?? o.qty ?? o.amount, 1),
+  } as ConsumptionProfile;
+};
 
 const SECTIONS: { id: Section; label: string; icon: LucideIcon }[] = [
   { id: 'property', label: 'Property Setup', icon: Building2 },
@@ -63,7 +227,7 @@ function escapeHtml(value: string): string {
 
 function printSOP(sop: SOP) {
   if (typeof window === 'undefined') return;
-  const stepsHtml = sop.steps.map((s, i) => `<li><span class="num">${i + 1}</span><span>${escapeHtml(s)}</span></li>`).join('');
+  const stepsHtml = asArray(sop?.steps).map((s, i) => `<li><span class="num">${i + 1}</span><span>${escapeHtml(toText(s))}</span></li>`).join('');
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8" /><title>${escapeHtml(sop.title)}</title><style>
   * { box-sizing: border-box; }
   body { font-family: -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; color: #0f172a; margin: 28px; }
@@ -80,10 +244,10 @@ function printSOP(sop: SOP) {
   .footer { margin-top: 20px; font-size: 10px; color: #94a3b8; text-align: center; }
   @media print { body { margin: 12mm; } ol { page-break-inside: avoid; } }
   </style></head><body>
-  <header><span class="brand">SELEDA ERP — Housekeeping SOP</span><span class="id">${escapeHtml(sop.id)}</span></header>
-  <span class="cat">${escapeHtml(sop.category)}</span>
-  <h1>${escapeHtml(sop.title)}</h1>
-  <p class="desc">${escapeHtml(sop.description)}</p>
+  <header><span class="brand">SELEDA ERP — Housekeeping SOP</span><span class="id">${escapeHtml(toText(sop?.id))}</span></header>
+  <span class="cat">${escapeHtml(toText(sop?.category))}</span>
+  <h1>${escapeHtml(toText(sop?.title))}</h1>
+  <p class="desc">${escapeHtml(toText(sop?.description))}</p>
   <ol>${stepsHtml}</ol>
   <div class="sign">Supervisor Signature / Date</div>
   <div class="footer">Generated ${new Date().toLocaleString()} · SELEDA ERP Housekeeping SOP</div>
@@ -202,6 +366,27 @@ export default function ConfigurationModule() {
 
   // Docs & SOPs state
   const { docs, update: updateDocs, reset: resetDocs } = useHKDocs();
+  // Normalize docs payloads — malformed persisted data must never crash render.
+  const safeSops = useMemo(() => asArray(docs?.sops).map((s: any, i: number) => {
+    const o = asObject(s);
+    return {
+      ...o,
+      id: toText(o.id) || `sop-${i}`,
+      title: toText(o.title) || 'Untitled SOP',
+      category: toText(o.category) || 'General',
+      description: toText(o.description),
+      steps: asArray(o.steps).map(toText).filter(Boolean),
+      updatedAt: toText(o.updatedAt ?? o.updated_at),
+    } as SOP;
+  }), [docs]);
+  const safeChecklists = useMemo(() => asArray(docs?.checklists).map((c: any) => {
+    const o = asObject(c);
+    return {
+      ...o,
+      taskType: toText(o.taskType ?? o.task_type) || 'Checkout Cleaning',
+      items: asArray(o.items).map(toText),
+    };
+  }), [docs]);
   const [docsTab, setDocsTab] = useState<'sops' | 'checklists'>('sops');
   const [expandedSop, setExpandedSop] = useState<string | null>(null);
   const [viewSop, setViewSop] = useState<SOP | null>(null);
@@ -218,15 +403,6 @@ export default function ConfigurationModule() {
   const checklistFileRef = useRef<HTMLInputElement>(null);
 
   // ── Consumption Profiles state ───────────────────────────────────────
-  interface ConsumptionProfile {
-    id: string;
-    propertyId: string | null;
-    taskType: string;
-    subtype: string | null;
-    itemName: string;
-    itemCategory: string;
-    quantity: number;
-  }
   const [profiles, setProfiles] = useState<ConsumptionProfile[]>([]);
   const [profilesLoading, setProfilesLoading] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
@@ -275,8 +451,8 @@ export default function ConfigurationModule() {
     try {
       const res = await fetch(`/api/hk-portal/task-consumption-profiles/${currentPropertyId}`, { headers: authHeaders() });
       if (res.ok) {
-        const json = await res.json();
-        setProfiles(json.profiles || []);
+        const json = await res.json().catch(() => ({}));
+        setProfiles(asArray(asObject(json).profiles ?? json).map(normalizeProfile));
       }
     } catch { /* non-fatal */ } finally {
       setProfilesLoading(false);
@@ -292,8 +468,8 @@ export default function ConfigurationModule() {
     try {
       const res = await fetch(`/api/hk-portal/property-setup/${currentPropertyId}`, { headers: authHeaders() });
       if (res.ok) {
-        const json = await res.json();
-        setPropEntities(json.entities || []);
+        const json = await res.json().catch(() => ({}));
+        setPropEntities(asArray(asObject(json).entities ?? json).map(normalizePropEntity));
       }
     } catch { /* non-fatal */ } finally {
       setPropLoading(false);
@@ -311,8 +487,8 @@ export default function ConfigurationModule() {
         body: JSON.stringify({ propertyId: currentPropertyId, entityType: propForm.entityType, name: propForm.name.trim() }),
       });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        const err = asObject(await res.json().catch(() => ({})));
+        throw new Error(toText(err.error) || `Failed (${res.status})`);
       }
       addNotification(`${propForm.entityType.replace('_', ' ')} added`, 'success', 'Housekeeping');
       setPropForm({ entityType: 'public_area', name: '' });
@@ -329,8 +505,8 @@ export default function ConfigurationModule() {
     try {
       const res = await fetch(`/api/hk-portal/property-setup/${id}`, { method: 'DELETE', headers: authHeaders() });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        const err = asObject(await res.json().catch(() => ({})));
+        throw new Error(toText(err.error) || `Failed (${res.status})`);
       }
       addNotification('Entity deleted', 'info', 'Housekeeping');
       fetchPropEntities();
@@ -350,8 +526,8 @@ export default function ConfigurationModule() {
         method: 'PUT', headers: authHeaders(true), body: JSON.stringify(data),
       });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        const err = asObject(await res.json().catch(() => ({})));
+        throw new Error(toText(err.error) || `Failed (${res.status})`);
       }
       addNotification(`${sectionName.replace('_', ' ')} config saved`, 'success', 'Housekeeping');
     } catch (err: any) {
@@ -369,22 +545,22 @@ export default function ConfigurationModule() {
         try {
           const res = await fetch(`/api/hk-portal/config/${currentPropertyId}/${sec}`, { headers: authHeaders() });
           if (!res.ok) continue;
-          const data = await res.json();
-          if (!data || Object.keys(data).length === 0) continue;
+          const data = asObject(await res.json().catch(() => ({})));
+          if (Object.keys(data).length === 0) continue;
           // Hydrate state from saved config.
           if (sec === 'room_status') {
-            if (data.statusCodes) setStatusCodes(data.statusCodes);
-            if (data.priorities) setPriorities(data.priorities);
-            if (data.inspectionRules) setInspectionRules(data.inspectionRules);
+            if (data.statusCodes) setStatusCodes(asArray(data.statusCodes).map(normalizeStatusCode));
+            if (data.priorities) setPriorities(asArray(data.priorities).map(normalizePriority));
+            if (data.inspectionRules) setInspectionRules(asArray(data.inspectionRules).map(normalizeInspectionRule));
           } else if (sec === 'task') {
-            if (data.taskTypes) setTaskTypes(data.taskTypes);
-            if (data.serviceLevels) setServiceLevels(data.serviceLevels);
-            if (data.standards) setStandards(data.standards);
+            if (data.taskTypes) setTaskTypes(asArray(data.taskTypes).map(normalizeTaskType));
+            if (data.serviceLevels) setServiceLevels(asArray(data.serviceLevels).map(normalizeServiceLevel));
+            if (data.standards) setStandards(asArray(data.standards).map(normalizeCleaningStandard));
           } else if (sec === 'staff') {
-            if (data.teams) setTeams(data.teams);
-            if (data.shifts) setShifts(data.shifts);
-            if (data.skills) setSkills(data.skills);
-            if (data.certifications) setCertifications(data.certifications);
+            if (data.teams) setTeams(asArray(data.teams).map(normalizeTeam));
+            if (data.shifts) setShifts(asArray(data.shifts).map(normalizeShift));
+            if (data.skills) setSkills(asArray(data.skills).map(normalizeSkill));
+            if (data.certifications) setCertifications(asArray(data.certifications).map(normalizeCertification));
           }
         } catch { /* non-fatal — keep seed defaults */ }
       }
@@ -461,8 +637,8 @@ export default function ConfigurationModule() {
           method: 'PUT', headers: authHeaders(true), body: JSON.stringify(body),
         });
         if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.error || `Failed (${res.status})`);
+          const err = asObject(await res.json().catch(() => ({})));
+          throw new Error(toText(err.error) || `Failed (${res.status})`);
         }
         addNotification('Consumption profile updated', 'success', 'Housekeeping');
       } else {
@@ -481,11 +657,12 @@ export default function ConfigurationModule() {
           method: 'POST', headers: authHeaders(true), body: JSON.stringify(body),
         });
         if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.error || `Failed (${res.status})`);
+          const err = asObject(await res.json().catch(() => ({})));
+          throw new Error(toText(err.error) || `Failed (${res.status})`);
         }
-        const result = await res.json();
-        addNotification(`${result.created || validLines.length} consumption profile${(result.created || validLines.length) !== 1 ? 's' : ''} created`, 'success', 'Housekeeping');
+        const result = asObject(await res.json().catch(() => ({})));
+        const createdCount = num(result.created ?? result.inserted ?? result.count, validLines.length);
+        addNotification(`${createdCount} consumption profile${createdCount !== 1 ? 's' : ''} created`, 'success', 'Housekeeping');
       }
       setProfileModalOpen(false);
       fetchProfiles();
@@ -501,8 +678,8 @@ export default function ConfigurationModule() {
     try {
       const res = await fetch(`/api/hk-portal/task-consumption-profiles/${id}`, { method: 'DELETE', headers: authHeaders() });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        const err = asObject(await res.json().catch(() => ({})));
+        throw new Error(toText(err.error) || `Failed (${res.status})`);
       }
       addNotification('Consumption profile deleted', 'info', 'Housekeeping');
       fetchProfiles();
@@ -541,7 +718,7 @@ export default function ConfigurationModule() {
     if (sopEditing) {
       updateDocs({
         ...docs,
-        sops: docs.sops.map(s => s.id === sopEditing.id ? { ...s, ...sopDraft, steps, updatedAt: new Date().toISOString().slice(0, 10) } : s),
+        sops: safeSops.map(s => s.id === sopEditing.id ? { ...s, ...sopDraft, steps, updatedAt: new Date().toISOString().slice(0, 10) } : s),
       });
     } else {
       const newSop: SOP = {
@@ -549,7 +726,7 @@ export default function ConfigurationModule() {
         title, category: sopDraft.category, description: sopDraft.description.trim(),
         steps, updatedAt: new Date().toISOString().slice(0, 10),
       };
-      updateDocs({ ...docs, sops: [...docs.sops, newSop] });
+      updateDocs({ ...docs, sops: [...safeSops, newSop] });
     }
     setSopModalOpen(false);
   };
@@ -609,16 +786,16 @@ export default function ConfigurationModule() {
           }
         }
         if (items.length === 0) return;
-        const existing = docs.checklists.find(c => c.taskType === taskType);
+        const existing = safeChecklists.find(c => c.taskType === taskType);
         if (existing) {
           updateDocs({
             ...docs,
-            checklists: docs.checklists.map(c => c.taskType === taskType ? { ...c, items } : c),
+            checklists: safeChecklists.map(c => c.taskType === taskType ? { ...c, items } : c),
           });
         } else if (taskType) {
           updateDocs({
             ...docs,
-            checklists: [...docs.checklists, { taskType: taskType as TaskTypeKey, items }],
+            checklists: [...safeChecklists, { taskType: taskType as TaskTypeKey, items }],
           });
         }
       } catch { /* ignore */ }
@@ -637,16 +814,16 @@ export default function ConfigurationModule() {
     const taskType = newChecklistType.trim();
     const items = newChecklistItems.map(s => s.trim()).filter(Boolean);
     if (!taskType || items.length === 0) return;
-    const existing = docs.checklists.find(c => c.taskType === taskType);
+    const existing = safeChecklists.find(c => c.taskType === taskType);
     if (existing) {
       updateDocs({
         ...docs,
-        checklists: docs.checklists.map(c => c.taskType === taskType ? { ...c, items } : c),
+        checklists: safeChecklists.map(c => c.taskType === taskType ? { ...c, items } : c),
       });
     } else {
       updateDocs({
         ...docs,
-        checklists: [...docs.checklists, { taskType: taskType as TaskTypeKey, items }],
+        checklists: [...safeChecklists, { taskType: taskType as TaskTypeKey, items }],
       });
     }
     setNewChecklistOpen(false);
@@ -833,10 +1010,10 @@ export default function ConfigurationModule() {
           <div className="flex items-center justify-between gap-4">
             <div className="flex bg-slate-100 dark:bg-slate-900/40 p-1 rounded-xl gap-1">
               <button onClick={() => setDocsTab('sops')} className={`px-4 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition ${docsTab === 'sops' ? 'bg-white dark:bg-slate-700 text-gray-900 dark:text-white shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>
-                <FileText className="w-3.5 h-3.5" /> SOPs ({docs.sops.length})
+                <FileText className="w-3.5 h-3.5" /> SOPs ({safeSops.length})
               </button>
               <button onClick={() => setDocsTab('checklists')} className={`px-4 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition ${docsTab === 'checklists' ? 'bg-white dark:bg-slate-700 text-gray-900 dark:text-white shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>
-                <ListChecks className="w-3.5 h-3.5" /> Checklists ({docs.checklists.length})
+                <ListChecks className="w-3.5 h-3.5" /> Checklists ({safeChecklists.length})
               </button>
             </div>
             <button onClick={resetDocs} className={button.ghost + ' text-xs'} title="Reset to defaults">
@@ -860,7 +1037,7 @@ export default function ConfigurationModule() {
               }
             >
               <div className="space-y-2">
-                {docs.sops.map(sop => {
+                {safeSops.map(sop => {
                   const isOpen = expandedSop === sop.id;
                   return (
                     <div key={sop.id} className="rounded-xl border border-gray-200 dark:border-slate-700 overflow-hidden">
@@ -879,7 +1056,7 @@ export default function ConfigurationModule() {
                           <button onClick={(e) => { e.stopPropagation(); openEditSop(sop); }} className="p-1.5 bg-slate-50 dark:bg-slate-900/40 text-gray-400 hover:text-[var(--color-accent-operations)] rounded-lg transition" title="Edit">
                             <Edit className="w-3 h-3" />
                           </button>
-                          <button onClick={(e) => { e.stopPropagation(); updateDocs({ ...docs, sops: docs.sops.filter(s => s.id !== sop.id) }); }} className="p-1.5 bg-slate-50 dark:bg-slate-900/40 text-gray-400 hover:text-rose-600 rounded-lg transition" title="Delete">
+                          <button onClick={(e) => { e.stopPropagation(); updateDocs({ ...docs, sops: safeSops.filter(s => s.id !== sop.id) }); }} className="p-1.5 bg-slate-50 dark:bg-slate-900/40 text-gray-400 hover:text-rose-600 rounded-lg transition" title="Delete">
                             <Trash2 className="w-3 h-3" />
                           </button>
                         </div>
@@ -900,7 +1077,7 @@ export default function ConfigurationModule() {
                     </div>
                   );
                 })}
-                {docs.sops.length === 0 && (
+                {safeSops.length === 0 && (
                   <div className="p-8 text-center text-sm text-gray-500">
                     <FileText className="w-8 h-8 mx-auto mb-2 text-slate-300" />
                     No SOPs yet. Create or upload one to get started.
@@ -927,7 +1104,7 @@ export default function ConfigurationModule() {
               }
             >
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                {[...new Set([...ALL_TASK_TYPES, ...docs.checklists.map(c => c.taskType)])].map(tt => {
+                {[...new Set([...ALL_TASK_TYPES, ...safeChecklists.map(c => c.taskType)])].map(tt => {
                   const items = getChecklistForType(docs, tt);
                   const isCustom = !ALL_TASK_TYPES.includes(tt as TaskTypeKey);
                   return (
@@ -952,7 +1129,7 @@ export default function ConfigurationModule() {
                           <Edit className="w-3 h-3" /> Edit
                         </button>
                         {isCustom && (
-                          <button onClick={() => updateDocs({ ...docs, checklists: docs.checklists.filter(c => c.taskType !== tt) })} className="p-2 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-900/20 transition shrink-0" title="Delete checklist">
+                          <button onClick={() => updateDocs({ ...docs, checklists: safeChecklists.filter(c => c.taskType !== tt) })} className="p-2 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-900/20 transition shrink-0" title="Delete checklist">
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         )}
@@ -1125,7 +1302,7 @@ export default function ConfigurationModule() {
           const cleaned = checklistDraft.map(s => s.trim()).filter(Boolean);
           updateDocs({
             ...docs,
-            checklists: docs.checklists.map(c => c.taskType === editingChecklist ? { ...c, items: cleaned } : c),
+            checklists: safeChecklists.map(c => c.taskType === editingChecklist ? { ...c, items: cleaned } : c),
           });
           setEditingChecklist(null);
         }}

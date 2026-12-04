@@ -145,6 +145,71 @@ const ASSIGNEE_OPTIONS = [
   'External Contractor',
 ] as const;
 
+// ── API response hardening ───────────────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'tasks', 'corrective_maintenance', 'requests', 'work_orders']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): any | null => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+const toText = (v: any): string => (v === null || v === undefined ? '' : String(v));
+const nullableText = (v: any): string | null => (v === null || v === undefined || v === '' ? null : toText(v));
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+const oneOf = <T extends string>(v: any, options: readonly T[], fallback: T): T =>
+  options.includes(v as T) ? (v as T) : fallback;
+
+function normalizeCorrectiveTask(v: any, index = 0): CorrectiveTask {
+  const r = asObject(v) ?? {};
+  return {
+    ...r,
+    id: toText(r.id) || `corrective-task-${index}`,
+    property_id: nullableText(r.property_id),
+    cm_number: toText(r.cm_number),
+    reported_date: toText(r.reported_date),
+    type: oneOf(r.type, ALL_TYPES, 'Electrical'),
+    category: oneOf(r.category, ALL_CATEGORIES, 'Reactive Repairs'),
+    location: toText(r.location),
+    room_number: nullableText(r.room_number),
+    priority: oneOf(r.priority, ['Emergency', 'High', 'Normal', 'Low'] as const, 'Normal'),
+    description: toText(r.description),
+    status: oneOf(r.status, STATUS_FLOW, 'Reported'),
+    assigned_technician: nullableText(r.assigned_technician),
+    estimated_cost: num(r.estimated_cost),
+    actual_cost: num(r.actual_cost),
+    downtime: nullableText(r.downtime),
+    resolution: nullableText(r.resolution),
+    converted_work_order_id: nullableText(r.converted_work_order_id),
+    diagnosed_at: nullableText(r.diagnosed_at),
+    in_progress_at: nullableText(r.in_progress_at),
+    parts_ordered_at: nullableText(r.parts_ordered_at),
+    completed_at: nullableText(r.completed_at),
+    verified_at: nullableText(r.verified_at),
+    created_by: nullableText(r.created_by),
+    created_at: toText(r.created_at),
+    updated_at: toText(r.updated_at),
+  };
+}
+
+const hasCorrectiveTaskShape = (o: any): boolean =>
+  'cm_number' in o || ('type' in o && 'category' in o && ('location' in o || 'description' in o || 'reported_date' in o));
+
+const correctiveTaskPayload = (v: any): any | null => {
+  const obj = asObject(v);
+  if (!obj) return null;
+  for (const key of ['task', 'corrective_task', 'data', 'record', 'result', 'item']) {
+    const nested = asObject(obj[key]);
+    if (nested && hasCorrectiveTaskShape(nested)) return nested;
+  }
+  return hasCorrectiveTaskShape(obj) ? obj : null;
+};
+
 // ── Field helper (matches HK modules) ────────────────────────────────────
 const inputClass =
   'w-full px-3 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-operations)]';
@@ -159,15 +224,16 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function fmtDate(s: string | null): string {
-  if (!s) return '';
-  const d = new Date(s);
-  if (isNaN(d.getTime())) return s;
+  const text = toText(s);
+  if (!text) return '';
+  const d = new Date(text);
+  if (isNaN(d.getTime())) return text;
   return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 function fmtMoney(n: number | null | undefined): string {
   if (n === null || n === undefined) return '';
-  return Number(n).toLocaleString(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+  return num(n).toLocaleString(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 }
 
 // ── Component ────────────────────────────────────────────────────────────
@@ -221,7 +287,7 @@ const CorrectiveMaintenance: React.FC = () => {
       const data = await fetchCorrectiveTasks({
         propertyId: currentPropertyId || undefined,
       });
-      setTasks(data);
+      setTasks(asArray(data).map(normalizeCorrectiveTask));
     } catch (e: any) {
       setError(e?.message || 'Failed to load corrective tasks');
     } finally {
@@ -263,7 +329,7 @@ const CorrectiveMaintenance: React.FC = () => {
     if (!form.location.trim() || !form.description.trim()) return;
     setSubmitting(true);
     try {
-      const created = await createCorrectiveTask({
+      const createdResponse = await createCorrectiveTask({
         propertyId: currentPropertyId || undefined,
         type: form.type,
         category: form.category,
@@ -272,9 +338,10 @@ const CorrectiveMaintenance: React.FC = () => {
         priority: form.priority,
         description: form.description.trim(),
         assignedTechnician: form.assignedTechnician.trim() || undefined,
-        estimatedCost: form.estimatedCost ? Number(form.estimatedCost) : undefined,
+        estimatedCost: form.estimatedCost ? num(form.estimatedCost) : undefined,
         downtime: form.downtime.trim() || undefined,
       });
+      const created = normalizeCorrectiveTask(correctiveTaskPayload(createdResponse) ?? createdResponse);
       setTasks(prev => [created, ...prev]);
       addNotification(`Corrective task ${created.cm_number} logged for ${created.location}.`, 'task', 'Maintenance');
       setShowForm(false);
@@ -293,9 +360,11 @@ const CorrectiveMaintenance: React.FC = () => {
     setActingOn(id);
     setMenuOpen(null);
     try {
-      const { task } = await updateCorrectiveTask(id, { status });
-      setTasks(prev => prev.map(t => (t.id === id ? task : t)));
-      addNotification(`Corrective task ${id} → ${status}.`, 'task', 'Maintenance');
+      const response = await updateCorrectiveTask(id, { status });
+      const payload = correctiveTaskPayload(response);
+      setTasks(prev => prev.map((t, i) => (t.id === id ? normalizeCorrectiveTask({ ...t, ...(payload ?? { status }) }, i) : t)));
+      const saved = payload ? normalizeCorrectiveTask(payload) : null;
+      addNotification(`Corrective task ${saved?.cm_number || id} → ${status}.`, 'task', 'Maintenance');
     } catch (e: any) {
       addNotification(e?.message || `Failed to update status to ${status}`, 'warning', 'Maintenance');
     } finally {
@@ -307,14 +376,18 @@ const CorrectiveMaintenance: React.FC = () => {
     if (!convertId) return;
     setConverting(true);
     try {
-      const { task, workOrder } = await convertCorrectiveToWO(convertId, {
+      const response = await convertCorrectiveToWO(convertId, {
         assignedTo: convertForm.assignedTo.trim() || undefined,
         scheduledDate: convertForm.scheduledDate || undefined,
         notes: convertForm.notes.trim() || undefined,
       });
-      setTasks(prev => prev.map(t => (t.id === convertId ? task : t)));
+      const payload = correctiveTaskPayload(response);
+      const workOrder = asObject(asObject(response)?.workOrder) ?? asObject(response)?.workOrder;
+      const workOrderNumber = toText(asObject(workOrder)?.wo_number || workOrder?.wo_number || 'created');
+      setTasks(prev => prev.map((t, i) => (t.id === convertId ? normalizeCorrectiveTask({ ...t, ...(payload ?? {}) }, i) : t)));
+      const saved = payload ? normalizeCorrectiveTask(payload) : null;
       addNotification(
-        `Corrective task ${task.cm_number} converted to work order ${workOrder.wo_number}.`,
+        `Corrective task ${saved?.cm_number || convertId} converted to work order ${workOrderNumber}.`,
         'task', 'Maintenance'
       );
       setConvertId(null);
@@ -522,12 +595,12 @@ const CorrectiveMaintenance: React.FC = () => {
 
                 {/* Costs */}
                 <div className="flex flex-wrap items-center gap-3 mt-1.5 text-xs">
-                  {Number(t.estimated_cost) > 0 && (
+                  {num(t.estimated_cost) > 0 && (
                     <span className="inline-flex items-center gap-1 text-gray-500">
                       <DollarSign className="w-3.5 h-3.5" /> Est. {fmtMoney(t.estimated_cost)}
                     </span>
                   )}
-                  {Number(t.actual_cost) > 0 && (
+                  {num(t.actual_cost) > 0 && (
                     <span className="inline-flex items-center gap-1 text-[var(--color-success)]">
                       <DollarSign className="w-3.5 h-3.5" /> Actual {fmtMoney(t.actual_cost)}
                     </span>

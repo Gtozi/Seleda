@@ -5,7 +5,7 @@
 
 import { Link } from 'react-router-dom';
 import { Compass, ArrowRight } from 'lucide-react';
-import { EmptyState, ErrorState, LoadingGrid, ModuleHeader, Reveal, SectionHead, formatMoney, usePublicData, HERO } from '../shared';
+import { asArray, asObject, EmptyState, ErrorState, LoadingGrid, ModuleHeader, num, Reveal, SectionHead, toText, formatMoney, usePublicData, HERO } from '../shared';
 
 interface Experience {
   id: string;
@@ -16,8 +16,20 @@ interface Experience {
   description: string;
 }
 
+const normExperience = (e: any, i: number): Experience => {
+  const x = asObject(e);
+  return {
+    id: toText(x.id) || `experience-${i}`,
+    name: toText(x.name ?? x.title),
+    duration: toText(x.duration),
+    price: num(x.price),
+    type: toText(x.type ?? x.category) || 'experience',
+    description: toText(x.description),
+  };
+};
+
 const ExperiencesActivitiesModule: React.FC = () => {
-  const { data: experiences, loading, error, retry } = usePublicData<Experience[]>('/api/public/experiences', j => j.experiences || [], []);
+  const { data: experiences, loading, error, retry } = usePublicData<Experience[]>('/api/public/experiences', j => asArray(asObject(j).experiences ?? j).map(normExperience), []);
 
   return (
     <div>

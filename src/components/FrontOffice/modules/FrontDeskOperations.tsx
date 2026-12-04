@@ -76,6 +76,33 @@ interface Departure {
   children?: number;
 }
 
+// ── API response normalization helpers ────────────────────────────────────
+const asArray = <T = any>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+const asObject = (v: unknown): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, any>) : {};
+const toText = (v: unknown, fallback = ''): string =>
+  v === null || v === undefined ? fallback : String(v);
+const num = (v: unknown, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+const fmtDate = (v: unknown): string => {
+  if (!v) return '';
+  const d = new Date(v as any);
+  return isNaN(d.getTime()) ? '' : d.toLocaleDateString();
+};
+const fmtDateTime = (v: unknown): string => {
+  if (!v) return '';
+  const d = new Date(v as any);
+  return isNaN(d.getTime()) ? '' : d.toLocaleString();
+};
+const nightsBetween = (checkIn: unknown, checkOut: unknown, fallback = 1): number => {
+  const a = new Date(checkIn as any).getTime();
+  const b = new Date(checkOut as any).getTime();
+  if (isNaN(a) || isNaN(b)) return fallback;
+  return Math.max(1, Math.ceil((b - a) / (1000 * 60 * 60 * 24)));
+};
+
 const FrontDeskOperations = ({ onNavigateToCheckIn, onNavigateToCheckOut }: {
   onNavigateToCheckIn?: (resId: string) => void;
   onNavigateToCheckOut?: (resId: string) => void;
@@ -121,7 +148,30 @@ const FrontDeskOperations = ({ onNavigateToCheckIn, onNavigateToCheckOut }: {
   const [showInvoiceSettlementModal, setShowInvoiceSettlementModal] = useState(false);
 
   // Group check-in / check-out: real data via ERP context
-  const { groupBookings, reservations, checkInGroupBooking, checkOutGroupBooking } = useERP();
+  const { groupBookings: rawGroupBookings, reservations: rawReservations, checkInGroupBooking, checkOutGroupBooking } = useERP();
+  const groupBookings = asArray<any>(rawGroupBookings).map((g: any) => {
+    const o = asObject(g);
+    return {
+      ...o,
+      id: toText(o.id),
+      groupName: toText(o.groupName ?? o.group_name ?? o.name),
+      contactName: toText(o.contactName ?? o.contact_name),
+      status: toText(o.status),
+    };
+  });
+  const reservations = asArray<any>(rawReservations).map((r: any) => {
+    const o = asObject(r);
+    return {
+      ...o,
+      id: toText(o.id),
+      guestName: toText(o.guestName ?? o.guest_name),
+      roomType: toText(o.roomType ?? o.room_type),
+      roomNumber: toText(o.roomNumber ?? o.room_number),
+      status: toText(o.status),
+      groupBookingId: o.groupBookingId ?? o.group_booking_id ?? null,
+      bookingGroupId: o.bookingGroupId ?? o.booking_group_id ?? null,
+    };
+  });
   const [selectedGroupCheckInId, setSelectedGroupCheckInId] = useState('');
   const [selectedGroupCheckOutId, setSelectedGroupCheckOutId] = useState('');
   const [groupActionLoading, setGroupActionLoading] = useState(false);
@@ -192,7 +242,8 @@ const FrontDeskOperations = ({ onNavigateToCheckIn, onNavigateToCheckOut }: {
       if (fetchError) throw fetchError;
 
       // Transform reservations to arrival format
-      const transformedArrivals: Arrival[] = (reservations || []).map((res: any) => {
+      const transformedArrivals: Arrival[] = asArray<any>(reservations).map((resRaw: any) => {
+        const res = asObject(resRaw);
         // Determine arrival status based on reservation properties
         let arrivalStatus: ArrivalStatus = 'expected';
         if (res.is_group || res.group_booking_id) {
@@ -204,15 +255,15 @@ const FrontDeskOperations = ({ onNavigateToCheckIn, onNavigateToCheckOut }: {
         }
 
         // Calculate balance
-        const balance = Number(res.total_amount) - Number(res.deposit_amount);
+        const balance = num(res.total_amount) - num(res.deposit_amount);
 
         return {
-          id: res.id,
-          guestName: res.guest_name,
-          guestEmail: res.guest_email,
-          roomType: res.room_type,
-          roomNumber: res.room_number || undefined,
-          checkInDate: res.check_in_date,
+          id: toText(res.id),
+          guestName: toText(res.guest_name, 'Guest'),
+          guestEmail: toText(res.guest_email) || undefined,
+          roomType: toText(res.room_type, 'Standard'),
+          roomNumber: toText(res.room_number) || undefined,
+          checkInDate: toText(res.check_in_date),
           checkInTime: '14:00', // Default check-in time
           status: arrivalStatus,
           isVIP: res.guest_status === 'VIP',
@@ -220,10 +271,10 @@ const FrontDeskOperations = ({ onNavigateToCheckIn, onNavigateToCheckOut }: {
           isAnniversary: false, // Would need guest profile data
           balance: balance,
           preRegistered: res.channel === 'Direct Website' || res.channel === 'Mobile App',
-          guestStatus: res.guest_status,
-          channel: res.channel,
-          adults: res.adults,
-          children: res.children
+          guestStatus: toText(res.guest_status) || undefined,
+          channel: toText(res.channel) || undefined,
+          adults: res.adults != null ? num(res.adults) : undefined,
+          children: res.children != null ? num(res.children) : undefined
         };
       });
 
@@ -278,7 +329,8 @@ const FrontDeskOperations = ({ onNavigateToCheckIn, onNavigateToCheckOut }: {
       if (fetchError) throw fetchError;
 
       // Transform reservations to departure format
-      const transformedDepartures: Departure[] = (reservations || []).map((res: any) => {
+      const transformedDepartures: Departure[] = asArray<any>(reservations).map((resRaw: any) => {
+        const res = asObject(resRaw);
         // Determine departure status
         let departureStatus: DepartureStatus = 'expected';
         if (res.late_check_out_requested) {
@@ -292,25 +344,25 @@ const FrontDeskOperations = ({ onNavigateToCheckIn, onNavigateToCheckOut }: {
         }
 
         // Calculate balance
-        const balance = Number(res.total_amount) - Number(res.deposit_amount);
+        const balance = num(res.total_amount) - num(res.deposit_amount);
         const folioBalance = balance; // In real implementation, this would come from folios table
 
         return {
-          id: res.id,
-          guestName: res.guest_name,
-          guestEmail: res.guest_email,
-          roomNumber: res.room_number || 'TBD',
-          roomType: res.room_type,
-          checkOutDate: res.check_out_date,
+          id: toText(res.id),
+          guestName: toText(res.guest_name, 'Guest'),
+          guestEmail: toText(res.guest_email) || undefined,
+          roomNumber: toText(res.room_number, 'TBD'),
+          roomType: toText(res.room_type) || undefined,
+          checkOutDate: toText(res.check_out_date),
           checkOutTime: res.late_check_out_requested ? '12:00' : '11:00',
           status: departureStatus,
           balance: res.payment_status === 'Paid' ? 0 : balance,
           folioBalance: folioBalance,
-          lateCheckoutRequested: res.late_check_out_requested,
-          guestStatus: res.guest_status,
-          channel: res.channel,
-          adults: res.adults,
-          children: res.children
+          lateCheckoutRequested: Boolean(res.late_check_out_requested),
+          guestStatus: toText(res.guest_status) || undefined,
+          channel: toText(res.channel) || undefined,
+          adults: res.adults != null ? num(res.adults) : undefined,
+          children: res.children != null ? num(res.children) : undefined
         };
       });
 
@@ -383,7 +435,10 @@ const FrontDeskOperations = ({ onNavigateToCheckIn, onNavigateToCheckOut }: {
           .order('name');
         
         if (data) {
-          setRoomTypes(data);
+          setRoomTypes(asArray<any>(data).map((rt: any) => {
+            const o = asObject(rt);
+            return { ...o, id: toText(o.id), name: toText(o.name) };
+          }));
         }
       } catch (error) {
         console.error('Error fetching room types:', error);
@@ -441,12 +496,12 @@ const FrontDeskOperations = ({ onNavigateToCheckIn, onNavigateToCheckOut }: {
       if (!reservation) throw new Error('Reservation not found');
 
       // Parse notes field to extract actual notes vs JSON metadata
-      let actualNotes = reservation.notes;
+      let actualNotes = toText(reservation.notes);
       try {
         if (typeof reservation.notes === 'string' && reservation.notes.startsWith('{')) {
           const notesObj = JSON.parse(reservation.notes);
           // If the notes field contains guest metadata, check for actual notes
-          actualNotes = notesObj.notes || reservation.notes; // Use notes from JSON if available
+          actualNotes = toText(notesObj.notes) || toText(reservation.notes); // Use notes from JSON if available
           // If the entire notes field is just guest metadata, clear it for display
           if (notesObj.guestName && !notesObj.notes) {
             actualNotes = '';
@@ -454,11 +509,12 @@ const FrontDeskOperations = ({ onNavigateToCheckIn, onNavigateToCheckOut }: {
         }
       } catch (e) {
         // If parsing fails, use the original notes value
-        actualNotes = reservation.notes;
+        actualNotes = toText(reservation.notes);
       }
 
+      const reservationObj = asObject(reservation);
       setViewingReservation({
-        ...reservation,
+        ...reservationObj,
         actualNotes: actualNotes // Store the parsed actual notes
       });
       setShowViewModal(true);
@@ -481,21 +537,21 @@ const FrontDeskOperations = ({ onNavigateToCheckIn, onNavigateToCheckOut }: {
       if (!reservation) throw new Error('Reservation not found');
 
       // Parse notes field to extract actual notes vs JSON metadata
-      let actualNotes = reservation.notes;
+      let actualNotes = toText(reservation.notes);
       try {
         if (typeof reservation.notes === 'string' && reservation.notes.startsWith('{')) {
           const notesObj = JSON.parse(reservation.notes);
-          actualNotes = notesObj.notes || '';
+          actualNotes = toText(notesObj.notes);
           if (notesObj.guestName && !notesObj.notes) {
             actualNotes = '';
           }
         }
       } catch (e) {
-        actualNotes = reservation.notes;
+        actualNotes = toText(reservation.notes);
       }
 
       setEditingReservation({
-        ...reservation,
+        ...asObject(reservation),
         actualNotes: actualNotes
       });
       setShowEditModal(true);
@@ -1316,9 +1372,9 @@ const FrontDeskOperations = ({ onNavigateToCheckIn, onNavigateToCheckOut }: {
                     </div>
                   </div>
                   <div className="text-right">
-                    <p className="font-medium text-gray-900 dark:text-white">${Number(viewingReservation.total_amount).toFixed(2)}</p>
+                    <p className="font-medium text-gray-900 dark:text-white">${num(viewingReservation.total_amount).toFixed(2)}</p>
                     <p className="text-xs text-gray-500 dark:text-gray-400">
-                      ${viewingReservation.rate ? Number(viewingReservation.rate).toFixed(2) : '0.00'}/night
+                      ${num(viewingReservation.rate).toFixed(2)}/night
                     </p>
                   </div>
                 </div>
@@ -1347,7 +1403,7 @@ const FrontDeskOperations = ({ onNavigateToCheckIn, onNavigateToCheckOut }: {
                 <div className="bg-gray-50 dark:bg-slate-900/50 rounded-lg p-4">
                   <label className="text-sm text-gray-600 dark:text-gray-400">Length of Stay</label>
                   <p className="font-medium text-gray-900 dark:text-white">
-                    {Math.ceil((new Date(viewingReservation.check_out_date).getTime() - new Date(viewingReservation.check_in_date).getTime()) / (1000 * 60 * 60 * 24))} nights
+                    {nightsBetween(viewingReservation.check_in_date, viewingReservation.check_out_date)} nights
                   </p>
                 </div>
                 <div className="bg-gray-50 dark:bg-slate-900/50 rounded-lg p-4">
@@ -1369,21 +1425,21 @@ const FrontDeskOperations = ({ onNavigateToCheckIn, onNavigateToCheckOut }: {
                 <div className="grid grid-cols-3 gap-4">
                   <div>
                     <label className="text-sm text-green-700 dark:text-green-400">Total Amount</label>
-                    <p className="font-medium text-green-900 dark:text-green-300">${Number(viewingReservation.total_amount).toFixed(2)}</p>
+                    <p className="font-medium text-green-900 dark:text-green-300">${num(viewingReservation.total_amount).toFixed(2)}</p>
                   </div>
                   <div>
                     <label className="text-sm text-green-700 dark:text-green-400">Deposit</label>
-                    <p className="font-medium text-green-900 dark:text-green-300">${Number(viewingReservation.deposit_amount || 0).toFixed(2)}</p>
+                    <p className="font-medium text-green-900 dark:text-green-300">${num(viewingReservation.deposit_amount).toFixed(2)}</p>
                   </div>
                   <div>
                     <label className="text-sm text-green-700 dark:text-green-400">Balance</label>
-                    <p className={`font-medium ${(Number(viewingReservation.total_amount) - Number(viewingReservation.deposit_amount || 0)) > 0 ? 'text-red-600' : 'text-green-600'}`}>
-                      ${(Number(viewingReservation.total_amount) - Number(viewingReservation.deposit_amount || 0)).toFixed(2)}
+                    <p className={`font-medium ${(num(viewingReservation.total_amount) - num(viewingReservation.deposit_amount)) > 0 ? 'text-red-600' : 'text-green-600'}`}>
+                      ${(num(viewingReservation.total_amount) - num(viewingReservation.deposit_amount)).toFixed(2)}
                     </p>
                   </div>
                   <div>
                     <label className="text-sm text-green-700 dark:text-green-400">Nightly Rate</label>
-                    <p className="font-medium text-green-900 dark:text-green-300">${viewingReservation.rate ? Number(viewingReservation.rate).toFixed(2) : '0.00'}</p>
+                    <p className="font-medium text-green-900 dark:text-green-300">${num(viewingReservation.rate).toFixed(2)}</p>
                   </div>
                   <div>
                     <label className="text-sm text-green-700 dark:text-green-400">Payment Status</label>
@@ -1417,7 +1473,7 @@ const FrontDeskOperations = ({ onNavigateToCheckIn, onNavigateToCheckOut }: {
                 <div className="bg-gray-50 dark:bg-slate-900/50 rounded-lg p-4">
                   <label className="text-sm text-gray-600 dark:text-gray-400">Created At</label>
                   <p className="font-medium text-gray-900 dark:text-white">
-                    {viewingReservation.created_at ? new Date(viewingReservation.created_at).toLocaleString() : '—'}
+                    {fmtDateTime(viewingReservation.created_at) || '—'}
                   </p>
                 </div>
               </div>

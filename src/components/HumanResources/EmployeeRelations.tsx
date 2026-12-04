@@ -120,6 +120,135 @@ const GRIEVANCE_STATUS_TONE: Record<string, statusTone.StatusTone> = { Resolved:
 const PRIORITY_TONE: Record<string, statusTone.StatusTone> = { High: 'danger', Medium: 'warning', Low: 'neutral' };
 const SURVEY_STATUS_TONE: Record<string, statusTone.StatusTone> = { Completed: 'success', 'In Progress': 'warning', Draft: 'neutral' };
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'disciplinary', 'grievances', 'programs', 'recognition', 'awards', 'surveys', 'employees']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const nullableText = (v: any): string | null => { const t = toText(v); return t ? t : null; };
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const numOrNull = (v: any): number | null => { if (v == null || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
+
+const DISC_STATUSES = ['Active', 'Resolved', 'Expired'] as const;
+const GRIEVANCE_STATUSES = ['Under Investigation', 'Investigation Complete', 'Resolved', 'Escalated'] as const;
+const PRIORITIES = ['High', 'Medium', 'Low'] as const;
+const PROGRAM_STATUSES = ['Active', 'Inactive'] as const;
+const SURVEY_STATUSES = ['Completed', 'In Progress', 'Draft'] as const;
+
+const pick = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const t = toText(v);
+  return (allowed as readonly string[]).includes(t) ? (t as T) : fallback;
+};
+
+const empName = (o: any): string => {
+  const e = asObject(o.employee ?? o.employee_name ?? o.staff);
+  return toText(o.employee ?? o.employee_name ?? o.staff_name ?? o.name ?? e.name);
+};
+
+const normalizeDisciplinary = (d: any, i: number): DisciplinaryAction => {
+  const o = asObject(d);
+  return {
+    id: toText(o.id) || `disc-${i}`,
+    employee: empName(o),
+    employee_id: nullableText(o.employee_id ?? o.employeeId),
+    score_impact: numOrNull(o.score_impact ?? o.scoreImpact),
+    action_type: toText(o.action_type ?? o.actionType ?? o.type) || 'Written Warning',
+    category: nullableText(o.category),
+    action_date: nullableText(o.action_date ?? o.actionDate ?? o.date),
+    issued_by: nullableText(o.issued_by ?? o.issuedBy),
+    description: nullableText(o.description),
+    status: pick(o.status, DISC_STATUSES, 'Active'),
+    expiry_date: nullableText(o.expiry_date ?? o.expiryDate),
+  };
+};
+
+const normalizeGrievance = (g: any, i: number): Grievance => {
+  const o = asObject(g);
+  return {
+    id: toText(o.id) || `grievance-${i}`,
+    employee: empName(o),
+    type: nullableText(o.type ?? o.grievance_type),
+    category: nullableText(o.category),
+    grievance_date: nullableText(o.grievance_date ?? o.grievanceDate ?? o.date),
+    description: nullableText(o.description),
+    status: pick(o.status, GRIEVANCE_STATUSES, 'Under Investigation'),
+    assigned_to: nullableText(o.assigned_to ?? o.assignedTo),
+    priority: pick(o.priority, PRIORITIES, 'Medium'),
+  };
+};
+
+const normalizeProgram = (p: any, i: number): RecognitionProgram => {
+  const o = asObject(p);
+  return {
+    id: toText(o.id) || `program-${i}`,
+    name: toText(o.name ?? o.program_name ?? o.title),
+    program_type: nullableText(o.program_type ?? o.programType ?? o.type),
+    description: nullableText(o.description),
+    current_winner: nullableText(o.current_winner ?? o.currentWinner),
+    last_awarded: nullableText(o.last_awarded ?? o.lastAwarded),
+    next_nomination: nullableText(o.next_nomination ?? o.nextNomination),
+    status: pick(o.status, PROGRAM_STATUSES, 'Active'),
+  };
+};
+
+const normalizeRecognition = (r: any, i: number): RecentRecognition => {
+  const o = asObject(r);
+  return {
+    id: toText(o.id) || `recognition-${i}`,
+    employee: empName(o),
+    award: nullableText(o.award ?? o.award_name ?? o.title),
+    category: nullableText(o.category),
+    award_date: nullableText(o.award_date ?? o.awardDate ?? o.date),
+    recognized_by: nullableText(o.recognized_by ?? o.recognizedBy),
+    reason: nullableText(o.reason ?? o.description),
+  };
+};
+
+const normalizeSurvey = (s: any, i: number): EmployeeSurvey => {
+  const o = asObject(s);
+  return {
+    id: toText(o.id) || `survey-${i}`,
+    name: toText(o.name ?? o.survey_name ?? o.title),
+    survey_type: nullableText(o.survey_type ?? o.surveyType ?? o.type),
+    survey_date: nullableText(o.survey_date ?? o.surveyDate ?? o.date),
+    response_rate: numOrNull(o.response_rate ?? o.responseRate),
+    participants: numOrNull(o.participants ?? o.participant_count),
+    status: pick(o.status, SURVEY_STATUSES, 'In Progress'),
+    overall_score: numOrNull(o.overall_score ?? o.overallScore ?? o.score),
+  };
+};
+
+const normalizeEmployee = (e: any, i: number): Employee => {
+  const o = asObject(e);
+  const dept = asObject(o.department);
+  const pos = asObject(o.position);
+  return {
+    id: toText(o.id) || `emp-${i}`,
+    name: toText(o.name ?? o.full_name ?? o.employee_name),
+    department: nullableText(dept.name ?? o.department ?? o.department_name),
+    position: nullableText(pos.title ?? o.position ?? o.position_title ?? o.job_title),
+  };
+};
+
+const normalizeStats = (s: any): Stats => {
+  const o = asObject(s);
+  return {
+    activeDisciplinary: num(o.activeDisciplinary ?? o.active_disciplinary),
+    openGrievances: num(o.openGrievances ?? o.open_grievances),
+    recognitionAwards: num(o.recognitionAwards ?? o.recognition_awards),
+    surveyResponse: num(o.surveyResponse ?? o.survey_response),
+  };
+};
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -166,7 +295,11 @@ const EmployeeRelations = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/relations/statistics/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setStats(await res.json());
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setStats(normalizeStats(raw.stats ?? body));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -174,7 +307,11 @@ const EmployeeRelations = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/relations/disciplinary/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setDisciplinary(((await res.json()) as { disciplinary: DisciplinaryAction[] }).disciplinary || []);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setDisciplinary(asArray(raw.disciplinary ?? body).map(normalizeDisciplinary));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -182,7 +319,11 @@ const EmployeeRelations = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/relations/grievances/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setGrievances(((await res.json()) as { grievances: Grievance[] }).grievances || []);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setGrievances(asArray(raw.grievances ?? body).map(normalizeGrievance));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -190,7 +331,11 @@ const EmployeeRelations = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/relations/programs/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setPrograms(((await res.json()) as { programs: RecognitionProgram[] }).programs || []);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setPrograms(asArray(raw.programs ?? body).map(normalizeProgram));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -198,7 +343,11 @@ const EmployeeRelations = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/relations/recognition/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setRecognition(((await res.json()) as { recognition: RecentRecognition[] }).recognition || []);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setRecognition(asArray(raw.recognition ?? raw.awards ?? body).map(normalizeRecognition));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -206,7 +355,11 @@ const EmployeeRelations = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/relations/surveys/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setSurveys(((await res.json()) as { surveys: EmployeeSurvey[] }).surveys || []);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setSurveys(asArray(raw.surveys ?? body).map(normalizeSurvey));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -214,7 +367,11 @@ const EmployeeRelations = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/leave/employees/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setEmployees(((await res.json()) as { employees: Employee[] }).employees || []);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setEmployees(asArray(raw.employees ?? body).map(normalizeEmployee));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 

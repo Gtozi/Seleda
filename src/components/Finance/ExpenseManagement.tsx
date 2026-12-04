@@ -18,6 +18,118 @@ import {
 
 const fmt = (n: number) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 
+// ── Null-safety helpers (malformed API rows must not crash render) ────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'expenses', 'claims', 'workflows', 'recurring', 'requests', 'approvals']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const EXPENSE_STATUSES = ['Under Review', 'Approved', 'Paid', 'Rejected'] as const;
+const EXPENSE_PRIORITIES = ['Low', 'Medium', 'High', 'Urgent'] as const;
+const CLAIM_STATUSES = ['pending', 'approved', 'rejected', 'paid'] as const;
+const WORKFLOW_STATUSES = ['Active', 'Inactive'] as const;
+const RECURRING_FREQUENCIES = ['Daily', 'Weekly', 'Monthly', 'Quarterly', 'Annual'] as const;
+const RECURRING_STATUSES = ['Active', 'Paused', 'Cancelled'] as const;
+
+const oneOf = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const t = toText(v);
+  return (allowed as readonly string[]).includes(t) ? (t as T) : fallback;
+};
+
+const normalizeExpenseRequest = (r: any, i: number): ExpenseRequest => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `expense-${i}`,
+    request_date: toText(o.request_date ?? o.requestDate ?? o.date),
+    department: toText(o.department),
+    category: toText(o.category),
+    subcategory: o.subcategory != null ? toText(o.subcategory) : undefined,
+    description: toText(o.description),
+    amount: num(o.amount),
+    status: oneOf(o.status, EXPENSE_STATUSES, 'Under Review'),
+    requested_by: toText(o.requested_by ?? o.requestedBy),
+    approver: o.approver != null ? toText(o.approver) : undefined,
+    attachments: num(o.attachments),
+    priority: oneOf(o.priority, EXPENSE_PRIORITIES, 'Medium'),
+    is_grn: !!(o.is_grn ?? o.isGrn),
+    supplier_name: o.supplier_name != null || o.supplierName != null ? toText(o.supplier_name ?? o.supplierName) : undefined,
+    property_id: o.property_id != null || o.propertyId != null ? toText(o.property_id ?? o.propertyId) : undefined,
+    property_name: o.property_name != null || o.propertyName != null ? toText(o.property_name ?? o.propertyName) : undefined,
+  } as ExpenseRequest;
+};
+
+const normalizeExpenseClaim = (r: any, i: number): ExpenseClaim => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `claim-${i}`,
+    employee_id: o.employee_id != null || o.employeeId != null ? toText(o.employee_id ?? o.employeeId) : undefined,
+    employee_name: toText(o.employee_name ?? o.employeeName),
+    amount: num(o.amount),
+    category: toText(o.category),
+    description: toText(o.description),
+    status: oneOf(o.status, CLAIM_STATUSES, 'pending'),
+    submitted_date: toText(o.submitted_date ?? o.submittedDate),
+    approved_date: o.approved_date != null || o.approvedDate != null ? toText(o.approved_date ?? o.approvedDate) : undefined,
+    approved_by: o.approved_by != null || o.approvedBy != null ? toText(o.approved_by ?? o.approvedBy) : undefined,
+    receipts_count: num(o.receipts_count ?? o.receiptsCount),
+    property_id: o.property_id != null || o.propertyId != null ? toText(o.property_id ?? o.propertyId) : undefined,
+    property_name: o.property_name != null || o.propertyName != null ? toText(o.property_name ?? o.propertyName) : undefined,
+  } as ExpenseClaim;
+};
+
+const normalizeApprovalWorkflow = (r: any, i: number): ApprovalWorkflow => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `workflow-${i}`,
+    workflow_name: toText(o.workflow_name ?? o.workflowName ?? o.name),
+    category: o.category != null ? toText(o.category) : undefined,
+    min_amount: num(o.min_amount ?? o.minAmount),
+    max_amount: num(o.max_amount ?? o.maxAmount),
+    approver_level1: toText(o.approver_level1 ?? o.approverLevel1),
+    approver_level2: o.approver_level2 != null || o.approverLevel2 != null ? toText(o.approver_level2 ?? o.approverLevel2) : undefined,
+    auto_approve_below: num(o.auto_approve_below ?? o.autoApproveBelow),
+    status: oneOf(o.status, WORKFLOW_STATUSES, 'Active'),
+    property_id: o.property_id != null || o.propertyId != null ? toText(o.property_id ?? o.propertyId) : undefined,
+    property_name: o.property_name != null || o.propertyName != null ? toText(o.property_name ?? o.propertyName) : undefined,
+  } as ApprovalWorkflow;
+};
+
+const normalizeRecurringExpense = (r: any, i: number): RecurringExpense => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `recurring-${i}`,
+    description: toText(o.description),
+    category: toText(o.category),
+    amount: num(o.amount),
+    frequency: oneOf(o.frequency, RECURRING_FREQUENCIES, 'Monthly'),
+    next_date: toText(o.next_date ?? o.nextDate),
+    vendor: o.vendor != null ? toText(o.vendor) : undefined,
+    department: o.department != null ? toText(o.department) : undefined,
+    status: oneOf(o.status, RECURRING_STATUSES, 'Active'),
+    property_id: o.property_id != null || o.propertyId != null ? toText(o.property_id ?? o.propertyId) : undefined,
+    property_name: o.property_name != null || o.propertyName != null ? toText(o.property_name ?? o.propertyName) : undefined,
+  } as RecurringExpense;
+};
+
 const CATEGORY_META: Record<string, { label: string; icon: React.ComponentType<{ size?: number }> }> = {
   payroll:        { label: 'Payroll',         icon: Wallet },
   'Payroll':      { label: 'Payroll',         icon: Wallet },
@@ -147,10 +259,10 @@ const ExpenseManagement = () => {
         fetchApprovalWorkflows(pid),
         fetchRecurringExpenses(pid),
       ]);
-      setExpenses(e);
-      setClaims(c);
-      setWorkflows(w);
-      setRecurring(r);
+      setExpenses(asArray(e).map(normalizeExpenseRequest));
+      setClaims(asArray(c).map(normalizeExpenseClaim));
+      setWorkflows(asArray(w).map(normalizeApprovalWorkflow));
+      setRecurring(asArray(r).map(normalizeRecurringExpense));
     } catch (err: any) {
       console.error('Error loading expense data:', err);
       setError(err.message || 'Failed to load expense data');

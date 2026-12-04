@@ -109,6 +109,89 @@ const RECIPIENT_OPTIONS = [
   'Elevator Maintenance Team',
 ] as const;
 
+// ── API response hardening ───────────────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'messages', 'notifications', 'communication', 'requests', 'alerts']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): any | null => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+const toText = (v: any): string => (v === null || v === undefined ? '' : String(v));
+const nullableText = (v: any): string | null => (v === null || v === undefined || v === '' ? null : toText(v));
+const toTextArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(toText).filter(Boolean);
+  if (typeof v === 'string' && v.trim()) return v.split(',').map(s => s.trim()).filter(Boolean);
+  return [];
+};
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+const toBool = (v: any): boolean => v === true || v === 'true' || v === 1 || v === '1';
+const oneOf = <T extends string>(v: any, options: readonly T[], fallback: T): T =>
+  options.includes(v as T) ? (v as T) : fallback;
+
+function normalizeCommunicationMessage(v: any, index = 0): CommunicationMessage {
+  const r = asObject(v) ?? {};
+  return {
+    ...r,
+    id: toText(r.id) || `message-${index}`,
+    property_id: nullableText(r.property_id),
+    msg_number: toText(r.msg_number),
+    type: oneOf(r.type, ALL_TYPES, 'Announcement'),
+    category: oneOf(r.category, ALL_CATEGORIES, 'General'),
+    title: toText(r.title),
+    content: toText(r.content),
+    sender: toText(r.sender),
+    sender_role: nullableText(r.sender_role),
+    recipients: toTextArray(r.recipients),
+    status: oneOf(r.status, ALL_STATUSES, 'Sent'),
+    priority: oneOf(r.priority, ALL_PRIORITIES, 'Normal'),
+    attachments: num(r.attachments),
+    read_at: nullableText(r.read_at),
+    archived_at: nullableText(r.archived_at),
+    created_by: nullableText(r.created_by),
+    created_at: toText(r.created_at),
+    updated_at: toText(r.updated_at),
+  };
+}
+
+function normalizeCommunicationNotification(v: any, index = 0): CommunicationNotification {
+  const r = asObject(v) ?? {};
+  return {
+    ...r,
+    id: toText(r.id) || `notification-${index}`,
+    property_id: nullableText(r.property_id),
+    type: oneOf(r.type, ALL_NOTIF_TYPES, 'System'),
+    title: toText(r.title),
+    message: toText(r.message),
+    read: toBool(r.read),
+    action_url: nullableText(r.action_url),
+    created_at: toText(r.created_at),
+    updated_at: toText(r.updated_at),
+  };
+}
+
+const entityPayload = (v: any, keys: string[], isEntity: (o: any) => boolean): any | null => {
+  const obj = asObject(v);
+  if (!obj) return null;
+  for (const key of keys) {
+    const nested = asObject(obj[key]);
+    if (nested && isEntity(nested)) return nested;
+  }
+  return isEntity(obj) ? obj : null;
+};
+const hasMessageShape = (o: any): boolean =>
+  'msg_number' in o || ('title' in o && 'content' in o && ('sender' in o || 'type' in o || 'status' in o));
+const hasNotificationShape = (o: any): boolean =>
+  'title' in o && ('message' in o || 'type' in o || 'read' in o || 'action_url' in o);
+const messagePayload = (v: any) => entityPayload(v, ['message', 'data', 'record', 'result', 'item'], hasMessageShape);
+const notificationPayload = (v: any) => entityPayload(v, ['notification', 'data', 'record', 'result', 'item'], hasNotificationShape);
+
 // ── Field helper ─────────────────────────────────────────────────────────
 
 const inputClass =
@@ -124,16 +207,18 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function fmtDateTime(s: string | null): string {
-  if (!s) return '';
-  const d = new Date(s);
-  if (isNaN(d.getTime())) return s;
+  const text = toText(s);
+  if (!text) return '';
+  const d = new Date(text);
+  if (isNaN(d.getTime())) return text;
   return d.toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 function fmtRelative(s: string | null): string {
-  if (!s) return '';
-  const d = new Date(s);
-  if (isNaN(d.getTime())) return s;
+  const text = toText(s);
+  if (!text) return '';
+  const d = new Date(text);
+  if (isNaN(d.getTime())) return text;
   const diff = Date.now() - d.getTime();
   const mins = Math.floor(diff / 60000);
   if (mins < 1) return 'Just now';
@@ -195,7 +280,7 @@ const CommunicationCenter: React.FC = () => {
       const data = await fetchCommunicationMessages({
         propertyId: currentPropertyId || undefined,
       });
-      setMessages(data);
+      setMessages(asArray(data).map(normalizeCommunicationMessage));
     } catch (e: any) {
       setError(e?.message || 'Failed to load messages');
     } finally {
@@ -209,7 +294,7 @@ const CommunicationCenter: React.FC = () => {
       const data = await fetchCommunicationNotifications({
         propertyId: currentPropertyId || undefined,
       });
-      setNotifications(data);
+      setNotifications(asArray(data).map(normalizeCommunicationNotification));
     } catch {
       // Sidebar notifications are non-blocking — leave list as-is.
     } finally {
@@ -251,7 +336,7 @@ const CommunicationCenter: React.FC = () => {
     if (!form.title.trim() || !form.content.trim() || !form.sender.trim()) return;
     setSubmitting(true);
     try {
-      const created = await createCommunicationMessage({
+      const createdResponse = await createCommunicationMessage({
         propertyId: currentPropertyId || undefined,
         type: form.type,
         category: form.category,
@@ -262,6 +347,7 @@ const CommunicationCenter: React.FC = () => {
         recipients: form.recipients,
         priority: form.priority,
       });
+      const created = normalizeCommunicationMessage(messagePayload(createdResponse) ?? createdResponse);
       setMessages(prev => [created, ...prev]);
       addNotification(`Message ${created.msg_number} sent: ${created.title}.`, 'task', 'Maintenance');
       setShowForm(false);
@@ -280,10 +366,12 @@ const CommunicationCenter: React.FC = () => {
     setActingOn(id);
     setMenuOpen(null);
     try {
-      const { message } = await updateCommunicationMessage(id, { status });
-      setMessages(prev => prev.map(m => (m.id === id ? { ...m, ...message } : m)));
-      if (detail?.id === id) setDetail({ ...detail, ...message });
-      addNotification(`Message ${message.msg_number} marked ${status}.`, 'task', 'Maintenance');
+      const response = await updateCommunicationMessage(id, { status });
+      const payload = messagePayload(response);
+      const message = normalizeCommunicationMessage({ ...(messages.find(m => m.id === id) ?? {}), ...(payload ?? { status }) });
+      setMessages(prev => prev.map((m, i) => (m.id === id ? normalizeCommunicationMessage({ ...m, ...message }, i) : m)));
+      if (detail?.id === id) setDetail(normalizeCommunicationMessage({ ...detail, ...message }));
+      addNotification(`Message ${message.msg_number || id} marked ${status}.`, 'task', 'Maintenance');
     } catch (e: any) {
       addNotification(e?.message || `Failed to update status to ${status}`, 'warning', 'Maintenance');
     } finally {
@@ -309,8 +397,9 @@ const CommunicationCenter: React.FC = () => {
   const toggleNotifRead = async (n: CommunicationNotification) => {
     setNotifMenuOpen(null);
     try {
-      const { notification } = await updateCommunicationNotification(n.id, { read: !n.read });
-      setNotifications(prev => prev.map(x => (x.id === n.id ? { ...x, ...notification } : x)));
+      const response = await updateCommunicationNotification(n.id, { read: !n.read });
+      const payload = notificationPayload(response);
+      setNotifications(prev => prev.map((x, i) => (x.id === n.id ? normalizeCommunicationNotification({ ...x, ...(payload ?? { read: !n.read }) }, i) : x)));
     } catch (e: any) {
       addNotification(e?.message || 'Failed to update notification', 'warning', 'Maintenance');
     }

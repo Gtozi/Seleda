@@ -295,7 +295,7 @@ const Loyalty = () => {
       platinum: { bg: 'bg-indigo-100', text: 'text-indigo-700', label: 'Platinum', icon: Crown },
       diamond: { bg: 'bg-cyan-100', text: 'text-cyan-700', label: 'Diamond', icon: Crown },
     };
-    const c = config[tier];
+    const c = config[tier] || { bg: 'bg-slate-100', text: 'text-slate-700', label: String(tier || 'Unknown'), icon: Award };
     return (
       <span className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold ${c.bg} ${c.text}`}>
         <c.icon size={12} />
@@ -312,7 +312,7 @@ const Loyalty = () => {
       platinum: 'bg-indigo-500',
       diamond: 'bg-cyan-500',
     };
-    return colors[tier];
+    return colors[tier] || 'bg-slate-500';
   };
 
   const handleMemberSubmit = () => {
@@ -435,7 +435,7 @@ const Loyalty = () => {
                     <td className="px-4 py-3 text-slate-600">{member.totalStays}</td>
                     <td className="px-4 py-3">
                       <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${member.status === 'active' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
-                        {member.status.charAt(0).toUpperCase() + member.status.slice(1)}
+                        {String(member.status || '').charAt(0).toUpperCase() + String(member.status || '').slice(1)}
                       </span>
                     </td>
                     <td className="px-4 py-3">
@@ -474,7 +474,7 @@ const Loyalty = () => {
                 <p className="text-sm text-slate-600 mb-3">{reward.description}</p>
                 <div className="text-xs text-slate-500 mb-2">{reward.terms}</div>
                 <div className="flex items-center justify-between mt-3 pt-3 border-t border-slate-100">
-                  <span className="text-xs text-slate-500 capitalize">{reward.category.replace('_', ' ')}</span>
+                  <span className="text-xs text-slate-500 capitalize">{String(reward.category || '').replace(/_/g, ' ')}</span>
                   <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 text-xs font-semibold rounded">Available</span>
                 </div>
               </div>
@@ -511,7 +511,7 @@ const Loyalty = () => {
                         txn.type === 'bonus' ? 'bg-amber-100 text-amber-700' :
                         'bg-slate-100 text-slate-600'
                       }`}>
-                        {txn.type.charAt(0).toUpperCase() + txn.type.slice(1)}
+                        {String(txn.type || '').charAt(0).toUpperCase() + String(txn.type || '').slice(1)}
                       </span>
                     </td>
                     <td className={`px-4 py-3 font-medium ${txn.points > 0 ? 'text-emerald-600' : 'text-rose-600'}`}>

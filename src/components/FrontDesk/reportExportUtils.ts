@@ -25,10 +25,38 @@ export interface ReportDocument {
 const sanitize = (v: any): string =>
   v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
 
+// ── Defensive normalization ───────────────────────────────────────────
+const asArray = (v: any): any[] => (Array.isArray(v) ? v : []);
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const normalizeReportDoc = (doc: ReportDocument): ReportDocument => {
+  const d = asObject(doc);
+  const sections = asArray(d.sections).map(s => {
+    const sec = asObject(s);
+    return {
+      title: toText(sec.title),
+      columns: asArray(sec.columns).map(toText),
+      // null/undefined rows would crash on `row[col]` — coerce to {}
+      rows: asArray(sec.rows).map(r => (r == null ? {} : r)),
+    };
+  });
+  return {
+    title: toText(d.title),
+    generatedAt: toText(d.generatedAt),
+    sections,
+  };
+};
+
 const sectionBody = (s: ReportSection) =>
   s.rows.map(r => s.columns.map(c => sanitize(r[c])));
 
 export function exportReportToPDF(doc: ReportDocument, filename: string): void {
+  doc = normalizeReportDoc(doc);
+  filename = String(filename ?? 'report');
   const pdf = new jsPDF({ orientation: 'landscape', unit: 'pt' });
   const width = pdf.internal.pageSize.getWidth();
   pdf.setFontSize(16);
@@ -56,6 +84,8 @@ export function exportReportToPDF(doc: ReportDocument, filename: string): void {
 }
 
 export function exportReportToExcel(doc: ReportDocument, filename: string): void {
+  doc = normalizeReportDoc(doc);
+  filename = String(filename ?? 'report');
   const wb = XLSX.utils.book_new();
   const aoa: any[][] = [[doc.title], [`Generated: ${doc.generatedAt}`], []];
   doc.sections.forEach(s => {
@@ -78,6 +108,8 @@ export function exportReportToExcel(doc: ReportDocument, filename: string): void
 }
 
 export function exportReportToCSV(doc: ReportDocument, filename: string): void {
+  doc = normalizeReportDoc(doc);
+  filename = String(filename ?? 'report');
   const lines: string[] = [];
   lines.push(doc.title);
   lines.push(`Generated: ${doc.generatedAt}`);
@@ -101,6 +133,8 @@ export function exportReportToCSV(doc: ReportDocument, filename: string): void {
 
 /** Opens a printable window with the rendered report and triggers print. */
 export function printReport(doc: ReportDocument): void {
+  doc = normalizeReportDoc(doc);
+  filename = String(filename ?? 'report');
   const win = window.open('', '_blank', 'width=900,height=700');
   if (!win) return;
   const sections = doc.sections.map(s => `

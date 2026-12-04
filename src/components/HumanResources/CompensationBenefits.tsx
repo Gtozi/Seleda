@@ -106,6 +106,94 @@ const BENEFIT_TYPE_TONE: Record<string, statusTone.StatusTone> = { Health: 'dang
 const STATUS_TONE: Record<string, statusTone.StatusTone> = { Active: 'success', Inactive: 'neutral', Pending: 'warning', Available: 'success', Full: 'danger' };
 const ALLOWANCE_TYPE_TONE: Record<string, statusTone.StatusTone> = { Monthly: 'accent', Daily: 'warning', Annual: 'info' };
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'grades', 'plans', 'allowances', 'benefits']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const nullableText = (v: any): string | null => { const t = toText(v); return t ? t : null; };
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const numOrNull = (v: any): number | null => { if (v == null || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
+
+const normalizeGrade = (g: any, i: number): SalaryGrade => {
+  const o = asObject(g);
+  return {
+    id: toText(o.id) || `grade-${i}`,
+    grade: toText(o.grade ?? o.grade_name ?? o.name ?? o.code),
+    level: toText(o.level ?? o.level_name ?? o.band),
+    min_salary: num(o.min_salary ?? o.minSalary),
+    max_salary: num(o.max_salary ?? o.maxSalary),
+    midpoint: num(o.midpoint ?? o.mid_salary ?? o.midSalary),
+    positions: num(o.positions ?? o.position_count),
+    employees: num(o.employees ?? o.employee_count),
+  };
+};
+
+const normalizePlan = (p: any, i: number): BenefitPlan => {
+  const o = asObject(p);
+  return {
+    id: toText(o.id) || `plan-${i}`,
+    name: toText(o.name ?? o.plan_name ?? o.title),
+    type: toText(o.type ?? o.plan_type ?? o.category),
+    description: nullableText(o.description),
+    coverage: nullableText(o.coverage),
+    employer_contribution: num(o.employer_contribution ?? o.employerContribution),
+    employee_contribution: num(o.employee_contribution ?? o.employeeContribution),
+    enrolled: num(o.enrolled ?? o.enrollment),
+    eligible: num(o.eligible ?? o.eligible_count),
+    status: toText(o.status) || 'Active',
+  };
+};
+
+const normalizeAllowance = (a: any, i: number): Allowance => {
+  const o = asObject(a);
+  return {
+    id: toText(o.id) || `allowance-${i}`,
+    name: toText(o.name ?? o.allowance_name ?? o.title),
+    type: toText(o.type ?? o.allowance_type) || 'Monthly',
+    amount: num(o.amount ?? o.value),
+    eligible_employees: num(o.eligible_employees ?? o.eligibleEmployees),
+    description: nullableText(o.description),
+  };
+};
+
+const normalizeAdditional = (b: any, i: number): AdditionalBenefit => {
+  const o = asObject(b);
+  return {
+    id: toText(o.id) || `benefit-${i}`,
+    name: toText(o.name ?? o.benefit_name ?? o.title),
+    type: toText(o.type ?? o.benefit_type ?? o.category),
+    description: nullableText(o.description),
+    coverage: nullableText(o.coverage),
+    available: numOrNull(o.available),
+    occupied: numOrNull(o.occupied),
+    waiting_list: numOrNull(o.waiting_list ?? o.waitingList),
+    status: toText(o.status) || 'Active',
+  };
+};
+
+const normalizeStats = (s: any): Stats => {
+  const o = asObject(s);
+  return {
+    totalPayroll: num(o.totalPayroll ?? o.total_payroll),
+    enrollmentRate: num(o.enrollmentRate ?? o.enrollment_rate),
+    avgSalary: num(o.avgSalary ?? o.avg_salary),
+    benefitsCost: num(o.benefitsCost ?? o.benefits_cost),
+    gradeCount: num(o.gradeCount ?? o.grade_count),
+    benefitPlanCount: num(o.benefitPlanCount ?? o.benefit_plan_count),
+    allowanceCount: num(o.allowanceCount ?? o.allowance_count),
+  };
+};
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -150,7 +238,11 @@ const CompensationBenefits = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/compensation/statistics/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setStats(await res.json());
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setStats(normalizeStats(raw.stats ?? body));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -158,7 +250,11 @@ const CompensationBenefits = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/compensation/salary-grades/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setGrades(((await res.json()) as { grades: SalaryGrade[] }).grades || []);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setGrades(asArray(raw.grades ?? body).map(normalizeGrade));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -166,7 +262,11 @@ const CompensationBenefits = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/compensation/benefit-plans/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setPlans(((await res.json()) as { plans: BenefitPlan[] }).plans || []);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setPlans(asArray(raw.plans ?? body).map(normalizePlan));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -174,7 +274,11 @@ const CompensationBenefits = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/compensation/allowances/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setAllowances(((await res.json()) as { allowances: Allowance[] }).allowances || []);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setAllowances(asArray(raw.allowances ?? body).map(normalizeAllowance));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -182,7 +286,11 @@ const CompensationBenefits = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/compensation/additional-benefits/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setAdditional(((await res.json()) as { benefits: AdditionalBenefit[] }).benefits || []);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setAdditional(asArray(raw.benefits ?? raw.additional ?? body).map(normalizeAdditional));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 

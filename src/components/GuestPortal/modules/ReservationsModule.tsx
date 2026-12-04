@@ -50,6 +50,60 @@ interface Reservation {
   status: 'Reserved' | 'Pending' | 'Confirmed' | 'CheckedIn' | 'CheckedOut' | 'Cancelled' | 'NoShow' | string;
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reservations', 'bookings']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const toTextArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(x => toText(x)).filter(Boolean);
+  if (typeof v === 'string' && v.trim()) return [v.trim()];
+  return [];
+};
+
+const normalizeReservation = (r: any, i: number): Reservation => {
+  const o = asObject(r);
+  const packages = o.packages ?? o.package_names ?? o.packageNames;
+  return {
+    ...o,
+    id: toText(o.id) || `reservation-${i}`,
+    confirmationNumber: toText(o.confirmationNumber ?? o.confirmation_number ?? o.confirmation ?? o.booking_reference),
+    hotelName: toText(o.hotelName ?? o.hotel_name ?? o.property_name ?? o.property?.name ?? o.propertyName),
+    checkInDate: toText(o.checkInDate ?? o.check_in_date ?? o.checkIn ?? o.check_in),
+    checkOutDate: toText(o.checkOutDate ?? o.check_out_date ?? o.checkOut ?? o.check_out),
+    guests: o.guests == null ? num(o.num_guests ?? o.numGuests ?? o.adults ?? 1) : num(o.guests),
+    roomType: toText(o.roomType ?? o.room_type ?? o.roomTypeName ?? o.room_type_name) || 'Standard',
+    roomNumber: toText(o.roomNumber ?? o.room_number) || null,
+    ratePlan: toText(o.ratePlan ?? o.rate_plan ?? o.ratePlanName) || null,
+    packages: toTextArray(packages),
+    totalAmount: num(o.totalAmount ?? o.total_amount ?? o.total ?? o.amount),
+    currency: toText(o.currency) || 'USD',
+    paymentStatus: toText(o.paymentStatus ?? o.payment_status) || 'Unpaid',
+    status: toText(o.status) || 'Reserved',
+  } as Reservation;
+};
+
+function formatReservationDate(value: string): string {
+  if (!value) return '—';
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleDateString();
+}
+
 const ReservationsModule: React.FC<ReservationsModuleProps> = ({
   reservationId: contextReservationId,
   guestId
@@ -80,9 +134,9 @@ const ReservationsModule: React.FC<ReservationsModuleProps> = ({
       const res = await fetch(`/api/guest-portal/reservations/${encodeURIComponent(guestId)}${cred}`, {
         headers: authHeaders(), credentials: 'include',
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Failed to load reservations (${res.status})`);
-      setReservations(payload.reservations || []);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Failed to load reservations (${res.status})`);
+      setReservations(asArray(payload.reservations ?? payload.bookings ?? payload.data).map((r, i) => normalizeReservation(r, i)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load reservations');
     } finally {
@@ -306,13 +360,13 @@ const ReservationsModule: React.FC<ReservationsModuleProps> = ({
                       <div>
                         <div className="text-slate-500 dark:text-slate-400">Check-in</div>
                         <div className="font-medium text-slate-900 dark:text-white">
-                          {new Date(reservation.checkInDate).toLocaleDateString()}
+                          {formatReservationDate(reservation.checkInDate)}
                         </div>
                       </div>
                       <div>
                         <div className="text-slate-500 dark:text-slate-400">Check-out</div>
                         <div className="font-medium text-slate-900 dark:text-white">
-                          {new Date(reservation.checkOutDate).toLocaleDateString()}
+                          {formatReservationDate(reservation.checkOutDate)}
                         </div>
                       </div>
                       <div>
@@ -393,7 +447,7 @@ const ReservationsModule: React.FC<ReservationsModuleProps> = ({
                   <div>
                     <div className="font-medium text-slate-900 dark:text-white">{reservation.hotelName}</div>
                     <div className="text-sm text-slate-600 dark:text-slate-400">
-                      {new Date(reservation.checkInDate).toLocaleDateString()} - {new Date(reservation.checkOutDate).toLocaleDateString()}
+                      {formatReservationDate(reservation.checkInDate)} - {formatReservationDate(reservation.checkOutDate)}
                     </div>
                   </div>
                   <div className={`px-2 py-1 rounded-full text-xs font-medium border ${getStatusColor(reservation.status)}`}>

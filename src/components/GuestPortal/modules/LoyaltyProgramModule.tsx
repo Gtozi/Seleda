@@ -55,6 +55,68 @@ function authHeaders(json = false): Record<string, string> {
   return headers;
 }
 
+// ── Response-safety helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'transactions', 'history', 'activity']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const objOrNull = (v: any): Record<string, any> | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+const fmtDate = (v: any): string => {
+  const t = toText(v);
+  const d = new Date(t);
+  return isNaN(d.getTime()) || !t ? '—' : d.toLocaleDateString();
+};
+
+const TIER_KEYS = ['bronze', 'silver', 'gold', 'platinum'] as const;
+
+const normalizeTxn = (t: any, i: number): LoyaltyTxn => {
+  const o = asObject(t);
+  return {
+    ...o,
+    id: toText(o.id) || `txn-${i}`,
+    transaction_type: toText(o.transaction_type ?? o.transactionType ?? o.type ?? o.description) || 'adjustment',
+    points: num(o.points),
+    balance_after: o.balance_after == null && o.balanceAfter == null ? null : num(o.balance_after ?? o.balanceAfter),
+    description: o.description == null ? null : toText(o.description),
+    created_at: toText(o.created_at ?? o.createdAt ?? o.date ?? o.timestamp),
+  } as LoyaltyTxn;
+};
+
+const normalizeLoyaltyData = (payload: any): LoyaltyData | null => {
+  const outer = asObject(payload);
+  const inner = asObject(outer.data ?? outer.loyalty);
+  const o = Object.keys(inner).length ? inner : outer;
+  if (!Object.keys(o).length) return null;
+  const tier = toText(o.tier ?? o.tier_name ?? o.level ?? o.membership_tier ?? o.tierName).toLowerCase();
+  const nt = objOrNull(o.nextTier ?? o.next_tier);
+  return {
+    ...o,
+    balance: num(o.balance ?? o.points ?? o.loyalty_points ?? o.loyaltyPoints),
+    tier: (TIER_KEYS as readonly string[]).includes(tier) ? tier : (tier || 'bronze'),
+    memberSince: o.memberSince == null && o.member_since == null && o.joined_at == null ? null : toText(o.memberSince ?? o.member_since ?? o.joined_at),
+    pointsEarned: num(o.pointsEarned ?? o.points_earned ?? o.total_earned),
+    pointsRedeemed: num(o.pointsRedeemed ?? o.points_redeemed ?? o.total_redeemed),
+    nextTier: nt ? {
+      name: toText(nt.name ?? nt.tier ?? nt.tier_name ?? nt.next_tier).toLowerCase() || 'silver',
+      threshold: num(nt.threshold ?? nt.points_required ?? nt.required_points),
+    } : null,
+    transactions: asArray(o.transactions ?? o.history ?? o.activity).map(normalizeTxn),
+  } as LoyaltyData;
+};
+
 const TIER_DISPLAY: Record<string, string> = {
   bronze: 'Bronze', silver: 'Silver', gold: 'Gold', platinum: 'Platinum',
 };
@@ -85,9 +147,9 @@ const LoyaltyProgramModule: React.FC<LoyaltyProgramModuleProps> = ({
       const res = await fetch(`/api/guest-portal/loyalty/${encodeURIComponent(guestId)}${qs}`, {
         headers: authHeaders(), credentials: 'include',
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Failed to load loyalty status (${res.status})`);
-      setData(payload);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Failed to load loyalty status (${res.status})`);
+      setData(normalizeLoyaltyData(payload));
     } catch (e: any) {
       setError(e?.message || 'Failed to load loyalty status');
     } finally {
@@ -135,8 +197,8 @@ const LoyaltyProgramModule: React.FC<LoyaltyProgramModuleProps> = ({
           request_details: `Redeem ${redeemPoints.toLocaleString()} points — ${redeemReason.trim()}`,
         }),
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Request failed (${res.status})`);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Request failed (${res.status})`);
       setShowRedeemModal(false);
       setRedeemReason('');
       setRedeemPoints(500);
@@ -188,7 +250,7 @@ const LoyaltyProgramModule: React.FC<LoyaltyProgramModuleProps> = ({
   }
 
   const tierName = TIER_DISPLAY[data.tier] || data.tier;
-  const progressPct = data.nextTier
+  const progressPct = data.nextTier && data.nextTier.threshold > 0
     ? Math.min(100, (data.balance / data.nextTier.threshold) * 100)
     : 100;
 
@@ -234,7 +296,7 @@ const LoyaltyProgramModule: React.FC<LoyaltyProgramModuleProps> = ({
             <div className="text-right">
               <div className="text-sm font-medium opacity-90 mb-1">Member Since</div>
               <div className="text-lg font-semibold">
-                {new Date(data.memberSince).toLocaleDateString()}
+                {fmtDate(data.memberSince)}
               </div>
             </div>
           )}
@@ -258,7 +320,7 @@ const LoyaltyProgramModule: React.FC<LoyaltyProgramModuleProps> = ({
         <div>
           <div className="flex justify-between text-sm mb-2">
             <span className="opacity-90">
-              {data.nextTier ? `Progress to ${TIER_DISPLAY[data.nextTier.name]}` : 'Top tier reached'}
+              {data.nextTier ? `Progress to ${TIER_DISPLAY[data.nextTier.name] || data.nextTier.name}` : 'Top tier reached'}
             </span>
             <span className="font-medium">
               {data.nextTier
@@ -310,7 +372,7 @@ const LoyaltyProgramModule: React.FC<LoyaltyProgramModuleProps> = ({
                   {txn.description || (txn.points > 0 ? 'Points earned' : 'Points redeemed')}
                 </div>
                 <div className="text-sm text-slate-600 dark:text-slate-400">
-                  {new Date(txn.created_at).toLocaleDateString()}
+                  {fmtDate(txn.created_at)}
                   {txn.balance_after != null && ` · Balance ${txn.balance_after.toLocaleString()}`}
                 </div>
               </div>

@@ -73,6 +73,273 @@ import {
   type AuditTrailFE,
 } from '../../services/financePortalService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'entries', 'journals', 'accounts', 'invoices', 'templates', 'periods', 'trail', 'audit', 'transactions']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s === '' ? null : s;
+};
+
+const pickEnum = (v: any, allowed: readonly string[], fallback: string): string => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? s : fallback;
+};
+
+const JOURNAL_STATUSES = ['Draft', 'Pending', 'Approved', 'Posted', 'Reversed'] as const;
+const INVOICE_GL_STATUSES = ['Draft', 'Pending', 'Posted'] as const;
+const RECURRING_STATUSES = ['Active', 'Paused'] as const;
+const PERIOD_STATUSES = ['Open', 'Closing', 'Closed'] as const;
+const ENTRY_STATUSES = ['Pending', 'Posted'] as const;
+
+const normalizeJournalLine = (v: any, i = 0) => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: nullableText(o.id),
+    accountId: toText(o.accountId ?? o.account_id),
+    accountName: toText(o.accountName ?? o.account_name) || 'Unknown',
+    description: nullableText(o.description),
+    debit: num(o.debit),
+    credit: num(o.credit),
+  };
+};
+
+const normalizeJournalEntry = (v: any, i = 0): JournalEntryFE => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `je-${i}`,
+    entry_date: toText(o.entry_date ?? o.date),
+    reference: nullableText(o.reference),
+    description: toText(o.description),
+    status: pickEnum(o.status, JOURNAL_STATUSES, 'Draft'),
+    created_by: nullableText(o.created_by),
+    approved_by: nullableText(o.approved_by),
+    approved_at: nullableText(o.approved_at),
+    amount: num(o.amount),
+    total_debit: num(o.total_debit),
+    total_credit: num(o.total_credit),
+    department: nullableText(o.department),
+    period: nullableText(o.period),
+    source: nullableText(o.source),
+    posted_at: nullableText(o.posted_at),
+    lines: asArray(o.lines).map(normalizeJournalLine),
+    attachments: asArray(o.attachments).map(toText).filter(Boolean),
+    property_id: nullableText(o.property_id),
+    property_name: nullableText(o.property_name),
+    created_at: nullableText(o.created_at),
+    updated_at: nullableText(o.updated_at),
+  } as JournalEntryFE;
+};
+
+const normalizeChartOfAccount = (v: any, i = 0): ChartOfAccountFE => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `coa-${i}`,
+    code: toText(o.code),
+    name: toText(o.name) || 'Unnamed Account',
+    account_type: toText(o.account_type) || 'Expense',
+    category: toText(o.category) || 'Expense',
+    subcategory: nullableText(o.subcategory),
+    department: nullableText(o.department),
+    cost_center: nullableText(o.cost_center),
+    profit_center: nullableText(o.profit_center),
+    project: nullableText(o.project),
+    normal_balance: toText(o.normal_balance) || 'Debit',
+    parent_code: nullableText(o.parent_code),
+    balance: num(o.balance),
+    currency: toText(o.currency) || 'USD',
+    is_active: o.is_active !== false,
+    is_control_account: !!o.is_control_account,
+    description: nullableText(o.description),
+    property_id: nullableText(o.property_id),
+    property_name: nullableText(o.property_name),
+  } as ChartOfAccountFE;
+};
+
+const normalizeTrialBalanceRow = (v: any) => {
+  const o = asObject(v);
+  return {
+    accountCode: toText(o.accountCode ?? o.account_code ?? o.code),
+    accountName: toText(o.accountName ?? o.account_name ?? o.name) || 'Unknown',
+    accountType: toText(o.accountType ?? o.account_type) || 'Expense',
+    debit: num(o.debit),
+    credit: num(o.credit),
+    balance: num(o.balance),
+  };
+};
+
+const normalizeTrialBalance = (v: any): TrialBalance => {
+  const o = asObject(v);
+  // API may return { rows: [...] } or a bare array of rows
+  const rowsSrc = Array.isArray(v) ? v : asArray(o.rows ?? o.data ?? o.items);
+  const rows = rowsSrc.map(normalizeTrialBalanceRow);
+  return {
+    rows,
+    totalDebit: num(o.totalDebit ?? o.total_debit),
+    totalCredit: num(o.totalCredit ?? o.total_credit),
+    balanced: o.balanced === true || (rows.length > 0 && Math.abs(num(o.totalDebit ?? o.total_debit) - num(o.totalCredit ?? o.total_credit)) < 0.01),
+  };
+};
+
+const normalizeRecurringTemplate = (v: any, i = 0): RecurringTemplateFE => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `rec-${i}`,
+    template_number: toText(o.template_number) || `REC-${i + 1}`,
+    name: toText(o.name) || 'Recurring Template',
+    description: nullableText(o.description),
+    frequency: toText(o.frequency) || 'Monthly',
+    next_run: toText(o.next_run),
+    amount: num(o.amount),
+    status: pickEnum(o.status, RECURRING_STATUSES, 'Active'),
+    property_id: nullableText(o.property_id),
+    property_name: nullableText(o.property_name),
+    created_at: nullableText(o.created_at),
+    updated_at: nullableText(o.updated_at),
+  } as RecurringTemplateFE;
+};
+
+const normalizeInvoiceItem = (v: any) => {
+  const o = asObject(v);
+  return {
+    desc: toText(o.desc ?? o.description ?? o.name),
+    qty: num(o.qty, 1),
+    rate: num(o.rate),
+    total: num(o.total),
+  };
+};
+
+const normalizeInvoice = (v: any, i = 0): InvoiceFE => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `inv-${i}`,
+    invoice_number: toText(o.invoice_number) || `INV-${i + 1}`,
+    type: toText(o.type) || 'Vendor Invoice',
+    entity: toText(o.entity) || '—',
+    issue_date: toText(o.issue_date),
+    net_amount: num(o.net_amount),
+    tax_amount: num(o.tax_amount),
+    gl_status: pickEnum(o.gl_status ?? o.status, INVOICE_GL_STATUSES, 'Draft'),
+    gl_ref: nullableText(o.gl_ref),
+    items: asArray(o.items).map(normalizeInvoiceItem),
+    property_id: nullableText(o.property_id),
+    property_name: nullableText(o.property_name),
+    created_at: nullableText(o.created_at),
+    updated_at: nullableText(o.updated_at),
+  } as InvoiceFE;
+};
+
+const normalizeAccountingPeriod = (v: any, i = 0): AccountingPeriodFE => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `per-${i}`,
+    period_name: toText(o.period_name ?? o.name) || `Period ${i + 1}`,
+    period_start: toText(o.period_start),
+    period_end: toText(o.period_end),
+    status: pickEnum(o.status, PERIOD_STATUSES, 'Open'),
+    journal_count: num(o.journal_count),
+    property_id: nullableText(o.property_id),
+    property_name: nullableText(o.property_name),
+    created_at: nullableText(o.created_at),
+    updated_at: nullableText(o.updated_at),
+  } as AccountingPeriodFE;
+};
+
+const normalizeReversingEntry = (v: any, i = 0): ReversingEntryFE => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `rev-${i}`,
+    entry_number: toText(o.entry_number) || `REV-${i + 1}`,
+    original_journal: toText(o.original_journal),
+    reason: toText(o.reason),
+    reversal_date: toText(o.reversal_date),
+    amount: num(o.amount),
+    status: pickEnum(o.status, ENTRY_STATUSES, 'Pending'),
+    property_id: nullableText(o.property_id),
+    property_name: nullableText(o.property_name),
+    created_at: nullableText(o.created_at),
+    updated_at: nullableText(o.updated_at),
+  } as ReversingEntryFE;
+};
+
+const normalizeAdjustingEntry = (v: any, i = 0): AdjustingEntryFE => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `adj-${i}`,
+    entry_number: toText(o.entry_number) || `ADJ-${i + 1}`,
+    description: toText(o.description),
+    adjustment_type: toText(o.adjustment_type) || 'Accrual',
+    amount: num(o.amount),
+    created_by: nullableText(o.created_by),
+    status: pickEnum(o.status, ENTRY_STATUSES, 'Pending'),
+    property_id: nullableText(o.property_id),
+    property_name: nullableText(o.property_name),
+    created_at: nullableText(o.created_at),
+    updated_at: nullableText(o.updated_at),
+  } as AdjustingEntryFE;
+};
+
+const normalizeClosingEntry = (v: any, i = 0): ClosingEntryFE => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `cls-${i}`,
+    entry_number: toText(o.entry_number) || `CLS-${i + 1}`,
+    period: toText(o.period),
+    closing_type: toText(o.closing_type) || 'Month-End',
+    revenue_closed: num(o.revenue_closed),
+    expense_closed: num(o.expense_closed),
+    net_income: num(o.net_income),
+    status: pickEnum(o.status, ENTRY_STATUSES, 'Pending'),
+    property_id: nullableText(o.property_id),
+    property_name: nullableText(o.property_name),
+    created_at: nullableText(o.created_at),
+    updated_at: nullableText(o.updated_at),
+  } as ClosingEntryFE;
+};
+
+const normalizeAuditTrailEntry = (v: any, i = 0): AuditTrailFE => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `aud-${i}`,
+    occurred_at: toText(o.occurred_at ?? o.created_at),
+    journal_id: toText(o.journal_id),
+    action: toText(o.action),
+    description: nullableText(o.description),
+    amount: num(o.amount),
+    user_name: nullableText(o.user_name ?? o.user),
+    ip_address: nullableText(o.ip_address),
+    property_id: nullableText(o.property_id),
+    property_name: nullableText(o.property_name),
+  } as AuditTrailFE;
+};
+
 const GeneralLedger = () => {
   const { currentSystemDate, formatAmount, currentPropertyId, addNotification, properties } = useERP();
 
@@ -176,15 +443,15 @@ const GeneralLedger = () => {
         apiFetchClosing({ propertyId: currentPropertyId || undefined }),
         apiFetchAudit({ propertyId: currentPropertyId || undefined }),
       ]);
-      setJournals(j);
-      setCoa(c);
-      setInvoices(inv);
-      setRecurring(rec);
-      setPeriods(per);
-      setReversing(rev);
-      setAdjusting(adj);
-      setClosing(clo);
-      setAuditTrail(aud);
+      setJournals(asArray(j).map(normalizeJournalEntry));
+      setCoa(asArray(c).map(normalizeChartOfAccount));
+      setInvoices(asArray(inv).map(normalizeInvoice));
+      setRecurring(asArray(rec).map(normalizeRecurringTemplate));
+      setPeriods(asArray(per).map(normalizeAccountingPeriod));
+      setReversing(asArray(rev).map(normalizeReversingEntry));
+      setAdjusting(asArray(adj).map(normalizeAdjustingEntry));
+      setClosing(asArray(clo).map(normalizeClosingEntry));
+      setAuditTrail(asArray(aud).map(normalizeAuditTrailEntry));
     } catch (e: any) {
       setError(e?.message || 'Failed to load General Ledger data');
     } finally {
@@ -198,7 +465,7 @@ const GeneralLedger = () => {
   const loadTrialBalance = useCallback(async () => {
     try {
       const tb = await apiFetchTrialBalance();
-      setTrialBalance(tb);
+      setTrialBalance(normalizeTrialBalance(tb));
     } catch (e: any) {
       setTrialBalance({ rows: [], totalDebit: 0, totalCredit: 0, balanced: false });
     }

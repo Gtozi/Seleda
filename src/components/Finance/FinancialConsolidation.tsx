@@ -86,6 +86,91 @@ const STATUS_COLORS: Record<string, 'success' | 'warning' | 'danger' | 'info' | 
   Reversed: 'danger',
 };
 
+// ── Null-safety helpers (malformed API rows must not crash render) ────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'entities', 'fx_rates', 'fxRates', 'eliminations', 'rates']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null ? null : toText(v));
+
+const num = (v: any): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const oneOf = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const t = toText(v);
+  return (allowed as readonly string[]).includes(t) ? (t as T) : fallback;
+};
+
+const ENTITY_STATUSES = CONSOLIDATION_STATUSES;
+const ELIM_STATUSES = ELIMINATION_STATUSES;
+
+const normalizeEntity = (r: any, i: number): ConsolidationEntityFE => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `entity-${i}`,
+    entity_code: nullableText(o.entity_code ?? o.entityCode),
+    entity_name: toText(o.entity_name ?? o.entityName ?? o.name),
+    entity_type: toText(o.entity_type ?? o.entityType) || 'Hotel',
+    base_currency: toText(o.base_currency ?? o.baseCurrency) || 'ETB',
+    functional_currency: toText(o.functional_currency ?? o.functionalCurrency) || 'ETB',
+    revenue: num(o.revenue),
+    expenses: num(o.expenses),
+    profit: num(o.profit),
+    ownership_pct: num(o.ownership_pct ?? o.ownershipPct),
+    consolidation_status: oneOf(o.consolidation_status ?? o.consolidationStatus, ENTITY_STATUSES, 'Included'),
+    period: nullableText(o.period),
+    notes: nullableText(o.notes),
+    property_id: nullableText(o.property_id ?? o.propertyId),
+  } as ConsolidationEntityFE;
+};
+
+const normalizeFxRate = (r: any, i: number): ConsolidationFxRateFE => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `fx-${i}`,
+    from_currency: toText(o.from_currency ?? o.fromCurrency),
+    to_currency: toText(o.to_currency ?? o.toCurrency),
+    rate: num(o.rate),
+    effective_date: toText(o.effective_date ?? o.effectiveDate),
+    period: nullableText(o.period),
+    source: nullableText(o.source),
+    property_id: nullableText(o.property_id ?? o.propertyId),
+  } as ConsolidationFxRateFE;
+};
+
+const normalizeElimination = (r: any, i: number): ConsolidationEliminationFE => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `elim-${i}`,
+    elimination_number: nullableText(o.elimination_number ?? o.eliminationNumber),
+    period: nullableText(o.period),
+    description: toText(o.description),
+    from_entity: nullableText(o.from_entity ?? o.fromEntity),
+    to_entity: nullableText(o.to_entity ?? o.toEntity),
+    amount: num(o.amount),
+    elimination_type: toText(o.elimination_type ?? o.eliminationType) || 'Intercompany',
+    status: oneOf(o.status, ELIM_STATUSES, 'Pending'),
+    notes: nullableText(o.notes),
+    property_id: nullableText(o.property_id ?? o.propertyId),
+  } as ConsolidationEliminationFE;
+};
+
 const FinancialConsolidation = () => {
   const { formatAmount, addNotification, currentPropertyId } = useERP();
 
@@ -139,9 +224,9 @@ const FinancialConsolidation = () => {
         fetchConsolidationFxRates({ propertyId: pid }).catch(() => [] as ConsolidationFxRateFE[]),
         fetchConsolidationEliminations({ propertyId: pid }).catch(() => [] as ConsolidationEliminationFE[]),
       ]);
-      setEntities(e);
-      setFxRates(f);
-      setEliminations(el);
+      setEntities(asArray(e).map(normalizeEntity));
+      setFxRates(asArray(f).map(normalizeFxRate));
+      setEliminations(asArray(el).map(normalizeElimination));
     } catch (err: any) {
       setError(err?.message || 'Failed to load consolidation data');
     } finally {

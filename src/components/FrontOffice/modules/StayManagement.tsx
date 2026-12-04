@@ -25,6 +25,18 @@ import {
 } from 'lucide-react';
 import StatCard from '../StatCard';
 
+const asArray = (v: any): any[] => (Array.isArray(v) ? v : []);
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
 type StayStatus = 'active' | 'extended' | 'shortened' | 'room-moved' | 'due-out' | 'due-in' | 'checked-out';
 type StayAction = 'none' | 'extend' | 'room-move' | 'early-departure' | 'amend';
 
@@ -91,57 +103,65 @@ const StayManagement = () => {
       ]);
 
       const folioByRes = new Map<string, number>();
-      (foliosRes.data || []).forEach((f: any) => {
-        if (f.reservation_id) folioByRes.set(f.reservation_id, Number(f.balance) || 0);
+      asArray(foliosRes?.data ?? foliosRes).forEach((f: any) => {
+        const fo = asObject(f);
+        const rid = toText(fo.reservation_id);
+        if (rid) folioByRes.set(rid, num(fo.balance, 0));
       });
 
-      const mappedStays: StayRecord[] = (resRes.data || []).map((r: any) => {
-        const ci = (r.check_in_date || '').slice(0, 10);
-        const co = (r.check_out_date || '').slice(0, 10);
+      const mappedStays: StayRecord[] = asArray(resRes?.data ?? resRes).map((r: any, idx: number) => {
+        const ro = asObject(r);
+        const rid = toText(ro.id) || `stay-${idx}`;
+        const ci = toText(ro.check_in_date).slice(0, 10);
+        const co = toText(ro.check_out_date).slice(0, 10);
         const nights = Math.max(1, Math.round((new Date(co).getTime() - new Date(ci).getTime()) / 86400000) || 1);
         let status: StayStatus = 'active';
-        const rawStatus = String(r.status || '').toLowerCase();
+        const rawStatus = toText(ro.status).toLowerCase();
+        const notesText = toText(ro.notes).toLowerCase();
         if (rawStatus === 'checkedout') status = 'checked-out';
         else if (co === today && (rawStatus === 'checkedin' || rawStatus === 'inhouse')) status = 'due-out';
         else if (ci === today && (rawStatus === 'confirmed' || rawStatus === 'reserved')) status = 'due-in';
-        else if ((r.notes || '').toLowerCase().includes('room moved')) status = 'room-moved';
-        else if ((r.notes || '').toLowerCase().includes('extended')) status = 'extended';
-        else if ((r.notes || '').toLowerCase().includes('early departure')) status = 'shortened';
+        else if (notesText.includes('room moved')) status = 'room-moved';
+        else if (notesText.includes('extended')) status = 'extended';
+        else if (notesText.includes('early departure')) status = 'shortened';
 
-        const balance = folioByRes.has(r.id)
-          ? folioByRes.get(r.id)!
-          : Math.max(0, (Number(r.total_amount) || 0) - (Number(r.deposit_amount) || 0));
+        const balance = folioByRes.has(rid)
+          ? folioByRes.get(rid)!
+          : Math.max(0, num(ro.total_amount, 0) - num(ro.deposit_amount, 0));
 
         return {
-          id: r.id,
-          guestName: r.guest_name || 'Guest',
-          reservationId: r.id,
-          roomNumber: r.room_number || 'Unassigned',
-          roomType: r.room_type || 'Standard',
+          id: rid,
+          guestName: toText(ro.guest_name) || 'Guest',
+          reservationId: rid,
+          roomNumber: toText(ro.room_number) || 'Unassigned',
+          roomType: toText(ro.room_type) || 'Standard',
           originalCheckIn: ci,
           originalCheckOut: co,
           currentCheckOut: co,
           originalNights: nights,
           currentNights: nights,
-          adults: r.adults || 1,
-          children: r.children || 0,
+          adults: num(ro.adults, 1) || 1,
+          children: num(ro.children, 0),
           status,
-          lastAction: r.status || 'Active',
-          lastActionDate: (r.updated_at || r.created_at || today).slice(0, 10),
-          notes: r.notes || '',
-          ratePerNight: Number(r.rate) || 0,
+          lastAction: toText(ro.status) || 'Active',
+          lastActionDate: toText(ro.updated_at || ro.created_at || today).slice(0, 10),
+          notes: toText(ro.notes),
+          ratePerNight: num(ro.rate, 0),
           folioBalance: balance,
         };
       });
 
       setStays(mappedStays);
-      setAvailableRooms((roomsRes.data || []).map((rm: any) => ({
-        id: rm.id,
-        number: rm.number,
-        type: rm.type || 'Standard',
-        floor: String(rm.floor || '1'),
-        status: rm.status || 'Ready',
-      })));
+      setAvailableRooms(asArray(roomsRes?.data ?? roomsRes).map((rm: any, idx: number) => {
+        const mo = asObject(rm);
+        return {
+          id: toText(mo.id) || `room-${idx}`,
+          number: toText(mo.number) || `Room ${idx + 1}`,
+          type: toText(mo.type) || 'Standard',
+          floor: toText(mo.floor) || '1',
+          status: toText(mo.status) || 'Ready',
+        };
+      }));
     } catch (err) {
       console.error('Failed to load stays:', err);
     } finally {

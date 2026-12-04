@@ -16,6 +16,7 @@ import PasswordResetRequests from './PasswordResetRequests';
 import { WebsiteManagementTab } from './WebsiteManagementTab';
 import WebhookManager from '../Platform/WebhookManager';
 import CrossPropertyReservation from '../Platform/CrossPropertyReservation';
+import { asArray, asObject, toText, nullableText, bool, num, enumOr, fmtDate, fmtDateTime } from './shared/apiSafety';
 
 const ROLE_OPTIONS: readonly { value: string; label: string }[] = [
   { value: 'admin', label: 'Admin (full access)' },
@@ -153,11 +154,92 @@ interface TenantUser {
 }
 
 interface PlatformStats {
-  totalTenants: number;
-  activeTenants: number;
-  totalUsers: number;
-  totalProperties: number;
+  totalTenants?: number;
+  activeTenants?: number;
+  totalUsers?: number;
+  totalProperties?: number;
 }
+
+const optNum = (v: any): number | undefined => {
+  const x = num(v, NaN);
+  return Number.isFinite(x) ? x : undefined;
+};
+
+const normalizeTenant = (t: any, i: number): Tenant => {
+  const o = asObject(t);
+  const settings = asObject(o.settings);
+  return {
+    ...o,
+    id: toText(o.id) || `tenant-${i}`,
+    name: toText(o.name ?? o.tenant_name ?? o.tenantName),
+    code: toText(o.code ?? o.tenant_code ?? o.tenantCode),
+    status: toText(o.status) || 'Active',
+    created_at: toText(o.created_at ?? o.createdAt),
+    legal_name: nullableText(o.legal_name ?? o.legalName) ?? undefined,
+    email: nullableText(o.email),
+    phone: nullableText(o.phone),
+    settings: Object.keys(settings).length
+      ? ({ ...settings, logoUrl: toText(settings.logoUrl ?? settings.logo_url) } as Tenant['settings'])
+      : undefined,
+  } as Tenant;
+};
+
+const normalizePlatformStats = (s: any): PlatformStats => {
+  const o = asObject(s);
+  return {
+    totalTenants: optNum(o.totalTenants ?? o.total_tenants),
+    activeTenants: optNum(o.activeTenants ?? o.active_tenants),
+    totalUsers: optNum(o.totalUsers ?? o.total_users),
+    totalProperties: optNum(o.totalProperties ?? o.total_properties),
+  };
+};
+
+const normalizeTenantUser = (u: any, i: number): TenantUser => {
+  const o = asObject(u);
+  return {
+    ...o,
+    id: toText(o.id) || `user-${i}`,
+    name: toText(o.name ?? o.full_name ?? o.fullName ?? o.username),
+    email: toText(o.email),
+    role: toText(o.role) || 'staff',
+    status: toText(o.status) || 'Active',
+    isDefault: bool(o.isDefault ?? o.is_default, false),
+    isSuperAdmin: bool(o.isSuperAdmin ?? o.is_super_admin, false),
+  } as TenantUser;
+};
+
+const normalizeAdminUser = (u: any, i: number) => {
+  const o = asObject(u);
+  const tenants = asArray(o.tenants ?? o.tenantUsers ?? o.tenant_users).map((t: any) => {
+    const tt = asObject(t);
+    return {
+      ...tt,
+      tenantId: toText(tt.tenantId ?? tt.tenant_id ?? tt.id),
+      tenantName: toText(tt.tenantName ?? tt.tenant_name ?? tt.name),
+      isDefault: bool(tt.isDefault ?? tt.is_default, false),
+      isSuperAdmin: bool(tt.isSuperAdmin ?? tt.is_super_admin, false),
+    };
+  });
+  return {
+    ...o,
+    id: toText(o.id) || `user-${i}`,
+    name: toText(o.name ?? o.full_name ?? o.fullName ?? o.username),
+    email: toText(o.email),
+    role: toText(o.role) || 'staff',
+    status: toText(o.status) || 'Active',
+    hasTenant: bool(o.hasTenant ?? o.has_tenant, tenants.length > 0),
+    tenants,
+  };
+};
+
+const toBoolRecord = (v: any): Record<string, boolean> => {
+  const o = asObject(v);
+  const out: Record<string, boolean> = {};
+  for (const [k, val] of Object.entries(o)) {
+    if (k) out[k] = bool(val, true);
+  }
+  return out;
+};
 
 interface PlatformHealth {
   status: string;
@@ -207,21 +289,22 @@ export const SuperAdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onLo
       ]);
 
       if (tenantsRes.ok) {
-        const data = await tenantsRes.json();
-        setTenants(data.tenants || []);
+        const data = await tenantsRes.json().catch(() => ({}));
+        setTenants(asArray(asObject(data).tenants ?? data).map(normalizeTenant));
       } else {
         const err = await tenantsRes.json().catch(() => ({}));
-        setLoadError(err.error || `Failed to load tenants (${tenantsRes.status})`);
+        setLoadError(toText(asObject(err).error) || `Failed to load tenants (${tenantsRes.status})`);
       }
 
       if (statsRes.ok) {
-        const data = await statsRes.json();
-        if (data.stats) setStats(data.stats);
+        const data = await statsRes.json().catch(() => ({}));
+        const s = asObject(data).stats;
+        if (s && typeof s === 'object') setStats(normalizePlatformStats(s));
       }
 
       if (healthRes.ok) {
-        const data = await healthRes.json();
-        setHealth({ status: data.status || 'operational', authStore: data.authStore });
+        const data = await healthRes.json().catch(() => ({}));
+        setHealth({ status: toText(asObject(data).status) || 'operational', authStore: toText(asObject(data).authStore ?? asObject(data).auth_store) || undefined });
       } else {
         setHealth({ status: 'degraded' });
       }
@@ -452,8 +535,8 @@ const TenantsTab: React.FC<{ tenants: Tenant[]; loading: boolean; onRefresh: () 
         credentials: 'include',
       });
       if (response.ok) {
-        const data = await response.json();
-        setTenantUsers(data.users || []);
+        const data = await response.json().catch(() => ({}));
+        setTenantUsers(asArray(asObject(data).users ?? data).map(normalizeTenantUser));
       }
     } catch (error) {
       console.error('Failed to fetch tenant users:', error);
@@ -591,7 +674,7 @@ const TenantsTab: React.FC<{ tenants: Tenant[]; loading: boolean; onRefresh: () 
                     </span>
                   </td>
                   <td className="px-6 py-4 text-sm text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                    {new Date(tenant.created_at).toLocaleDateString()}
+                    {fmtDate(tenant.created_at)}
                   </td>
                   <td className="px-6 py-4 text-right whitespace-nowrap">
                     <div className="flex items-center justify-end gap-2">
@@ -695,7 +778,7 @@ const CreateTenantModal: React.FC<{ onClose: () => void; onSuccess: () => void }
         onSuccess();
       } else {
         const data = await response.json().catch(() => ({}));
-        setError(data.error || 'Failed to create tenant');
+        setError(toText(asObject(data).error) || 'Failed to create tenant');
       }
     } catch (error) {
       console.error('Failed to create tenant:', error);
@@ -830,8 +913,8 @@ const EditTenantModal: React.FC<{ tenant: Tenant; onClose: () => void; onSuccess
         onClose();
         onSuccess();
       } else {
-        const data = await response.json();
-        alert(data.error || 'Failed to update tenant');
+        const data = await response.json().catch(() => ({}));
+        alert(toText(asObject(data).error) || 'Failed to update tenant');
       }
     } catch (error) {
       console.error('Failed to update tenant:', error);
@@ -1000,8 +1083,8 @@ const TenantUsersModal: React.FC<{ tenant: Tenant; users: TenantUser[]; loading:
     try {
       const response = await fetch(`${apiBase}/api/admin/users/all`, { credentials: 'include' });
       if (response.ok) {
-        const data = await response.json();
-        setAllUsers(data.users || []);
+        const data = await response.json().catch(() => ({}));
+        setAllUsers(asArray(asObject(data).users ?? data).map(normalizeAdminUser));
       }
     } catch {
       setError('Failed to load existing users');
@@ -1025,9 +1108,9 @@ const TenantUsersModal: React.FC<{ tenant: Tenant; users: TenantUser[]; loading:
         credentials: 'include',
         body: JSON.stringify(assignForm),
       });
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        setError(data.error || 'Failed to assign user');
+        setError(toText(asObject(data).error) || 'Failed to assign user');
         return;
       }
       setAssignForm({ userId: '', isDefault: true, isSuperAdmin: false });
@@ -1059,12 +1142,12 @@ const TenantUsersModal: React.FC<{ tenant: Tenant; users: TenantUser[]; loading:
           isDefault: users.length === 0,
         }),
       });
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        setError(data.error || 'Failed to create user');
+        setError(toText(asObject(data).error) || 'Failed to create user');
         return;
       }
-      setCreatedCredentials({ email: data.user?.email || form.email, password: data.temporaryPassword });
+      setCreatedCredentials({ email: toText(asObject(asObject(data).user).email) || form.email, password: toText(asObject(data).temporaryPassword) || undefined });
       setForm({ name: '', email: '', username: '', password: '', role: 'admin', isSuperAdmin: false });
       setShowCreate(false);
       onRefresh();
@@ -1336,8 +1419,8 @@ const UsersTab: React.FC<{ tenants: Tenant[]; onUsersChanged?: () => void }> = (
     try {
       const response = await fetch(`${apiBase}/api/admin/users/all`, { credentials: 'include' });
       if (response.ok) {
-        const data = await response.json();
-        setUsers(data.users || []);
+        const data = await response.json().catch(() => ({}));
+        setUsers(asArray(asObject(data).users ?? data).map(normalizeAdminUser));
       }
     } catch (error) {
       console.error('Failed to fetch users:', error);
@@ -1633,7 +1716,7 @@ const AssignTenantModal: React.FC<{ user: any; tenants: Tenant[]; onClose: () =>
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        setError(data.error || 'Failed to assign tenant');
+        setError(toText(asObject(data).error) || 'Failed to assign tenant');
         return;
       }
       onSuccess();
@@ -1736,7 +1819,7 @@ const EditUserModal: React.FC<{ user: any; onClose: () => void; onSuccess: () =>
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        setError(data.error || 'Failed to update user');
+        setError(toText(asObject(data).error) || 'Failed to update user');
         return;
       }
       onSuccess();
@@ -1879,16 +1962,18 @@ const PortalManagementTab: React.FC<{ tenants: Tenant[] }> = ({ tenants }) => {
         });
         if (!active) return;
         if (response.ok) {
-          const data = await response.json();
-          setModuleToggles(data.moduleToggles || {});
-          setGlobalToggles(data.globalToggles || {});
-          setPortalEnabled(data.portalSettings?.enabled !== false);
-          setCustomDomain(data.portalSettings?.customDomain || '');
+          const data = await response.json().catch(() => ({}));
+          const d = asObject(data);
+          setModuleToggles(toBoolRecord(d.moduleToggles ?? d.module_toggles));
+          setGlobalToggles(toBoolRecord(d.globalToggles ?? d.global_toggles));
+          const ps = asObject(d.portalSettings ?? d.portal_settings);
+          setPortalEnabled(bool(ps.enabled, true));
+          setCustomDomain(toText(ps.customDomain ?? ps.custom_domain));
           setTouchedKeys(new Set());
           setDirty(false);
         } else {
           const err = await response.json().catch(() => ({}));
-          setNotice({ type: 'error', message: err.error || 'Failed to load tenant portal configuration' });
+          setNotice({ type: 'error', message: toText(asObject(err).error) || 'Failed to load tenant portal configuration' });
         }
       } catch (error) {
         console.error('Failed to fetch module toggles:', error);
@@ -1969,15 +2054,16 @@ const PortalManagementTab: React.FC<{ tenants: Tenant[] }> = ({ tenants }) => {
 
       const data = await response.json().catch(() => ({}));
       if (response.ok) {
-        if (data.portalSettings) {
-          setPortalEnabled(data.portalSettings.enabled !== false);
-          setCustomDomain(data.portalSettings.customDomain || '');
+        const ps = asObject(asObject(data).portalSettings ?? asObject(data).portal_settings);
+        if (Object.keys(ps).length) {
+          setPortalEnabled(bool(ps.enabled, true));
+          setCustomDomain(toText(ps.customDomain ?? ps.custom_domain));
         }
         setTouchedKeys(new Set());
         setDirty(false);
         setNotice({ type: 'success', message: 'Portal settings and module toggles saved successfully.' });
       } else {
-        setNotice({ type: 'error', message: data.error || 'Failed to save module toggles' });
+        setNotice({ type: 'error', message: toText(asObject(data).error) || 'Failed to save module toggles' });
       }
     } catch (error) {
       console.error('Failed to save module toggles:', error);
@@ -2318,6 +2404,35 @@ const DEFAULT_PLATFORM_SETTINGS: PlatformSettingsState = {
   updatedAt: null,
 };
 
+const COMPLEXITY_VALUES = ['low', 'medium', 'high'] as const;
+const BACKUP_FREQ_VALUES = ['daily', 'weekly', 'manual'] as const;
+const LOG_LEVEL_VALUES = ['info', 'detailed', 'debug'] as const;
+
+const normalizePlatformSettings = (s: any): PlatformSettingsState => {
+  const o = asObject(s);
+  const d = DEFAULT_PLATFORM_SETTINGS;
+  const pc = toText(o.passwordComplexity ?? o.password_complexity).toLowerCase();
+  const bf = toText(o.backupFrequency ?? o.backup_frequency).toLowerCase();
+  const ll = toText(o.systemLogLevel ?? o.system_log_level).toLowerCase();
+  return {
+    maintenanceMode: bool(o.maintenanceMode ?? o.maintenance_mode, d.maintenanceMode),
+    maintenanceMessage: toText(o.maintenanceMessage ?? o.maintenance_message),
+    publicBookingEnabled: bool(o.publicBookingEnabled ?? o.public_booking_enabled, d.publicBookingEnabled),
+    guestPortalEnabled: bool(o.guestPortalEnabled ?? o.guest_portal_enabled, d.guestPortalEnabled),
+    sessionTimeout: num(o.sessionTimeout ?? o.session_timeout, d.sessionTimeout),
+    maxConcurrentSessions: num(o.maxConcurrentSessions ?? o.max_concurrent_sessions, d.maxConcurrentSessions),
+    passwordComplexity: enumOr(pc, COMPLEXITY_VALUES, d.passwordComplexity),
+    forceMfa: bool(o.forceMfa ?? o.force_mfa, d.forceMfa),
+    strictPasswordRotation: bool(o.strictPasswordRotation ?? o.strict_password_rotation, d.strictPasswordRotation),
+    backupFrequency: enumOr(bf, BACKUP_FREQ_VALUES, d.backupFrequency),
+    systemLogLevel: enumOr(ll, LOG_LEVEL_VALUES, d.systemLogLevel),
+    erpLogo: toText(o.erpLogo ?? o.erp_logo ?? o.logo),
+    erpName: toText(o.erpName ?? o.erp_name) || d.erpName,
+    erpFavicon: toText(o.erpFavicon ?? o.erp_favicon),
+    updatedAt: nullableText(o.updatedAt ?? o.updated_at),
+  };
+};
+
 // Settings Tab - Platform-wide operational, portal default, and security settings
 const SettingsTab: React.FC = () => {
   const [settings, setSettings] = useState<PlatformSettingsState>(DEFAULT_PLATFORM_SETTINGS);
@@ -2335,11 +2450,12 @@ const SettingsTab: React.FC = () => {
         credentials: 'include',
       });
       const data = await response.json().catch(() => ({}));
-      if (response.ok && data.settings) {
-        setSettings({ ...DEFAULT_PLATFORM_SETTINGS, ...data.settings });
+      const d = asObject(data);
+      if (response.ok && d.settings && typeof d.settings === 'object') {
+        setSettings(normalizePlatformSettings(d.settings));
         setDirty(false);
       } else {
-        setNotice({ type: 'error', message: data.error || 'Failed to load platform settings' });
+        setNotice({ type: 'error', message: toText(d.error) || 'Failed to load platform settings' });
       }
     } catch {
       setNotice({ type: 'error', message: 'Failed to load platform settings' });
@@ -2386,12 +2502,13 @@ const SettingsTab: React.FC = () => {
         }),
       });
       const data = await response.json().catch(() => ({}));
-      if (response.ok && data.settings) {
-        setSettings({ ...DEFAULT_PLATFORM_SETTINGS, ...data.settings });
+      const d = asObject(data);
+      if (response.ok && d.settings && typeof d.settings === 'object') {
+        setSettings(normalizePlatformSettings(d.settings));
         setDirty(false);
         setNotice({ type: 'success', message: 'Platform settings updated and cache refreshed.' });
       } else {
-        setNotice({ type: 'error', message: data.error || 'Failed to save platform settings' });
+        setNotice({ type: 'error', message: toText(d.error) || 'Failed to save platform settings' });
       }
     } catch {
       setNotice({ type: 'error', message: 'Failed to save platform settings' });
@@ -2646,7 +2763,7 @@ const SettingsTab: React.FC = () => {
 
               {settings.updatedAt && (
                 <p className="text-xs text-slate-400">
-                  Last updated: {new Date(settings.updatedAt).toLocaleString()}
+                  Last updated: {fmtDateTime(settings.updatedAt)}
                 </p>
               )}
             </div>
@@ -2720,8 +2837,8 @@ const TenantDataModal: React.FC<{ tenant: Tenant; onClose: () => void; onRefresh
         a.click();
         URL.revokeObjectURL(url);
       } else {
-        const payload = await response.json();
-        const tables = (payload?.tables || {}) as Record<string, Record<string, any>[]>;
+        const payload = await response.json().catch(() => ({}));
+        const tables = asObject(asObject(payload).tables) as Record<string, Record<string, any>[]>;
         const XLSX = await import('xlsx');
         const wb = XLSX.utils.book_new();
         const sheetAliases: Record<string, string> = {
@@ -2740,7 +2857,7 @@ const TenantDataModal: React.FC<{ tenant: Tenant; onClose: () => void; onRefresh
           if (!Array.isArray(rows) || rows.length === 0) continue;
           const formatted = rows.map((r) => {
             const obj: Record<string, any> = {};
-            for (const [k, v] of Object.entries(r)) {
+            for (const [k, v] of Object.entries(asObject(r))) {
               if (k === 'tenant_id') continue;
               obj[k] = v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : v;
             }
@@ -2834,13 +2951,15 @@ const TenantDataModal: React.FC<{ tenant: Tenant; onClose: () => void; onRefresh
         body: JSON.stringify({ data }),
       });
       if (response.ok) {
-        const result = await response.json();
-        alert(`Imported ${result.imported} rows${result.errors?.length ? `\nNotes: ${result.errors.join(', ')}` : ''}`);
+        const result = await response.json().catch(() => ({}));
+        const ro = asObject(result);
+        const errs = asArray(ro.errors).map(toText).filter(Boolean);
+        alert(`Imported ${toText(ro.imported) || '0'} rows${errs.length ? `\nNotes: ${errs.join(', ')}` : ''}`);
         setImportFile(null);
         onRefresh();
       } else {
-        const err = await response.json();
-        alert(err.error || 'Import failed');
+        const err = await response.json().catch(() => ({}));
+        alert(toText(asObject(err).error) || 'Import failed');
       }
     } catch (error) {
       console.error('Import failed:', error);

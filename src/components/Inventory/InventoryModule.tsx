@@ -31,7 +31,104 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-const fmtNum = (n: number) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(n || 0);
+const fmtNum = (n: number) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(num(n));
+
+// ── API response hardening helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'stock', 'balances', 'ledger', 'transactions']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+    for (const k of Object.keys(v)) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+const bool = (v: any, fallback = false): boolean =>
+  v == null ? fallback : (v === true || v === 'true' || v === 1 || v === '1');
+
+const normalizeItemLight = (it: any): any => {
+  const o = asObject(it);
+  return {
+    ...o,
+    id: toText(o.id),
+    item_name: toText(o.item_name),
+    item_code: toText(o.item_code),
+    category: toText(o.category),
+    subcategory: toText(o.subcategory) || null,
+    item_type: toText(o.item_type) || 'Inventory Item',
+    unit_of_measure: toText(o.unit_of_measure) || 'pcs',
+    brand: toText(o.brand) || null,
+    manufacturer: toText(o.manufacturer) || null,
+    description: toText(o.description) || null,
+    min_stock: num(o.min_stock),
+    max_stock: o.max_stock == null ? null : num(o.max_stock),
+    reorder_point: num(o.reorder_point),
+    par_level: num(o.par_level),
+    safety_stock: num(o.safety_stock),
+    last_cost: num(o.last_cost),
+    avg_cost: num(o.avg_cost),
+    standard_cost: num(o.standard_cost),
+    is_active: bool(o.is_active, true),
+  };
+};
+
+const normalizeStoreLight = (s: any): any => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id),
+    store_name: toText(o.store_name),
+    store_code: toText(o.store_code),
+    store_type: toText(o.store_type),
+    temperature_zone: toText(o.temperature_zone) || null,
+    is_active: bool(o.is_active, true),
+  };
+};
+
+const normalizeLocationLight = (l: any): any => {
+  const o = asObject(l);
+  return {
+    ...o,
+    id: toText(o.id),
+    location_name: toText(o.location_name),
+    location_code: toText(o.location_code),
+    temperature_zone: toText(o.temperature_zone) || null,
+    is_active: bool(o.is_active, true),
+  };
+};
+
+const normalizeBalance = (b: any, i: number): UinvStockBalance => {
+  const o = asObject(b);
+  return {
+    ...o,
+    id: toText(o.id) || `balance-${i}`,
+    item_id: toText(o.item_id),
+    store_id: toText(o.store_id),
+    on_hand: num(o.on_hand),
+    reserved: num(o.reserved),
+    allocated: num(o.allocated),
+    on_order: num(o.on_order),
+    in_transit: num(o.in_transit),
+    damaged: num(o.damaged),
+    quarantined: num(o.quarantined),
+    expired: num(o.expired),
+    unit_cost: num(o.unit_cost),
+    status: toText(o.status) || 'Available',
+    item: o.item ? normalizeItemLight(o.item) : undefined,
+    store: o.store ? normalizeStoreLight(o.store) : undefined,
+    location: o.location ? normalizeLocationLight(o.location) : null,
+  } as UinvStockBalance;
+};
 
 const InventoryModule: React.FC = () => {
   const { currentPropertyId, addNotification } = useERP();
@@ -58,7 +155,7 @@ const InventoryModule: React.FC = () => {
     setError(null);
     try {
       const data = await fetchStock({ propertyId: currentPropertyId || undefined });
-      setBalances(data);
+      setBalances(asArray(data).map(normalizeBalance));
     } catch (e: any) {
       setError(e?.message || 'Failed to load balances');
     } finally {

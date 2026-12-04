@@ -21,6 +21,76 @@ interface Props {
   outletId?: string | null;
 }
 
+// ── API response normalization helpers ──────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'forecast', 'lists', 'lines', 'stations']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const normalizeForecastCover = (f: any, i: number): ForecastCover => {
+  const o = asObject(f);
+  return { ...o, id: toText(o.id) || `fc-${i}`, source: toText(o.source), covers: num(o.covers) } as ForecastCover;
+};
+
+const normalizePrepListLine = (l: any, i: number): PrepListLine => {
+  const o = asObject(l);
+  return {
+    ...o,
+    id: toText(o.id) || `pl-${i}`,
+    recipe_id: toText(o.recipe_id),
+    recipe_source: toText(o.recipe_source),
+    recipe_name: toText(o.recipe_name),
+    yield_qty: num(o.yield_qty),
+    yield_unit: toText(o.yield_unit),
+    covers: num(o.covers),
+    portions_per_cover: num(o.portions_per_cover),
+    forecast_qty: num(o.forecast_qty),
+    current_stock_qty: num(o.current_stock_qty),
+    suggested_production_qty: num(o.suggested_production_qty),
+    prep_station_id: nullableText(o.prep_station_id),
+    cost_per_unit: num(o.cost_per_unit),
+    estimated_total_cost: num(o.estimated_total_cost),
+  } as PrepListLine;
+};
+
+const normalizePrepList = (l: any, i: number): PrepList => {
+  const o = asObject(l);
+  return {
+    ...o,
+    id: toText(o.id) || `pll-${i}`,
+    prep_date: toText(o.prep_date),
+    meal_period: toText(o.meal_period),
+    forecast_covers: num(o.forecast_covers),
+    total_demand: num(o.total_demand),
+    status: toText(o.status),
+  } as PrepList;
+};
+
+const normalizePrepStation = (ps: any, i: number): PrepStation => {
+  const o = asObject(ps);
+  return { ...o, id: toText(o.id) || `ps-${i}`, station_name: toText(o.station_name) } as PrepStation;
+};
+
 export function ProductionPlanningDashboard({ outletId }: Props) {
   const [forecast, setForecast] = useState<ForecastCover[]>([]);
   const [prepLines, setPrepLines] = useState<PrepListLine[]>([]);
@@ -39,21 +109,21 @@ export function ProductionPlanningDashboard({ outletId }: Props) {
     if (!planningDate) return;
     try {
       const data = await fetchForecastCovers(planningDate, outletId || undefined);
-      setForecast(data || []);
+      setForecast(asArray(data).map(normalizeForecastCover));
     } catch { /* ignore */ }
   }, [planningDate, outletId]);
 
   const loadLists = useCallback(async () => {
     try {
       const data = await fetchPrepLists(outletId || undefined, undefined, undefined);
-      setSavedLists(data || []);
+      setSavedLists(asArray(data).map(normalizePrepList));
     } catch { /* ignore */ }
   }, [outletId]);
 
   const loadStations = useCallback(async () => {
     try {
       const data = await fetchPrepStations(outletId || undefined);
-      setPrepStations(data || []);
+      setPrepStations(asArray(data).map(normalizePrepStation));
     } catch { /* ignore */ }
   }, [outletId]);
 
@@ -74,7 +144,7 @@ export function ProductionPlanningDashboard({ outletId }: Props) {
         parseFloat(ppcKitchen),
         parseFloat(ppcBar)
       );
-      setPrepLines(data || []);
+      setPrepLines(asArray(data).map(normalizePrepListLine));
     } catch (e: any) {
       alert(e.message);
     } finally {

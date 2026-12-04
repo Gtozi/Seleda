@@ -50,6 +50,90 @@ const PROJECT_TYPE_OPTIONS: EnergyProjectType[] = [
 const PROJECT_STATUS_OPTIONS: EnergyProjectStatus[] = ['Planned', 'In Progress', 'Completed'];
 const EFFICIENCY_STATUS_OPTIONS: EfficiencyStatus[] = ['Optimal', 'Warning', 'Critical'];
 
+// ── API response hardening ───────────────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'metrics', 'energy_metrics', 'efficiency', 'equipment_efficiency', 'projects', 'energy_projects']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): any | null => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+const toText = (v: any): string => (v === null || v === undefined ? '' : String(v));
+const nullableText = (v: any): string | null => (v === null || v === undefined || v === '' ? null : toText(v));
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+const numOrNull = (v: any): number | null => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+const oneOf = <T extends string>(v: any, options: readonly T[], fallback: T): T =>
+  options.includes(v as T) ? (v as T) : fallback;
+
+function normalizeEnergyMetric(v: any, index = 0): EnergyMetric {
+  const r = asObject(v) ?? {};
+  return {
+    ...r,
+    id: toText(r.id) || `energy-metric-${index}`,
+    property_id: nullableText(r.property_id),
+    metric_date: toText(r.metric_date),
+    electricity_kwh: num(r.electricity_kwh),
+    water_liters: num(r.water_liters),
+    gas_m3: num(r.gas_m3),
+    diesel_liters: num(r.diesel_liters),
+    solar_kwh: num(r.solar_kwh),
+    total_cost: num(r.total_cost),
+    carbon_footprint_tons: num(r.carbon_footprint_tons),
+    created_by: nullableText(r.created_by),
+    created_at: toText(r.created_at),
+    updated_at: toText(r.updated_at),
+  };
+}
+
+function normalizeEquipmentEfficiency(v: any, index = 0): EquipmentEfficiency {
+  const r = asObject(v) ?? {};
+  return {
+    ...r,
+    id: toText(r.id) || `equipment-efficiency-${index}`,
+    property_id: nullableText(r.property_id),
+    equipment_name: toText(r.equipment_name),
+    category: toText(r.category),
+    current_efficiency: num(r.current_efficiency),
+    target_efficiency: num(r.target_efficiency),
+    status: oneOf(r.status, EFFICIENCY_STATUS_OPTIONS, 'Optimal'),
+    last_measured: nullableText(r.last_measured),
+    created_by: nullableText(r.created_by),
+    created_at: toText(r.created_at),
+    updated_at: toText(r.updated_at),
+  };
+}
+
+function normalizeEnergyProject(v: any, index = 0): EnergyProject {
+  const r = asObject(v) ?? {};
+  return {
+    ...r,
+    id: toText(r.id) || `energy-project-${index}`,
+    property_id: nullableText(r.property_id),
+    ep_number: toText(r.ep_number),
+    name: toText(r.name),
+    type: oneOf(r.type, PROJECT_TYPE_OPTIONS, 'LED Upgrade'),
+    status: oneOf(r.status, PROJECT_STATUS_OPTIONS, 'Planned'),
+    estimated_savings: num(r.estimated_savings),
+    actual_savings: numOrNull(r.actual_savings),
+    investment: num(r.investment),
+    roi: num(r.roi),
+    completion_date: nullableText(r.completion_date),
+    created_by: nullableText(r.created_by),
+    created_at: toText(r.created_at),
+    updated_at: toText(r.updated_at),
+  };
+}
+
 // ── Field helper ─────────────────────────────────────────────────────────
 const inputClass =
   'w-full px-3 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-operations)]';
@@ -64,14 +148,15 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function fmtDate(s: string | null): string {
-  if (!s) return '—';
-  const d = new Date(s);
-  return isNaN(d.getTime()) ? s : d.toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' });
+  const text = toText(s);
+  if (!text) return '—';
+  const d = new Date(text);
+  return isNaN(d.getTime()) ? text : d.toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
 function fmtCost(n: number | null | undefined): string {
   if (n === null || n === undefined) return '—';
-  return `$${Number(n).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+  return `$${num(n).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
 }
 
 // ── Component ────────────────────────────────────────────────────────────
@@ -124,9 +209,9 @@ const EnergyManagement: React.FC = () => {
         fetchEnergyEfficiency({ propertyId: currentPropertyId || undefined }),
         fetchEnergyProjects({ propertyId: currentPropertyId || undefined }),
       ]);
-      setMetrics(m);
-      setEfficiency(e);
-      setProjects(p);
+      setMetrics(asArray(m).map(normalizeEnergyMetric));
+      setEfficiency(asArray(e).map(normalizeEquipmentEfficiency));
+      setProjects(asArray(p).map(normalizeEnergyProject));
     } catch (err: any) {
       setError(err?.message || 'Failed to load energy data');
     } finally {
@@ -158,9 +243,9 @@ const EnergyManagement: React.FC = () => {
         name: projectForm.name.trim(),
         type: projectForm.type,
         status: projectForm.status,
-        estimatedSavings: parseFloat(projectForm.estimatedSavings) || 0,
-        investment: parseFloat(projectForm.investment) || 0,
-        roi: parseFloat(projectForm.roi) || 0,
+        estimatedSavings: num(projectForm.estimatedSavings) || 0,
+        investment: num(projectForm.investment) || 0,
+        roi: num(projectForm.roi) || 0,
         propertyId: currentPropertyId || undefined,
       });
       addNotification(`Energy project "${projectForm.name.trim()}" created.`, 'task', 'Maintenance');
@@ -179,11 +264,11 @@ const EnergyManagement: React.FC = () => {
     setMenuOpen(null);
     try {
       await updateEnergyProject(id, { status });
-      setProjects(prev => prev.map(p => (p.id === id ? {
+      setProjects(prev => prev.map((p, i) => (p.id === id ? normalizeEnergyProject({
         ...p,
         status,
         completion_date: status === 'Completed' ? new Date().toISOString().split('T')[0] : p.completion_date,
-      } : p)));
+      }, i) : p)));
       addNotification(`Project → ${status}.`, 'task', 'Maintenance');
     } catch (err: any) {
       addNotification(err?.message || `Failed to update status to ${status}`, 'warning', 'Maintenance');
@@ -212,7 +297,7 @@ const EnergyManagement: React.FC = () => {
     setActingOn(detailProject.id);
     try {
       await updateEnergyProject(detailProject.id, patch);
-      setProjects(prev => prev.map(p => (p.id === detailProject.id ? { ...p, ...patch } : p)));
+      setProjects(prev => prev.map((p, i) => (p.id === detailProject.id ? normalizeEnergyProject({ ...p, ...patch }, i) : p)));
       addNotification(`Project "${detailProject.name}" updated.`, 'task', 'Maintenance');
     } catch (err: any) {
       addNotification(err?.message || 'Failed to update project', 'warning', 'Maintenance');
@@ -228,13 +313,13 @@ const EnergyManagement: React.FC = () => {
     try {
       await createEnergyMetric({
         metricDate: metricForm.metricDate,
-        electricityKwh: parseFloat(metricForm.electricityKwh) || 0,
-        waterLiters: parseFloat(metricForm.waterLiters) || 0,
-        gasM3: parseFloat(metricForm.gasM3) || 0,
-        dieselLiters: parseFloat(metricForm.dieselLiters) || 0,
-        solarKwh: parseFloat(metricForm.solarKwh) || 0,
-        totalCost: parseFloat(metricForm.totalCost) || 0,
-        carbonFootprintTons: parseFloat(metricForm.carbonFootprintTons) || 0,
+        electricityKwh: num(metricForm.electricityKwh) || 0,
+        waterLiters: num(metricForm.waterLiters) || 0,
+        gasM3: num(metricForm.gasM3) || 0,
+        dieselLiters: num(metricForm.dieselLiters) || 0,
+        solarKwh: num(metricForm.solarKwh) || 0,
+        totalCost: num(metricForm.totalCost) || 0,
+        carbonFootprintTons: num(metricForm.carbonFootprintTons) || 0,
         propertyId: currentPropertyId || undefined,
       });
       addNotification(`Energy metric for ${metricForm.metricDate} recorded.`, 'task', 'Maintenance');
@@ -338,7 +423,7 @@ const EnergyManagement: React.FC = () => {
           <div className="space-y-3">
             {filteredEfficiency.map(eq => {
               const tone = EFFICIENCY_STATUS_TONE[eq.status] ?? 'neutral';
-              const pct = Math.min(100, Number(eq.current_efficiency) || 0);
+              const pct = Math.min(100, Math.max(0, num(eq.current_efficiency)));
               return (
                 <div key={eq.id} className={`p-4 rounded-xl ${statusTone[tone].soft}`}>
                   <div className="flex justify-between items-center mb-2">
@@ -347,7 +432,7 @@ const EnergyManagement: React.FC = () => {
                       <span className="text-xs font-medium text-gray-500 ml-2">{eq.category}</span>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className={`text-lg font-bold ${statusTone[tone].text}`}>{Number(eq.current_efficiency).toFixed(0)}%</span>
+                      <span className={`text-lg font-bold ${statusTone[tone].text}`}>{num(eq.current_efficiency).toFixed(0)}%</span>
                       <Badge tone={tone}>{eq.status}</Badge>
                     </div>
                   </div>
@@ -355,7 +440,7 @@ const EnergyManagement: React.FC = () => {
                     <div className="flex-1">
                       <div className="flex justify-between text-[10px] font-bold text-gray-400 uppercase mb-1">
                         <span>Current</span>
-                        <span>Target: {Number(eq.target_efficiency).toFixed(0)}%</span>
+                        <span>Target: {num(eq.target_efficiency).toFixed(0)}%</span>
                       </div>
                       <div className="w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
                         <div
@@ -456,7 +541,7 @@ const EnergyManagement: React.FC = () => {
               <div className="md:w-40 shrink-0">
                 <div className="flex items-center justify-between text-xs">
                   <Badge tone={tone}>{p.status}</Badge>
-                  <span className="text-sm font-bold text-[var(--color-success)]">{Number(p.roi).toFixed(1)}% ROI</span>
+                  <span className="text-sm font-bold text-[var(--color-success)]">{num(p.roi).toFixed(1)}% ROI</span>
                 </div>
               </div>
 
@@ -772,7 +857,7 @@ const EnergyManagement: React.FC = () => {
               </div>
               <div className="bg-slate-50 dark:bg-slate-900/40 rounded-xl p-3">
                 <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wide">ROI</p>
-                <p className="text-sm font-bold text-[var(--color-success)]">{Number(detailProject.roi).toFixed(1)}%</p>
+                <p className="text-sm font-bold text-[var(--color-success)]">{num(detailProject.roi).toFixed(1)}%</p>
               </div>
               <div className="bg-slate-50 dark:bg-slate-900/40 rounded-xl p-3">
                 <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wide">Completion Date</p>
@@ -811,7 +896,7 @@ const EnergyManagement: React.FC = () => {
                   type="number"
                   step="0.01"
                   defaultValue={detailProject.investment}
-                  onBlur={e => saveProjectDetail({ investment: parseFloat(e.target.value) || 0 })}
+                  onBlur={e => saveProjectDetail({ investment: num(e.target.value) || 0 })}
                   className={inputClass}
                   disabled={actingOn === detailProject.id}
                 />
@@ -821,7 +906,7 @@ const EnergyManagement: React.FC = () => {
                   type="number"
                   step="0.01"
                   defaultValue={detailProject.estimated_savings}
-                  onBlur={e => saveProjectDetail({ estimatedSavings: parseFloat(e.target.value) || 0 })}
+                  onBlur={e => saveProjectDetail({ estimatedSavings: num(e.target.value) || 0 })}
                   className={inputClass}
                   disabled={actingOn === detailProject.id}
                 />
@@ -831,7 +916,7 @@ const EnergyManagement: React.FC = () => {
                   type="number"
                   step="0.01"
                   defaultValue={detailProject.actual_savings || 0}
-                  onBlur={e => saveProjectDetail({ actualSavings: parseFloat(e.target.value) || 0 })}
+                  onBlur={e => saveProjectDetail({ actualSavings: num(e.target.value) || 0 })}
                   className={inputClass}
                   disabled={actingOn === detailProject.id}
                 />
@@ -841,7 +926,7 @@ const EnergyManagement: React.FC = () => {
                   type="number"
                   step="0.1"
                   defaultValue={detailProject.roi}
-                  onBlur={e => saveProjectDetail({ roi: parseFloat(e.target.value) || 0 })}
+                  onBlur={e => saveProjectDetail({ roi: num(e.target.value) || 0 })}
                   className={inputClass}
                   disabled={actingOn === detailProject.id}
                 />

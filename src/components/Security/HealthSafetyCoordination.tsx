@@ -68,6 +68,81 @@ const SEVERITY_TONE: Record<SecPriority, StatusTone> = {
   Critical: 'danger', High: 'warning', Medium: 'info', Low: 'neutral',
 };
 
+// ── Response hardening helpers ────────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'inspections', 'hazards', 'staff', 'incidents', 'alerts', 'visitors', 'patrols', 'cameras', 'keys', 'evidence', 'investigations', 'risks', 'reports', 'shifts', 'events', 'cases', 'messages', 'requests', 'timeline', 'logs']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null ? null : typeof v === 'object' ? null : String(v));
+
+const normalizeSafetyInspection = (row: any, i: number): SecSafetyInspection => {
+  const o = asObject(row);
+  const inspectionType = toText(o.inspection_type ?? o.inspectionType);
+  const status = toText(o.status);
+  const result = nullableText(o.result);
+  return {
+    ...o,
+    id: toText(o.id) || `insp-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    title: toText(o.title),
+    inspection_type: (INSPECTION_TYPES as readonly string[]).includes(inspectionType) ? (inspectionType as SecInspectionType) : 'Other',
+    area: nullableText(o.area),
+    inspector: nullableText(o.inspector),
+    status: (INSPECTION_STATUSES as readonly string[]).includes(status) ? (status as SecInspectionStatus) : 'Scheduled',
+    result: result && (INSPECTION_RESULTS as readonly string[]).includes(result) ? (result as SecInspectionResult) : null,
+    findings: nullableText(o.findings),
+    scheduled_at: nullableText(o.scheduled_at ?? o.scheduledAt),
+    completed_at: nullableText(o.completed_at ?? o.completedAt),
+    created_by: nullableText(o.created_by ?? o.createdBy),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SecSafetyInspection;
+};
+
+const normalizeSafetyHazard = (row: any, i: number): SecSafetyHazard => {
+  const o = asObject(row);
+  const hazardType = toText(o.hazard_type ?? o.hazardType);
+  const status = toText(o.status);
+  const severity = toText(o.severity);
+  return {
+    ...o,
+    id: toText(o.id) || `haz-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    title: toText(o.title),
+    hazard_type: (HAZARD_TYPES as readonly string[]).includes(hazardType) ? (hazardType as SecHazardType) : 'Other',
+    severity: (SEVERITIES as readonly string[]).includes(severity) ? (severity as SecPriority) : 'Medium',
+    status: (HAZARD_STATUSES as readonly string[]).includes(status) ? (status as SecHazardStatus) : 'Reported',
+    location: nullableText(o.location),
+    description: nullableText(o.description),
+    corrective_action: nullableText(o.corrective_action ?? o.correctiveAction),
+    reported_by: nullableText(o.reported_by ?? o.reportedBy),
+    assigned_to: nullableText(o.assigned_to ?? o.assignedTo),
+    inspection_id: nullableText(o.inspection_id ?? o.inspectionId),
+    identified_at: toText(o.identified_at ?? o.identifiedAt),
+    resolved_at: nullableText(o.resolved_at ?? o.resolvedAt),
+    created_by: nullableText(o.created_by ?? o.createdBy),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SecSafetyHazard;
+};
+
+const normalizeStaffRow = (row: any, i: number): SecStaff => {
+  const o = asObject(row);
+  return { ...o, id: toText(o.id) || `staff-${i}`, name: toText(o.name), role: toText(o.role) } as SecStaff;
+};
+
 // ── UI helpers ───────────────────────────────────────────────────────────
 
 const inputClass =
@@ -197,9 +272,9 @@ const HealthSafetyCoordination: React.FC = () => {
         fetchSecSafetyHazards(currentPropertyId),
         fetchSecStaff(currentPropertyId),
       ]);
-      setInspections(i);
-      setHazards(h);
-      setStaff(s);
+      setInspections(asArray(i).map((x, idx) => normalizeSafetyInspection(x, idx)));
+      setHazards(asArray(h).map((x, idx) => normalizeSafetyHazard(x, idx)));
+      setStaff(asArray(s).map((x, idx) => normalizeStaffRow(x, idx)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load health & safety data');
     } finally {
@@ -229,10 +304,10 @@ const HealthSafetyCoordination: React.FC = () => {
       const matchesStatus = inspFilterStatus === 'all' || i.status === inspFilterStatus;
       const matchesType = inspFilterType === 'all' || i.inspection_type === inspFilterType;
       const matchesSearch = !q ||
-        i.id.toLowerCase().includes(q) ||
-        i.title.toLowerCase().includes(q) ||
-        (i.area?.toLowerCase().includes(q) ?? false) ||
-        (i.inspector?.toLowerCase().includes(q) ?? false);
+        toText(i.id).toLowerCase().includes(q) ||
+        toText(i.title).toLowerCase().includes(q) ||
+        toText(i.area).toLowerCase().includes(q) ||
+        toText(i.inspector).toLowerCase().includes(q);
       return matchesStatus && matchesType && matchesSearch;
     });
   }, [inspections, inspFilterStatus, inspFilterType, inspSearch]);
@@ -244,10 +319,10 @@ const HealthSafetyCoordination: React.FC = () => {
       const matchesSeverity = hazFilterSeverity === 'all' || h.severity === hazFilterSeverity;
       const matchesType = hazFilterType === 'all' || h.hazard_type === hazFilterType;
       const matchesSearch = !q ||
-        h.id.toLowerCase().includes(q) ||
-        h.title.toLowerCase().includes(q) ||
-        (h.location?.toLowerCase().includes(q) ?? false) ||
-        (h.assigned_to?.toLowerCase().includes(q) ?? false);
+        toText(h.id).toLowerCase().includes(q) ||
+        toText(h.title).toLowerCase().includes(q) ||
+        toText(h.location).toLowerCase().includes(q) ||
+        toText(h.assigned_to).toLowerCase().includes(q);
       return matchesStatus && matchesSeverity && matchesType && matchesSearch;
     });
   }, [hazards, hazFilterStatus, hazFilterSeverity, hazFilterType, hazSearch]);
@@ -290,11 +365,12 @@ const HealthSafetyCoordination: React.FC = () => {
       };
       if (editingInsp) {
         const res = await updateSecSafetyInspection(editingInsp.id, payload);
-        setInspections(prev => prev.map(i => (i.id === editingInsp.id ? res.inspection : i)));
+        const updated = normalizeSafetyInspection(res?.inspection ?? res, 0);
+        setInspections(prev => (Array.isArray(prev) ? prev.map(i => (i.id === editingInsp.id ? updated : i)) : [updated]));
         addNotification(`Inspection ${editingInsp.id} updated`, 'task', 'Security');
       } else {
-        const created = await createSecSafetyInspection({ propertyId: currentPropertyId, ...payload });
-        setInspections(prev => [created, ...prev]);
+        const created = normalizeSafetyInspection(await createSecSafetyInspection({ propertyId: currentPropertyId, ...payload }), 0);
+        setInspections(prev => [created, ...(Array.isArray(prev) ? prev : [])]);
         addNotification(`Inspection scheduled — ${created.id}`, 'task', 'Security');
       }
       setShowInspForm(false);
@@ -310,7 +386,8 @@ const HealthSafetyCoordination: React.FC = () => {
     setActingOn(i.id);
     try {
       const res = await updateSecSafetyInspection(i.id, patch);
-      setInspections(prev => prev.map(x => (x.id === i.id ? res.inspection : x)));
+      const updated = normalizeSafetyInspection(res?.inspection ?? res, 0);
+      setInspections(prev => (Array.isArray(prev) ? prev.map(x => (x.id === i.id ? updated : x)) : [updated]));
       addNotification(toast || `Inspection ${i.id} updated`, 'task', 'Security');
     } catch (e: any) {
       addNotification(e?.message || 'Update failed', 'warning', 'Security');
@@ -329,12 +406,12 @@ const HealthSafetyCoordination: React.FC = () => {
     if (!completeInspTarget) return;
     setSubmitting(true);
     try {
-      const res = await updateSecSafetyInspection(completeInspTarget.id, {
+      const updated = normalizeSafetyInspection(await updateSecSafetyInspection(completeInspTarget.id, {
         status: 'Completed',
         result: inspResult,
         findings: inspFindings || null,
-      });
-      setInspections(prev => prev.map(x => (x.id === completeInspTarget.id ? res.inspection : x)));
+      }), 0);
+      setInspections(prev => (Array.isArray(prev) ? prev.map(x => (x.id === completeInspTarget.id ? updated : x)) : [updated]));
       addNotification(`Inspection ${completeInspTarget.id} completed — ${inspResult}`, 'task', 'Security');
       setCompleteInspTarget(null);
     } catch (e: any) {
@@ -349,7 +426,7 @@ const HealthSafetyCoordination: React.FC = () => {
     setActingOn(deleteInspTarget.id);
     try {
       await deleteSecSafetyInspection(deleteInspTarget.id);
-      setInspections(prev => prev.filter(i => i.id !== deleteInspTarget.id));
+      setInspections(prev => (Array.isArray(prev) ? prev.filter(i => i.id !== deleteInspTarget.id) : []));
       addNotification(`Inspection ${deleteInspTarget.id} removed`, 'task', 'Security');
       setDeleteInspTarget(null);
     } catch (e: any) {
@@ -403,12 +480,13 @@ const HealthSafetyCoordination: React.FC = () => {
       };
       if (editingHaz) {
         const res = await updateSecSafetyHazard(editingHaz.id, payload);
-        setHazards(prev => prev.map(h => (h.id === editingHaz.id ? res.hazard : h)));
-        if (hazDetail?.id === editingHaz.id) setHazDetail(res.hazard);
+        const updated = normalizeSafetyHazard(res?.hazard ?? res, 0);
+        setHazards(prev => (Array.isArray(prev) ? prev.map(h => (h.id === editingHaz.id ? updated : h)) : [updated]));
+        if (hazDetail?.id === editingHaz.id) setHazDetail(updated);
         addNotification(`Hazard ${editingHaz.id} updated`, 'task', 'Security');
       } else {
-        const created = await createSecSafetyHazard({ propertyId: currentPropertyId, ...payload });
-        setHazards(prev => [created, ...prev]);
+        const created = normalizeSafetyHazard(await createSecSafetyHazard({ propertyId: currentPropertyId, ...payload }), 0);
+        setHazards(prev => [created, ...(Array.isArray(prev) ? prev : [])]);
         addNotification(`Hazard reported — ${created.id}`, 'task', 'Security');
       }
       setShowHazForm(false);
@@ -424,8 +502,9 @@ const HealthSafetyCoordination: React.FC = () => {
     setActingOn(h.id);
     try {
       const res = await updateSecSafetyHazard(h.id, patch);
-      setHazards(prev => prev.map(x => (x.id === h.id ? res.hazard : x)));
-      if (hazDetail?.id === h.id) setHazDetail(res.hazard);
+      const updated = normalizeSafetyHazard(res?.hazard ?? res, 0);
+      setHazards(prev => (Array.isArray(prev) ? prev.map(x => (x.id === h.id ? updated : x)) : [updated]));
+      if (hazDetail?.id === h.id) setHazDetail(updated);
       addNotification(toast || `Hazard ${h.id} updated`, 'task', 'Security');
     } catch (e: any) {
       addNotification(e?.message || 'Update failed', 'warning', 'Security');
@@ -439,7 +518,7 @@ const HealthSafetyCoordination: React.FC = () => {
     setActingOn(deleteHazTarget.id);
     try {
       await deleteSecSafetyHazard(deleteHazTarget.id);
-      setHazards(prev => prev.filter(h => h.id !== deleteHazTarget.id));
+      setHazards(prev => (Array.isArray(prev) ? prev.filter(h => h.id !== deleteHazTarget.id) : []));
       if (hazDetail?.id === deleteHazTarget.id) setHazDetail(null);
       addNotification(`Hazard ${deleteHazTarget.id} removed`, 'task', 'Security');
       setDeleteHazTarget(null);
@@ -553,13 +632,13 @@ const HealthSafetyCoordination: React.FC = () => {
                       <ClipboardCheck className={`w-4 h-4 ${i.result === 'Fail' ? 'text-red-500' : 'text-[var(--color-accent-operations)]'}`} />
                     </div>
                     <div className="min-w-0">
-                      <p className="font-medium text-slate-900 dark:text-white">{i.title}</p>
-                      <p className="text-[10px] text-slate-400 font-mono">{i.id}</p>
+                      <p className="font-medium text-slate-900 dark:text-white">{toText(i.title)}</p>
+                      <p className="text-[10px] text-slate-400 font-mono">{toText(i.id)}</p>
                     </div>
                   </div>,
-                  <Badge tone="neutral">{i.inspection_type}</Badge>,
-                  <span className="text-xs flex items-center gap-1"><MapPin size={11} className="text-slate-400" />{i.area || '—'}</span>,
-                  <span className="text-xs flex items-center gap-1"><User size={11} className="text-slate-400" />{i.inspector || '—'}</span>,
+                  <Badge tone="neutral">{toText(i.inspection_type)}</Badge>,
+                  <span className="text-xs flex items-center gap-1"><MapPin size={11} className="text-slate-400" />{toText(i.area) || '—'}</span>,
+                  <span className="text-xs flex items-center gap-1"><User size={11} className="text-slate-400" />{toText(i.inspector) || '—'}</span>,
                   <span className="text-xs text-slate-500 flex items-center gap-1"><CalendarClock size={11} />{fmtDateTime(i.scheduled_at)}</span>,
                   <div className="inline-flex items-center gap-2">
                     <select
@@ -576,7 +655,7 @@ const HealthSafetyCoordination: React.FC = () => {
                       </button>
                     )}
                   </div>,
-                  i.result ? <Badge tone={RESULT_TONE[i.result]}>{i.result}</Badge> : <span className="text-xs text-slate-400">—</span>,
+                  i.result ? <Badge tone={RESULT_TONE[i.result] || 'neutral'}>{toText(i.result)}</Badge> : <span className="text-xs text-slate-400">—</span>,
                   <div className="inline-flex gap-2">
                     <button onClick={() => openEditInspection(i)} disabled={actingOn === i.id} className="p-1 text-slate-400 hover:text-[var(--color-accent-operations)]" title="Edit"><Pencil className="w-4 h-4" /></button>
                     <button onClick={() => setDeleteInspTarget(i)} disabled={actingOn === i.id} className="p-1 text-slate-400 hover:text-[var(--color-danger)]" title="Delete">
@@ -641,12 +720,12 @@ const HealthSafetyCoordination: React.FC = () => {
                       <AlertTriangle className={`w-4 h-4 ${h.severity === 'Critical' ? 'text-red-500' : 'text-[var(--color-accent-operations)]'}`} />
                     </div>
                     <div className="min-w-0">
-                      <button onClick={() => setHazDetail(h)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{h.title}</button>
-                      <p className="text-[10px] text-slate-400 font-mono">{h.id}{h.inspection_id ? ` · via ${h.inspection_id}` : ''}</p>
+                      <button onClick={() => setHazDetail(h)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{toText(h.title)}</button>
+                      <p className="text-[10px] text-slate-400 font-mono">{toText(h.id)}{h.inspection_id ? ` · via ${toText(h.inspection_id)}` : ''}</p>
                     </div>
                   </div>,
-                  <Badge tone="neutral">{h.hazard_type}</Badge>,
-                  <Badge tone={SEVERITY_TONE[h.severity]}>{h.severity}</Badge>,
+                  <Badge tone="neutral">{toText(h.hazard_type)}</Badge>,
+                  <Badge tone={SEVERITY_TONE[h.severity] || 'neutral'}>{toText(h.severity)}</Badge>,
                   <select
                     value={h.status}
                     onChange={e => patchHazard(h, { status: e.target.value as SecHazardStatus }, `Hazard ${h.id} → ${e.target.value}`)}
@@ -655,8 +734,8 @@ const HealthSafetyCoordination: React.FC = () => {
                   >
                     {HAZARD_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
                   </select>,
-                  <span className="text-xs flex items-center gap-1"><MapPin size={11} className="text-slate-400" />{h.location || '—'}</span>,
-                  <span className="text-xs flex items-center gap-1"><User size={11} className="text-slate-400" />{h.assigned_to || '—'}</span>,
+                  <span className="text-xs flex items-center gap-1"><MapPin size={11} className="text-slate-400" />{toText(h.location) || '—'}</span>,
+                  <span className="text-xs flex items-center gap-1"><User size={11} className="text-slate-400" />{toText(h.assigned_to) || '—'}</span>,
                   <span className="text-xs text-slate-500 flex items-center gap-1"><Clock size={11} />{fmtDateTime(h.identified_at)}</span>,
                   <div className="inline-flex gap-2">
                     <button onClick={() => setHazDetail(h)} className="p-1 text-slate-400 hover:text-[var(--color-accent-operations)]" title="View"><Eye className="w-4 h-4" /></button>
@@ -680,8 +759,8 @@ const HealthSafetyCoordination: React.FC = () => {
         isOpen={showInspForm}
         onClose={() => { setShowInspForm(false); setEditingInsp(null); }}
         onConfirm={saveInspection}
-        title={editingInsp ? `Edit ${editingInsp.id}` : 'New Safety Inspection'}
-        subtitle={editingInsp ? editingInsp.title : 'Schedule a safety inspection'}
+        title={editingInsp ? `Edit ${toText(editingInsp.id)}` : 'New Safety Inspection'}
+        subtitle={editingInsp ? toText(editingInsp.title) : 'Schedule a safety inspection'}
         variant="form"
         loading={submitting}
         confirmLabel={editingInsp ? 'Save Changes' : 'Schedule Inspection'}
@@ -710,7 +789,7 @@ const HealthSafetyCoordination: React.FC = () => {
                 placeholder="Select or type inspector"
               />
               <datalist id="sec-inspectors">
-                {staff.map(s => <option key={s.id} value={s.name}>{s.role}</option>)}
+                {staff.map(s => <option key={toText(s.id)} value={toText(s.name)}>{toText(s.role)}</option>)}
               </datalist>
             </Field>
             <Field label="Scheduled At">
@@ -729,7 +808,7 @@ const HealthSafetyCoordination: React.FC = () => {
         onClose={() => setCompleteInspTarget(null)}
         onConfirm={submitCompleteInspection}
         title="Record Inspection Result"
-        subtitle={completeInspTarget ? `${completeInspTarget.id} — ${completeInspTarget.title}` : ''}
+        subtitle={completeInspTarget ? `${toText(completeInspTarget.id)} — ${toText(completeInspTarget.title)}` : ''}
         variant="form"
         loading={submitting}
         confirmLabel="Complete Inspection"
@@ -764,8 +843,8 @@ const HealthSafetyCoordination: React.FC = () => {
         isOpen={showHazForm}
         onClose={() => { setShowHazForm(false); setEditingHaz(null); }}
         onConfirm={saveHazard}
-        title={editingHaz ? `Edit ${editingHaz.id}` : 'Report Hazard'}
-        subtitle={editingHaz ? editingHaz.title : 'Log a safety hazard for corrective action'}
+        title={editingHaz ? `Edit ${toText(editingHaz.id)}` : 'Report Hazard'}
+        subtitle={editingHaz ? toText(editingHaz.title) : 'Log a safety hazard for corrective action'}
         variant="form"
         size="lg"
         loading={submitting}
@@ -797,7 +876,7 @@ const HealthSafetyCoordination: React.FC = () => {
             <Field label="Linked Inspection">
               <select className={inputClass} value={hazForm.inspectionId} onChange={e => setHazForm(f => ({ ...f, inspectionId: e.target.value }))}>
                 <option value="">None</option>
-                {inspections.map(i => <option key={i.id} value={i.id}>{i.id} — {i.title}</option>)}
+                {inspections.map(i => <option key={toText(i.id)} value={toText(i.id)}>{toText(i.id)} — {toText(i.title)}</option>)}
               </select>
             </Field>
           </div>
@@ -811,7 +890,7 @@ const HealthSafetyCoordination: React.FC = () => {
                 placeholder="Select or type reporter"
               />
               <datalist id="sec-hazard-reporters">
-                {staff.map(s => <option key={s.id} value={s.name}>{s.role}</option>)}
+                {staff.map(s => <option key={toText(s.id)} value={toText(s.name)}>{toText(s.role)}</option>)}
               </datalist>
             </Field>
             <Field label="Assigned To">
@@ -823,7 +902,7 @@ const HealthSafetyCoordination: React.FC = () => {
                 placeholder="Select or type assignee"
               />
               <datalist id="sec-hazard-assignees">
-                {staff.map(s => <option key={s.id} value={s.name}>{s.role}</option>)}
+                {staff.map(s => <option key={toText(s.id)} value={toText(s.name)}>{toText(s.role)}</option>)}
               </datalist>
             </Field>
           </div>
@@ -837,8 +916,8 @@ const HealthSafetyCoordination: React.FC = () => {
       <ModalSystem
         isOpen={!!hazDetail}
         onClose={() => setHazDetail(null)}
-        title={hazDetail ? `Hazard ${hazDetail.id}` : 'Hazard Detail'}
-        subtitle={hazDetail ? `${hazDetail.title} · ${hazDetail.hazard_type}` : ''}
+        title={hazDetail ? `Hazard ${toText(hazDetail.id)}` : 'Hazard Detail'}
+        subtitle={hazDetail ? `${toText(hazDetail.title)} · ${toText(hazDetail.hazard_type)}` : ''}
         variant="info"
         size="lg"
         showFooter={false}
@@ -848,23 +927,23 @@ const HealthSafetyCoordination: React.FC = () => {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Status</p>
-                <Badge tone={HAZARD_STATUS_TONE[hazDetail.status]}>{hazDetail.status}</Badge>
+                <Badge tone={HAZARD_STATUS_TONE[hazDetail.status] || 'neutral'}>{toText(hazDetail.status)}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Severity</p>
-                <Badge tone={SEVERITY_TONE[hazDetail.severity]}>{hazDetail.severity}</Badge>
+                <Badge tone={SEVERITY_TONE[hazDetail.severity] || 'neutral'}>{toText(hazDetail.severity)}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Location</p>
-                <p className="text-slate-600 dark:text-slate-300 flex items-center gap-1"><MapPin size={11} />{hazDetail.location || '—'}</p>
+                <p className="text-slate-600 dark:text-slate-300 flex items-center gap-1"><MapPin size={11} />{toText(hazDetail.location) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Reported By</p>
-                <p className="text-slate-600 dark:text-slate-300 flex items-center gap-1"><User size={11} />{hazDetail.reported_by || '—'}</p>
+                <p className="text-slate-600 dark:text-slate-300 flex items-center gap-1"><User size={11} />{toText(hazDetail.reported_by) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Assigned To</p>
-                <p className="font-medium text-slate-900 dark:text-white flex items-center gap-1"><User size={11} />{hazDetail.assigned_to || '—'}</p>
+                <p className="font-medium text-slate-900 dark:text-white flex items-center gap-1"><User size={11} />{toText(hazDetail.assigned_to) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Identified</p>
@@ -876,18 +955,18 @@ const HealthSafetyCoordination: React.FC = () => {
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Linked Inspection</p>
-                <p className="text-slate-600 dark:text-slate-300 text-xs">{hazDetail.sec_safety_inspections?.title || hazDetail.inspection_id || '—'}</p>
+                <p className="text-slate-600 dark:text-slate-300 text-xs">{toText(asObject(hazDetail.sec_safety_inspections).title) || toText(hazDetail.inspection_id) || '—'}</p>
               </div>
-              {hazDetail.description && (
+              {toText(hazDetail.description) && (
                 <div className="col-span-2 sm:col-span-4">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Description</p>
-                  <p className="text-sm text-slate-600 dark:text-slate-300">{hazDetail.description}</p>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">{toText(hazDetail.description)}</p>
                 </div>
               )}
-              {hazDetail.corrective_action && (
+              {toText(hazDetail.corrective_action) && (
                 <div className="col-span-2 sm:col-span-4">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Corrective Action</p>
-                  <p className="text-sm text-slate-600 dark:text-slate-300">{hazDetail.corrective_action}</p>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">{toText(hazDetail.corrective_action)}</p>
                 </div>
               )}
             </div>
@@ -936,7 +1015,7 @@ const HealthSafetyCoordination: React.FC = () => {
         onClose={() => setDeleteInspTarget(null)}
         onConfirm={removeInspection}
         title="Remove Inspection"
-        subtitle={deleteInspTarget ? `Permanently remove inspection ${deleteInspTarget.id} (${deleteInspTarget.title})? Linked hazards are kept.` : ''}
+        subtitle={deleteInspTarget ? `Permanently remove inspection ${toText(deleteInspTarget.id)} (${toText(deleteInspTarget.title)})? Linked hazards are kept.` : ''}
         variant="confirm"
         loading={actingOn === deleteInspTarget?.id}
         confirmLabel="Remove"
@@ -949,7 +1028,7 @@ const HealthSafetyCoordination: React.FC = () => {
         onClose={() => setDeleteHazTarget(null)}
         onConfirm={removeHazard}
         title="Remove Hazard"
-        subtitle={deleteHazTarget ? `Permanently remove hazard ${deleteHazTarget.id} (${deleteHazTarget.title})?` : ''}
+        subtitle={deleteHazTarget ? `Permanently remove hazard ${toText(deleteHazTarget.id)} (${toText(deleteHazTarget.title)})?` : ''}
         variant="confirm"
         loading={actingOn === deleteHazTarget?.id}
         confirmLabel="Remove"

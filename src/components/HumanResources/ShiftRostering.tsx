@@ -105,6 +105,142 @@ const SHIFT_OPTIONS = ['Off', 'Morning', 'Evening', 'Night', 'Split Shift', 'Fle
 
 const SWAP_TONE: Record<string, statusTone.StatusTone> = { Pending: 'warning', Approved: 'success', Rejected: 'danger' };
 
+const SWAP_STATUSES = ['Pending', 'Approved', 'Rejected'] as const;
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const key of ['data', 'items', 'records', 'rows', 'results', 'types', 'templates', 'swaps', 'roster', 'employees', 'shifts']) {
+      if (Array.isArray(v[key])) return v[key];
+    }
+    for (const key of Object.keys(v)) {
+      if (Array.isArray(v[key])) return v[key];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s === '' ? null : s;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const bool = (v: any, fallback = false): boolean =>
+  v == null ? fallback : (v === true || v === 'true' || v === 1 || v === '1');
+
+const toTextArray = (v: any): string[] => {
+  if (typeof v === 'string') return v.split(',').map((s) => s.trim()).filter(Boolean);
+  return asArray(v).map(toText).filter(Boolean);
+};
+
+const pickEnum = (v: any, allowed: readonly string[], fallback: string): string => {
+  const s = toText(v).toLowerCase();
+  const match = allowed.find((a) => a.toLowerCase() === s);
+  return match || fallback;
+};
+
+const nestedText = (v: any, ...keys: string[]): string => {
+  const o = asObject(v);
+  for (const key of keys) {
+    const value = o[key];
+    const direct = toText(value);
+    if (direct) return direct;
+    const nested = asObject(value);
+    const name = toText(nested.name ?? nested.label ?? nested.title);
+    if (name) return name;
+  }
+  return '';
+};
+
+const normalizeStats = (v: any): Stats => {
+  const o = asObject(v);
+  return {
+    scheduledThisWeek: num(o.scheduledThisWeek ?? o.scheduled_this_week),
+    shiftChanges: num(o.shiftChanges ?? o.shift_changes),
+    openShifts: num(o.openShifts ?? o.open_shifts),
+    coverageRate: num(o.coverageRate ?? o.coverage_rate),
+  };
+};
+
+const normalizeShiftType = (v: any, i = 0): ShiftType => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `shift-type-${i}`,
+    name: toText(o.name ?? o.label ?? o.title) || `Shift ${i + 1}`,
+    start_time: nullableText(o.start_time ?? o.startTime),
+    end_time: nullableText(o.end_time ?? o.endTime),
+    color: toText(o.color) || 'bg-slate-200',
+    is_active: bool(o.is_active ?? o.isActive, true),
+  } as ShiftType;
+};
+
+const normalizeTemplate = (v: any, i = 0): ShiftTemplate => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `template-${i}`,
+    name: toText(o.name ?? o.title) || 'Untitled Template',
+    description: nullableText(o.description),
+    departments: toTextArray(o.departments),
+    is_active: bool(o.is_active ?? o.isActive, true),
+  } as ShiftTemplate;
+};
+
+const normalizeSwap = (v: any, i = 0): SwapRequest => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `swap-${i}`,
+    employee_id: toText(o.employee_id ?? o.employeeId) || 'unknown',
+    employee_name: toText(o.employee_name ?? o.employeeName) || nestedText(o.employee, 'name') || 'Unknown Employee',
+    current_shift: toText(o.current_shift ?? o.currentShift) || '—',
+    requested_shift: toText(o.requested_shift ?? o.requestedShift) || '—',
+    reason: nullableText(o.reason),
+    status: pickEnum(o.status, SWAP_STATUSES, 'Pending') as SwapRequest['status'],
+  } as SwapRequest;
+};
+
+const normalizeRosterEntry = (v: any, i = 0): RosterEntry => {
+  const o = asObject(v);
+  const employee = asObject(o.employee);
+  const shiftType = asObject(o.shift_type ?? o.shiftType);
+  return {
+    ...o,
+    id: toText(o.id) || `roster-${i}`,
+    employee_id: toText(o.employee_id ?? o.employeeId) || nestedText(employee, 'id') || 'unknown',
+    employee_name: toText(o.employee_name ?? o.employeeName) || nestedText(employee, 'name') || 'Unknown Employee',
+    department: nestedText(o, 'department') || nestedText(employee, 'department') || 'General',
+    roster_date: toText(o.roster_date ?? o.rosterDate ?? o.date),
+    shift: toText(o.shift) || nestedText(shiftType, 'name') || 'Off',
+    role: toText(o.role ?? o.position) || '—',
+    is_published: bool(o.is_published ?? o.isPublished),
+    shift_type_id: nullableText(o.shift_type_id ?? o.shiftTypeId),
+  } as RosterEntry;
+};
+
+const normalizeEmployeeOption = (v: any, i = 0): EmployeeOption => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `employee-${i}`,
+    name: toText(o.name ?? o.full_name ?? o.fullName) || 'Unknown Employee',
+    department: nestedText(o, 'department') || 'General',
+    position: nestedText(o, 'position') || '—',
+    employee_number: toText(o.employee_number ?? o.employeeNumber ?? o.id) || `EMP-${i + 1}`,
+  } as EmployeeOption;
+};
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -130,6 +266,7 @@ function LoadingRow() {
 
 function addDays(iso: string, days: number): string {
   const d = new Date(iso + 'T00:00:00');
+  if (Number.isNaN(d.getTime())) return iso;
   d.setDate(d.getDate() + days);
   return d.toISOString().slice(0, 10);
 }
@@ -139,7 +276,9 @@ function weekDates(start: string) {
 }
 
 function dayName(iso: string) {
-  return new Date(iso + 'T00:00:00').toLocaleDateString(undefined, { weekday: 'long' });
+  const d = new Date(iso + 'T00:00:00');
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString(undefined, { weekday: 'long' });
 }
 
 function initials(name: string) {
@@ -179,7 +318,7 @@ const ShiftRostering = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/shifts/statistics/${currentPropertyId}/${weekStart}`, { headers: authHeaders() });
-      if (res.ok) setStats(await res.json());
+      if (res.ok) setStats(normalizeStats(await res.json()));
     } catch { /* non-fatal */ }
   }, [currentPropertyId, weekStart]);
 
@@ -187,7 +326,7 @@ const ShiftRostering = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/shifts/types/${currentPropertyId}?active=true`, { headers: authHeaders() });
-      if (res.ok) setShiftTypes(((await res.json()) as { types: ShiftType[] }).types || []);
+      if (res.ok) setShiftTypes(asArray(await res.json()).map((t, i) => normalizeShiftType(t, i)));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -195,7 +334,7 @@ const ShiftRostering = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/shifts/templates/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setTemplates(((await res.json()) as { templates: ShiftTemplate[] }).templates || []);
+      if (res.ok) setTemplates(asArray(await res.json()).map((t, i) => normalizeTemplate(t, i)));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -204,7 +343,7 @@ const ShiftRostering = () => {
     try {
       const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
       const res = await fetch(`/api/hr-portal/shifts/swaps/${currentPropertyId}${qs}`, { headers: authHeaders() });
-      if (res.ok) setSwaps(((await res.json()) as { swaps: SwapRequest[] }).swaps || []);
+      if (res.ok) setSwaps(asArray(await res.json()).map((s, i) => normalizeSwap(s, i)));
     } catch { /* non-fatal */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPropertyId, search]);
@@ -214,7 +353,7 @@ const ShiftRostering = () => {
     try {
       const qs = department !== 'All' ? `?department=${encodeURIComponent(department)}` : '';
       const res = await fetch(`/api/hr-portal/shifts/roster/${currentPropertyId}/${weekStart}${qs}`, { headers: authHeaders() });
-      if (res.ok) setRoster(((await res.json()) as { roster: RosterEntry[] }).roster || []);
+      if (res.ok) setRoster(asArray(await res.json()).map((r, i) => normalizeRosterEntry(r, i)));
     } catch { /* non-fatal */ }
   }, [currentPropertyId, weekStart, department]);
 
@@ -222,7 +361,7 @@ const ShiftRostering = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/shifts/employees/${currentPropertyId}${department !== 'All' ? `?department=${encodeURIComponent(department)}` : ''}`, { headers: authHeaders() });
-      if (res.ok) setEmployees(((await res.json()) as { employees: EmployeeOption[] }).employees || []);
+      if (res.ok) setEmployees(asArray(await res.json()).map((e, i) => normalizeEmployeeOption(e, i)));
     } catch { /* non-fatal */ }
   }, [currentPropertyId, department]);
 
@@ -265,8 +404,8 @@ const ShiftRostering = () => {
     try {
       const res = await fetch(`/api/hr-portal/shifts/roster/publish/${currentPropertyId}/${weekStart}`, { method: 'PUT', headers: authHeaders() });
       if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
-      const data = await res.json();
-      addNotification(`Published ${data.published} roster entries`, 'success', 'HR');
+      const data = asObject(await res.json());
+      addNotification(`Published ${num(data.published)} roster entries`, 'success', 'HR');
       fetchRoster(); fetchStats();
     } catch (e: any) { addNotification(e?.message || 'Failed to publish', 'danger', 'HR'); } finally { setSaving(false); }
   };

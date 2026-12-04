@@ -98,6 +98,59 @@ const CATEGORY_ORDER: ReportCategory[] = ['operational', 'staff', 'inventory', '
 
 const PERIODS: Period[] = ['Today', 'WTD', 'MTD', 'YTD', 'Custom'];
 
+// ── Response normalization helpers ─────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reports']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const REPORT_CATEGORIES: readonly ReportCategory[] = ['operational', 'staff', 'inventory', 'quality'];
+
+const normalizeReport = (r: any, i: number): Report => {
+  const o = asObject(r);
+  const category = toText(o.category ?? o.category_id).toLowerCase();
+  const status = toText(o.status);
+  const format = toText(o.format ?? o.export_format).toUpperCase();
+  return {
+    ...o,
+    id: toText(o.id ?? o.report_id) || `report-${i}`,
+    category: (REPORT_CATEGORIES as readonly string[]).includes(category) ? (category as ReportCategory) : 'operational',
+    name: toText(o.name ?? o.title ?? o.report_name) || `Report ${i + 1}`,
+    description: toText(o.description ?? o.desc),
+    last_run: o.last_run == null ? null : toText(o.last_run),
+    status: (ALL_STATUSES as readonly string[]).includes(status) ? (status as ReportStatus) : 'Ready',
+    format: (ALL_FORMATS as readonly string[]).includes(format) ? (format as ReportFormat) : 'PDF',
+    frequency: toText(o.frequency ?? o.schedule) || 'Manual',
+    updated_at: o.updated_at == null ? undefined : toText(o.updated_at),
+  } as Report;
+};
+
+const normalizeStats = (raw: any): ReportStats => {
+  const s = asObject(raw);
+  const byCat = asObject(s.byCategory ?? s.by_category);
+  const byCategory: Record<string, number> = {};
+  for (const [k, v] of Object.entries(byCat)) byCategory[toText(k)] = num(v);
+  return {
+    total: num(s.total), ready: num(s.ready), scheduled: num(s.scheduled), failed: num(s.failed),
+    byCategory,
+  };
+};
+
 function formatLastRun(iso: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -183,8 +236,8 @@ export default function HKReportsModule() {
   const apiGet = async (path: string) => {
     const r = await fetch(`${API}${path}`, { headers: { 'Content-Type': 'application/json' } });
     if (!r.ok) {
-      const err = await r.json().catch(() => ({}));
-      throw new Error(err.error || `Request failed (${r.status})`);
+      const err = asObject(await r.json().catch(() => ({})));
+      throw new Error(toText(err.error) || `Request failed (${r.status})`);
     }
     return r.json();
   };
@@ -192,8 +245,8 @@ export default function HKReportsModule() {
   const apiPost = async (path: string) => {
     const r = await fetch(`${API}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' } });
     if (!r.ok) {
-      const err = await r.json().catch(() => ({}));
-      throw new Error(err.error || `Request failed (${r.status})`);
+      const err = asObject(await r.json().catch(() => ({})));
+      throw new Error(toText(err.error) || `Request failed (${r.status})`);
     }
     return r.json();
   };
@@ -201,8 +254,8 @@ export default function HKReportsModule() {
   const apiPatch = async (path: string, body: any) => {
     const r = await fetch(`${API}${path}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) {
-      const err = await r.json().catch(() => ({}));
-      throw new Error(err.error || `Request failed (${r.status})`);
+      const err = asObject(await r.json().catch(() => ({})));
+      throw new Error(toText(err.error) || `Request failed (${r.status})`);
     }
     return r.json();
   };
@@ -211,9 +264,8 @@ export default function HKReportsModule() {
     setLoading(true);
     try {
       const [reports, s] = await Promise.all([apiGet(''), apiGet('/stats')]);
-      // Ensure reports is always an array
-      setAllReports(Array.isArray(reports) ? reports : []);
-      setStats(s as ReportStats);
+      setAllReports(asArray(reports).map(normalizeReport));
+      setStats(normalizeStats(s));
     } catch (e: any) {
       addNotification(e.message || 'Failed to load HK reports', 'warning', 'Housekeeping');
     } finally {
@@ -231,11 +283,11 @@ export default function HKReportsModule() {
     () =>
       (Array.isArray(allReports) ? allReports : [])
         .slice()
-        .sort((a, b) => a.id.localeCompare(b.id))
+        .sort((a, b) => toText(a.id).localeCompare(toText(b.id)))
         .filter(
           r =>
-            r.name.toLowerCase().includes(search.toLowerCase()) ||
-            r.description.toLowerCase().includes(search.toLowerCase()),
+            toText(r.name).toLowerCase().includes(search.toLowerCase()) ||
+            toText(r.description).toLowerCase().includes(search.toLowerCase()),
         ),
     [allReports, search],
   );
@@ -258,7 +310,7 @@ export default function HKReportsModule() {
     setRunningId(r.id);
     setAllReports(prev => prev.map(x => (x.id === r.id ? { ...x, status: 'Generating' } : x)));
     try {
-      const updated: Report = await apiPost(`/${encodeURIComponent(r.id)}/run`);
+      const updated = normalizeReport(await apiPost(`/${encodeURIComponent(r.id)}/run`), 0);
       setAllReports(prev => prev.map(x => (x.id === r.id ? updated : x)));
       setStats(prev =>
         prev
@@ -282,9 +334,9 @@ export default function HKReportsModule() {
   const runAll = async () => {
     setRunningAll(true);
     try {
-      const result = await apiPost('/run-all');
+      const result = asObject(await apiPost('/run-all'));
       await fetchAll();
-      addNotification(`${result.refreshed || 0} report(s) queued for refresh`, 'info', 'Housekeeping');
+      addNotification(`${num(result.refreshed ?? result.count)} report(s) queued for refresh`, 'info', 'Housekeeping');
     } catch (e: any) {
       addNotification(e.message || 'Failed to run all reports', 'warning', 'Housekeeping');
     } finally {

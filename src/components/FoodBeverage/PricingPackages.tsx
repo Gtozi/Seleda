@@ -205,6 +205,283 @@ interface SpecialOfferCostAnalysis {
   items: CostAnalysisItem[];
 }
 
+// ── API response normalization helpers ──────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'price_lists', 'priceLists', 'meal_plans', 'mealPlans', 'packages', 'promotions', 'special_offers', 'specialOffers', 'outlets', 'menu_items', 'menuItems']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableNum = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = typeof v === 'number' ? v : parseFloat(String(v));
+  return Number.isFinite(n) ? n : null;
+};
+
+const toTextArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(x => toText(x)).filter(Boolean);
+  if (typeof v === 'string') return v.split(',').map(s => s.trim()).filter(Boolean);
+  return [];
+};
+
+const coerceEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const t = toText(v);
+  return (allowed as readonly string[]).includes(t) ? (t as T) : fallback;
+};
+
+const PL_STATUSES = ['Active', 'Draft', 'Expired'] as const;
+const MP_STATUSES = ['Active', 'Inactive'] as const;
+const MP_TYPES = ['Room Only', 'Bed & Breakfast', 'Half Board', 'Full Board', 'All Inclusive'] as const;
+const PROMO_STATUSES = ['Active', 'Scheduled', 'Ended'] as const;
+const OFFER_STATUSES = ['Active', 'Expired'] as const;
+
+const normalizePriceListItem = (it: any, i: number) => {
+  const o = asObject(it);
+  return {
+    id: toText(o.id) || `pli-${i}`,
+    menu_item_id: nullableText(o.menu_item_id),
+    menu_item_name: nullableText(o.menu_item_name),
+    price: num(o.price),
+  };
+};
+
+const normalizePriceList = (p: any, i: number): PriceList => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `pl-${i}`,
+    name: toText(o.name),
+    outlet_id: nullableText(o.outlet_id),
+    outlet_name: nullableText(o.outlet_name),
+    currency: toText(o.currency) || 'USD',
+    effective_from: toText(o.effective_from),
+    effective_to: nullableText(o.effective_to),
+    status: coerceEnum(o.status, PL_STATUSES, 'Draft'),
+    description: nullableText(o.description),
+    item_count: num(o.item_count),
+    price_list_items: asArray(o.price_list_items ?? o.items).map(normalizePriceListItem),
+  } as PriceList;
+};
+
+const normalizeMealPlanMenuItem = (mi: any, i: number): MealPlanMenuItem => {
+  const o = asObject(mi);
+  return {
+    id: toText(o.id) || `mpmi-${i}`,
+    menu_item_id: nullableText(o.menu_item_id),
+    menu_item_name: toText(o.menu_item_name),
+    meal_period: toText(o.meal_period) || 'breakfast',
+    sort_order: num(o.sort_order, i),
+  };
+};
+
+const normalizeMealPlan = (m: any, i: number): MealPlan => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `mp-${i}`,
+    name: toText(o.name),
+    type: coerceEnum(o.type, MP_TYPES, 'Bed & Breakfast'),
+    adult_price: num(o.adult_price),
+    child_price: num(o.child_price),
+    includes: toTextArray(o.includes),
+    status: coerceEnum(o.status, MP_STATUSES, 'Active'),
+    description: nullableText(o.description),
+    menu_items: asArray(o.menu_items).map(normalizeMealPlanMenuItem),
+  } as MealPlan;
+};
+
+const normalizePackageMenuItem = (mi: any, i: number): PackageMenuItem => {
+  const o = asObject(mi);
+  return {
+    id: toText(o.id) || `pkmi-${i}`,
+    menu_item_id: nullableText(o.menu_item_id),
+    menu_item_name: toText(o.menu_item_name),
+    component_type: toText(o.component_type) || 'meal',
+    sort_order: num(o.sort_order, i),
+  };
+};
+
+const normalizePackageComponent = (c: any, i: number) => {
+  const o = asObject(c);
+  return {
+    id: toText(o.id) || `pkc-${i}`,
+    component_name: toText(o.component_name),
+    component_type: toText(o.component_type) || 'meal',
+    sort_order: num(o.sort_order, i),
+  };
+};
+
+const normalizePackageOutlet = (o2: any, i: number) => {
+  const o = asObject(o2);
+  return {
+    id: toText(o.id) || `pko-${i}`,
+    outlet_id: nullableText(o.outlet_id),
+    outlet_name: nullableText(o.outlet_name),
+  };
+};
+
+const normalizePackage = (p: any, i: number): Package => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `pkg-${i}`,
+    name: toText(o.name),
+    description: nullableText(o.description),
+    package_type: toText(o.package_type) || 'custom',
+    price_per_person: num(o.price_per_person),
+    min_covers: num(o.min_covers, 1),
+    status: coerceEnum(o.status, MP_STATUSES, 'Active'),
+    components: asArray(o.components).map(normalizePackageComponent),
+    outlets: asArray(o.outlets).map(normalizePackageOutlet),
+    menu_items: asArray(o.menu_items).map(normalizePackageMenuItem),
+  } as Package;
+};
+
+const normalizePromotion = (p: any, i: number): Promotion => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `promo-${i}`,
+    name: toText(o.name),
+    type: toText(o.type),
+    discount_description: toText(o.discount_description),
+    discount_value: nullableNum(o.discount_value),
+    discount_type: nullableText(o.discount_type),
+    schedule: nullableText(o.schedule),
+    start_date: nullableText(o.start_date),
+    end_date: nullableText(o.end_date),
+    channels: toTextArray(o.channels),
+    status: coerceEnum(o.status, PROMO_STATUSES, 'Active'),
+  } as Promotion;
+};
+
+const normalizeSpecialOfferMenuItem = (mi: any, i: number): SpecialOfferMenuItem => {
+  const o = asObject(mi);
+  return {
+    id: toText(o.id) || `som-${i}`,
+    menu_item_id: nullableText(o.menu_item_id),
+    menu_item_name: toText(o.menu_item_name),
+    course_type: toText(o.course_type) || 'meal',
+    sort_order: num(o.sort_order, i),
+  };
+};
+
+const normalizeSpecialOffer = (o2: any, i: number): SpecialOffer => {
+  const o = asObject(o2);
+  return {
+    ...o,
+    id: toText(o.id) || `so-${i}`,
+    name: toText(o.name),
+    description: nullableText(o.description),
+    outlet_id: nullableText(o.outlet_id),
+    outlet_name: nullableText(o.outlet_name),
+    valid_until: toText(o.valid_until),
+    status: coerceEnum(o.status, OFFER_STATUSES, 'Active'),
+    price: num(o.price),
+    menu_items: asArray(o.menu_items).map(normalizeSpecialOfferMenuItem),
+  } as SpecialOffer;
+};
+
+const normalizeOutlet = (o: any, i: number): Outlet => {
+  const r = asObject(o);
+  return { id: toText(r.id) || `outlet-${i}`, name: toText(r.name), type: toText(r.type) };
+};
+
+const normalizeMenuItemRef = (m: any, i: number): MenuItemRef => {
+  const o = asObject(m);
+  return {
+    id: toText(o.id) || `mi-${i}`,
+    name: toText(o.name),
+    item_code: nullableText(o.item_code),
+    selling_price: num(o.selling_price),
+  };
+};
+
+const normalizeCostItem = (it: any, i: number): CostAnalysisItem => {
+  const o = asObject(it);
+  return {
+    menu_item_id: nullableText(o.menu_item_id),
+    menu_item_name: toText(o.menu_item_name),
+    meal_period: nullableText(o.meal_period),
+    component_type: nullableText(o.component_type),
+    plate_cost: num(o.plate_cost),
+    selling_price: num(o.selling_price),
+    has_recipe: !!o.has_recipe,
+  };
+};
+
+const normalizeMealPlanCost = (mp: any, i: number): MealPlanCostAnalysis => {
+  const o = asObject(mp);
+  return {
+    id: toText(o.id) || `mpc-${i}`,
+    name: toText(o.name),
+    type: toText(o.type),
+    status: toText(o.status),
+    adult_price: num(o.adult_price),
+    child_price: num(o.child_price),
+    menu_item_count: num(o.menu_item_count),
+    total_cost: num(o.total_cost),
+    adult_margin: num(o.adult_margin),
+    adult_margin_pct: num(o.adult_margin_pct),
+    child_margin: num(o.child_margin),
+    child_margin_pct: num(o.child_margin_pct),
+    items: asArray(o.items).map(normalizeCostItem),
+  };
+};
+
+const normalizePackageCost = (p: any, i: number): PackageCostAnalysis => {
+  const o = asObject(p);
+  return {
+    id: toText(o.id) || `pc-${i}`,
+    name: toText(o.name),
+    package_type: toText(o.package_type),
+    status: toText(o.status),
+    price_per_person: num(o.price_per_person),
+    min_covers: num(o.min_covers, 1),
+    menu_item_count: num(o.menu_item_count),
+    total_cost: num(o.total_cost),
+    margin: num(o.margin),
+    margin_pct: num(o.margin_pct),
+    items: asArray(o.items).map(normalizeCostItem),
+  };
+};
+
+const normalizeOfferCost = (o2: any, i: number): SpecialOfferCostAnalysis => {
+  const o = asObject(o2);
+  return {
+    id: toText(o.id) || `soc-${i}`,
+    name: toText(o.name),
+    outlet_name: nullableText(o.outlet_name),
+    valid_until: toText(o.valid_until),
+    status: toText(o.status),
+    price: num(o.price),
+    menu_item_count: num(o.menu_item_count),
+    total_cost: num(o.total_cost),
+    margin: num(o.margin),
+    margin_pct: num(o.margin_pct),
+    items: asArray(o.items).map(normalizeCostItem),
+  };
+};
+
 const marginTone = (pct: number): 'success' | 'warning' | 'danger' =>
   pct >= 40 ? 'success' : pct >= 25 ? 'warning' : 'danger';
 
@@ -271,31 +548,31 @@ export default function PricingPackages() {
       ]);
       if (plRes.ok) {
         const data = await plRes.json();
-        setPriceLists(Array.isArray(data) ? data : []);
+        setPriceLists(asArray(data).map(normalizePriceList));
       }
       if (mpRes.ok) {
         const data = await mpRes.json();
-        setMealPlans(Array.isArray(data) ? data : []);
+        setMealPlans(asArray(data).map(normalizeMealPlan));
       }
       if (pkgRes.ok) {
         const data = await pkgRes.json();
-        setPackages(Array.isArray(data) ? data : []);
+        setPackages(asArray(data).map(normalizePackage));
       }
       if (promoRes.ok) {
         const data = await promoRes.json();
-        setPromotions(Array.isArray(data) ? data : []);
+        setPromotions(asArray(data).map(normalizePromotion));
       }
       if (soRes.ok) {
         const data = await soRes.json();
-        setSpecialOffers(Array.isArray(data) ? data : []);
+        setSpecialOffers(asArray(data).map(normalizeSpecialOffer));
       }
       if (olRes.ok) {
         const data = await olRes.json();
-        setOutlets(Array.isArray(data) ? data : []);
+        setOutlets(asArray(data).map(normalizeOutlet));
       }
       if (miRes.ok) {
         const data = await miRes.json();
-        setMenuItems(Array.isArray(data) ? data : []);
+        setMenuItems(asArray(data).map(normalizeMenuItemRef));
       }
     } catch (err) {
       console.error('Failed to fetch pricing data:', err);
@@ -317,15 +594,15 @@ export default function PricingPackages() {
       ]);
       if (mpcRes.ok) {
         const data = await mpcRes.json();
-        setMealPlanCosts(Array.isArray(data) ? data : []);
+        setMealPlanCosts(asArray(data).map(normalizeMealPlanCost));
       }
       if (pcRes.ok) {
         const data = await pcRes.json();
-        setPackageCosts(Array.isArray(data) ? data : []);
+        setPackageCosts(asArray(data).map(normalizePackageCost));
       }
       if (soRes.ok) {
         const data = await soRes.json();
-        setSpecialOfferCosts(Array.isArray(data) ? data : []);
+        setSpecialOfferCosts(asArray(data).map(normalizeOfferCost));
       }
     } catch (err) {
       console.error('Failed to fetch cost analysis:', err);

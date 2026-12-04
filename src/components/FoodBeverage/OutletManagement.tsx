@@ -65,6 +65,50 @@ const DAY_LABELS = {
   sunday: 'Sunday'
 };
 
+// ── Response-shape hardening helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'outlets']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any, d = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+};
+const OUTLET_TYPES = ['Restaurant', 'Bar', 'RoomService', 'Banquet', 'Minibar'] as const;
+const normalizeOutletType = (v: any): Outlet['type'] => {
+  const t = toText(v);
+  return (OUTLET_TYPES as readonly string[]).includes(t) ? t as Outlet['type'] : 'Restaurant';
+};
+const normalizeOutlet = (o: any, i: number): Outlet => {
+  const obj = asObject(o);
+  return {
+    ...obj,
+    id: toText(obj.id) || `outlet-${i}`,
+    name: toText(obj.name) || 'Outlet',
+    type: normalizeOutletType(obj.type),
+    operating_hours: obj.operating_hours && typeof obj.operating_hours === 'object' && !Array.isArray(obj.operating_hours) ? obj.operating_hours : null,
+    revenue_center_code: obj.revenue_center_code ?? null,
+    is_active: obj.is_active !== false,
+  } as Outlet;
+};
+const normalizeStatistics = (d: any): OutletStatistics => {
+  const o = asObject(d);
+  return {
+    totalOutlets: num(o.totalOutlets ?? o.total_outlets),
+    activeOutlets: num(o.activeOutlets ?? o.active_outlets),
+    outletTypes: num(o.outletTypes ?? o.outlet_types),
+    configuredOutlets: num(o.configuredOutlets ?? o.configured_outlets),
+  };
+};
+
 // Helper function to safely convert operating hours from DB to proper type
 function toOperatingHours(hours: Record<string, { open: string; close: string }> | null): OperatingHours {
   const defaultHours: OperatingHours = {
@@ -77,10 +121,14 @@ function toOperatingHours(hours: Record<string, { open: string; close: string }>
     sunday: { open: '07:00', close: '22:00' }
   };
 
-  if (!hours) return defaultHours;
+  if (!hours || typeof hours !== 'object' || Array.isArray(hours)) return defaultHours;
 
   return DAYS.reduce((acc, day) => {
-    acc[day] = hours[day] || { open: '07:00', close: '22:00' };
+    const entry = asObject((hours as any)[day]);
+    acc[day] = {
+      open: toText(entry.open) || '07:00',
+      close: toText(entry.close) || '22:00',
+    };
     return acc;
   }, {} as OperatingHours);
 }
@@ -124,8 +172,8 @@ export default function OutletManagement() {
     try {
       const response = await fetch('/api/food-beverage/outlets/statistics');
       if (!response.ok) throw new Error('Failed to fetch statistics');
-      const data = await response.json();
-      setStatistics(data);
+      const data = await response.json().catch(() => ({}));
+      setStatistics(normalizeStatistics(data?.data ?? data));
     } catch (error) {
       console.error('Error fetching statistics:', error);
     }
@@ -136,8 +184,8 @@ export default function OutletManagement() {
     try {
       const response = await fetch('/api/food-beverage/outlets');
       if (!response.ok) throw new Error('Failed to fetch outlets');
-      const data = await response.json();
-      setOutlets(data.data || data || []);
+      const data = await response.json().catch(() => ({}));
+      setOutlets(asArray(data?.data ?? data).map(normalizeOutlet));
       fetchStatistics();
     } catch (error) {
       console.error('Error fetching outlets:', error);
@@ -437,8 +485,8 @@ export default function OutletManagement() {
                       const matchesType = filterType === 'all' || outlet.type === filterType;
                       const matchesStatus = filterStatus === 'all' || (filterStatus === 'active' ? outlet.is_active : !outlet.is_active);
                       const matchesSearch = !filterSearch ||
-                        outlet.name.toLowerCase().includes(filterSearch.toLowerCase()) ||
-                        (outlet.revenue_center_code || '').toLowerCase().includes(filterSearch.toLowerCase());
+                        toText(outlet.name).toLowerCase().includes(filterSearch.toLowerCase()) ||
+                        toText(outlet.revenue_center_code).toLowerCase().includes(filterSearch.toLowerCase());
                       return matchesType && matchesStatus && matchesSearch;
                     })
                     .map((outlet) => (

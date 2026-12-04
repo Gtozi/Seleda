@@ -39,6 +39,44 @@ interface ThreadItem {
   senderName?: string | null;
 }
 
+// ── Response-safety helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reservations', 'messages', 'communications']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const fmtDateTime = (v: any): string => {
+  const t = toText(v);
+  const d = new Date(t);
+  return isNaN(d.getTime()) || !t ? '—' : d.toLocaleString();
+};
+const ts = (v: any): number => {
+  const t = +new Date(toText(v));
+  return isNaN(t) ? 0 : t;
+};
+
+const normalizeCommRow = (r: any, i: number): CommRow => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `msg-${i}`,
+    message: toText(o.message ?? o.content ?? o.body ?? o.text),
+    message_type: toText(o.message_type ?? o.messageType ?? o.type) || 'general',
+    status: toText(o.status) || 'sent',
+    reply: o.reply == null ? null : toText(o.reply),
+    replied_by: o.replied_by == null && o.repliedBy == null ? null : toText(o.replied_by ?? o.repliedBy),
+    replied_at: o.replied_at == null && o.repliedAt == null ? null : toText(o.replied_at ?? o.repliedAt),
+    created_at: toText(o.created_at ?? o.createdAt ?? o.timestamp),
+  } as CommRow;
+};
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -75,15 +113,16 @@ const MessagingCenterModule: React.FC<MessagingCenterModuleProps> = ({
         const res = await fetch(`/api/guest-portal/reservations/${encodeURIComponent(guestId)}`, {
           headers: authHeaders(), credentials: 'include',
         });
-        const payload = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(payload.error || `Failed to resolve stay (${res.status})`);
-        const list: any[] = payload.reservations || [];
+        const payload = asObject(await res.json().catch(() => ({})));
+        if (!res.ok) throw new Error(toText(payload.error) || `Failed to resolve stay (${res.status})`);
+        const list = asArray(payload.reservations ?? payload.data).map(asObject);
         const today = new Date().toISOString().slice(0, 10);
-        resvId = list.find(r => r.status === 'CheckedIn')?.id
-          || list.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(r.status)
-              && r.checkInDate <= today && r.checkOutDate >= today)[0]?.id
-          || list.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(r.status))
-              .sort((a, b) => a.checkInDate.localeCompare(b.checkInDate))[0]?.id;
+        resvId = toText(list.find(r => r.status === 'CheckedIn')?.id)
+          || toText(list.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(toText(r.status))
+              && toText(r.checkInDate ?? r.check_in_date) <= today && toText(r.checkOutDate ?? r.check_out_date) >= today)[0]?.id)
+          || toText(list.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(toText(r.status)))
+              .sort((a, b) => toText(a.checkInDate ?? a.check_in_date).localeCompare(toText(b.checkInDate ?? b.check_in_date)))[0]?.id);
+        resvId = resvId || undefined;
       }
 
       if (!resvId) {
@@ -97,9 +136,9 @@ const MessagingCenterModule: React.FC<MessagingCenterModuleProps> = ({
         headers: authHeaders(),
         credentials: 'include',
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Failed to load messages (${res.status})`);
-      setRows(payload.messages || []);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Failed to load messages (${res.status})`);
+      setRows(asArray(payload.messages ?? payload.data ?? payload.items ?? payload.communications).map(normalizeCommRow));
     } catch (e: any) {
       setError(e?.message || 'Failed to load messages');
     } finally {
@@ -127,7 +166,7 @@ const MessagingCenterModule: React.FC<MessagingCenterModuleProps> = ({
       });
     }
     return items;
-  }).sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+  }).sort((a, b) => ts(a.timestamp) - ts(b.timestamp));
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -148,8 +187,8 @@ const MessagingCenterModule: React.FC<MessagingCenterModuleProps> = ({
           message_type: 'Inquiry',
         }),
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Failed to send (${res.status})`);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Failed to send (${res.status})`);
       setNewMessage('');
       fetchThread();
     } catch (e: any) {
@@ -259,7 +298,7 @@ const MessagingCenterModule: React.FC<MessagingCenterModuleProps> = ({
                       message.sender === 'Guest' ? 'text-indigo-200' : 'text-slate-500 dark:text-slate-400'
                     }`}>
                       <Clock size={10} />
-                      <span>{new Date(message.timestamp).toLocaleString()}</span>
+                      <span>{fmtDateTime(message.timestamp)}</span>
                     </div>
                   </div>
                 </div>

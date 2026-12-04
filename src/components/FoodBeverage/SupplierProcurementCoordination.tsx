@@ -104,6 +104,129 @@ interface SupplierRequirement {
   last_order_date: string | null;
 }
 
+// ── API response normalization helpers ──────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'forecasts', 'requisitions', 'suppliers', 'outlets', 'ingredients']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const coerceEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const t = toText(v);
+  return (allowed as readonly string[]).includes(t) ? (t as T) : fallback;
+};
+
+const PRIO_VALUES = ['low', 'medium', 'high', 'urgent'] as const;
+const REQ_STATUS_VALUES = ['draft', 'submitted', 'approved', 'rejected', 'processing'] as const;
+const SUPPLIER_STATUS_VALUES = ['active', 'inactive', 'on-hold'] as const;
+
+const normalizeForecast = (f: any, i: number): ForecastDemand => {
+  const o = asObject(f);
+  return {
+    ...o,
+    id: toText(o.id) || `fc-${i}`,
+    period: toText(o.period),
+    outlet_id: toText(o.outlet_id),
+    menu_item_id: toText(o.menu_item_id),
+    predicted_quantity: num(o.predicted_quantity),
+    unit: toText(o.unit),
+    confidence: num(o.confidence),
+    created_at: toText(o.created_at),
+    fb_outlet_stock: num(o.fb_outlet_stock),
+    main_store_stock: num(o.main_store_stock),
+    total_available: num(o.total_available),
+    shortage: num(o.shortage),
+    requisition_id: nullableText(o.requisition_id),
+    requisition_status: nullableText(o.requisition_status),
+    supplier_order_id: nullableText(o.supplier_order_id),
+    supplier_order_status: nullableText(o.supplier_order_status),
+  } as ForecastDemand;
+};
+
+const normalizeRequisitionItem = (it: any, i: number): RequisitionItem => {
+  const o = asObject(it);
+  return {
+    ...o,
+    id: toText(o.id) || `ri-${i}`,
+    item_name: toText(o.item_name),
+    category: toText(o.category),
+    requested_quantity: num(o.requested_quantity),
+    unit: toText(o.unit),
+    estimated_unit_cost: num(o.estimated_unit_cost),
+    estimated_total: num(o.estimated_total),
+    required_by: toText(o.required_by),
+    reason: toText(o.reason),
+  } as RequisitionItem;
+};
+
+const normalizeRequisition = (r: any, i: number): PurchaseRequisition => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `req-${i}`,
+    requisition_number: toText(o.requisition_number),
+    requested_by: toText(o.requested_by),
+    request_date: toText(o.request_date),
+    department: toText(o.department),
+    priority: coerceEnum(o.priority, PRIO_VALUES, 'medium'),
+    status: coerceEnum(o.status, REQ_STATUS_VALUES, 'draft'),
+    items: asArray(o.items).map(normalizeRequisitionItem),
+    total_cost: num(o.total_cost),
+    notes: toText(o.notes),
+    supplier_order_id: nullableText(o.supplier_order_id),
+    supplier_order_number: nullableText(o.supplier_order_number),
+    supplier_order_status: nullableText(o.supplier_order_status),
+    supplier_name: nullableText(o.supplier_name),
+  } as PurchaseRequisition;
+};
+
+const normalizeSupplier = (s: any, i: number): SupplierRequirement => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `sup-${i}`,
+    supplier_id: toText(o.supplier_id),
+    supplier_name: toText(o.supplier_name),
+    category: toText(o.category),
+    item_name: toText(o.item_name),
+    minimum_order_qty: num(o.minimum_order_qty),
+    unit: toText(o.unit),
+    lead_time_days: num(o.lead_time_days),
+    payment_terms: toText(o.payment_terms),
+    status: coerceEnum(o.status, SUPPLIER_STATUS_VALUES, 'active'),
+    last_order_date: nullableText(o.last_order_date),
+  } as SupplierRequirement;
+};
+
+const normalizeStats = (v: any): { openRequisitions: number; pendingApproval: number; activeSuppliers: number; avgLeadTimeDays: number } => {
+  const o = asObject(v);
+  return {
+    openRequisitions: num(o.openRequisitions),
+    pendingApproval: num(o.pendingApproval),
+    activeSuppliers: num(o.activeSuppliers),
+    avgLeadTimeDays: num(o.avgLeadTimeDays),
+  };
+};
+
 export default function SupplierProcurementCoordination() {
   const { formatAmount, addNotification } = useERP();
   const [activeTab, setActiveTab] = useState<'forecast' | 'requisitions' | 'suppliers'>('forecast');
@@ -152,8 +275,8 @@ export default function SupplierProcurementCoordination() {
     try {
       const res = await fetch('/api/fb/outlets', { headers: authHeaders() });
       if (res.ok) {
-        const data = await res.json();
-        setOutlets((data || []).map((o: any) => ({ id: o.id, name: o.name })));
+        const data = await res.json().catch(() => null);
+        setOutlets(asArray(data).map((o: any, i: number) => ({ id: toText(o?.id) || `out-${i}`, name: toText(o?.name) })));
       }
     } catch (err) {
       console.error('Error fetching outlets:', err);
@@ -164,13 +287,13 @@ export default function SupplierProcurementCoordination() {
     try {
       const res = await fetch('/api/fb/ingredients', { headers: authHeaders() });
       if (res.ok) {
-        const data = await res.json();
-        setIngredients((data || []).map((i: any) => ({
-          id: i.id,
-          name: i.name,
-          category: i.category,
-          unit_of_measure: i.unit_of_measure,
-          current_cost: Number(i.current_cost || 0),
+        const data = await res.json().catch(() => null);
+        setIngredients(asArray(data).map((i: any) => ({
+          id: toText(i?.id),
+          name: toText(i?.name),
+          category: toText(i?.category),
+          unit_of_measure: toText(i?.unit_of_measure),
+          current_cost: num(i?.current_cost),
         })));
       }
     } catch (err) {
@@ -181,7 +304,7 @@ export default function SupplierProcurementCoordination() {
   const fetchStats = async () => {
     try {
       const res = await fetch('/api/fb/procurement-coordination/stats', { headers: authHeaders() });
-      if (res.ok) setStatsData(await res.json());
+      if (res.ok) setStatsData(normalizeStats(await res.json().catch(() => null)));
     } catch (err) {
       console.error('Error fetching stats:', err);
     }
@@ -191,7 +314,7 @@ export default function SupplierProcurementCoordination() {
     try {
       const url = `/api/fb/procurement-coordination/requisitions${reqStatusFilter !== 'all' ? `?status=${mapFilterToPoStatus(reqStatusFilter)}` : ''}`;
       const res = await fetch(url, { headers: authHeaders() });
-      if (res.ok) setRequisitions(await res.json());
+      if (res.ok) setRequisitions(asArray(await res.json().catch(() => null)).map(normalizeRequisition));
     } catch (err) {
       console.error('Error fetching requisitions:', err);
     }
@@ -205,9 +328,9 @@ export default function SupplierProcurementCoordination() {
         fetch('/api/fb/procurement-coordination/requisitions', { headers: authHeaders() }),
         fetch('/api/fb/procurement-coordination/suppliers', { headers: authHeaders() }),
       ]);
-      if (fcRes.ok) setForecasts(await fcRes.json());
-      if (reqRes.ok) setRequisitions(await reqRes.json());
-      if (supRes.ok) setSuppliers(await supRes.json());
+      if (fcRes.ok) setForecasts(asArray(await fcRes.json().catch(() => null)).map(normalizeForecast));
+      if (reqRes.ok) setRequisitions(asArray(await reqRes.json().catch(() => null)).map(normalizeRequisition));
+      if (supRes.ok) setSuppliers(asArray(await supRes.json().catch(() => null)).map(normalizeSupplier));
       await fetchStats();
     } catch (error) {
       addNotification('Failed to load procurement data', 'warning', 'F&B');
@@ -251,8 +374,8 @@ export default function SupplierProcurementCoordination() {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || 'Failed to create requisition');
       }
-      const data = await res.json();
-      addNotification(`Purchase requisition ${data.po_number} submitted to Procurement`, 'success', 'F&B');
+      const data = await res.json().catch(() => null);
+      addNotification(`Purchase requisition ${toText(asObject(data).po_number) || 'created'} submitted to Procurement`, 'success', 'F&B');
       setShowRequisitionModal(false);
       setRequisitionForm({ outletId: '', supplierId: '', priority: 'medium', notes: '', items: [] });
       fetchData();

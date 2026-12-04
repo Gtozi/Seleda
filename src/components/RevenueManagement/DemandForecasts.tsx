@@ -61,6 +61,61 @@ interface AccuracySnapshot {
   snapshot_date: string;
 }
 
+// ── API normalization helpers (malformed/null-safe) ──
+const ARR_KEYS = ['data', 'items', 'records', 'rows', 'results', 'list', 'payload', 'forecasts', 'forecast', 'factors', 'accuracy', 'demandFactors', 'channels', 'rates', 'competitors', 'segments', 'restrictions', 'recommendations', 'scenarios', 'pickup', 'pace'];
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') for (const k of ARR_KEYS) if (Array.isArray(v[k])) return v[k];
+  return [];
+};
+const asObject = (v: any): Record<string, any> => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const nullableText = (v: any): string | null => { const t = toText(v).trim(); return t === '' ? null : t; };
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const enumVal = (v: any, allowed: readonly string[], dflt: string): string => { const t = toText(v); return (allowed as readonly string[]).includes(t) ? t : dflt; };
+const fmtDate = (v: any): string => { if (v == null || v === '') return '—'; const d = new Date(v); if (Number.isNaN(d.getTime())) return toText(v) || '—'; return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }); };
+
+const DEMAND_LEVELS = ['high', 'medium', 'low'] as const;
+const IMPACTS = ['positive', 'neutral', 'negative'] as const;
+const ACCURACY_PERIODS = ['7d', '30d', '90d'] as const;
+
+const normalizeForecast = (f: any, i: number): ForecastRow => {
+  const o = asObject(f);
+  return {
+    ...o,
+    id: toText(o.id) || `forecast-${i}`,
+    forecast_date: toText(o.forecast_date ?? o.date ?? o.forecastDate),
+    room_type: toText(o.room_type ?? o.roomType),
+    occupancy: num(o.occupancy),
+    adr: num(o.adr),
+    revpar: num(o.revpar),
+    demand: enumVal(o.demand, DEMAND_LEVELS, 'medium') as ForecastRow['demand'],
+    confidence: num(o.confidence),
+  } as ForecastRow;
+};
+const normalizeFactor = (f: any, i: number): DemandFactor => {
+  const o = asObject(f);
+  return {
+    ...o,
+    id: toText(o.id) || `factor-${i}`,
+    factor: toText(o.factor ?? o.name ?? o.title),
+    impact: enumVal(o.impact, IMPACTS, 'neutral') as DemandFactor['impact'],
+    confidence: num(o.confidence),
+    description: nullableText(o.description),
+  } as DemandFactor;
+};
+const normalizeAccuracy = (a: any, i: number): AccuracySnapshot => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `accuracy-${i}`,
+    period: enumVal(o.period, ACCURACY_PERIODS, '30d') as AccuracySnapshot['period'],
+    accuracy: num(o.accuracy),
+    variance_pct: num(o.variance_pct ?? o.variance),
+    snapshot_date: toText(o.snapshot_date ?? o.date),
+  } as AccuracySnapshot;
+};
+
 // ── Helpers ─────────────────────────────────────────────────────────────
 const DEMAND_TONE: Record<string, StatusTone> = {
   high: 'success',
@@ -99,9 +154,9 @@ const DemandForecasts = () => {
         propertyId: currentPropertyId,
         query: { days: period, roomType: roomType === 'all' ? null : roomType },
       });
-      setForecasts(Array.isArray(json.data) ? json.data : []);
-      setFactors(Array.isArray(json.factors) ? json.factors : []);
-      setAccuracy(Array.isArray(json.accuracy) ? json.accuracy : []);
+      setForecasts(asArray(json?.data ?? json?.forecasts ?? json).map(normalizeForecast));
+      setFactors(asArray(json?.factors ?? json?.demandFactors ?? json).map(normalizeFactor));
+      setAccuracy(asArray(json?.accuracy ?? json).map(normalizeAccuracy));
     } catch (e: any) {
       setError(e.message || 'Failed to load forecasts');
     } finally {
@@ -116,7 +171,7 @@ const DemandForecasts = () => {
       return { avgOccupancy: 0, avgADR: 0, avgRevPAR: 0, avgConfidence: 0, highDemandDays: 0 };
     }
     const avg = (key: keyof ForecastRow) =>
-      Math.round(forecasts.reduce((sum, f) => sum + Number(f[key]), 0) / forecasts.length);
+      Math.round(forecasts.reduce((sum, f) => sum + num(f[key]), 0) / forecasts.length);
     return {
       avgOccupancy: avg('occupancy'),
       avgADR: avg('adr'),
@@ -279,7 +334,7 @@ const ForecastRowItem = ({ forecast: f }: { forecast: ForecastRow }) => (
       <Calendar className="w-5 h-5 text-slate-600 dark:text-slate-400" />
       <div>
         <p className="font-medium text-slate-900 dark:text-white">
-          {new Date(f.forecast_date).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}
+          {fmtDate(f.forecast_date)}
         </p>
         <Badge tone={DEMAND_TONE[f.demand] || 'neutral'}>{f.demand} demand</Badge>
       </div>

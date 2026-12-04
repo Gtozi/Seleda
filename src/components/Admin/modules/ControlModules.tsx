@@ -8,6 +8,7 @@ import { SectionCard } from '../../FrontOffice/ui';
 import { button } from '../../FrontOffice/brandTheme';
 import UnifiedDocumentTemplate from '../../Shared/UnifiedDocumentTemplate';
 import { extractTemplateVariables } from '../../../services/documentTemplateService';
+import { asArray, asObject, toText, num } from '../shared/apiSafety';
 
 const yesNo = (key: string, label: string, def = true): ResourceField => ({ key, label, type: 'boolean', toggle: true, default: def });
 const count = (items: any[], pred: (i: any) => boolean) => items.filter(pred).length;
@@ -45,11 +46,13 @@ const useRoleOptions = (): RoleOption[] => {
       .then(j => {
         if (!alive || !j) return;
         const map = new Map<string, string>();
-        for (const r of j.roles || []) {
-          const v = String(r.name || '').trim();
+        for (const raw of asArray(asObject(j).roles ?? j)) {
+          const r = asObject(raw);
+          const v = toText(r.name).trim();
           if (!v) continue;
           const key = v.toLowerCase();
-          const lbl = r.display_name && r.display_name !== r.name ? String(r.display_name) : humanizeRole(v);
+          const dn = toText(r.display_name ?? r.displayName);
+          const lbl = dn && dn !== v ? dn : humanizeRole(v);
           if (!map.has(key)) map.set(key, lbl);
         }
         for (const v of FALLBACK_ROLES) if (!map.has(v)) map.set(v, humanizeRole(v));
@@ -171,7 +174,17 @@ type StepDraft = { name?: string; type?: string; role?: string; condition?: stri
 const parseSteps = (raw: any): StepDraft[] | null => {
   try {
     const v = typeof raw === 'string' ? JSON.parse(raw || '[]') : raw;
-    return Array.isArray(v) ? v : null;
+    if (!Array.isArray(v)) return null;
+    return v.map(s => {
+      const o = asObject(s);
+      return {
+        name: toText(o.name),
+        type: toText(o.type) || 'approval',
+        role: toText(o.role),
+        condition: toText(o.condition),
+        message: toText(o.message),
+      } as StepDraft;
+    });
   } catch { return null; }
 };
 
@@ -288,9 +301,9 @@ export const DepartmentsModule: React.FC<{ embedded?: boolean }> = ({ embedded }
     const loadExisting = async () => {
       try {
         const res = await fetch('/api/admin/control/departments', { headers: adminAuthHeaders() });
-        const json = await res.json();
-        if (res.ok && json.items) {
-          const codes = new Set<string>(json.items.map((d: any) => d.code));
+        const json = await res.json().catch(() => ({}));
+        if (res.ok) {
+          const codes = new Set<string>(asArray(asObject(json).items ?? json).map((d: any) => toText(asObject(d).code)).filter(Boolean));
           setSyncedDepartures(codes);
         }
       } catch (e) {
@@ -578,7 +591,7 @@ export const TemplatesModule: React.FC = () => {
 
   const previewVariables = previewDoc
     ? Object.fromEntries(
-        extractTemplateVariables(previewDoc.body || '').map(k => [k, SAMPLE_DOC_VARS[k] ?? `[${k}]`])
+        extractTemplateVariables(toText(previewDoc.body)).map(k => [k, SAMPLE_DOC_VARS[k] ?? `[${k}]`])
       )
     : {};
 
@@ -632,10 +645,10 @@ export const TemplatesModule: React.FC = () => {
           />
           {previewDoc && (
             <UnifiedDocumentTemplate
-              title={previewDoc.name || previewDoc.code}
-              docType={previewDoc.docType || 'general'}
-              referenceNumber={`PREVIEW-${previewDoc.code || 'DOC'}`}
-              body={previewDoc.body || ''}
+              title={toText(previewDoc.name) || toText(previewDoc.code)}
+              docType={toText(previewDoc.docType) || 'general'}
+              referenceNumber={`PREVIEW-${toText(previewDoc.code) || 'DOC'}`}
+              body={toText(previewDoc.body)}
               variables={previewVariables}
               signatoryName="Authorized Officer"
               signatoryTitle="Property Management"
@@ -816,7 +829,7 @@ export const LicensingModule: React.FC<{ embedded?: boolean }> = ({ embedded }) 
       { key: 'status', label: 'Status', type: 'select', default: 'active', options: ['active', 'expired', 'suspended'].map(v => ({ value: v, label: v })) },
       { key: 'modules', label: 'Licensed modules', type: 'list', table: false },
     ]}
-    stats={items => [{ label: 'Licences', value: items.length }, { label: 'Active', value: count(items, i => i.status === 'active') }, { label: 'Seats', value: items.reduce((a, i) => a + (i.seats || 0), 0) }]}
+    stats={items => [{ label: 'Licences', value: items.length }, { label: 'Active', value: count(items, i => i.status === 'active') }, { label: 'Seats', value: items.reduce((a, i) => a + num(i.seats, 0), 0) }]}
   />
 );
 

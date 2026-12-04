@@ -19,6 +19,87 @@ import { fetchFBKPIs, fetchOutletKPIs, fetchOutlets, type FBKPIs, type OutletKPI
 import { fetchSyncHealth, fetchSyncQueue } from '../../services/unifiedPOSSyncService';
 import { getPinStatus } from '../../services/managerPinService';
 
+// ── API response normalization helpers (null/malformed-safe) ──────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'outlets', 'kpis', 'queue', 'operations']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const bool = (v: any, fallback = false): boolean =>
+  typeof v === 'boolean' ? v : v == null ? fallback : ['true', '1', 'yes'].includes(toText(v).toLowerCase());
+
+const normalizeFBKPIs = (k: any): FBKPIs => {
+  const o = asObject(k);
+  return {
+    ...o,
+    totalRevenue: num(o.totalRevenue ?? o.total_revenue ?? o.revenue),
+    totalOrders: num(o.totalOrders ?? o.total_orders ?? o.orders),
+    averageCheck: num(o.averageCheck ?? o.average_check ?? o.avgCheck),
+    paidOrders: num(o.paidOrders ?? o.paid_orders),
+    voidOrders: num(o.voidOrders ?? o.void_orders),
+    voidRate: num(o.voidRate ?? o.void_rate),
+    totalWastageValue: num(o.totalWastageValue ?? o.total_wastage_value ?? o.wastage),
+    totalCOGS: num(o.totalCOGS ?? o.total_cogs ?? o.cogs),
+    foodCostPercent: num(o.foodCostPercent ?? o.food_cost_percent ?? o.foodCostPct),
+    period: asObject(o.period),
+  } as FBKPIs;
+};
+
+const normalizeOutletKPIs = (o2: any, i: number): OutletKPIs => {
+  const o = asObject(o2);
+  return {
+    ...o,
+    outletId: toText(o.outletId ?? o.outlet_id ?? o.id) || `outlet-${i}`,
+    outletName: toText(o.outletName ?? o.outlet_name ?? o.name),
+    outletType: toText(o.outletType ?? o.outlet_type ?? o.type),
+    totalRevenue: num(o.totalRevenue ?? o.total_revenue ?? o.revenue),
+    totalOrders: num(o.totalOrders ?? o.total_orders ?? o.orders),
+    averageCheck: num(o.averageCheck ?? o.average_check ?? o.avgCheck),
+  } as OutletKPIs;
+};
+
+const normalizeOutlet = (o2: any, i: number): Outlet => {
+  const o = asObject(o2);
+  return {
+    ...o,
+    id: toText(o.id) || `outlet-${i}`,
+    name: toText(o.name ?? o.outlet_name ?? o.label),
+    type: toText(o.type ?? o.outlet_type) || 'Restaurant',
+    is_active: bool(o.is_active ?? o.isActive ?? o.active, true),
+  } as Outlet;
+};
+
+const normalizeSyncQueueItem = (q: any, i: number): any => {
+  const o = asObject(q);
+  return {
+    ...o,
+    id: toText(o.id) || `sync-${i}`,
+    sync_status: toText(o.sync_status ?? o.status ?? o.syncStatus) || 'pending',
+    operation_type: toText(o.operation_type ?? o.operationType ?? o.type) || 'transaction',
+    transaction_id: toText(o.transaction_id ?? o.transactionId ?? o.txn_id),
+  };
+};
+
+const normalizePinStatus = (p: any): any => {
+  const o = asObject(p);
+  return { ...o, hasPin: bool(o.hasPin ?? o.has_pin ?? o.pin_set, false), pinSetAt: toText(o.pinSetAt ?? o.pin_set_at ?? o.set_at) };
+};
+
 type DashboardView = 'overview' | 'operations' | 'compliance';
 
 export default function FBDashboardRedesigned() {
@@ -47,21 +128,26 @@ export default function FBDashboardRedesigned() {
         fetchOutlets().catch(() => []),
       ]);
 
-      setKpis(kpiData);
-      setOutletKPIs(outletData);
-      setOutlets(outletsData);
+      setKpis(kpiData && typeof kpiData === 'object' ? normalizeFBKPIs(kpiData) : null);
+      setOutletKPIs(asArray(outletData).map(normalizeOutletKPIs));
+      setOutlets(asArray(outletsData).map(normalizeOutlet));
 
       fetchSyncHealth().then(data => {
-        const summary = data?.[0] || {};
+        const rows = asArray(data);
+        const summary = asObject(rows[0]);
+        const totalOps = num(summary.total_operations ?? summary.totalOperations);
+        const totalPending = num(summary.total_pending ?? summary.totalPending);
+        const totalFailed = num(summary.total_failed ?? summary.totalFailed);
+        const totalConflicts = num(summary.total_conflicts ?? summary.totalConflicts);
         setSyncHealth({
-          totalPending: summary.total_pending || 0,
-          totalSynced: summary.total_operations - summary.total_pending - summary.total_failed - summary.total_conflicts || 0,
-          totalFailed: summary.total_failed || 0,
-          totalConflicts: summary.total_conflicts || 0,
+          totalPending,
+          totalSynced: Math.max(0, totalOps - totalPending - totalFailed - totalConflicts),
+          totalFailed,
+          totalConflicts,
         });
       }).catch(() => {});
-      fetchSyncQueue(undefined, undefined, undefined, 5).then(data => setSyncQueue(data || [])).catch(() => {});
-      getPinStatus().then(setPinStatus).catch(() => {});
+      fetchSyncQueue(undefined, undefined, undefined, 5).then(data => setSyncQueue(asArray(data).map(normalizeSyncQueueItem))).catch(() => {});
+      getPinStatus().then(d => setPinStatus(normalizePinStatus(d))).catch(() => {});
     } catch (error) {
       console.error('Failed to load F&B dashboard:', error);
       addNotification('Failed to load dashboard data', 'error', 'F&B Dashboard');
@@ -83,8 +169,8 @@ export default function FBDashboardRedesigned() {
     ? outletKPIs
     : outletKPIs.filter(o => o.outletId === selectedOutletId);
 
-  const totalRevenue = filteredOutlets.reduce((sum, o) => sum + (o.totalRevenue || 0), 0) || kpis?.totalRevenue || 0;
-  const totalOrders = filteredOutlets.reduce((sum, o) => sum + (o.totalOrders || 0), 0) || kpis?.totalOrders || 0;
+  const totalRevenue = filteredOutlets.reduce((sum, o) => sum + num(o.totalRevenue, 0), 0) || num(kpis?.totalRevenue, 0);
+  const totalOrders = filteredOutlets.reduce((sum, o) => sum + num(o.totalOrders, 0), 0) || num(kpis?.totalOrders, 0);
   const avgCheck = totalOrders > 0 ? totalRevenue / totalOrders : 0;
 
   const salesData = [
@@ -454,7 +540,7 @@ export default function FBDashboardRedesigned() {
       {view === 'compliance' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-            <ComplianceCard icon={Shield} title="Manager PIN" status={pinStatus?.hasPin ? 'active' : 'not_set'} detail={pinStatus?.hasPin ? `Set ${pinStatus.pinSetAt ? new Date(pinStatus.pinSetAt).toLocaleDateString() : ''}` : 'No PIN set'} color={pinStatus?.hasPin ? 'emerald' : 'amber'} />
+            <ComplianceCard icon={Shield} title="Manager PIN" status={pinStatus?.hasPin ? 'active' : 'not_set'} detail={pinStatus?.hasPin ? `Set ${(() => { const d = pinStatus.pinSetAt ? new Date(pinStatus.pinSetAt) : null; return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString() : ''; })()}` : 'No PIN set'} color={pinStatus?.hasPin ? 'emerald' : 'amber'} />
             <ComplianceCard icon={Wifi} title="POS Sync" status={syncHealth?.totalFailed > 0 ? 'warning' : 'active'} detail={`${syncHealth?.totalPending || 0} pending, ${syncHealth?.totalFailed || 0} failed`} color={syncHealth?.totalFailed > 0 ? 'rose' : 'emerald'} />
             <ComplianceCard icon={Printer} title="Printers" status="active" detail="0 offline" color="emerald" />
             <ComplianceCard icon={CreditCard} title="Payment Terminals" status="active" detail="0 offline" color="emerald" />

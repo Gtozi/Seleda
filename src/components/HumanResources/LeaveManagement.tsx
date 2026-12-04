@@ -72,6 +72,100 @@ function authHeaders(json = false): Record<string, string> {
   return headers;
 }
 
+// ── API response normalization helpers ──────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'requests', 'balances', 'employees', 'leave', 'rules', 'loans', 'cases', 'departments', 'positions', 'teams', 'approvals', 'roster', 'reviews', 'recruitment', 'runs', 'payslips', 'incidents', 'training', 'plans', 'history', 'sessions', 'probation', 'checklists', 'documents']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, d = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v));
+  return Number.isFinite(n) ? n : d;
+};
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], d: T): T => {
+  const t = toText(v);
+  return (allowed as readonly string[]).includes(t) ? (t as T) : d;
+};
+
+const LEAVE_REQUEST_STATUSES = ['Pending', 'Approved', 'Rejected'] as const;
+const LEAVE_TYPE_VALUES = ['Annual', 'Sick', 'Emergency', 'Paternity', 'Maternity', 'Compensatory', 'Unpaid'] as const;
+
+const normalizeLeaveRequest = (a: any, i: number): LeaveRequest => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `leave-${i}`,
+    employee_id: toText(o.employee_id ?? o.employeeId),
+    employee_name: toText(o.employee_name ?? o.employeeName ?? o.employee),
+    leave_type: pickEnum(o.leave_type ?? o.leaveType, LEAVE_TYPE_VALUES, 'Annual'),
+    start_date: toText(o.start_date ?? o.startDate),
+    end_date: toText(o.end_date ?? o.endDate),
+    days: num(o.days, 1),
+    reason: nullableText(o.reason),
+    status: pickEnum(o.status, LEAVE_REQUEST_STATUSES, 'Pending'),
+    reviewed_by: nullableText(o.reviewed_by ?? o.reviewedBy),
+    reviewed_at: nullableText(o.reviewed_at ?? o.reviewedAt),
+    created_at: toText(o.created_at ?? o.createdAt),
+    updated_at: toText(o.updated_at ?? o.updatedAt),
+  };
+};
+
+const normalizeLeaveBalance = (a: any, i: number): LeaveBalance => {
+  const o = asObject(a);
+  return {
+    ...o,
+    employee_id: toText(o.employee_id ?? o.employeeId),
+    employee_name: toText(o.employee_name ?? o.employeeName ?? o.employee),
+    department: toText(o.department),
+    leave_type: toText(o.leave_type ?? o.leaveType),
+    total_days: num(o.total_days ?? o.totalDays),
+    used_days: num(o.used_days ?? o.usedDays),
+  };
+};
+
+const normalizeEmployeeOption = (a: any, i: number): EmployeeOption => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `emp-${i}`,
+    name: toText(o.name),
+    department: toText(o.department),
+    position: toText(o.position),
+    employee_number: toText(o.employee_number ?? o.employeeNumber),
+  };
+};
+
+const normalizeStats = (v: any): Stats => {
+  const o = asObject(v);
+  return {
+    activeOnLeave: num(o.activeOnLeave ?? o.active_on_leave),
+    pendingApplications: num(o.pendingApplications ?? o.pending_applications),
+    sickLeaves: num(o.sickLeaves ?? o.sick_leaves),
+    leaveUtilization: num(o.leaveUtilization ?? o.leave_utilization),
+  };
+};
+
+const safeTime = (v: any): number => {
+  const t = new Date(toText(v)).getTime();
+  return Number.isNaN(t) ? 0 : t;
+};
+
 const inputCls = 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-850 border border-gray-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:ring-1 focus:ring-indigo-500 font-sans';
 
 function formatRange(start: string, end: string) {
@@ -95,7 +189,9 @@ function initials(name: string) {
 }
 
 function timeAgo(iso: string) {
-  const s = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  const ts = safeTime(iso);
+  if (!ts) return '—';
+  const s = Math.max(0, Math.floor((Date.now() - ts) / 1000));
   if (s < 60) return 'just now';
   const m = Math.floor(s / 60);
   if (m < 60) return `${m}m ago`;
@@ -103,7 +199,8 @@ function timeAgo(iso: string) {
   if (h < 24) return `${h}h ago`;
   const d = Math.floor(h / 24);
   if (d < 30) return `${d}d ago`;
-  return new Date(iso).toLocaleDateString();
+  const dt = new Date(ts);
+  return Number.isNaN(dt.getTime()) ? '—' : dt.toLocaleDateString();
 }
 
 const LeaveManagement = () => {
@@ -127,7 +224,7 @@ const LeaveManagement = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/leave/statistics/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setStats(await res.json());
+      if (res.ok) setStats(normalizeStats(await res.json()));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -138,7 +235,7 @@ const LeaveManagement = () => {
       if (statusFilter !== 'All') params.append('status', statusFilter);
       if (search.trim()) params.append('search', search.trim());
       const res = await fetch(`/api/hr-portal/leave/requests/${currentPropertyId}?${params.toString()}`, { headers: authHeaders() });
-      if (res.ok) setRequests(((await res.json()) as { requests: LeaveRequest[] }).requests || []);
+      if (res.ok) setRequests(asArray(await res.json()).map(normalizeLeaveRequest));
     } catch { /* non-fatal */ }
   }, [currentPropertyId, statusFilter, search]);
 
@@ -147,7 +244,7 @@ const LeaveManagement = () => {
     try {
       const dept = departmentFilter !== 'All' ? `/${encodeURIComponent(departmentFilter)}` : '';
       const res = await fetch(`/api/hr-portal/leave/balances/${currentPropertyId}${dept}`, { headers: authHeaders() });
-      if (res.ok) setBalances(((await res.json()) as { balances: LeaveBalance[] }).balances || []);
+      if (res.ok) setBalances(asArray(await res.json()).map(normalizeLeaveBalance));
     } catch { /* non-fatal */ }
   }, [currentPropertyId, departmentFilter]);
 
@@ -155,7 +252,7 @@ const LeaveManagement = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/leave/employees/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setEmployees(((await res.json()) as { employees: EmployeeOption[] }).employees || []);
+      if (res.ok) setEmployees(asArray(await res.json()).map(normalizeEmployeeOption));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -225,7 +322,7 @@ const LeaveManagement = () => {
         headers: authHeaders(true),
         body: JSON.stringify(body),
       });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(asObject(err).error || `Failed (${res.status})`); }
       addNotification('Leave request saved', 'success', 'HR');
       setModal(null); refresh();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'HR'); } finally { setSaving(false); }
@@ -235,7 +332,7 @@ const LeaveManagement = () => {
     setSaving(true);
     try {
       const res = await fetch(`/api/hr-portal/leave/requests/${r.id}/approve`, { method: 'PUT', headers: authHeaders(true), body: JSON.stringify({ status }) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(asObject(err).error || `Failed (${res.status})`); }
       addNotification(`Leave ${status.toLowerCase()}`, status === 'Approved' ? 'success' : 'danger', 'HR');
       refresh();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'HR'); } finally { setSaving(false); }
@@ -246,7 +343,7 @@ const LeaveManagement = () => {
     setSaving(true);
     try {
       const res = await fetch(`/api/hr-portal/leave/requests/${id}`, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(asObject(err).error || `Failed (${res.status})`); }
       addNotification('Leave request deleted', 'success', 'HR');
       refresh();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'HR'); } finally { setSaving(false); }
@@ -267,7 +364,7 @@ const LeaveManagement = () => {
   const history = useMemo(() => {
     return [...requests]
       .filter((r) => r.status !== 'Pending' || r.updated_at !== r.created_at)
-      .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
+      .sort((a, b) => safeTime(b.updated_at) - safeTime(a.updated_at))
       .slice(0, 8);
   }, [requests]);
 
@@ -373,7 +470,7 @@ const LeaveManagement = () => {
                             <span className="text-xs font-medium text-slate-400">days</span>
                           </div>
                         </td>
-                        <td className="px-6 py-4 text-center"><Badge tone={STATUS_TONE[r.status]}>{r.status}</Badge></td>
+                        <td className="px-6 py-4 text-center"><Badge tone={STATUS_TONE[r.status] ?? 'neutral'}>{r.status}</Badge></td>
                         <td className="px-6 py-4">
                           <div className="flex justify-center gap-2">
                             {r.status === 'Pending' && (
@@ -477,7 +574,7 @@ const LeaveManagement = () => {
                         </span>
                       </div>
                     </div>
-                    <Badge tone={STATUS_TONE[h.status]} className="shrink-0">{h.status}</Badge>
+                    <Badge tone={STATUS_TONE[h.status] ?? 'neutral'} className="shrink-0">{h.status}</Badge>
                   </div>
                 ))
               )}

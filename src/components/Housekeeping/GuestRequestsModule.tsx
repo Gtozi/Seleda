@@ -80,6 +80,22 @@ const PRIORITY_TONE: Record<'Normal' | 'Urgent', StatusTone> = {
   Urgent: 'danger',
 };
 
+// ── Response normalization helpers ─────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'requests', 'guest_requests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
 // ── Auth headers ───────────────────────────────────────────────────────
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
@@ -90,9 +106,10 @@ function authHeaders(json = false): Record<string, string> {
 }
 
 // Normalize a DB row (snake_case) into the module's camelCase contract.
-function shapeRequest(row: any): GuestRequest {
+function shapeRequest(rawRow: any, i = 0): GuestRequest {
+  const row = asObject(rawRow);
   // Map DB status to the 3-state UI contract.
-  const rawStatus = String(row.status || 'Open');
+  const rawStatus = toText(row.status || 'Open');
   let status: RequestStatus = 'Pending';
   if (rawStatus === 'In Progress' || rawStatus === 'assigned' || rawStatus === 'Acknowledged') {
     status = 'In Progress';
@@ -107,24 +124,26 @@ function shapeRequest(row: any): GuestRequest {
 
   // requestedAt: prefer submitted_at (ISO), format to time label.
   let requestedAt = '';
-  if (row.submitted_at) {
-    const d = new Date(row.submitted_at);
-    requestedAt = isNaN(d.getTime()) ? String(row.submitted_at) : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  } else if (row.created_at) {
-    const d = new Date(row.created_at);
-    requestedAt = isNaN(d.getTime()) ? String(row.created_at) : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const submittedAt = toText(row.submitted_at);
+  const createdAt = toText(row.created_at);
+  const dateSrc = submittedAt || createdAt;
+  if (dateSrc) {
+    const d = new Date(dateSrc);
+    requestedAt = isNaN(d.getTime()) ? dateSrc : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   }
 
+  const reqType = toText(row.request_type || row.type || 'Cleaning Request');
+
   return {
-    id: row.id,
-    type: (row.request_type || 'Cleaning Request') as RequestType,
-    room: row.room_number || '',
-    guest: row.guest_name || '',
-    qty: row.quantity ? Number(row.quantity) : undefined,
+    id: toText(row.id) || `hk-req-${i}`,
+    type: (ALL_TYPES as readonly string[]).includes(reqType) ? (reqType as RequestType) : 'Cleaning Request',
+    room: toText(row.room_number ?? row.room),
+    guest: toText(row.guest_name ?? row.guest),
+    qty: (() => { const n = Number(row.quantity); return row.quantity != null && row.quantity !== '' && Number.isFinite(n) ? n : undefined; })(),
     status,
     requestedAt,
     priority,
-    assignedTo: row.assigned_to || undefined,
+    assignedTo: toText(row.assigned_to ?? row.assignedTo) || undefined,
   };
 }
 
@@ -156,8 +175,8 @@ export default function GuestRequestsModule() {
       // Fetch HK-department requests from the shared guest_requests table.
       const res = await fetch('/api/front-office/guest-requests?department=HK', { headers: authHeaders() });
       if (!res.ok) throw new Error(`Failed to load guest requests (${res.status})`);
-      const data = await res.json();
-      const shaped = (data.requests || []).map(shapeRequest);
+      const data = await res.json().catch(() => ({}));
+      const shaped = asArray(asObject(data).requests ?? data).map(shapeRequest);
       setRequests(shaped);
     } catch (e: any) {
       setError(e?.message || 'Failed to load guest requests');
@@ -238,8 +257,8 @@ export default function GuestRequestsModule() {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `Failed to create (${res.status})`);
       }
-      const created = await res.json();
-      setRequests(prev => [shapeRequest(created), ...prev]);
+      const created = asObject(await res.json().catch(() => ({})));
+      setRequests(prev => [shapeRequest(asObject(created.request ?? created.request_data ?? created)), ...prev]);
       addNotification('Guest request logged', 'success', 'Housekeeping');
       setShowForm(false);
       setForm({ type: 'Extra Towels', room: '', guest: '', qty: '', priority: 'Normal' });

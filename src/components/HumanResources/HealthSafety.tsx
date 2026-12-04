@@ -119,6 +119,131 @@ function authHeaders(json = false): Record<string, string> {
   return headers;
 }
 
+// ── API response normalization helpers ──────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'incidents', 'training', 'exams', 'examinations', 'ppe', 'risks', 'risk_assessments', 'employees', 'applicants', 'candidates', 'attendance', 'leave', 'payroll', 'payslips', 'shifts', 'roster', 'documents', 'reviews', 'plans', 'mandatory', 'leadership', 'history', 'sessions', 'probation', 'checklists', 'cases', 'loans', 'contracts', 'departments', 'positions', 'teams', 'approvals', 'recruitment', 'requests', 'balances', 'rules', 'runs']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, d = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v));
+  return Number.isFinite(n) ? n : d;
+};
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], d: T): T => {
+  const t = toText(v);
+  return (allowed as readonly string[]).includes(t) ? (t as T) : d;
+};
+
+const SEVERITIES = ['Minor', 'Moderate', 'Major', 'Critical'] as const;
+const INCIDENT_STATUSES = ['Investigating', 'Closed', 'Open'] as const;
+const EXAM_STATUSES = ['Valid', 'Review Required', 'Expired'] as const;
+const HAZARD_LEVELS = ['Low', 'Medium', 'High'] as const;
+const PPE_STATUSES = ['Good', 'Fair', 'Low Stock', 'Out of Stock'] as const;
+const RISK_STATUSES = ['Valid', 'Review Required'] as const;
+
+const normalizeIncident = (a: any, i: number): Incident => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `incident-${i}`,
+    type: toText(o.type),
+    severity: pickEnum(o.severity, SEVERITIES, 'Minor'),
+    location: nullableText(o.location),
+    incident_date: nullableText(o.incident_date),
+    employee: nullableText(o.employee),
+    description: nullableText(o.description),
+    status: pickEnum(o.status, INCIDENT_STATUSES, 'Investigating'),
+    days_lost: num(o.days_lost),
+  };
+};
+
+const normalizeTraining = (a: any, i: number): SafetyTraining => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `training-${i}`,
+    name: toText(o.name),
+    training_type: toText(o.training_type ?? o.trainingType),
+    category: nullableText(o.category),
+    duration: nullableText(o.duration),
+    frequency: nullableText(o.frequency),
+    last_completed: nullableText(o.last_completed ?? o.lastCompleted),
+    next_due: nullableText(o.next_due ?? o.nextDue),
+    completion_rate: num(o.completion_rate ?? o.completionRate),
+    total_employees: num(o.total_employees ?? o.totalEmployees),
+    status: toText(o.status),
+  };
+};
+
+const normalizeExam = (a: any, i: number): MedicalExam => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `exam-${i}`,
+    employee: toText(o.employee),
+    exam_type: nullableText(o.exam_type ?? o.examType),
+    exam_date: nullableText(o.exam_date ?? o.examDate),
+    result: nullableText(o.result),
+    next_exam: nullableText(o.next_exam ?? o.nextExam),
+    status: pickEnum(o.status, EXAM_STATUSES, 'Valid'),
+  };
+};
+
+const normalizePpe = (a: any, i: number): PPE => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `ppe-${i}`,
+    item: toText(o.item),
+    category: nullableText(o.category),
+    total_issued: num(o.total_issued ?? o.totalIssued),
+    in_use: num(o.in_use ?? o.inUse),
+    needs_replacement: num(o.needs_replacement ?? o.needsReplacement),
+    last_inspection: nullableText(o.last_inspection ?? o.lastInspection),
+    status: toText(o.status),
+  };
+};
+
+const normalizeRisk = (a: any, i: number): RiskAssessment => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `risk-${i}`,
+    area: toText(o.area),
+    hazard_level: pickEnum(o.hazard_level ?? o.hazardLevel, HAZARD_LEVELS, 'Low'),
+    last_assessment: nullableText(o.last_assessment ?? o.lastAssessment),
+    next_assessment: nullableText(o.next_assessment ?? o.nextAssessment),
+    status: pickEnum(o.status, RISK_STATUSES, 'Valid'),
+    controls: num(o.controls),
+  };
+};
+
+const normalizeStats = (v: any): Stats => {
+  const o = asObject(v);
+  return {
+    ytdIncidents: num(o.ytdIncidents ?? o.ytd_incidents),
+    daysLost: num(o.daysLost ?? o.days_lost),
+    trainingCompliance: num(o.trainingCompliance ?? o.training_compliance),
+    medicalValid: num(o.medicalValid ?? o.medical_valid),
+  };
+};
+
 const inputCls = 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-850 border border-gray-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:ring-1 focus:ring-indigo-500 font-sans';
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -157,7 +282,7 @@ const HealthSafety = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/health/statistics/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setStats(await res.json());
+      if (res.ok) setStats(normalizeStats(await res.json()));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -165,7 +290,7 @@ const HealthSafety = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/health/incidents/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setIncidents(((await res.json()) as { incidents: Incident[] }).incidents || []);
+      if (res.ok) setIncidents(asArray(await res.json()).map(normalizeIncident));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -173,7 +298,7 @@ const HealthSafety = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/health/training/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setTraining(((await res.json()) as { training: SafetyTraining[] }).training || []);
+      if (res.ok) setTraining(asArray(await res.json()).map(normalizeTraining));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -181,7 +306,7 @@ const HealthSafety = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/health/exams/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setExams(((await res.json()) as { exams: MedicalExam[] }).exams || []);
+      if (res.ok) setExams(asArray(await res.json()).map(normalizeExam));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -189,7 +314,7 @@ const HealthSafety = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/health/ppe/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setPpe(((await res.json()) as { ppe: PPE[] }).ppe || []);
+      if (res.ok) setPpe(asArray(await res.json()).map(normalizePpe));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -197,7 +322,7 @@ const HealthSafety = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/health/risk/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setRisks(((await res.json()) as { risks: RiskAssessment[] }).risks || []);
+      if (res.ok) setRisks(asArray(await res.json()).map(normalizeRisk));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -254,7 +379,7 @@ const HealthSafety = () => {
       }
 
       const res = await fetch(endpoint, { method, headers: authHeaders(true), body: JSON.stringify(body) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(asObject(err).error || `Failed (${res.status})`); }
       addNotification('Saved', 'success', 'HR');
       setShowModal(false); refresh();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'HR'); } finally { setSaving(false); }
@@ -268,7 +393,7 @@ const HealthSafety = () => {
       const method = editingId ? 'PUT' : 'POST';
       const body = { propertyId: currentPropertyId, ...riskForm };
       const res = await fetch(endpoint, { method, headers: authHeaders(true), body: JSON.stringify(body) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(asObject(err).error || `Failed (${res.status})`); }
       addNotification('Risk saved', 'success', 'HR');
       setShowRisk(false); refresh();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'HR'); } finally { setSaving(false); }
@@ -286,7 +411,7 @@ const HealthSafety = () => {
       : `/api/hr-portal/health/risk/${id}`;
     try {
       const res = await fetch(endpoint, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(asObject(err).error || `Failed (${res.status})`); }
       addNotification('Deleted', 'success', 'HR');
       refresh();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'HR'); } finally { setSaving(false); }
@@ -376,12 +501,12 @@ const HealthSafety = () => {
                   {filteredIncidents.map((i) => (
                     <tr key={i.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors">
                       <td className="px-6 py-4 text-sm font-semibold text-slate-900 dark:text-white">{i.type}</td>
-                      <td className="px-6 py-4"><Badge tone={SEVERITY_TONE[i.severity]}>{i.severity}</Badge></td>
+                      <td className="px-6 py-4"><Badge tone={SEVERITY_TONE[i.severity] ?? 'neutral'}>{i.severity}</Badge></td>
                       <td className="px-6 py-4 text-sm font-medium text-slate-500">{i.location || '—'}</td>
                       <td className="px-6 py-4 text-xs font-bold text-slate-900 dark:text-white">{i.employee || '—'}</td>
                       <td className="px-6 py-4 text-sm font-medium text-slate-500">{i.incident_date || '—'}</td>
                       <td className="px-6 py-4 text-center text-xs font-bold text-slate-900 dark:text-white">{i.days_lost}</td>
-                      <td className="px-6 py-4 text-center"><Badge tone={INCIDENT_STATUS_TONE[i.status]}>{i.status}</Badge></td>
+                      <td className="px-6 py-4 text-center"><Badge tone={INCIDENT_STATUS_TONE[i.status] ?? 'neutral'}>{i.status}</Badge></td>
                       <td className="px-6 py-4">
                         <div className="flex justify-center gap-2">
                           <button onClick={() => openEdit('incidents', i)} className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition"><Pencil size={14} className="text-slate-400" /></button>
@@ -468,7 +593,7 @@ const HealthSafety = () => {
                       <td className="px-6 py-4 text-sm font-medium text-slate-500">{e.exam_date || '—'}</td>
                       <td className="px-6 py-4 text-sm font-medium text-slate-500">{e.next_exam || '—'}</td>
                       <td className="px-6 py-4 text-xs font-bold text-slate-900 dark:text-white">{e.result || '—'}</td>
-                      <td className="px-6 py-4 text-center"><Badge tone={EXAM_STATUS_TONE[e.status]}>{e.status}</Badge></td>
+                      <td className="px-6 py-4 text-center"><Badge tone={EXAM_STATUS_TONE[e.status] ?? 'neutral'}>{e.status}</Badge></td>
                       <td className="px-6 py-4"><div className="flex justify-center gap-2"><button onClick={() => openEdit('examinations', e)} className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition"><Pencil size={14} className="text-slate-400" /></button><button onClick={() => handleDelete('examinations', e.id)} className="p-1.5 hover:bg-rose-50 dark:hover:bg-rose-500/10 rounded-lg transition"><Trash2 size={14} className="text-rose-400" /></button></div></td>
                     </tr>
                   ))}
@@ -501,7 +626,7 @@ const HealthSafety = () => {
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
-                        <Badge tone={PPE_STATUS_TONE[p.status]}>{p.status}</Badge>
+                        <Badge tone={PPE_STATUS_TONE[p.status] ?? 'neutral'}>{p.status}</Badge>
                         <button onClick={() => openEdit('ppe', p)} className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition"><Pencil size={14} className="text-slate-400" /></button>
                         <button onClick={() => handleDelete('ppe', p.id)} className="p-1.5 hover:bg-rose-50 dark:hover:bg-rose-500/10 rounded-lg transition"><Trash2 size={14} className="text-rose-400" /></button>
                       </div>
@@ -539,7 +664,7 @@ const HealthSafety = () => {
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
-                        <Badge tone={HAZARD_TONE[r.hazard_level]}>{r.hazard_level}</Badge>
+                        <Badge tone={HAZARD_TONE[r.hazard_level] ?? 'neutral'}>{r.hazard_level}</Badge>
                         <button onClick={() => { setEditingId(r.id); setRiskForm({ area: r.area, hazardLevel: r.hazard_level, lastAssessment: r.last_assessment || '', nextAssessment: r.next_assessment || '', status: r.status, controls: r.controls }); setShowRisk(true); }} className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition"><Pencil size={14} className="text-slate-400" /></button>
                         <button onClick={() => handleDelete('risk', r.id)} className="p-1.5 hover:bg-rose-50 dark:hover:bg-rose-500/10 rounded-lg transition"><Trash2 size={14} className="text-rose-400" /></button>
                       </div>

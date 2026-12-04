@@ -16,6 +16,69 @@ type StopSell = { id: string; room_type: string; start_date: string; end_date: s
 
 type EditState = { type: 'limit' | 'allotment' | 'stop_sell'; data: any } | undefined;
 
+// ── API normalization helpers (malformed/null-safe) ──
+const ARR_KEYS = ['data', 'items', 'records', 'rows', 'results', 'list', 'payload', 'roomTypes', 'room_types', 'sellLimits', 'sell_limits', 'allotments', 'stopSellDates', 'stop_sell_dates', 'channels', 'rates', 'forecasts', 'competitors', 'segments', 'restrictions', 'recommendations', 'scenarios', 'pickup', 'pace'];
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') for (const k of ARR_KEYS) if (Array.isArray(v[k])) return v[k];
+  return [];
+};
+const asObject = (v: any): Record<string, any> => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const nullableText = (v: any): string | null => { const t = toText(v).trim(); return t === '' ? null : t; };
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const boolVal = (v: any, dflt = false): boolean => (v == null ? dflt : typeof v === 'boolean' ? v : v === 'true' || v === 1 || v === '1');
+
+const normalizeRoomType = (r: any, i: number): RoomType => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `room-${i}`,
+    name: toText(o.name ?? o.room_type ?? o.code),
+    total_rooms: num(o.total_rooms ?? o.totalRooms ?? o.rooms),
+    available: num(o.available),
+    sold: num(o.sold ?? o.occupied),
+    stop_sell: boolVal(o.stop_sell ?? o.stopSell),
+  } as RoomType;
+};
+const normalizeSellLimit = (l: any, i: number): SellLimit => {
+  const o = asObject(l);
+  return {
+    ...o,
+    id: toText(o.id) || `limit-${i}`,
+    room_type: toText(o.room_type ?? o.roomType),
+    channel: toText(o.channel ?? o.channel_name),
+    limit_amount: num(o.limit_amount ?? o.limit),
+    used: num(o.used),
+    active: boolVal(o.active, true),
+  } as SellLimit;
+};
+const normalizeAllotment = (a: any, i: number): Allotment => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `allot-${i}`,
+    operator: toText(o.operator ?? o.name ?? o.company),
+    room_type: toText(o.room_type ?? o.roomType),
+    total: num(o.total),
+    released: num(o.released),
+    expiry: toText(o.expiry ?? o.expiration_date ?? o.end_date),
+    active: boolVal(o.active, true),
+  } as Allotment;
+};
+const normalizeStopSell = (d: any, i: number): StopSell => {
+  const o = asObject(d);
+  return {
+    ...o,
+    id: toText(o.id) || `stop-${i}`,
+    room_type: toText(o.room_type ?? o.roomType),
+    start_date: toText(o.start_date ?? o.startDate),
+    end_date: toText(o.end_date ?? o.endDate),
+    reason: toText(o.reason ?? o.notes),
+    active: boolVal(o.active, true),
+  } as StopSell;
+};
+
 export default function InventoryControls() {
   const { currentPropertyId } = useERP();
   const [roomTypes, setRoomTypes] = useState<RoomType[]>([]);
@@ -32,7 +95,7 @@ export default function InventoryControls() {
     setLoading(true); setError(null);
     try {
       const json = await rmsGet(API, { propertyId: currentPropertyId });
-      setRoomTypes(json.roomTypes || []); setSellLimits(json.sellLimits || []); setAllotments(json.allotments || []); setStopSellDates(json.stopSellDates || []);
+      setRoomTypes(asArray(json?.roomTypes ?? json?.room_types ?? json).map(normalizeRoomType)); setSellLimits(asArray(json?.sellLimits ?? json?.sell_limits ?? json).map(normalizeSellLimit)); setAllotments(asArray(json?.allotments ?? json).map(normalizeAllotment)); setStopSellDates(asArray(json?.stopSellDates ?? json?.stop_sell_dates ?? json).map(normalizeStopSell));
     } catch (e: any) { setError(e.message || 'Failed to load inventory controls'); }
     finally { setLoading(false); }
   }, [currentPropertyId]);
@@ -66,7 +129,7 @@ export default function InventoryControls() {
   const totalRooms = useMemo(() => roomTypes.reduce((s, r) => s + Number(r.total_rooms), 0), [roomTypes]);
   const stopSellCount = useMemo(() => roomTypes.filter(r => r.stop_sell).length, [roomTypes]);
   const activeAllotments = useMemo(() => allotments.filter(a => a.active).length, [allotments]);
-  const totalRemaining = useMemo(() => sellLimits.reduce((s, l) => s + (l.limit_amount - l.used), 0), [sellLimits]);
+  const totalRemaining = useMemo(() => sellLimits.reduce((s, l) => s + num(l.limit_amount) - num(l.used), 0), [sellLimits]);
 
   if (loading && !roomTypes.length) return <div className="p-6 flex justify-center py-20 text-slate-400"><Loader2 className="w-6 h-6 animate-spin mr-2"/>Loading inventory…</div>;
   if (error && !roomTypes.length) return <div className="p-6 flex flex-col items-center py-20 text-rose-600"><ServerCrash className="w-10 h-10 mb-3"/><p>{error}</p><button onClick={load} className="mt-4 text-blue-600">Retry</button></div>;
@@ -83,7 +146,7 @@ export default function InventoryControls() {
 
     <SectionCard title="Room Inventory" icon={Bed} pad="md">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        {roomTypes.map(room => { const pct = Math.round((room.sold / room.total_rooms) * 100); return <div key={room.id} onClick={() => setSelectedRoomType(room.id)} className={`p-4 rounded-lg border-2 cursor-pointer transition-all ${selectedRoomType === room.id ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20' : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'}`}>
+        {roomTypes.map(room => { const pct = room.total_rooms ? Math.round((room.sold / room.total_rooms) * 100) : 0; return <div key={room.id} onClick={() => setSelectedRoomType(room.id)} className={`p-4 rounded-lg border-2 cursor-pointer transition-all ${selectedRoomType === room.id ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20' : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'}`}>
           <div className="flex justify-between mb-3"><div className="flex items-center gap-2"><Bed className="w-5 h-5 text-slate-600 dark:text-slate-400"/><h4 className="font-semibold text-slate-900 dark:text-white">{room.name}</h4></div>{room.stop_sell ? <Lock className="w-5 h-5 text-red-500"/> : <Unlock className="w-5 h-5 text-green-500"/>}</div>
           <div className="space-y-2"><div className="flex justify-between text-sm"><span className="text-slate-600 dark:text-slate-400">Occupancy</span><span className="font-medium text-slate-900 dark:text-white">{pct}%</span></div><div className="h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden"><div className="h-full bg-blue-600 rounded-full" style={{ width: `${pct}%` }}/></div><div className="flex justify-between text-xs text-slate-600 dark:text-slate-400"><span>Available: {room.available}</span><span>Sold: {room.sold}</span></div></div>
           {room.stop_sell && <div className="mt-3 p-2 bg-red-50 dark:bg-red-900/20 rounded-lg"><p className="text-xs text-red-600 dark:text-red-400 font-medium">Stop Sell Active</p></div>}
@@ -94,7 +157,7 @@ export default function InventoryControls() {
 
     <SectionCard title="Sell Limits" icon={Calendar} pad="md" actions={<button className={button.primary} onClick={() => setEdit({ type: 'limit', data: null })} disabled={busy}><Plus className="w-4 h-4"/>Add Limit</button>}>
       <div className="space-y-3">
-        {sellLimits.map(l => { const pct = Math.round((l.used / l.limit_amount) * 100); return <div key={l.id} className="flex justify-between p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50">
+        {sellLimits.map(l => { const pct = l.limit_amount ? Math.round((l.used / l.limit_amount) * 100) : 0; return <div key={l.id} className="flex justify-between p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50">
           <div><div className="flex items-center gap-2 mb-1"><h4 className="font-medium text-slate-900 dark:text-white">{l.room_type}</h4><Badge tone="info">{l.channel}</Badge></div><div className="flex gap-4 text-sm text-slate-600 dark:text-slate-400"><span>Limit: {l.limit_amount}</span><span>Used: {l.used}</span><span className="font-medium text-slate-900 dark:text-white">Remaining: {l.limit_amount - l.used}</span></div></div>
           <div className="flex items-center gap-3"><div className="text-right"><div className="h-2 w-24 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden"><div className={`h-full rounded-full ${pct >= 90 ? 'bg-red-500' : pct >= 70 ? 'bg-amber-500' : 'bg-green-500'}`} style={{ width: `${pct}%` }}/></div><p className="text-xs text-slate-600 dark:text-slate-400 mt-1">{pct}% used</p></div><IconButton title="Edit" onClick={() => setEdit({ type: 'limit', data: l })}><Edit className="w-4 h-4 text-slate-500"/></IconButton><IconButton title="Delete" onClick={() => remove('limit', l.id)} disabled={busy}><Trash2 className="w-4 h-4 text-red-600"/></IconButton></div>
         </div>; })}
@@ -104,7 +167,7 @@ export default function InventoryControls() {
 
     <SectionCard title="Allotments" icon={Users} pad="md" actions={<button className={button.primary} onClick={() => setEdit({ type: 'allotment', data: null })} disabled={busy}><Plus className="w-4 h-4"/>Add Allotment</button>}>
       <div className="space-y-3">
-        {allotments.map(a => { const pct = Math.round((a.released / a.total) * 100); return <div key={a.id} className="flex justify-between p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50">
+        {allotments.map(a => { const pct = a.total ? Math.round((a.released / a.total) * 100) : 0; return <div key={a.id} className="flex justify-between p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50">
           <div><div className="flex items-center gap-2 mb-1"><Users className="w-4 h-4 text-slate-600 dark:text-slate-400"/><h4 className="font-medium text-slate-900 dark:text-white">{a.operator}</h4><Badge tone={a.active ? 'success' : 'neutral'}>{a.active ? 'Active' : 'Inactive'}</Badge></div><div className="flex gap-4 text-sm text-slate-600 dark:text-slate-400"><span>{a.room_type}</span><span>Total: {a.total}</span><span>Released: {a.released}</span><span className="font-medium text-slate-900 dark:text-white">Remaining: {a.total - a.released}</span></div></div>
           <div className="flex items-center gap-3"><div className="text-right"><p className="text-xs text-slate-600 dark:text-slate-400">Expires: {a.expiry}</p><div className="h-2 w-24 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden mt-1"><div className="h-full bg-blue-600 rounded-full" style={{ width: `${pct}%` }}/></div></div><IconButton title="Edit" onClick={() => setEdit({ type: 'allotment', data: a })}><Edit className="w-4 h-4 text-slate-500"/></IconButton><IconButton title="Delete" onClick={() => remove('allotment', a.id)} disabled={busy}><Trash2 className="w-4 h-4 text-red-600"/></IconButton></div>
         </div>; })}

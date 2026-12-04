@@ -30,6 +30,26 @@ import {
 import StatCard from '../StatCard';
 import { useERP } from '../../../context/ERPContext';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'requests', 'vehicles', 'drivers']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
 type TripStatus = 'scheduled' | 'confirmed' | 'in_progress' | 'completed' | 'cancelled';
 type TripType = 'airport_pickup' | 'airport_dropoff' | 'local_transfer' | 'shuttle' | 'other';
 type VehicleStatus = 'available' | 'in_use' | 'maintenance' | 'out_of_service';
@@ -190,77 +210,89 @@ const Transportation = () => {
         fetch(`/api/transport/vehicles/${currentPropertyId}`, { headers, credentials: 'include' }),
         fetch(`/api/transport/drivers/${currentPropertyId}`, { headers, credentials: 'include' }),
       ]);
-      const reqJson = await reqRes.json().catch(() => ({}));
-      const vehJson = await vehRes.json().catch(() => ({}));
-      const drvJson = await drvRes.json().catch(() => ({}));
-      if (!reqRes.ok) throw new Error(reqJson.error || 'Failed to load trips');
-      if (!vehRes.ok) throw new Error(vehJson.error || 'Failed to load vehicles');
-      if (!drvRes.ok) throw new Error(drvJson.error || 'Failed to load drivers');
+      const reqJson = asObject(await reqRes.json().catch(() => ({})));
+      const vehJson = asObject(await vehRes.json().catch(() => ({})));
+      const drvJson = asObject(await drvRes.json().catch(() => ({})));
+      if (!reqRes.ok) throw new Error(toText(reqJson.error) || 'Failed to load trips');
+      if (!vehRes.ok) throw new Error(toText(vehJson.error) || 'Failed to load vehicles');
+      if (!drvRes.ok) throw new Error(toText(drvJson.error) || 'Failed to load drivers');
 
-      const requests: any[] = reqJson.requests || [];
-      const vehicleRows: any[] = vehJson.vehicles || [];
-      const driverRows: any[] = drvJson.drivers || [];
+      const requests: any[] = asArray(reqJson.requests ?? reqJson);
+      const vehicleRows: any[] = asArray(vehJson.vehicles ?? vehJson);
+      const driverRows: any[] = asArray(drvJson.drivers ?? drvJson);
 
-      setVehicles(vehicleRows.map((v: any) => ({
-        id: v.id,
-        name: [v.make, v.model].filter(Boolean).join(' ') || v.vehicle_number,
-        type: VEHICLE_TO_TYPE[v.category] || 'sedan',
-        plateNumber: v.plate_number || v.vehicle_number || '-',
-        capacity: v.capacity ?? 4,
-        status: VEHICLE_TO_STATUS[v.status] || 'available',
-        driverId: v.assigned_driver_id,
-        fuelLevel: v.fuel_level ?? 0,
-        lastMaintenance: v.last_maintenance_date || '',
-        nextMaintenance: v.next_maintenance_date,
-      })));
+      setVehicles(vehicleRows.map((v: any, idx: number) => {
+        const vo = asObject(v);
+        const name = [vo.make, vo.model].map(toText).filter(Boolean).join(' ') || toText(vo.vehicle_number) || `Vehicle ${idx + 1}`;
+        return {
+          id: toText(vo.id) || `veh-${idx}`,
+          name,
+          type: VEHICLE_TO_TYPE[toText(vo.category)] || 'sedan',
+          plateNumber: toText(vo.plate_number) || toText(vo.vehicle_number) || '-',
+          capacity: num(vo.capacity, 4) || 4,
+          status: VEHICLE_TO_STATUS[toText(vo.status)] || 'available',
+          driverId: toText(vo.assigned_driver_id) || undefined,
+          fuelLevel: Math.max(0, Math.min(100, num(vo.fuel_level, 0))),
+          lastMaintenance: toText(vo.last_maintenance_date),
+          nextMaintenance: toText(vo.next_maintenance_date) || undefined,
+        };
+      }));
 
       const activeByDriver = new Map<string, number>();
       requests.forEach((r: any) => {
-        const s = REQUEST_TO_TRIP_STATUS[r.status];
-        if (r.driver_id && s && ['scheduled', 'confirmed', 'in_progress'].includes(s)) {
-          activeByDriver.set(r.driver_id, (activeByDriver.get(r.driver_id) || 0) + 1);
+        const ro = asObject(r);
+        const s = REQUEST_TO_TRIP_STATUS[toText(ro.status)];
+        const did = toText(ro.driver_id);
+        if (did && s && ['scheduled', 'confirmed', 'in_progress'].includes(s)) {
+          activeByDriver.set(did, (activeByDriver.get(did) || 0) + 1);
         }
       });
 
-      setDrivers(driverRows.map((d: any) => {
-        const active = activeByDriver.get(d.id) || 0;
+      setDrivers(driverRows.map((d: any, idx: number) => {
+        const do_ = asObject(d);
+        const emp = asObject(do_.employees);
+        const did = toText(do_.id) || `driver-${idx}`;
+        const active = activeByDriver.get(did) || 0;
         return {
-          id: d.id,
-          name: d.employees?.name || d.name || 'Driver',
-          phone: d.employees?.phone || d.phone || '-',
-          licenseNumber: d.license_number || '-',
-          status: active > 0 ? 'on_trip' : (d.status === 'Active' ? 'available' : 'off_duty'),
-          assignedVehicleId: d.assigned_vehicle,
+          id: did,
+          name: toText(emp.name) || toText(do_.name) || 'Driver',
+          phone: toText(emp.phone) || toText(do_.phone) || '-',
+          licenseNumber: toText(do_.license_number) || '-',
+          status: (active > 0 ? 'on_trip' : (do_.status === 'Active' ? 'available' : 'off_duty')) as Driver['status'],
+          assignedVehicleId: toText(do_.assigned_vehicle) || undefined,
           activeTrips: active,
-        } as Driver;
+        };
       }));
 
-      setTrips(requests.map((r: any) => {
-        const scheduled = r.scheduled_time ? new Date(r.scheduled_time) : null;
+      setTrips(requests.map((r: any, idx: number) => {
+        const ro = asObject(r);
+        const rawScheduled = ro.scheduled_time ? new Date(ro.scheduled_time) : null;
+        const scheduled = rawScheduled && !Number.isNaN(rawScheduled.getTime()) ? rawScheduled : null;
+        const rid = toText(ro.id) || `trip-${idx}`;
         return {
-          id: r.id,
-          guestName: r.guest_name || 'Guest',
-          roomNumber: r.room || '-',
-          reservationId: r.reservation_id,
-          type: REQUEST_TO_TRIP_TYPE[r.type] || 'other',
-          status: REQUEST_TO_TRIP_STATUS[r.status] || 'scheduled',
-          pickupLocation: r.pickup_location || '',
-          dropoffLocation: r.destination || '',
+          id: rid,
+          guestName: toText(ro.guest_name) || 'Guest',
+          roomNumber: toText(ro.room) || '-',
+          reservationId: toText(ro.reservation_id) || undefined,
+          type: REQUEST_TO_TRIP_TYPE[toText(ro.type)] || 'other',
+          status: REQUEST_TO_TRIP_STATUS[toText(ro.status)] || 'scheduled',
+          pickupLocation: toText(ro.pickup_location),
+          dropoffLocation: toText(ro.destination),
           scheduledDate: scheduled ? scheduled.toISOString().slice(0, 10) : '',
           scheduledTime: scheduled ? scheduled.toTimeString().slice(0, 5) : '',
-          vehicleId: r.vehicle_id,
-          driverId: r.driver_id,
-          passengers: r.passenger_count || 1,
+          vehicleId: toText(ro.vehicle_id) || undefined,
+          driverId: toText(ro.driver_id) || undefined,
+          passengers: num(ro.passenger_count, 1) || 1,
           luggage: 0,
-          flightNumber: r.flight_number,
-          notes: r.special_instructions || '',
-          cost: Number(r.amount) || 0,
-          paymentStatus: (r.payment_method === 'Complimentary' || !r.amount) ? 'complimentary' : 'pending',
-          completedAt: r.completed_at,
+          flightNumber: toText(ro.flight_number) || undefined,
+          notes: toText(ro.special_instructions),
+          cost: num(ro.amount, 0),
+          paymentStatus: (toText(ro.payment_method) === 'Complimentary' || !num(ro.amount, 0)) ? 'complimentary' : 'pending',
+          completedAt: toText(ro.completed_at) || undefined,
         };
       }));
     } catch (e: any) {
-      setError(e.message || 'Failed to load transportation data');
+      setError(e?.message || 'Failed to load transportation data');
     } finally {
       setLoading(false);
     }
@@ -276,11 +308,11 @@ const Transportation = () => {
         credentials: 'include',
         body: JSON.stringify({ status }),
       });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || 'Update failed');
+      const json = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(json.error) || 'Update failed');
       await loadData();
     } catch (e: any) {
-      alert(e.message || 'Could not update trip');
+      alert(e?.message || 'Could not update trip');
     }
   };
 
@@ -292,7 +324,7 @@ const Transportation = () => {
       trip.roomNumber.toLowerCase().includes(q) ||
       trip.pickupLocation.toLowerCase().includes(q) ||
       trip.dropoffLocation.toLowerCase().includes(q) ||
-      (trip.flightNumber && trip.flightNumber.toLowerCase().includes(q))
+      (trip.flightNumber ? trip.flightNumber.toLowerCase().includes(q) : false)
     );
   });
 
@@ -304,7 +336,7 @@ const Transportation = () => {
       completed: { bg: 'bg-emerald-100', text: 'text-emerald-700', label: 'Completed' },
       cancelled: { bg: 'bg-slate-100', text: 'text-slate-700', label: 'Cancelled' },
     };
-    const c = config[status];
+    const c = config[status] || { bg: 'bg-slate-100', text: 'text-slate-700', label: String(status || 'Unknown') };
     return <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${c.bg} ${c.text}`}>{c.label}</span>;
   };
 
@@ -315,7 +347,7 @@ const Transportation = () => {
       maintenance: { bg: 'bg-rose-100', text: 'text-rose-700', label: 'Maintenance' },
       out_of_service: { bg: 'bg-slate-100', text: 'text-slate-700', label: 'Out of Service' },
     };
-    const c = config[status];
+    const c = config[status] || { bg: 'bg-slate-100', text: 'text-slate-700', label: String(status || 'Unknown') };
     return <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${c.bg} ${c.text}`}>{c.label}</span>;
   };
 
@@ -352,8 +384,8 @@ const Transportation = () => {
           paymentMethod: tripForm.paymentStatus === 'complimentary' ? 'Complimentary' : 'Guest Folio',
         }),
       });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || 'Booking failed');
+      const json = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(json.error) || 'Booking failed');
       setShowTripModal(false);
       setTripForm({
         guestName: '',
@@ -373,7 +405,7 @@ const Transportation = () => {
       });
       await loadData();
     } catch (e: any) {
-      setModalError(e.message || 'Booking failed');
+      setModalError(e?.message || 'Booking failed');
     } finally {
       setSubmitting(false);
     }
@@ -501,7 +533,7 @@ const Transportation = () => {
                         {trip.type === 'airport_dropoff' && <Plane size={16} />}
                         {trip.type === 'local_transfer' && <MapPin size={16} />}
                         {trip.type === 'shuttle' && <Car size={16} />}
-                        <span className="capitalize">{trip.type.replace('_', ' ')}</span>
+                        <span className="capitalize">{String(trip.type || '').replace(/_/g, ' ')}</span>
                       </div>
                     </td>
                     <td className="px-4 py-3">
@@ -519,7 +551,7 @@ const Transportation = () => {
                         trip.paymentStatus === 'pending' ? 'bg-amber-100 text-amber-700' :
                         'bg-slate-100 text-slate-600'
                       }`}>
-                        {trip.paymentStatus.charAt(0).toUpperCase() + trip.paymentStatus.slice(1)}
+                        {String(trip.paymentStatus || 'pending').charAt(0).toUpperCase() + String(trip.paymentStatus || 'pending').slice(1)}
                       </span>
                     </td>
                     <td className="px-4 py-3">
@@ -632,10 +664,10 @@ const Transportation = () => {
                         driver.status === 'on_trip' ? 'bg-amber-100 text-amber-700' :
                         'bg-slate-100 text-slate-600'
                       }`}>
-                        {driver.status.replace('_', ' ').replace(/\b\w/g, l => l.toUpperCase())}
+                        {String(driver.status || '').replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-slate-600">{driver.assignedVehicleId || '-'}</td>
+                    <td className="px-4 py-3 text-slate-600">{driver.assignedVehicleId ? String(driver.assignedVehicleId) : '-'}</td>
                     <td className="px-4 py-3 text-slate-900">{driver.activeTrips}</td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-1">

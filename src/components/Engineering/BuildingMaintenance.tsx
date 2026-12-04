@@ -83,6 +83,56 @@ const ASSIGNEE_OPTIONS = [
   'Landscaping Team',
 ] as const;
 
+// ── API response hardening ───────────────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'tasks', 'building_tasks', 'maintenance', 'requests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): any | null => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+const toText = (v: any): string => (v === null || v === undefined ? '' : String(v));
+const nullableText = (v: any): string | null => (v === null || v === undefined || v === '' ? null : toText(v));
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+const numOrNull = (v: any): number | null => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+const oneOf = <T extends string>(v: any, options: readonly T[], fallback: T): T =>
+  options.includes(v as T) ? (v as T) : fallback;
+
+function normalizeBuildingTask(v: any, index = 0): BuildingTask {
+  const r = asObject(v) ?? {};
+  return {
+    ...r,
+    id: toText(r.id) || `building-task-${index}`,
+    property_id: nullableText(r.property_id),
+    bm_number: toText(r.bm_number),
+    area: oneOf(r.area, AREA_OPTIONS, 'Guest Rooms'),
+    location: nullableText(r.location),
+    task_type: toText(r.task_type),
+    description: toText(r.description),
+    priority: oneOf(r.priority, PRIORITY_OPTIONS, 'Normal'),
+    status: oneOf(r.status, STATUS_OPTIONS, 'Scheduled'),
+    assigned_to: nullableText(r.assigned_to),
+    scheduled_date: toText(r.scheduled_date),
+    estimated_cost: numOrNull(r.estimated_cost),
+    actual_cost: numOrNull(r.actual_cost),
+    completion_date: nullableText(r.completion_date),
+    notes: nullableText(r.notes),
+    created_by: nullableText(r.created_by),
+    created_at: toText(r.created_at),
+    updated_at: toText(r.updated_at),
+  };
+}
+
 // ── Field helper ─────────────────────────────────────────────────────────
 const inputClass =
   'w-full px-3 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-operations)]';
@@ -104,7 +154,7 @@ function fmtDate(s: string | null): string {
 
 function fmtCost(n: number | null | undefined): string {
   if (n === null || n === undefined) return '—';
-  return `$${Number(n).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+  return `$${num(n).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
 }
 
 // ── Component ────────────────────────────────────────────────────────────
@@ -155,7 +205,7 @@ const BuildingMaintenance: React.FC = () => {
     setError(null);
     try {
       const data = await fetchBuildingTasks({ propertyId: currentPropertyId || undefined });
-      setTasks(data);
+      setTasks(asArray(data).map(normalizeBuildingTask));
     } catch (e: any) {
       setError(e?.message || 'Failed to load building maintenance tasks');
     } finally {
@@ -192,8 +242,8 @@ const BuildingMaintenance: React.FC = () => {
   };
 
   const costSummary = useMemo(() => {
-    const estimated = tasks.reduce((sum, t) => sum + (Number(t.estimated_cost) || 0), 0);
-    const actual = tasks.reduce((sum, t) => sum + (Number(t.actual_cost) || 0), 0);
+    const estimated = tasks.reduce((sum, t) => sum + num(t.estimated_cost), 0);
+    const actual = tasks.reduce((sum, t) => sum + num(t.actual_cost), 0);
     return { estimated, actual, remaining: estimated - actual };
   }, [tasks]);
 
@@ -210,7 +260,7 @@ const BuildingMaintenance: React.FC = () => {
         priority: form.priority,
         assignedTo: form.assignedTo || undefined,
         scheduledDate: form.scheduledDate,
-        estimatedCost: form.estimatedCost ? parseFloat(form.estimatedCost) : undefined,
+        estimatedCost: form.estimatedCost.trim() ? num(form.estimatedCost) : undefined,
         notes: form.notes.trim() || undefined,
         propertyId: currentPropertyId || undefined,
       });
@@ -235,11 +285,11 @@ const BuildingMaintenance: React.FC = () => {
     setMenuOpen(null);
     try {
       await updateBuildingTask(id, { status });
-      setTasks(prev => prev.map(t => (t.id === id ? {
+      setTasks(prev => prev.map((t, i) => (t.id === id ? normalizeBuildingTask({
         ...t,
         status,
         completion_date: status === 'Completed' ? new Date().toISOString().split('T')[0] : t.completion_date,
-      } : t)));
+      }, i) : t)));
       addNotification(`Building task → ${status}.`, 'task', 'Maintenance');
     } catch (e: any) {
       addNotification(e?.message || `Failed to update status to ${status}`, 'warning', 'Maintenance');
@@ -268,7 +318,7 @@ const BuildingMaintenance: React.FC = () => {
     setActingOn(detailTask.id);
     try {
       await updateBuildingTask(detailTask.id, patch);
-      setTasks(prev => prev.map(t => (t.id === detailTask.id ? { ...t, ...patch } : t)));
+      setTasks(prev => prev.map((t, i) => (t.id === detailTask.id ? normalizeBuildingTask({ ...t, ...patch }, i) : t)));
       addNotification(`Building task "${detailTask.bm_number}" updated.`, 'task', 'Maintenance');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to update task', 'warning', 'Maintenance');
@@ -447,7 +497,7 @@ const BuildingMaintenance: React.FC = () => {
                   <span className="inline-flex items-center gap-1">
                     <Calendar className="w-3.5 h-3.5" /> {fmtDate(t.scheduled_date)}
                   </span>
-                  {Number(t.estimated_cost) > 0 && (
+                  {num(t.estimated_cost) > 0 && (
                     <>
                       <span>·</span>
                       <span>Est. {fmtCost(t.estimated_cost)}</span>

@@ -180,6 +180,145 @@ const TABS: { id: Tab; label: string; icon: LucideIcon }[] = [
   { id: 'documents', label: 'Documents', icon: FolderOpen },
 ];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'payslips', 'balances', 'requests', 'attendance', 'expenses', 'training', 'documents', 'profile']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const nullableText = (v: any): string | null => { const t = toText(v); return t ? t : null; };
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const numOrNull = (v: any): number | null => { if (v == null || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
+
+const normalizeProfile = (p: any): Profile => {
+  const o = asObject(p);
+  const dept = asObject(o.department);
+  const pos = asObject(o.position);
+  const name = toText(o.name ?? o.full_name ?? o.employee_name);
+  return {
+    id: toText(o.id) || 'me',
+    name: name || 'Employee',
+    email: toText(o.email),
+    phone: nullableText(o.phone ?? o.phone_number),
+    department: nullableText(dept.name ?? o.department ?? o.department_name),
+    position: nullableText(pos.title ?? o.position ?? o.position_title ?? o.job_title ?? pos.name),
+    status: nullableText(o.status),
+    employment_type: nullableText(o.employment_type ?? o.employmentType),
+    date_of_birth: nullableText(o.date_of_birth ?? o.dateOfBirth ?? o.dob),
+    gender: nullableText(o.gender),
+    nationality: nullableText(o.nationality),
+    address: nullableText(o.address),
+    hire_date: nullableText(o.hire_date ?? o.hireDate),
+    employee_number: nullableText(o.employee_number ?? o.employeeNumber ?? o.employee_id),
+    bank_account: nullableText(o.bank_account ?? o.bankAccount),
+    pension_number: nullableText(o.pension_number ?? o.pensionNumber),
+    salary: numOrNull(o.salary ?? o.base_salary ?? o.baseSalary),
+    avatar_initials: nullableText(o.avatar_initials ?? o.avatarInitials ?? o.initials),
+  };
+};
+
+const normalizePayslip = (p: any, i: number): Payslip => {
+  const o = asObject(p);
+  return {
+    id: toText(o.id) || `payslip-${i}`,
+    period: toText(o.period ?? o.pay_period ?? o.month ?? o.period_label) || `Period ${i + 1}`,
+    pay_date: nullableText(o.pay_date ?? o.payDate),
+    paid_at: nullableText(o.paid_at ?? o.paidAt),
+    gross_pay: num(o.gross_pay ?? o.grossPay),
+    net_pay: num(o.net_pay ?? o.netPay),
+    status: toText(o.status) || 'Paid',
+  };
+};
+
+const normalizeBalance = (b: any, i: number): LeaveBalance => {
+  const o = asObject(b);
+  return {
+    id: toText(o.id) || `balance-${i}`,
+    leave_type: toText(o.leave_type ?? o.leaveType ?? o.type) || 'Leave',
+    total_days: num(o.total_days ?? o.totalDays ?? o.entitled),
+    used_days: num(o.used_days ?? o.usedDays),
+    remaining: num(o.remaining ?? o.balance ?? o.days_remaining),
+  };
+};
+
+const normalizeLeaveRequest = (r: any, i: number): LeaveRequest => {
+  const o = asObject(r);
+  return {
+    id: toText(o.id) || `leave-${i}`,
+    leave_type: toText(o.leave_type ?? o.leaveType ?? o.type) || 'Annual',
+    start_date: toText(o.start_date ?? o.startDate),
+    end_date: toText(o.end_date ?? o.endDate),
+    days: num(o.days ?? o.day_count),
+    reason: nullableText(o.reason),
+    status: toText(o.status) || 'Pending',
+  };
+};
+
+const normalizeAttendance = (a: any, i: number): Attendance => {
+  const o = asObject(a);
+  return {
+    id: toText(o.id) || `att-${i}`,
+    attendance_date: toText(o.attendance_date ?? o.attendanceDate ?? o.date),
+    check_in: nullableText(o.check_in ?? o.checkIn ?? o.clock_in),
+    check_out: nullableText(o.check_out ?? o.checkOut ?? o.clock_out),
+    hours_worked: num(o.hours_worked ?? o.hoursWorked),
+    status: toText(o.status) || 'Present',
+    shift: toText(o.shift) || '—',
+  };
+};
+
+const normalizeExpense = (e: any, i: number): Expense => {
+  const o = asObject(e);
+  return {
+    id: toText(o.id) || `expense-${i}`,
+    category: toText(o.category ?? o.type ?? o.expense_type) || 'Other',
+    description: nullableText(o.description ?? o.details),
+    amount: num(o.amount ?? o.total ?? o.value),
+    submitted_date: nullableText(o.submitted_date ?? o.submittedDate ?? o.date ?? o.created_at),
+    status: toText(o.status) || 'pending',
+  };
+};
+
+const normalizeTraining = (t: any, i: number): Training => {
+  const o = asObject(t);
+  return {
+    id: toText(o.id) || `training-${i}`,
+    course: toText(o.course ?? o.title ?? o.name ?? o.course_name) || `Course ${i + 1}`,
+    start_date: nullableText(o.start_date ?? o.startDate),
+    end_date: nullableText(o.end_date ?? o.endDate),
+    status: toText(o.status) || 'Pending',
+  };
+};
+
+const normalizeDoc = (d: any, i: number): CompanyDoc => {
+  const o = asObject(d);
+  return {
+    id: toText(o.id) || `doc-${i}`,
+    name: toText(o.name ?? o.document_name ?? o.title ?? o.file_name) || `Document ${i + 1}`,
+    type: toText(o.type ?? o.category ?? o.doc_type) || 'Document',
+    document_date: toText(o.document_date ?? o.documentDate ?? o.date ?? o.created_at),
+    status: toText(o.status) || 'Active',
+  };
+};
+
+const normalizeStats = (s: any): Stats => {
+  const o = asObject(s);
+  return {
+    leaveRemaining: num(o.leaveRemaining ?? o.leave_remaining),
+    pendingLeaveRequests: num(o.pendingLeaveRequests ?? o.pending_leave_requests),
+    payslipsAvailable: num(o.payslipsAvailable ?? o.payslips_available),
+    pendingTraining: num(o.pendingTraining ?? o.pending_training),
+  };
+};
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -246,7 +385,11 @@ const EmployeeSelfService = () => {
     if (!currentPropertyId || !employeeId) return;
     try {
       const res = await fetch(`/api/hr-portal/ess/statistics/${currentPropertyId}/${employeeId}`, { headers: authHeaders() });
-      if (res.ok) setStats(await res.json());
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setStats(normalizeStats(raw.stats ?? body));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId, employeeId]);
 
@@ -255,8 +398,10 @@ const EmployeeSelfService = () => {
     try {
       const res = await fetch(`/api/hr-portal/ess/profile/${currentPropertyId}/${employeeId}`, { headers: authHeaders() });
       if (res.ok) {
-        const data = (await res.json()) as Profile;
-        setProfile(data);
+        const data = await res.json().catch(() => null);
+        const raw = asObject(data);
+        const profileObj = asObject(raw.profile ?? raw.employee ?? data);
+        if (Object.keys(profileObj).length > 0) setProfile(normalizeProfile(profileObj));
       }
     } catch { /* non-fatal */ }
   }, [currentPropertyId, employeeId]);
@@ -265,7 +410,11 @@ const EmployeeSelfService = () => {
     if (!currentPropertyId || !employeeId) return;
     try {
       const res = await fetch(`/api/hr-portal/ess/payslips/${currentPropertyId}/${employeeId}`, { headers: authHeaders() });
-      if (res.ok) setPayslips(((await res.json()) as { payslips: Payslip[] }).payslips || []);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setPayslips(asArray(raw.payslips ?? body).map(normalizePayslip));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId, employeeId]);
 
@@ -276,8 +425,19 @@ const EmployeeSelfService = () => {
         fetch(`/api/hr-portal/ess/leave-balances/${currentPropertyId}/${employeeId}`, { headers: authHeaders() }),
         fetch(`/api/hr-portal/ess/leave-requests/${currentPropertyId}/${employeeId}`, { headers: authHeaders() }),
       ]);
-      if (bRes.ok) setBalances(((await bRes.json()) as { balances: LeaveBalance[] }).balances.map(b => ({ ...b, remaining: Math.max(0, Number(b.total_days) - Number(b.used_days)) })));
-      if (rRes.ok) setRequests(((await rRes.json()) as { requests: LeaveRequest[] }).requests || []);
+      if (bRes.ok) {
+        const body = await bRes.json().catch(() => null);
+        const raw = asObject(body);
+        setBalances(asArray(raw.balances ?? body).map(normalizeBalance).map((b) => ({
+          ...b,
+          remaining: Math.max(0, b.total_days - b.used_days),
+        })));
+      }
+      if (rRes.ok) {
+        const body = await rRes.json().catch(() => null);
+        const raw = asObject(body);
+        setRequests(asArray(raw.requests ?? body).map(normalizeLeaveRequest));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId, employeeId]);
 
@@ -285,7 +445,11 @@ const EmployeeSelfService = () => {
     if (!currentPropertyId || !employeeId) return;
     try {
       const res = await fetch(`/api/hr-portal/ess/attendance/${currentPropertyId}/${employeeId}`, { headers: authHeaders() });
-      if (res.ok) setAttendance(((await res.json()) as { attendance: Attendance[] }).attendance || []);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setAttendance(asArray(raw.attendance ?? body).map(normalizeAttendance));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId, employeeId]);
 
@@ -293,7 +457,11 @@ const EmployeeSelfService = () => {
     if (!currentPropertyId || !employeeId) return;
     try {
       const res = await fetch(`/api/hr-portal/ess/expenses/${currentPropertyId}/${employeeId}`, { headers: authHeaders() });
-      if (res.ok) setExpenses(((await res.json()) as { expenses: Expense[] }).expenses || []);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setExpenses(asArray(raw.expenses ?? body).map(normalizeExpense));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId, employeeId]);
 
@@ -301,7 +469,11 @@ const EmployeeSelfService = () => {
     if (!currentPropertyId || !employeeId) return;
     try {
       const res = await fetch(`/api/hr-portal/ess/training/${currentPropertyId}/${employeeId}`, { headers: authHeaders() });
-      if (res.ok) setTraining(((await res.json()) as { training: Training[] }).training || []);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setTraining(asArray(raw.training ?? body).map(normalizeTraining));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId, employeeId]);
 
@@ -310,7 +482,11 @@ const EmployeeSelfService = () => {
     try {
       const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
       const res = await fetch(`/api/hr-portal/ess/documents/${currentPropertyId}${qs}`, { headers: authHeaders() });
-      if (res.ok) setDocuments(((await res.json()) as { documents: CompanyDoc[] }).documents || []);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setDocuments(asArray(raw.documents ?? body).map(normalizeDoc));
+      }
     } catch { /* non-fatal */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPropertyId, search]);
@@ -651,6 +827,7 @@ const EmployeeSelfService = () => {
   const formatDateTime = (iso: string | null) => {
     if (!iso) return '—';
     const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '—';
     return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   };
 

@@ -188,7 +188,7 @@ const KeysAccess = () => {
       returned: { bg: 'bg-slate-100', text: 'text-slate-700', label: 'Returned' },
       master: { bg: 'bg-purple-100', text: 'text-purple-700', label: 'Master' },
     };
-    const c = config[status];
+    const c = config[status] || { bg: 'bg-slate-100', text: 'text-slate-700', label: String(status || 'Unknown') };
     return <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${c.bg} ${c.text}`}>{c.label}</span>;
   };
 
@@ -200,7 +200,8 @@ const KeysAccess = () => {
       service: 'bg-amber-100 text-amber-700',
       emergency: 'bg-rose-100 text-rose-700',
     };
-    return <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${config[level]}`}>{level.replace('_', ' ').toUpperCase()}</span>;
+    const levelText = String(level ?? 'guest');
+    return <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${config[level as AccessLevel] || 'bg-slate-100 text-slate-700'}`}>{levelText.replace(/_/g, ' ').toUpperCase()}</span>;
   };
 
   const getEncoderStatusBadge = (status: EncoderStatus) => {
@@ -209,7 +210,8 @@ const KeysAccess = () => {
       offline: 'bg-slate-100 text-slate-700',
       maintenance: 'bg-amber-100 text-amber-700',
     };
-    return <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${config[status]}`}>{status.charAt(0).toUpperCase() + status.slice(1)}</span>;
+    const statusText = String(status ?? 'offline');
+    return <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${config[status as EncoderStatus] || 'bg-slate-100 text-slate-700'}`}>{statusText.charAt(0).toUpperCase() + statusText.slice(1)}</span>;
   };
 
   const handleEncode = async () => {
@@ -766,7 +768,7 @@ const KeysAccess = () => {
                       <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
                         log.event === 'access_denied' ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'
                       }`}>
-                        {log.event.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}
+                        {String(log.event || '').replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-slate-600">{log.device}</td>

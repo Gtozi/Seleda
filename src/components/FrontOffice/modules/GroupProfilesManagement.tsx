@@ -63,6 +63,89 @@ interface GroupProfile {
   vatRegistrationDate?: string;
 }
 
+// ── API response normalization helpers ────────────────────────────────────
+const asArray = <T = any>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+const asObject = (v: unknown): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, any>) : {};
+const toText = (v: unknown, fallback = ''): string =>
+  v === null || v === undefined ? fallback : String(v);
+const num = (v: unknown, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+const fmtDate = (v: unknown): string => {
+  if (!v) return '';
+  const d = new Date(v as any);
+  return isNaN(d.getTime()) ? '' : d.toLocaleDateString();
+};
+const fmtDateTime = (v: unknown): string => {
+  if (!v) return '';
+  const d = new Date(v as any);
+  return isNaN(d.getTime()) ? '' : d.toLocaleString();
+};
+
+const normalizeGroupProfile = (g: any): GroupProfile => {
+  const o = asObject(g);
+  return {
+    ...o,
+    id: toText(o.id ?? o.group_id, ''),
+    code: toText(o.code ?? o.group_code, ''),
+    name: toText(o.name ?? o.group_name ?? o.organization_name, 'Unnamed Group'),
+    type: toText(o.type ?? o.group_type, ''),
+    status: toText(o.status, 'Active') || 'Active',
+    contactEmail: toText(o.contactEmail ?? o.contact_email) || undefined,
+    contactPhone: toText(o.contactPhone ?? o.contact_phone) || undefined,
+    organizationAddress: toText(o.organizationAddress ?? o.organization_address) || undefined,
+    organizationCity: toText(o.organizationCity ?? o.organization_city) || undefined,
+    organizationCountry: toText(o.organizationCountry ?? o.organization_country) || undefined,
+    notes: o.notes != null ? toText(o.notes) : undefined,
+    updated_at: toText(o.updated_at ?? o.updatedAt),
+    totalRevenue: num(o.totalRevenue ?? o.total_revenue, 0),
+    totalRoomNights: num(o.totalRoomNights ?? o.total_room_nights, 0),
+    totalStays: num(o.totalStays ?? o.total_stays, 0),
+    parent_group_id: o.parent_group_id ?? o.parentGroupId ?? null,
+    parent_name: o.parent_name ?? o.parentName ?? null,
+    parent_type: o.parent_type ?? o.parentType ?? null,
+    taxId: toText(o.taxId ?? o.tax_id) || undefined,
+    vatNumber: toText(o.vatNumber ?? o.vat_number) || undefined,
+    vatRegistrationDate: toText(o.vatRegistrationDate ?? o.vat_registration_date) || undefined,
+  };
+};
+
+const normalizeGroupMember = (m: any) => {
+  const o = asObject(m);
+  const firstName = toText(o.firstName ?? o.first_name);
+  const lastName = toText(o.lastName ?? o.last_name);
+  const fallbackName = `${firstName} ${lastName}`.trim();
+  return {
+    ...o,
+    id: toText(o.id ?? o.guest_id ?? o.member_id, ''),
+    guest_id: toText(o.guest_id ?? o.id, ''),
+    name: toText(o.name ?? o.guest_name ?? o.full_name ?? fallbackName, 'Guest'),
+    email: toText(o.email ?? o.guest_email) || undefined,
+    phone: toText(o.phone ?? o.guest_phone ?? o.mobile) || undefined,
+    relationshipType: toText(o.relationshipType ?? o.relationship_type ?? o.role, 'Member'),
+    isPrimaryContact: Boolean(o.isPrimaryContact ?? o.is_primary_contact),
+    notes: o.notes != null ? toText(o.notes) : undefined,
+  };
+};
+
+const normalizePerson = (p: any) => {
+  const o = asObject(p);
+  const firstName = toText(o.firstName ?? o.first_name);
+  const lastName = toText(o.lastName ?? o.last_name);
+  const fallbackName = `${firstName} ${lastName}`.trim();
+  return {
+    ...o,
+    id: toText(o.id ?? o.guest_id, ''),
+    name: toText(o.name ?? o.full_name ?? o.guest_name ?? fallbackName, 'Guest'),
+    email: toText(o.email ?? o.guest_email) || undefined,
+    phone: toText(o.phone ?? o.guest_phone ?? o.mobile) || undefined,
+    firstName: firstName || undefined,
+    lastName: lastName || undefined,
+  };
+};
+
 const GroupProfilesManagement = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const currentGroupId = searchParams.get('groupId');
@@ -179,7 +262,7 @@ const GroupProfilesManagement = () => {
 
       const data = await response.json();
       console.log('API Response:', data);
-      setGroups(data.groupProfiles || []);
+      setGroups(asArray<any>(data?.groupProfiles).map(normalizeGroupProfile));
     } catch (error: any) {
       console.error('Error fetching groups:', error);
       setError(error.message || 'Failed to fetch groups');
@@ -542,7 +625,7 @@ const GroupProfilesManagement = () => {
                             )}
                             {group.updated_at && (
                               <span className="text-xs text-gray-500 dark:text-gray-500">
-                                {new Date(group.updated_at).toLocaleDateString()}
+                                {fmtDate(group.updated_at)}
                               </span>
                             )}
                           </div>
@@ -577,19 +660,19 @@ const GroupProfilesManagement = () => {
                       <div className="flex flex-col">
                         <span className="text-xs text-gray-500 dark:text-gray-500">Revenue</span>
                         <span className="text-sm font-semibold text-gray-900 dark:text-white">
-                          {group.totalRevenue ? `$${group.totalRevenue.toLocaleString()}` : '$0'}
+                          {num(group.totalRevenue) ? `$${num(group.totalRevenue).toLocaleString()}` : '$0'}
                         </span>
                       </div>
                       <div className="flex flex-col">
                         <span className="text-xs text-gray-500 dark:text-gray-500">Room Nights</span>
                         <span className="text-sm font-semibold text-gray-900 dark:text-white">
-                          {group.totalRoomNights?.toLocaleString() || '0'}
+                          {num(group.totalRoomNights).toLocaleString()}
                         </span>
                       </div>
                       <div className="flex flex-col">
                         <span className="text-xs text-gray-500 dark:text-gray-500">Stays</span>
                         <span className="text-sm font-semibold text-gray-900 dark:text-white">
-                          {group.totalStays || '0'}
+                          {num(group.totalStays).toLocaleString()}
                         </span>
                       </div>
                       <div className="flex flex-col">
@@ -772,12 +855,12 @@ const GroupDetail = ({ groupId, onBack, onEdit }: { groupId: string; onBack: () 
         const groupResponse = await fetch(`/api/group-profiles/${groupId}`, { credentials: 'include' });
         if (!groupResponse.ok) throw new Error('Failed to fetch group');
         const groupData = await groupResponse.json();
-        setGroup(groupData.groupProfile);
+        setGroup(groupData?.groupProfile ? normalizeGroupProfile(groupData.groupProfile) : null);
 
         const membersResponse = await fetch(`/api/group-profiles/${groupId}/members`, { credentials: 'include' });
         if (membersResponse.ok) {
           const membersData = await membersResponse.json();
-          setMembers(membersData.members || []);
+          setMembers(asArray<any>(membersData?.members).map(normalizeGroupMember));
         } else {
           setMembers([]);
         }
@@ -786,17 +869,17 @@ const GroupDetail = ({ groupId, onBack, onEdit }: { groupId: string; onBack: () 
         const childrenResponse = await fetch(`/api/group-profiles/${groupId}/children`, { credentials: 'include' });
         if (childrenResponse.ok) {
           const childrenData = await childrenResponse.json();
-          setChildGroups(childrenData.children || []);
+          setChildGroups(asArray<any>(childrenData?.children).map(normalizeGroupProfile));
         } else {
           setChildGroups([]);
         }
 
         // Fetch parent group profile (for GroupReservations with a parent)
-        if (groupData.groupProfile?.parent_group_id) {
+        if (groupData?.groupProfile?.parent_group_id) {
           const parentResponse = await fetch(`/api/group-profiles/${groupData.groupProfile.parent_group_id}`, { credentials: 'include' });
           if (parentResponse.ok) {
             const parentData = await parentResponse.json();
-            setParentGroup(parentData.groupProfile || null);
+            setParentGroup(parentData?.groupProfile ? normalizeGroupProfile(parentData.groupProfile) : null);
           } else {
             setParentGroup(null);
           }
@@ -820,7 +903,7 @@ const GroupDetail = ({ groupId, onBack, onEdit }: { groupId: string; onBack: () 
       const response = await fetch(`/api/front-office/guests?search=${encodeURIComponent(query)}&limit=20`, { credentials: 'include' });
       if (!response.ok) throw new Error('Failed to search guests');
       const data = await response.json();
-      setSearchResults(data.guests || []);
+      setSearchResults(asArray<any>(data?.guests).map(normalizePerson));
     } catch (error) { console.error('Error searching guests:', error); } finally { setSearching(false); }
   };
 
@@ -838,7 +921,7 @@ const GroupDetail = ({ groupId, onBack, onEdit }: { groupId: string; onBack: () 
       });
       if (!response.ok) throw new Error('Failed to link guest');
       const membersResponse = await fetch(`/api/group-profiles/${groupId}/members`, { credentials: 'include' });
-      if (membersResponse.ok) { const membersData = await membersResponse.json(); setMembers(membersData.members || []); }
+      if (membersResponse.ok) { const membersData = await membersResponse.json(); setMembers(asArray<any>(membersData?.members).map(normalizeGroupMember)); }
       setShowAddGuestModal(false); setGuestSearchQuery(''); setSearchResults([]); setLinking(false);
       alert('Guest linked successfully');
     } catch (error: any) { console.error('Error linking guest:', error); setLinking(false); alert('Failed to link guest'); }
@@ -853,7 +936,7 @@ const GroupDetail = ({ groupId, onBack, onEdit }: { groupId: string; onBack: () 
       });
       if (!response.ok) throw new Error('Failed to unlink guest');
       const membersResponse = await fetch(`/api/group-profiles/${groupId}/members`, { credentials: 'include' });
-      if (membersResponse.ok) { const membersData = await membersResponse.json(); setMembers(membersData.members || []); }
+      if (membersResponse.ok) { const membersData = await membersResponse.json(); setMembers(asArray<any>(membersData?.members).map(normalizeGroupMember)); }
     } catch (error: any) { console.error('Error unlinking guest:', error); alert('Failed to remove guest'); }
   };
 
@@ -869,7 +952,7 @@ const GroupDetail = ({ groupId, onBack, onEdit }: { groupId: string; onBack: () 
         if (!response.ok) throw new Error('Failed to unlink guest');
       }
       const membersResponse = await fetch(`/api/group-profiles/${groupId}/members`, { credentials: 'include' });
-      if (membersResponse.ok) { const membersData = await membersResponse.json(); setMembers(membersData.members || []); }
+      if (membersResponse.ok) { const membersData = await membersResponse.json(); setMembers(asArray<any>(membersData?.members).map(normalizeGroupMember)); }
       setSelectedMembers(new Set()); setBulkSelectMode(false);
       alert('Members removed successfully');
     } catch (error: any) { console.error('Error bulk unlinking guests:', error); alert('Failed to remove members'); }
@@ -889,7 +972,7 @@ const GroupDetail = ({ groupId, onBack, onEdit }: { groupId: string; onBack: () 
       });
       if (!response.ok) throw new Error('Failed to update member role');
       const membersResponse = await fetch(`/api/group-profiles/${groupId}/members`, { credentials: 'include' });
-      if (membersResponse.ok) { const membersData = await membersResponse.json(); setMembers(membersData.members || []); }
+      if (membersResponse.ok) { const membersData = await membersResponse.json(); setMembers(asArray<any>(membersData?.members).map(normalizeGroupMember)); }
       setShowRoleModal(false); setSelectedMemberForRole(null);
       alert('Member role updated successfully');
     } catch (error: any) { console.error('Error updating member role:', error); alert('Failed to update member role'); }
@@ -902,16 +985,16 @@ const GroupDetail = ({ groupId, onBack, onEdit }: { groupId: string; onBack: () 
       const response = await fetch(`/api/front-office/guests/${guestId}`, { credentials: 'include' });
       if (response.ok) {
         const guestData = await response.json();
-        setSelectedGuestProfile(guestData.guest || guestData);
+        setSelectedGuestProfile(normalizePerson(guestData?.guest || guestData));
         setShowGuestProfileModal(true);
       } else {
         const member = members.find(m => m.id === guestId);
-        if (member) { setSelectedGuestProfile(member); setShowGuestProfileModal(true); } else { alert('Failed to load guest profile'); }
+        if (member) { setSelectedGuestProfile(normalizePerson(member)); setShowGuestProfileModal(true); } else { alert('Failed to load guest profile'); }
       }
     } catch (error) {
       console.error('Error fetching guest profile:', error);
       const member = members.find(m => m.id === guestId);
-      if (member) { setSelectedGuestProfile(member); setShowGuestProfileModal(true); } else { alert('Failed to load guest profile'); }
+      if (member) { setSelectedGuestProfile(normalizePerson(member)); setShowGuestProfileModal(true); } else { alert('Failed to load guest profile'); }
     } finally {
       setLoadingGuestProfile(false);
     }
@@ -1018,7 +1101,7 @@ const GroupDetail = ({ groupId, onBack, onEdit }: { groupId: string; onBack: () 
               {group.organization_name && <div className="flex items-center gap-2 text-gray-600 dark:text-gray-400"><span className="text-sm font-medium">Organization:</span><span>{group.organization_name}</span></div>}
               {(group.tax_id || group.taxId) && <div className="flex items-center gap-2 text-gray-600 dark:text-gray-400"><span className="text-sm font-medium">TIN:</span><span>{group.tax_id || group.taxId}</span></div>}
               {(group.vat_number || group.vatNumber) && <div className="flex items-center gap-2 text-gray-600 dark:text-gray-400"><span className="text-sm font-medium">VAT No:</span><span>{group.vat_number || group.vatNumber}</span></div>}
-              {(group.vat_registration_date || group.vatRegistrationDate) && <div className="flex items-center gap-2 text-gray-600 dark:text-gray-400"><span className="text-sm font-medium">VAT Reg. Date:</span><span>{new Date(group.vat_registration_date || group.vatRegistrationDate).toLocaleDateString()}</span></div>}
+              {(group.vat_registration_date || group.vatRegistrationDate) && <div className="flex items-center gap-2 text-gray-600 dark:text-gray-400"><span className="text-sm font-medium">VAT Reg. Date:</span><span>{fmtDate(group.vat_registration_date || group.vatRegistrationDate)}</span></div>}
               {(group.organization_city || group.organization_country) && <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400"><MapPin size={14} /><span>{[group.organization_city, group.organization_country].filter(Boolean).join(', ')}</span></div>}
             </div>
           </div>
@@ -1093,7 +1176,7 @@ const GroupDetail = ({ groupId, onBack, onEdit }: { groupId: string; onBack: () 
                       {child.created_at && (
                         <div className="flex items-center gap-1.5">
                           <Calendar size={12} />
-                          <span>{new Date(child.created_at).toLocaleDateString()}</span>
+                          <span>{fmtDate(child.created_at)}</span>
                         </div>
                       )}
                     </div>
@@ -1166,7 +1249,7 @@ const GroupDetail = ({ groupId, onBack, onEdit }: { groupId: string; onBack: () 
                 <div className="flex-1 pb-4">
                   <p className="font-medium text-gray-900 dark:text-white">{activity.title}</p>
                   <p className="text-sm text-gray-600 dark:text-gray-400">{activity.description}</p>
-                  <p className="text-xs text-gray-500 dark:text-gray-500 mt-1">{new Date(activity.timestamp).toLocaleString()}</p>
+                  <p className="text-xs text-gray-500 dark:text-gray-500 mt-1">{fmtDateTime(activity.timestamp)}</p>
                 </div>
               </div>
             ))}
@@ -1301,7 +1384,7 @@ const GroupDetail = ({ groupId, onBack, onEdit }: { groupId: string; onBack: () 
                   const membersResponse = await fetch(`/api/group-profiles/${groupId}/members`, { credentials: 'include' });
                   if (membersResponse.ok) {
                     const membersData = await membersResponse.json();
-                    setMembers(membersData.members || []);
+                    setMembers(asArray<any>(membersData?.members).map(normalizeGroupMember));
                   }
                 } else {
                   alert('Failed to update guest profile');
@@ -1321,7 +1404,7 @@ const GroupDetail = ({ groupId, onBack, onEdit }: { groupId: string; onBack: () 
                       required
                       className="w-full px-3 py-2 border border-gray-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500" 
                       type="text" 
-                      value={editingGuestData.firstName || editingGuestData.name?.split(' ')[0] || ''}
+                      value={editingGuestData.firstName || toText(editingGuestData.name).split(' ')[0] || ''}
                       onChange={(e) => setEditingGuestData({ ...editingGuestData, firstName: e.target.value })}
                     />
                   </div>
@@ -1331,7 +1414,7 @@ const GroupDetail = ({ groupId, onBack, onEdit }: { groupId: string; onBack: () 
                       required
                       className="w-full px-3 py-2 border border-gray-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500" 
                       type="text" 
-                      value={editingGuestData.lastName || editingGuestData.name?.split(' ').slice(1).join(' ') || ''}
+                      value={editingGuestData.lastName || toText(editingGuestData.name).split(' ').slice(1).join(' ') || ''}
                       onChange={(e) => setEditingGuestData({ ...editingGuestData, lastName: e.target.value })}
                     />
                   </div>

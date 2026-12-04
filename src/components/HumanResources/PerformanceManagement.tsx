@@ -95,6 +95,145 @@ const STATUS_TONE: Record<string, statusTone.StatusTone> = {
   Pending: 'neutral',
 };
 
+const REVIEW_STATUSES = ['Pending', 'In Progress', 'Completed'] as const;
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const key of ['data', 'items', 'records', 'rows', 'results', 'reviews', 'leaderboard', 'employees', 'actions', 'disciplinary']) {
+      if (Array.isArray(v[key])) return v[key];
+    }
+    for (const key of Object.keys(v)) {
+      if (Array.isArray(v[key])) return v[key];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s === '' ? null : s;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableNum = (v: any): number | null =>
+  v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v);
+
+const toTextArray = (v: any): string[] => {
+  if (typeof v === 'string') return v.split(',').map((s) => s.trim()).filter(Boolean);
+  return asArray(v).map(toText).filter(Boolean);
+};
+
+const pickEnum = (v: any, allowed: readonly string[], fallback: string): string => {
+  const s = toText(v).toLowerCase();
+  const match = allowed.find((a) => a.toLowerCase() === s);
+  return match || fallback;
+};
+
+const nestedText = (v: any, ...keys: string[]): string => {
+  const o = asObject(v);
+  for (const key of keys) {
+    const value = o[key];
+    const direct = toText(value);
+    if (direct) return direct;
+    const nested = asObject(value);
+    const name = toText(nested.name ?? nested.label ?? nested.title);
+    if (name) return name;
+  }
+  return '';
+};
+
+const normalizeStats = (v: any): Stats => {
+  const o = asObject(v);
+  return {
+    avgKpi: num(o.avgKpi ?? o.avg_kpi),
+    avgScoreLabel: toText(o.avgScoreLabel ?? o.avg_score_label) || '0.0/5',
+    avgScore: num(o.avgScore ?? o.avg_score),
+    reviewsDue: num(o.reviewsDue ?? o.reviews_due),
+    performanceWarnings: num(o.performanceWarnings ?? o.performance_warnings),
+    completionRate: num(o.completionRate ?? o.completion_rate),
+    skillGrowth: toText(o.skillGrowth ?? o.skill_growth) || '+0%',
+    reviewCount: num(o.reviewCount ?? o.review_count),
+    totalActive: num(o.totalActive ?? o.total_active),
+  };
+};
+
+const normalizeReview = (v: any, i = 0): Review => {
+  const o = asObject(v);
+  const employees = asObject(o.employees ?? o.employee);
+  const status = pickEnum(o.status, REVIEW_STATUSES, 'Pending') as Review['status'];
+  return {
+    ...o,
+    id: toText(o.id) || `review-${i}`,
+    employee_id: toText(o.employee_id ?? o.employeeId) || 'unknown',
+    employee_name: toText(o.employee_name ?? o.employeeName) || nestedText(o.employee, 'name', 'full_name') || nestedText(employees, 'name', 'full_name') || 'Unknown Employee',
+    period: toText(o.period),
+    due_date: toText(o.due_date ?? o.dueDate),
+    status,
+    goals: num(o.goals),
+    completed: num(o.completed),
+    reviewer: nullableText(o.reviewer),
+    score: nullableNum(o.score),
+    kpi_metric: nullableText(o.kpi_metric ?? o.kpiMetric),
+    conduct_score: nullableNum(o.conduct_score ?? o.conductScore),
+    disciplinary_summary: nullableText(o.disciplinary_summary ?? o.disciplinarySummary),
+    linked_disciplinary_ids: toTextArray(o.linked_disciplinary_ids ?? o.linkedDisciplinaryIds),
+    employees: Object.keys(employees).length > 0 ? {
+      department: nestedText(employees, 'department'),
+      position: nestedText(employees, 'position'),
+    } : undefined,
+  } as Review;
+};
+
+const normalizeLeader = (v: any, i = 0): Leader => {
+  const o = asObject(v);
+  return {
+    ...o,
+    name: toText(o.name ?? o.employee_name ?? o.employeeName) || `Employee ${i + 1}`,
+    score: num(o.score),
+    dept: nestedText(o, 'dept', 'department') || 'General',
+  } as Leader;
+};
+
+const normalizeEmployee = (v: any, i = 0): Employee => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `employee-${i}`,
+    name: toText(o.name ?? o.full_name ?? o.fullName) || 'Unknown Employee',
+    department: nestedText(o, 'department'),
+    position: nestedText(o, 'position'),
+  } as Employee;
+};
+
+const normalizeDisciplinaryAction = (v: any, i = 0): DisciplinaryAction => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `disciplinary-${i}`,
+    employee: toText(o.employee ?? o.employee_name ?? o.employeeName) || nestedText(o.employee, 'name') || 'Unknown Employee',
+    employee_id: nullableText(o.employee_id ?? o.employeeId),
+    action_type: toText(o.action_type ?? o.actionType) || 'Disciplinary Action',
+    category: nullableText(o.category),
+    action_date: nullableText(o.action_date ?? o.actionDate),
+    issued_by: nullableText(o.issued_by ?? o.issuedBy),
+    description: nullableText(o.description),
+    status: toText(o.status) || 'Active',
+    expiry_date: nullableText(o.expiry_date ?? o.expiryDate),
+    score_impact: num(o.score_impact ?? o.scoreImpact),
+    created_at: toText(o.created_at ?? o.createdAt),
+  } as DisciplinaryAction;
+};
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -148,7 +287,7 @@ const PerformanceManagement = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/performance/statistics/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setStats(await res.json());
+      if (res.ok) setStats(normalizeStats(await res.json()));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -158,7 +297,7 @@ const PerformanceManagement = () => {
       const params = new URLSearchParams();
       if (statusFilter !== 'All') params.append('status', statusFilter);
       const res = await fetch(`/api/hr-portal/performance/reviews/${currentPropertyId}?${params.toString()}`, { headers: authHeaders() });
-      if (res.ok) setReviews(((await res.json()) as { reviews: Review[] }).reviews || []);
+      if (res.ok) setReviews(asArray(await res.json()).map((r, i) => normalizeReview(r, i)));
     } catch { /* non-fatal */ }
   }, [currentPropertyId, statusFilter]);
 
@@ -166,7 +305,7 @@ const PerformanceManagement = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/performance/leaderboard/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setLeaderboard(((await res.json()) as { leaderboard: Leader[] }).leaderboard || []);
+      if (res.ok) setLeaderboard(asArray(await res.json()).map((l, i) => normalizeLeader(l, i)));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -174,7 +313,7 @@ const PerformanceManagement = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/performance/employees/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setEmployees(((await res.json()) as { employees: Employee[] }).employees || []);
+      if (res.ok) setEmployees(asArray(await res.json()).map((e, i) => normalizeEmployee(e, i)));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -185,7 +324,7 @@ const PerformanceManagement = () => {
       const res = await fetch(`/api/hr-portal/performance/disciplinary/${employeeId}`, { headers: authHeaders() });
       if (res.ok) {
         const data = await res.json();
-        setDisciplinaryActions(data.actions || []);
+        setDisciplinaryActions(asArray(data?.actions ?? data).map((a, i) => normalizeDisciplinaryAction(a, i)));
       } else {
         setDisciplinaryActions([]);
       }

@@ -67,6 +67,153 @@ interface OutletRole {
   user?: any;
 }
 
+// ── API response hardening helpers ──────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'outlets', 'mappings', 'glMappings', 'gl_mappings', 'shifts', 'users', 'roles']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const pickArray = (o: any, ...keys: string[]): any[] => {
+  for (const k of keys) {
+    const v = asArray(o?.[k]);
+    if (v.length) return v;
+  }
+  return asArray(o);
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, d = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : d;
+};
+
+const toTextArray = (v: any): string[] =>
+  asArray(v).map(toText).filter(s => s.length > 0);
+
+const boolOr = (v: any, d = false): boolean =>
+  v == null ? d : v === true || v === 'true' || v === 1 || v === '1';
+
+const fmtDateTime = (v: any): string => {
+  if (!v) return '—';
+  const t = new Date(v).getTime();
+  return Number.isFinite(t) ? new Date(t).toLocaleString() : '—';
+};
+
+const OUTLET_TYPES = ['restaurant', 'bar', 'pool_bar', 'gift_shop', 'spa', 'cafe', 'reception', 'room_service', 'other'] as const;
+const OUTLET_STATUSES = ['active', 'inactive', 'suspended'] as const;
+const OUTLET_CATEGORIES = ['FoodBeverage', 'Retail', 'Service', 'Wellness', 'Other'] as const;
+const INVENTORY_MODES = ['recipe', 'sku'] as const;
+const CHARGE_MODES = ['cash', 'card', 'room_folio', 'mobile_money', 'credit', 'voucher', 'bank_transfer'] as const;
+const OUTLET_ROLES = ['manager', 'supervisor', 'cashier', 'server', 'bartender', 'staff'] as const;
+
+const normalizePermissions = (p: any): Record<string, string[]> => {
+  const o = asObject(p);
+  const out: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries(o)) {
+    out[k] = toTextArray(v);
+  }
+  return out;
+};
+
+const normalizeOutlet = (o: any, i: number): POSOutlet => {
+  const x = asObject(o);
+  const otype = toText(x.outlet_type ?? x.outletType ?? x.type).toLowerCase();
+  const ostatus = toText(x.outlet_status ?? x.outletStatus ?? x.status).toLowerCase();
+  const ocat = toText(x.outlet_category ?? x.outletCategory ?? x.category);
+  const imode = toText(x.inventory_mode ?? x.inventoryMode).toLowerCase();
+  return {
+    ...x,
+    id: toText(x.id) || `outlet-${i}`,
+    name: toText(x.name ?? x.outlet_name ?? x.outletName),
+    outlet_type: (OUTLET_TYPES as readonly string[]).includes(otype) ? otype : (toText(x.outlet_type ?? x.outletType) || 'other'),
+    code: toText(x.code ?? x.outlet_code),
+    description: toText(x.description) || undefined,
+    location: toText(x.location) || undefined,
+    is_active: boolOr(x.is_active ?? x.isActive, true),
+    store_location: toText(x.store_location ?? x.storeLocation) || 'Main Store',
+    default_tax_rate: num(x.default_tax_rate ?? x.defaultTaxRate ?? x.tax_rate, 0),
+    default_service_charge: num(x.default_service_charge ?? x.defaultServiceCharge ?? x.service_charge, 0),
+    operating_hours: asObject(x.operating_hours ?? x.operatingHours),
+    inventory_mode: (INVENTORY_MODES as readonly string[]).includes(imode) ? (imode as 'recipe' | 'sku') : 'sku',
+    charge_modes: toTextArray(x.charge_modes ?? x.chargeModes).length ? toTextArray(x.charge_modes ?? x.chargeModes) : ['cash'],
+    gl_mapping_id: toText(x.gl_mapping_id ?? x.glMappingId) || undefined,
+    requires_guest_link: boolOr(x.requires_guest_link ?? x.requiresGuestLink, false),
+    shift_reconciliation_required: boolOr(x.shift_reconciliation_required ?? x.shiftReconciliationRequired, true),
+    outlet_status: (OUTLET_STATUSES as readonly string[]).includes(ostatus) ? (ostatus as 'active' | 'inactive' | 'suspended') : 'active',
+    outlet_category: (OUTLET_CATEGORIES as readonly string[]).includes(ocat) ? (ocat as POSOutlet['outlet_category']) : 'Other',
+    requires_kds: boolOr(x.requires_kds ?? x.requiresKds ?? x.kds, false),
+  } as POSOutlet;
+};
+
+const normalizeOutletRole = (r: any, i: number): OutletRole => {
+  const x = asObject(r);
+  const role = toText(x.role).toLowerCase();
+  const user = asObject(x.user ?? x.user_profile ?? x.profile);
+  const normUser = Object.keys(user).length ? {
+    ...user,
+    id: toText(user.id),
+    name: toText(user.name ?? user.full_name ?? user.fullName) || undefined,
+    email: toText(user.email) || undefined,
+    username: toText(user.username) || undefined,
+  } : null;
+  return {
+    ...x,
+    id: toText(x.id) || `role-${i}`,
+    user_id: toText(x.user_id ?? x.userId ?? x.auth_user_id ?? user.id ?? user.auth_user_id),
+    outlet_id: toText(x.outlet_id ?? x.outletId),
+    role: (OUTLET_ROLES as readonly string[]).includes(role) ? role : (toText(x.role) || 'staff'),
+    is_primary: boolOr(x.is_primary ?? x.isPrimary, false),
+    permissions: normalizePermissions(x.permissions),
+    user: normUser ?? (x.user && typeof x.user !== 'object' ? { name: toText(x.user), email: toText(x.user) } : null),
+  } as OutletRole;
+};
+
+const normalizeShift = (s: any, i: number) => {
+  const x = asObject(s);
+  const status = toText(x.status).toLowerCase();
+  return {
+    ...x,
+    id: toText(x.id) || `shift-${i}`,
+    outlet_id: toText(x.outlet_id ?? x.outletId),
+    shift_number: toText(x.shift_number ?? x.shiftNumber) || String(i + 1),
+    cashier_name: toText(x.cashier_name ?? x.cashierName ?? x.cashier),
+    status: ['open', 'closed', 'pending', 'reconciled', 'cancelled'].includes(status) ? status : 'open',
+    opened_at: toText(x.opened_at ?? x.openedAt ?? x.created_at ?? x.createdAt),
+    closed_at: toText(x.closed_at ?? x.closedAt) || null,
+    opening_float: num(x.opening_float ?? x.openingFloat, 0),
+    total_sales: num(x.total_sales ?? x.totalSales, 0),
+    total_cash_sales: num(x.total_cash_sales ?? x.totalCashSales, 0),
+    expected_cash: num(x.expected_cash ?? x.expectedCash, 0),
+    counted_cash: x.counted_cash ?? x.countedCash ?? null,
+    reconciliation_notes: toText(x.reconciliation_notes ?? x.reconciliationNotes) || null,
+  };
+};
+
+const normalizeGLMapping = (m: any, i: number) => {
+  const x = asObject(m);
+  return {
+    ...x,
+    id: toText(x.id) || `glm-${i}`,
+    name: toText(x.name ?? x.mapping_name ?? x.label),
+    description: toText(x.description) || undefined,
+    revenue_account_code: toText(x.revenue_account_code ?? x.revenueAccountCode ?? x.sales_account),
+    cogs_account_code: toText(x.cogs_account_code ?? x.cogsAccountCode),
+    vat_account_code: toText(x.vat_account_code ?? x.vatAccountCode ?? x.tax_account),
+    service_charge_account_code: toText(x.service_charge_account_code ?? x.serviceChargeAccountCode),
+    cash_account_code: toText(x.cash_account_code ?? x.cashAccountCode ?? x.cash_account),
+    ar_account_code: toText(x.ar_account_code ?? x.arAccountCode),
+  };
+};
+
 export default function POSOutletManagement({ embedded }: { embedded?: boolean } = {}) {
   const { systemUsers, addNotification } = useERP();
   const [outlets, setOutlets] = useState<POSOutlet[]>([]);
@@ -160,8 +307,8 @@ export default function POSOutletManagement({ embedded }: { embedded?: boolean }
         headers: { 'Authorization': `Bearer ${token}` }
       });
       if (response.ok) {
-        const data = await response.json();
-        setShifts(data.shifts || []);
+        const data = await response.json().catch(() => ({}));
+        setShifts(pickArray(data, 'shifts', 'data', 'items', 'records').map(normalizeShift));
       }
     } catch (error) {
       console.error('Failed to fetch shifts:', error);
@@ -182,8 +329,8 @@ export default function POSOutletManagement({ embedded }: { embedded?: boolean }
         }
       });
       if (response.ok) {
-        const data = await response.json();
-        setGlMappings(data.mappings || []);
+        const data = await response.json().catch(() => ({}));
+        setGlMappings(pickArray(data, 'mappings', 'glMappings', 'gl_mappings', 'data', 'items').map(normalizeGLMapping));
       }
     } catch (error) {
       console.error('Failed to fetch GL mappings:', error);
@@ -234,8 +381,8 @@ export default function POSOutletManagement({ embedded }: { embedded?: boolean }
         setEditingOutlet(null);
         fetchOutlets();
       } else {
-        const error = await response.json();
-        addNotification(error.error || 'Failed to update outlet', 'warning', 'F&B');
+        const error = await response.json().catch(() => ({}));
+        addNotification(asObject(error).error || 'Failed to update outlet', 'warning', 'F&B');
       }
     } catch (error) {
       console.error('Failed to update outlet:', error);
@@ -310,8 +457,8 @@ export default function POSOutletManagement({ embedded }: { embedded?: boolean }
       });
 
       if (response.ok) {
-        const data = await response.json();
-        setOutlets(data.outlets || []);
+        const data = await response.json().catch(() => ({}));
+        setOutlets(pickArray(data, 'outlets', 'data', 'items', 'records').map(normalizeOutlet));
       }
     } catch (error) {
       console.error('Failed to fetch outlets:', error);
@@ -332,8 +479,8 @@ export default function POSOutletManagement({ embedded }: { embedded?: boolean }
       });
 
       if (response.ok) {
-        const data = await response.json();
-        setOutletRoles(data.users || []);
+        const data = await response.json().catch(() => ({}));
+        setOutletRoles(pickArray(data, 'users', 'roles', 'assignments', 'data', 'items').map(normalizeOutletRole));
       }
     } catch (error) {
       console.error('Failed to fetch outlet roles:', error);
@@ -376,8 +523,8 @@ export default function POSOutletManagement({ embedded }: { embedded?: boolean }
         });
         fetchOutlets();
       } else {
-        const error = await response.json();
-        addNotification(error.error || 'Failed to create outlet', 'warning', 'F&B');
+        const error = await response.json().catch(() => ({}));
+        addNotification(asObject(error).error || 'Failed to create outlet', 'warning', 'F&B');
       }
     } catch (error) {
       console.error('Failed to create outlet:', error);
@@ -405,8 +552,8 @@ export default function POSOutletManagement({ embedded }: { embedded?: boolean }
         setRoleFormData({ user_id: '', role: 'cashier', is_primary: false, permissions: getRolePermissions('cashier') });
         fetchOutletRoles(selectedOutlet.id);
       } else {
-        const error = await response.json();
-        addNotification(error.error || 'Failed to assign role', 'warning', 'F&B');
+        const error = await response.json().catch(() => ({}));
+        addNotification(asObject(error).error || 'Failed to assign role', 'warning', 'F&B');
       }
     } catch (error) {
       console.error('Failed to assign role:', error);
@@ -434,8 +581,8 @@ export default function POSOutletManagement({ embedded }: { embedded?: boolean }
         setEditingRoleId(null);
         fetchOutletRoles(selectedOutlet.id);
       } else {
-        const error = await response.json();
-        addNotification(error.error || 'Failed to update role', 'warning', 'F&B');
+        const error = await response.json().catch(() => ({}));
+        addNotification(asObject(error).error || 'Failed to update role', 'warning', 'F&B');
       }
     } catch (error) {
       console.error('Failed to update role:', error);
@@ -846,7 +993,7 @@ export default function POSOutletManagement({ embedded }: { embedded?: boolean }
                             });
                             if (!res.ok) {
                               const err = await res.json().catch(() => ({}));
-                              throw new Error(err.error || 'Failed to delete GL mapping');
+                              throw new Error(asObject(err).error || 'Failed to delete GL mapping');
                             }
                             addNotification(`GL mapping "${mapping.name}" deleted`, 'success', 'F&B');
                             fetchGLMappings();
@@ -862,11 +1009,11 @@ export default function POSOutletManagement({ embedded }: { embedded?: boolean }
                     </div>
                   </div>
                   <div className="space-y-1 text-xs text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-100 dark:border-slate-700">
-                    <p>Revenue Account: <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">{mapping.revenue_account_code || mapping.sales_account || '—'}</span></p>
-                    <p>COGS Account: <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">{mapping.cogs_account_code || '—'}</span></p>
-                    <p>VAT Account: <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">{mapping.vat_account_code || mapping.tax_account || '—'}</span></p>
-                    <p>Cash Account: <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">{mapping.cash_account_code || mapping.cash_account || '—'}</span></p>
-                    <p>AR Account: <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">{mapping.ar_account_code || '—'}</span></p>
+                    <p>Revenue Account: <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">{toText(mapping.revenue_account_code) || toText(mapping.sales_account) || '—'}</span></p>
+                    <p>COGS Account: <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">{toText(mapping.cogs_account_code) || '—'}</span></p>
+                    <p>VAT Account: <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">{toText(mapping.vat_account_code) || toText(mapping.tax_account) || '—'}</span></p>
+                    <p>Cash Account: <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">{toText(mapping.cash_account_code) || toText(mapping.cash_account) || '—'}</span></p>
+                    <p>AR Account: <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">{toText(mapping.ar_account_code) || '—'}</span></p>
                   </div>
                 </div>
               ))}
@@ -910,7 +1057,7 @@ export default function POSOutletManagement({ embedded }: { embedded?: boolean }
                   });
                   if (!res.ok) {
                     const err = await res.json().catch(() => ({}));
-                    throw new Error(err.error || 'Failed to save GL mapping');
+                    throw new Error(asObject(err).error || 'Failed to save GL mapping');
                   }
                   addNotification(
                     `GL mapping "${glMappingForm.name}" ${editingGLMapping ? 'updated' : 'created'}`,
@@ -1061,8 +1208,8 @@ export default function POSOutletManagement({ embedded }: { embedded?: boolean }
             <div className="space-y-3">
               {shifts.map((shift) => {
                 const outlet = outlets.find((o) => o.id === shift.outlet_id);
-                const variance = shift.counted_cash !== null && shift.expected_cash !== null
-                  ? Number(shift.counted_cash) - Number(shift.expected_cash)
+                const variance = shift.counted_cash !== null && shift.counted_cash !== undefined && shift.expected_cash !== null
+                  ? num(shift.counted_cash) - num(shift.expected_cash)
                   : null;
                 return (
                   <div key={shift.id} className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4">
@@ -1080,8 +1227,8 @@ export default function POSOutletManagement({ embedded }: { embedded?: boolean }
                             {outlet?.name || 'Unknown Outlet'} — Shift #{shift.shift_number}
                           </h4>
                           <p className="text-xs text-slate-500">
-                            Cashier: {shift.cashier_name} | Opened: {new Date(shift.opened_at).toLocaleString()}
-                            {shift.closed_at && ' | Closed: ' + new Date(shift.closed_at).toLocaleString()}
+                            Cashier: {toText(shift.cashier_name)} | Opened: {fmtDateTime(shift.opened_at)}
+                            {shift.closed_at && ' | Closed: ' + fmtDateTime(shift.closed_at)}
                           </p>
                         </div>
                       </div>
@@ -1097,19 +1244,19 @@ export default function POSOutletManagement({ embedded }: { embedded?: boolean }
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
                       <div className="bg-slate-50 dark:bg-slate-900/50 rounded-lg p-2">
                         <p className="text-slate-400 font-bold uppercase text-[9px]">Opening Float</p>
-                        <p className="text-sm font-bold text-slate-900 dark:text-white">{Number(shift.opening_float).toFixed(2)}</p>
+                        <p className="text-sm font-bold text-slate-900 dark:text-white">{num(shift.opening_float).toFixed(2)}</p>
                       </div>
                       <div className="bg-slate-50 dark:bg-slate-900/50 rounded-lg p-2">
                         <p className="text-slate-400 font-bold uppercase text-[9px]">Total Sales</p>
-                        <p className="text-sm font-bold text-slate-900 dark:text-white">{Number(shift.total_sales || 0).toFixed(2)}</p>
+                        <p className="text-sm font-bold text-slate-900 dark:text-white">{num(shift.total_sales).toFixed(2)}</p>
                       </div>
                       <div className="bg-slate-50 dark:bg-slate-900/50 rounded-lg p-2">
                         <p className="text-slate-400 font-bold uppercase text-[9px]">Cash Sales</p>
-                        <p className="text-sm font-bold text-slate-900 dark:text-white">{Number(shift.total_cash_sales || 0).toFixed(2)}</p>
+                        <p className="text-sm font-bold text-slate-900 dark:text-white">{num(shift.total_cash_sales).toFixed(2)}</p>
                       </div>
                       <div className="bg-slate-50 dark:bg-slate-900/50 rounded-lg p-2">
                         <p className="text-slate-400 font-bold uppercase text-[9px]">Expected Cash</p>
-                        <p className="text-sm font-bold text-slate-900 dark:text-white">{Number(shift.expected_cash || 0).toFixed(2)}</p>
+                        <p className="text-sm font-bold text-slate-900 dark:text-white">{num(shift.expected_cash).toFixed(2)}</p>
                       </div>
                     </div>
 
@@ -1206,7 +1353,7 @@ export default function POSOutletManagement({ embedded }: { embedded?: boolean }
                       fetchShifts();
                     } else {
                       const err = await res.json();
-                      addNotification(err.error || 'Failed to close shift', 'warning', 'F&B');
+                      addNotification(asObject(err).error || 'Failed to close shift', 'warning', 'F&B');
                     }
                   } catch (err) {
                     addNotification('Failed to close shift', 'warning', 'F&B');
@@ -1546,15 +1693,15 @@ export default function POSOutletManagement({ embedded }: { embedded?: boolean }
                             <div className="flex items-center gap-3 flex-1 min-w-0">
                               <div className="w-8 h-8 bg-indigo-100 dark:bg-indigo-900/30 rounded-full flex items-center justify-center shrink-0">
                                 <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400">
-                                  {role.user?.name?.charAt(0).toUpperCase() || role.user?.email?.charAt(0).toUpperCase() || 'U'}
+                                  {toText(role.user?.name)?.charAt(0).toUpperCase() || toText(role.user?.email)?.charAt(0).toUpperCase() || 'U'}
                                 </span>
                               </div>
                               <div className="min-w-0">
                                 <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                                  {role.user?.name || role.user?.email || 'Unknown User'}
+                                  {toText(role.user?.name) || toText(role.user?.email) || 'Unknown User'}
                                 </p>
-                                {role.user?.email && role.user?.name && (
-                                  <p className="text-xs text-slate-500 truncate">{role.user.email}</p>
+                                {toText(role.user?.email) && toText(role.user?.name) && (
+                                  <p className="text-xs text-slate-500 truncate">{toText(role.user?.email)}</p>
                                 )}
                                 <div className="flex items-center gap-2 mt-0.5">
                                   <span className="text-xs px-2 py-0.5 bg-indigo-100 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 rounded-full font-bold uppercase">
@@ -1690,11 +1837,11 @@ export default function POSOutletManagement({ embedded }: { embedded?: boolean }
                         className="w-full px-2 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs focus:outline-none focus:ring-1 focus:ring-indigo-500 text-slate-900 dark:text-white"
                       >
                         <option value="">Select a user...</option>
-                        {systemUsers
-                          .filter(u => u.authUserId)
+                        {asArray(systemUsers)
+                          .filter(u => u && (u.authUserId ?? u.auth_user_id))
                           .map((user) => (
-                            <option key={user.id} value={user.authUserId}>
-                              {user.name} ({user.email})
+                            <option key={toText(user.id)} value={toText(user.authUserId ?? user.auth_user_id)}>
+                              {toText(user.name)} ({toText(user.email)})
                             </option>
                           ))}
                       </select>

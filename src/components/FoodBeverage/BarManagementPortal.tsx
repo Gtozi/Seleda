@@ -53,6 +53,252 @@ import {
 import { ModalSystem } from '../Shared/ModalSystem';
 import { KpiGrid, type KpiTile } from '../Shared/DashboardTemplate';
 
+// ── API response normalization helpers (null/malformed-safe) ──────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'outlets', 'recipes', 'orders', 'inventory', 'batches', 'transfers', 'waste', 'alerts', 'plans', 'logs', 'stations', 'locations', 'prep_stations']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const safeDate = (v: any): string => {
+  const t = toText(v);
+  if (!t) return '';
+  const d = new Date(t);
+  return Number.isNaN(d.getTime()) ? t : d.toLocaleDateString();
+};
+
+const safeDateTime = (v: any): string => {
+  const t = toText(v);
+  if (!t) return '';
+  const d = new Date(t);
+  return Number.isNaN(d.getTime()) ? t : d.toLocaleString();
+};
+
+// Coerce numeric fields used with .toFixed() / arithmetic so malformed API
+// rows can't crash the tables. Extra fields are preserved via ...o.
+const normalizeBarRecipe = (r: any, i: number): BarRecipe => {
+  const o = asObject(r);
+  const ingredients = asArray(o.bar_recipe_ingredients ?? o.ingredients);
+  return {
+    ...o,
+    id: toText(o.id) || `recipe-${i}`,
+    recipe_code: toText(o.recipe_code ?? o.code),
+    name: toText(o.name ?? o.recipe_name),
+    category: toText(o.category) || 'other',
+    yield_qty: num(o.yield_qty ?? o.yieldQty, 1),
+    yield_unit: toText(o.yield_unit ?? o.unit) || 'ml',
+    cost_per_portion: num(o.cost_per_portion ?? o.costPerPortion, 0),
+    pour_cost_percent: num(o.pour_cost_percent ?? o.pourCostPercent, 0),
+    selling_price: o.selling_price == null && o.sellingPrice == null ? o.selling_price : num(o.selling_price ?? o.sellingPrice, 0),
+    abv: o.abv == null ? o.abv : num(o.abv, 0),
+    status: toText(o.status) || 'active',
+    bar_recipe_ingredients: ingredients.map(normalizeBarRecipeIngredient),
+  } as BarRecipe;
+};
+
+const normalizeBarRecipeIngredient = (ing: any, i: number): any => {
+  const o = asObject(ing);
+  return {
+    ...o,
+    id: toText(o.id) || `ing-${i}`,
+    ingredient_type: toText(o.ingredient_type ?? o.type) || 'raw_material',
+    quantity: num(o.quantity, 0),
+    unit: toText(o.unit) || 'ml',
+    waste_percent: num(o.waste_percent ?? o.wastePercent, 0),
+    bar_recipes: asObject(o.bar_recipes),
+    ingredients: asObject(o.ingredients),
+  };
+};
+
+const normalizeBarProductionOrder = (o2: any, i: number): BarProductionOrder => {
+  const o = asObject(o2);
+  return {
+    ...o,
+    id: toText(o.id) || `prod-${i}`,
+    production_number: toText(o.production_number ?? o.batch_number ?? o.number),
+    production_date: toText(o.production_date ?? o.date),
+    planned_qty: num(o.planned_qty ?? o.plannedQty, 0),
+    actual_qty: o.actual_qty == null ? o.actual_qty : num(o.actual_qty, 0),
+    cost_per_unit: o.cost_per_unit == null ? o.cost_per_unit : num(o.cost_per_unit, 0),
+    status: toText(o.status) || 'draft',
+    bar_recipes: asObject(o.bar_recipes),
+  } as BarProductionOrder;
+};
+
+const normalizeBarInventoryItem = (it: any, i: number): BarInventoryItem => {
+  const o = asObject(it);
+  return {
+    ...o,
+    id: toText(o.id) || `inv-${i}`,
+    name: toText(o.name ?? o.item_name),
+    item_type: toText(o.item_type ?? o.type) || 'raw_material',
+    category: toText(o.category),
+    unit: toText(o.unit) || 'ml',
+    on_hand_qty: num(o.on_hand_qty ?? o.onHandQty ?? o.quantity, 0),
+    available_qty: num(o.available_qty ?? o.availableQty, 0),
+    reorder_level: num(o.reorder_level ?? o.reorderLevel, 0),
+    avg_cost: num(o.avg_cost ?? o.avgCost ?? o.unit_cost, 0),
+  } as BarInventoryItem;
+};
+
+const normalizeBarBatch = (b: any, i: number): BarInventoryBatch => {
+  const o = asObject(b);
+  return {
+    ...o,
+    id: toText(o.id) || `batch-${i}`,
+    batch_number: toText(o.batch_number ?? o.number),
+    production_date: toText(o.production_date ?? o.date),
+    expiry_date: nullableText(o.expiry_date ?? o.expiryDate),
+    remaining_qty: num(o.remaining_qty ?? o.remainingQty ?? o.quantity, 0),
+    unit_cost: num(o.unit_cost ?? o.unitCost, 0),
+    status: toText(o.status) || 'active',
+    bar_inventory_items: asObject(o.bar_inventory_items ?? o.inventory_item),
+  } as BarInventoryBatch;
+};
+
+const normalizeBarTransfer = (t: any, i: number): BarTransfer => {
+  const o = asObject(t);
+  return {
+    ...o,
+    id: toText(o.id) || `trf-${i}`,
+    transfer_number: toText(o.transfer_number ?? o.number),
+    quantity: num(o.quantity, 0),
+    unit: toText(o.unit) || 'ml',
+    status: toText(o.status) || 'pending',
+    bar_inventory_items: asObject(o.bar_inventory_items ?? o.inventory_item),
+    from_location: asObject(o.from_location ?? o.fromLocation),
+    to_location: asObject(o.to_location ?? o.toLocation),
+  } as BarTransfer;
+};
+
+const normalizeBarWaste = (w: any, i: number): BarWaste => {
+  const o = asObject(w);
+  return {
+    ...o,
+    id: toText(o.id) || `waste-${i}`,
+    quantity: num(o.quantity, 0),
+    unit: toText(o.unit) || 'ml',
+    reason: toText(o.reason) || 'other',
+    cost_value: num(o.cost_value ?? o.costValue ?? o.cost, 0),
+    status: toText(o.status) || 'pending',
+    created_at: toText(o.created_at ?? o.createdAt ?? o.date),
+    bar_inventory_items: asObject(o.bar_inventory_items ?? o.inventory_item),
+  } as BarWaste;
+};
+
+const normalizeBarExpiryAlert = (a: any, i: number): BarExpiryAlert => {
+  const o = asObject(a);
+  return {
+    ...o,
+    batch_id: toText(o.batch_id ?? o.id) || `exp-${i}`,
+    batch_number: toText(o.batch_number ?? o.number),
+    item_name: toText(o.item_name ?? o.name),
+    remaining_qty: num(o.remaining_qty ?? o.remainingQty, 0),
+    expiry_date: nullableText(o.expiry_date ?? o.expiryDate),
+    days_until_expiry: o.days_until_expiry == null ? null : num(o.days_until_expiry, 0),
+    total_value: num(o.total_value ?? o.totalValue ?? o.value, 0),
+    expiry_status: toText(o.expiry_status ?? o.status) || 'fresh',
+  } as BarExpiryAlert;
+};
+
+const normalizeBarPlan = (p: any, i: number): BarProductionPlan => {
+  const o = asObject(p);
+  return {
+    ...o,
+    recipe_id: toText(o.recipe_id ?? o.id) || `plan-${i}`,
+    recipe_name: toText(o.recipe_name ?? o.name),
+    current_stock: num(o.current_stock ?? o.currentStock, 0),
+    min_stock: num(o.min_stock ?? o.minStock, 0),
+    forecast_demand: num(o.forecast_demand ?? o.forecastDemand, 0),
+    suggested_qty: num(o.suggested_qty ?? o.suggestedQty, 0),
+  } as BarProductionPlan;
+};
+
+const normalizeBarAuditLog = (l: any, i: number): BarAuditLog => {
+  const o = asObject(l);
+  return {
+    ...o,
+    id: toText(o.id) || `audit-${i}`,
+    created_at: toText(o.created_at ?? o.createdAt ?? o.timestamp),
+    user_id: toText(o.user_id ?? o.userId ?? o.user),
+    action: toText(o.action),
+    module: toText(o.module),
+    entity_type: toText(o.entity_type ?? o.entityType),
+    entity_id: toText(o.entity_id ?? o.entityId),
+    notes: toText(o.notes ?? o.description),
+  } as BarAuditLog;
+};
+
+const normalizePOSOutlet = (o2: any, i: number): POSOutlet => {
+  const o = asObject(o2);
+  return { ...o, id: toText(o.id) || `outlet-${i}`, name: toText(o.name ?? o.outlet_name ?? o.label) } as POSOutlet;
+};
+
+const normalizePrepStation = (s: any, i: number): PrepStation => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `station-${i}`,
+    station_name: toText(o.station_name ?? o.name ?? o.stationName),
+    station_type: toText(o.station_type ?? o.type ?? o.stationType),
+  } as PrepStation;
+};
+
+const normalizeBarSettings = (s: any): BarSettings => {
+  const o = asObject(s);
+  const cm = toText(o.consumption_method ?? o.consumptionMethod);
+  return {
+    ...o,
+    consumption_method: cm === 'fifo' ? 'fifo' : 'fefo',
+    allow_negative_inventory: typeof o.allow_negative_inventory === 'boolean' ? o.allow_negative_inventory : boolish(o.allow_negative_inventory ?? o.allowNegativeInventory, false),
+    enable_labor_costing: typeof o.enable_labor_costing === 'boolean' ? o.enable_labor_costing : boolish(o.enable_labor_costing ?? o.enableLaborCosting, false),
+    enable_auto_purchase_requests: typeof o.enable_auto_purchase_requests === 'boolean' ? o.enable_auto_purchase_requests : boolish(o.enable_auto_purchase_requests ?? o.enableAutoPurchaseRequests, false),
+    expiry_alert_days: num(o.expiry_alert_days ?? o.expiryAlertDays, 7),
+    critical_expiry_days: num(o.critical_expiry_days ?? o.criticalExpiryDays, 3),
+    over_pour_tolerance_ml: num(o.over_pour_tolerance_ml ?? o.overPourToleranceMl, 10),
+  } as BarSettings;
+};
+
+const boolish = (v: any, fallback = false): boolean =>
+  typeof v === 'boolean' ? v : v == null ? fallback : ['true', '1', 'yes'].includes(toText(v).toLowerCase());
+
+const normalizeDashboardSummary = (s: any): BarDashboardSummary => {
+  const o = asObject(s);
+  const n = (k: string) => num(o[k], 0);
+  return {
+    ...o,
+    today_production_count: n('today_production_count'),
+    pending_production_count: n('pending_production_count'),
+    inventory_value: n('inventory_value'),
+    low_stock_count: n('low_stock_count'),
+    expiring_items_count: n('expiring_items_count'),
+    waste_today_cost: n('waste_today_cost'),
+    total_waste_count_today: n('total_waste_count_today'),
+    avg_pour_cost_percent: n('avg_pour_cost_percent'),
+    production_efficiency: n('production_efficiency'),
+    total_batches_active: n('total_batches_active'),
+  } as BarDashboardSummary;
+};
+
 type BarTab = 'dashboard' | 'recipes' | 'subrecipes' | 'production' | 'inventory' | 'batches' | 'transfers' | 'waste' | 'expiry' | 'planning' | 'settings' | 'audit';
 
 const TABS: { id: BarTab; label: string; icon: any }[] = [
@@ -81,9 +327,9 @@ export default function BarManagementPortal() {
   useEffect(() => {
     fetchPOSOutlets()
       .then(data => {
-        const list = Array.isArray(data) ? data : [];
+        const list = asArray(data).map(normalizePOSOutlet);
         setOutlets(list);
-        if (list.length === 1) setSelectedOutletId(list[0].id);
+        if (list.length === 1 && list[0].id) setSelectedOutletId(list[0].id);
       })
       .catch(() => {});
   }, []);
@@ -151,7 +397,7 @@ function DashboardTab() {
 
   useEffect(() => {
     fetchBarDashboard(selectedOutletId || undefined)
-      .then(setSummary)
+      .then(d => setSummary(normalizeDashboardSummary(d)))
       .catch(() => {})
       .finally(() => setLoading(false));
   }, [selectedOutletId]);
@@ -189,7 +435,7 @@ function RecipesTab({ recipeType }: { recipeType: 'drink_item' | 'sub_recipe' })
   const load = useCallback(() => {
     setLoading(true);
     fetchBarRecipes(recipeType, selectedOutletId || undefined)
-      .then(data => setRecipes(Array.isArray(data) ? data : []))
+      .then(data => setRecipes(asArray(data).map(normalizeBarRecipe)))
       .catch(() => {})
       .finally(() => setLoading(false));
   }, [recipeType, selectedOutletId]);
@@ -201,7 +447,7 @@ function RecipesTab({ recipeType }: { recipeType: 'drink_item' | 'sub_recipe' })
     setShowModal(true);
     try {
       const cost = await fetchBarRecipeCost(recipe.id);
-      setCostData(cost);
+      setCostData(cost && typeof cost === 'object' ? cost : null);
     } catch { setCostData(null); }
   };
 
@@ -402,9 +648,9 @@ function RecipeModal({ recipe, recipeType, costData, onClose, onSaved }: {
           <div className="bg-indigo-50 dark:bg-indigo-900/20 rounded-lg p-3 text-xs">
             <div className="font-semibold text-indigo-700 dark:text-indigo-300 mb-1">Cost Analysis</div>
             <div className="grid grid-cols-3 gap-2 text-slate-600 dark:text-slate-300">
-              <div>Total Cost: <strong>${costData.total_cost?.toFixed(2)}</strong></div>
-              <div>Per Portion: <strong>${costData.cost_per_portion?.toFixed(2)}</strong></div>
-              <div>Ingredients: <strong>{costData.ingredient_count}</strong></div>
+              <div>Total Cost: <strong>${num(costData.total_cost).toFixed(2)}</strong></div>
+              <div>Per Portion: <strong>${num(costData.cost_per_portion).toFixed(2)}</strong></div>
+              <div>Ingredients: <strong>{num(costData.ingredient_count, 0)}</strong></div>
             </div>
           </div>
         )}
@@ -434,11 +680,11 @@ function RecipeModal({ recipe, recipeType, costData, onClose, onSaved }: {
                         }`}>{ing.ingredient_type}</span>
                       </td>
                       <td className="px-2 py-1 text-slate-700 dark:text-slate-200">
-                        {ing.bar_recipes?.name || ing.ingredients?.name || '—'}
+                        {toText(asObject(ing.bar_recipes).name) || toText(asObject(ing.ingredients).name) || '—'}
                       </td>
-                      <td className="px-2 py-1 text-right">{ing.quantity}</td>
-                      <td className="px-2 py-1">{ing.unit}</td>
-                      <td className="px-2 py-1 text-right">{ing.waste_percent}%</td>
+                      <td className="px-2 py-1 text-right">{num(ing.quantity, 0)}</td>
+                      <td className="px-2 py-1">{toText(ing.unit) || '—'}</td>
+                      <td className="px-2 py-1 text-right">{num(ing.waste_percent, 0)}%</td>
                     </tr>
                   ))}
                 </tbody>
@@ -475,15 +721,15 @@ function ProductionTab() {
   const load = useCallback(() => {
     setLoading(true);
     fetchBarProductionOrders(undefined, selectedOutletId || undefined)
-      .then(data => setOrders(Array.isArray(data) ? data : []))
+      .then(data => setOrders(asArray(data).map(normalizeBarProductionOrder)))
       .catch(() => {})
       .finally(() => setLoading(false));
   }, [selectedOutletId]);
 
   useEffect(() => {
     load();
-    fetchBarRecipes(undefined, selectedOutletId || undefined).then(data => setRecipes(Array.isArray(data) ? data : [])).catch(() => {});
-    fetchPrepStations(selectedOutletId || undefined).then(data => setPrepStations(data)).catch(() => {});
+    fetchBarRecipes(undefined, selectedOutletId || undefined).then(data => setRecipes(asArray(data).map(normalizeBarRecipe))).catch(() => {});
+    fetchPrepStations(selectedOutletId || undefined).then(data => setPrepStations(asArray(data).map(normalizePrepStation))).catch(() => {});
   }, [load, selectedOutletId]);
 
   const handleCreate = async () => {
@@ -565,11 +811,11 @@ function ProductionTab() {
               {orders.map((o) => (
                 <tr key={o.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
                   <td className="px-6 py-4 font-mono text-slate-600">{o.production_number}</td>
-                  <td className="px-6 py-4 font-bold text-slate-900 dark:text-white">{o.bar_recipes?.name || '—'}</td>
+                  <td className="px-6 py-4 font-bold text-slate-900 dark:text-white">{toText(asObject(o.bar_recipes).name) || '—'}</td>
                   <td className="px-6 py-4 text-slate-500">{o.production_date}</td>
                   <td className="px-6 py-4 text-right">{o.planned_qty}</td>
                   <td className="px-6 py-4 text-right">{o.actual_qty || '—'}</td>
-                  <td className="px-6 py-4 text-right">${o.cost_per_unit?.toFixed(2) || '0.00'}</td>
+                  <td className="px-6 py-4 text-right">${num(o.cost_per_unit, 0).toFixed(2)}</td>
                   <td className="px-6 py-4 text-center">
                     <span className={`px-2 py-1 rounded-lg text-[10px] font-bold ${statusColors[o.status] || 'bg-slate-100'}`}>{o.status}</span>
                   </td>
@@ -644,7 +890,7 @@ function InventoryTab() {
 
   useEffect(() => {
     fetchBarInventory(undefined, selectedOutletId || undefined)
-      .then(data => setItems(Array.isArray(data) ? data : []))
+      .then(data => setItems(asArray(data).map(normalizeBarInventoryItem)))
       .catch(() => {})
       .finally(() => setLoading(false));
   }, [selectedOutletId]);
@@ -712,7 +958,7 @@ function BatchesTab() {
 
   useEffect(() => {
     fetchBarBatches(undefined, selectedOutletId || undefined)
-      .then(data => setBatches(Array.isArray(data) ? data : []))
+      .then(data => setBatches(asArray(data).map(normalizeBarBatch)))
       .catch(() => {})
       .finally(() => setLoading(false));
   }, [selectedOutletId]);
@@ -752,11 +998,12 @@ function BatchesTab() {
             </thead>
             <tbody className="divide-y divide-slate-50 dark:divide-slate-800">
               {filtered.map((b) => {
-                const daysLeft = b.expiry_date ? Math.ceil((new Date(b.expiry_date).getTime() - Date.now()) / 86400000) : null;
+                const expiryTs = b.expiry_date ? new Date(b.expiry_date).getTime() : NaN;
+                const daysLeft = Number.isNaN(expiryTs) ? null : Math.ceil((expiryTs - Date.now()) / 86400000);
                 return (
                   <tr key={b.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
                     <td className="px-6 py-4 font-mono text-slate-600">{b.batch_number}</td>
-                    <td className="px-6 py-4 font-bold text-slate-900 dark:text-white">{b.bar_inventory_items?.name || '—'}</td>
+                    <td className="px-6 py-4 font-bold text-slate-900 dark:text-white">{toText(asObject(b.bar_inventory_items).name) || '—'}</td>
                     <td className="px-6 py-4 text-slate-500">{b.production_date}</td>
                     <td className="px-6 py-4">
                       {b.expiry_date ? (
@@ -803,15 +1050,15 @@ function TransfersTab() {
   const load = useCallback(() => {
     setLoading(true);
     fetchBarTransfers(undefined, selectedOutletId || undefined)
-      .then(data => setTransfers(Array.isArray(data) ? data : []))
+      .then(data => setTransfers(asArray(data).map(normalizeBarTransfer)))
       .catch(() => {})
       .finally(() => setLoading(false));
   }, [selectedOutletId]);
 
   useEffect(() => {
     load();
-    fetchBarInventory(undefined, selectedOutletId || undefined).then(data => setInventoryItems(Array.isArray(data) ? data : [])).catch(() => {});
-    fetchBarStorageLocations(selectedOutletId || undefined).then(data => setLocations(Array.isArray(data) ? data : [])).catch(() => {});
+    fetchBarInventory(undefined, selectedOutletId || undefined).then(data => setInventoryItems(asArray(data).map(normalizeBarInventoryItem))).catch(() => {});
+    fetchBarStorageLocations(selectedOutletId || undefined).then(data => setLocations(asArray(data).map((l: any, i: number) => ({ ...asObject(l), id: toText(asObject(l).id) || `loc-${i}`, name: toText(asObject(l).name ?? asObject(l).location_name) })))).catch(() => {});
   }, [load, selectedOutletId]);
 
   const handleCreate = async () => {
@@ -866,9 +1113,9 @@ function TransfersTab() {
               {transfers.map((t) => (
                 <tr key={t.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
                   <td className="px-6 py-4 font-mono text-slate-600">{t.transfer_number}</td>
-                  <td className="px-6 py-4 font-bold text-slate-900 dark:text-white">{t.bar_inventory_items?.name || '—'}</td>
+                  <td className="px-6 py-4 font-bold text-slate-900 dark:text-white">{toText(asObject(t.bar_inventory_items).name) || '—'}</td>
                   <td className="px-6 py-4 text-slate-500">
-                    {t.from_location?.name || '—'} → {t.to_location?.name || '—'}
+                    {toText(asObject(t.from_location).name) || '—'} → {toText(asObject(t.to_location).name) || '—'}
                   </td>
                   <td className="px-6 py-4 text-right">{t.quantity} {t.unit}</td>
                   <td className="px-6 py-4 text-center">
@@ -949,14 +1196,14 @@ function WasteTab() {
   const load = useCallback(() => {
     setLoading(true);
     fetchBarWaste(undefined, selectedOutletId || undefined)
-      .then(data => setWaste(Array.isArray(data) ? data : []))
+      .then(data => setWaste(asArray(data).map(normalizeBarWaste)))
       .catch(() => {})
       .finally(() => setLoading(false));
   }, [selectedOutletId]);
 
   useEffect(() => {
     load();
-    fetchBarInventory(undefined, selectedOutletId || undefined).then(data => setInventoryItems(Array.isArray(data) ? data : [])).catch(() => {});
+    fetchBarInventory(undefined, selectedOutletId || undefined).then(data => setInventoryItems(asArray(data).map(normalizeBarInventoryItem))).catch(() => {});
   }, [load, selectedOutletId]);
 
   const handleCreate = async () => {
@@ -1010,10 +1257,10 @@ function WasteTab() {
             <tbody className="divide-y divide-slate-50 dark:divide-slate-800">
               {waste.map((w) => (
                 <tr key={w.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
-                  <td className="px-6 py-4 font-bold text-slate-900 dark:text-white">{w.bar_inventory_items?.name || '—'}</td>
-                  <td className="px-6 py-4 text-right">{w.quantity} {w.unit}</td>
+                  <td className="px-6 py-4 font-bold text-slate-900 dark:text-white">{toText(asObject(w.bar_inventory_items).name) || '—'}</td>
+                  <td className="px-6 py-4 text-right">{num(w.quantity, 0)} {w.unit}</td>
                   <td className="px-6 py-4 text-slate-500 capitalize">{w.reason.replace(/_/g, ' ')}</td>
-                  <td className="px-6 py-4 text-right text-red-600">${w.cost_value.toFixed(2)}</td>
+                  <td className="px-6 py-4 text-right text-red-600">${num(w.cost_value, 0).toFixed(2)}</td>
                   <td className="px-6 py-4 text-center">
                     <span className={`px-2 py-1 rounded-lg text-[10px] font-bold ${
                       w.status === 'pending' ? 'bg-amber-100 text-amber-700' :
@@ -1021,7 +1268,7 @@ function WasteTab() {
                       'bg-red-100 text-red-700'
                     }`}>{w.status}</span>
                   </td>
-                  <td className="px-6 py-4 text-slate-500">{new Date(w.created_at).toLocaleDateString()}</td>
+                  <td className="px-6 py-4 text-slate-500">{safeDate(w.created_at) || '—'}</td>
                   <td className="px-6 py-4 text-center">
                     {w.status === 'pending' && (
                       <button onClick={() => handleApprove(w.id)} className="text-green-600 hover:text-green-800 cursor-pointer">Approve</button>
@@ -1090,7 +1337,7 @@ function ExpiryTab() {
 
   useEffect(() => {
     fetchBarExpiryAlerts(undefined, selectedOutletId || undefined)
-      .then(data => setAlerts(Array.isArray(data) ? data : []))
+      .then(data => setAlerts(asArray(data).map(normalizeBarExpiryAlert)))
       .catch(() => {})
       .finally(() => setLoading(false));
   }, [selectedOutletId]);
@@ -1150,9 +1397,9 @@ function ExpiryTab() {
                       </span>
                     ) : '—'}
                   </td>
-                  <td className="px-6 py-4 text-right text-slate-600">${a.total_value.toFixed(2)}</td>
+                  <td className="px-6 py-4 text-right text-slate-600">${num(a.total_value, 0).toFixed(2)}</td>
                   <td className="px-6 py-4 text-center">
-                    <span className={`px-2 py-1 rounded-lg text-[10px] font-bold ${statusColors[a.expiry_status]}`}>{a.expiry_status.replace(/_/g, ' ')}</span>
+                    <span className={`px-2 py-1 rounded-lg text-[10px] font-bold ${statusColors[a.expiry_status] || 'bg-slate-100 text-slate-500'}`}>{a.expiry_status.replace(/_/g, ' ')}</span>
                   </td>
                 </tr>
               ))}
@@ -1173,7 +1420,7 @@ function PlanningTab() {
 
   useEffect(() => {
     fetchBarProductionPlan(selectedOutletId || undefined)
-      .then(data => setPlan(Array.isArray(data) ? data : []))
+      .then(data => setPlan(asArray(data).map(normalizeBarPlan)))
       .catch(() => {})
       .finally(() => setLoading(false));
   }, [selectedOutletId]);
@@ -1229,7 +1476,7 @@ function SettingsTab() {
 
   useEffect(() => {
     fetchBarSettings()
-      .then(setSettings)
+      .then(d => setSettings(normalizeBarSettings(d)))
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
@@ -1317,7 +1564,7 @@ function AuditTab() {
   useEffect(() => {
     setLoading(true);
     fetchBarAuditLog(moduleFilter || undefined, 100, selectedOutletId || undefined)
-      .then(data => setLogs(Array.isArray(data) ? data : []))
+      .then(data => setLogs(asArray(data).map(normalizeBarAuditLog)))
       .catch(() => {})
       .finally(() => setLoading(false));
   }, [moduleFilter, selectedOutletId]);
@@ -1357,13 +1604,13 @@ function AuditTab() {
             <tbody className="divide-y divide-slate-50 dark:divide-slate-800">
               {logs.map((log) => (
                 <tr key={log.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
-                  <td className="px-6 py-4 text-slate-500">{new Date(log.created_at).toLocaleString()}</td>
+                  <td className="px-6 py-4 text-slate-500">{safeDateTime(log.created_at) || '—'}</td>
                   <td className="px-6 py-4 text-slate-600">{log.user_id || 'system'}</td>
                   <td className="px-6 py-4">
                     <span className="px-2 py-1 rounded-lg text-[10px] font-bold bg-indigo-100 text-indigo-700">{log.action}</span>
                   </td>
                   <td className="px-6 py-4 text-slate-500">{log.module}</td>
-                  <td className="px-6 py-4 font-mono text-slate-500">{log.entity_type}:{log.entity_id?.slice(0, 8)}</td>
+                  <td className="px-6 py-4 font-mono text-slate-500">{log.entity_type}:{log.entity_id ? log.entity_id.slice(0, 8) : ''}</td>
                   <td className="px-6 py-4 text-slate-400">{log.notes || '—'}</td>
                 </tr>
               ))}

@@ -126,6 +126,138 @@ function authHeaders(json = false): Record<string, string> {
   return headers;
 }
 
+// ── API response normalization helpers ──────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'approvals', 'team', 'roster', 'schedule', 'reviews', 'performance', 'recruitment', 'employees', 'loans', 'cases', 'rules', 'requests', 'balances', 'runs', 'payslips', 'incidents', 'training', 'plans', 'history', 'sessions', 'probation', 'checklists', 'documents', 'departments', 'positions', 'teams']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, d = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v));
+  return Number.isFinite(n) ? n : d;
+};
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], d: T): T => {
+  const t = toText(v);
+  return (allowed as readonly string[]).includes(t) ? (t as T) : d;
+};
+
+const APPROVAL_TYPES = ['Leave', 'Overtime', 'Expense', 'Training'] as const;
+const PRIORITIES = ['Low', 'Normal', 'High', 'Urgent'] as const;
+const APPROVAL_STATUSES = ['Pending', 'Approved', 'Rejected'] as const;
+const SHIFTS = ['Morning', 'Evening', 'Night', 'Off'] as const;
+const REVIEW_STATUSES = ['Pending', 'In Progress', 'Completed'] as const;
+const RECRUIT_TYPES = ['New Position', 'Replacement', 'Expansion'] as const;
+const RECRUIT_STATUSES = ['Pending', 'Approved', 'Rejected', 'Filled'] as const;
+
+const normalizeApproval = (a: any, i: number): Approval => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `approval-${i}`,
+    employee_id: toText(o.employee_id ?? o.employeeId),
+    employee_name: toText(o.employee_name ?? o.employeeName ?? o.employee),
+    type: pickEnum(o.type, APPROVAL_TYPES, 'Leave'),
+    details: toText(o.details),
+    request_date: toText(o.request_date ?? o.requestDate ?? o.date),
+    priority: pickEnum(o.priority, PRIORITIES, 'Normal'),
+    status: pickEnum(o.status, APPROVAL_STATUSES, 'Pending'),
+  };
+};
+
+const normalizeTeamMember = (a: any, i: number): TeamMember => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `member-${i}`,
+    name: toText(o.name),
+    email: toText(o.email),
+    phone: nullableText(o.phone),
+    department: nullableText(o.department),
+    position: nullableText(o.position),
+    status: nullableText(o.status),
+    employee_number: nullableText(o.employee_number ?? o.employeeNumber),
+    avatar_initials: nullableText(o.avatar_initials ?? o.avatarInitials),
+  };
+};
+
+const normalizeRoster = (a: any, i: number): Roster => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `roster-${i}`,
+    employee_id: toText(o.employee_id ?? o.employeeId),
+    employee_name: toText(o.employee_name ?? o.employeeName ?? o.employee),
+    department: toText(o.department),
+    roster_date: toText(o.roster_date ?? o.rosterDate ?? o.date ?? o.shift_date),
+    shift: pickEnum(o.shift, SHIFTS, 'Off'),
+    role: toText(o.role),
+  };
+};
+
+const normalizeReview = (a: any, i: number): Review => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `review-${i}`,
+    employee_id: toText(o.employee_id ?? o.employeeId),
+    employee_name: toText(o.employee_name ?? o.employeeName ?? o.employee),
+    period: toText(o.period),
+    due_date: toText(o.due_date ?? o.dueDate),
+    status: pickEnum(o.status, REVIEW_STATUSES, 'Pending'),
+    goals: num(o.goals),
+    completed: num(o.completed),
+    reviewer: nullableText(o.reviewer),
+  };
+};
+
+const normalizeRecruitment = (a: any, i: number): Recruitment => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `recruit-${i}`,
+    position: toText(o.position),
+    department: toText(o.department),
+    request_type: pickEnum(o.request_type ?? o.requestType, RECRUIT_TYPES, 'New Position'),
+    priority: pickEnum(o.priority, PRIORITIES, 'Normal'),
+    status: pickEnum(o.status, RECRUIT_STATUSES, 'Pending'),
+    vacancies: num(o.vacancies, 1),
+    requested_by: nullableText(o.requested_by ?? o.requestedBy),
+  };
+};
+
+const normalizeStats = (v: any): Stats => {
+  const o = asObject(v);
+  return {
+    pendingApprovals: num(o.pendingApprovals ?? o.pending_approvals),
+    teamMembers: num(o.teamMembers ?? o.team_members),
+    onLeaveToday: num(o.onLeaveToday ?? o.on_leave_today),
+    performanceReviews: num(o.performanceReviews ?? o.performance_reviews),
+  };
+};
+
+const safeDateText = (v: any): string => {
+  const t = toText(v);
+  if (!t) return '';
+  const d = new Date(t + (t.length === 10 ? 'T00:00:00' : ''));
+  return Number.isNaN(d.getTime()) ? t : d.toLocaleDateString(undefined, { weekday: 'long' });
+};
+
 const inputCls = 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-850 border border-gray-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:ring-1 focus:ring-indigo-500 font-sans';
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -172,7 +304,7 @@ const ManagerSelfService = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/mss/statistics/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setStats(await res.json());
+      if (res.ok) setStats(normalizeStats(await res.json()));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -181,7 +313,7 @@ const ManagerSelfService = () => {
     try {
       const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
       const res = await fetch(`/api/hr-portal/mss/approvals/${currentPropertyId}${qs}`, { headers: authHeaders() });
-      if (res.ok) setApprovals(((await res.json()) as { approvals: Approval[] }).approvals || []);
+      if (res.ok) setApprovals(asArray(await res.json()).map((a, i) => normalizeApproval(a, i)));
     } catch { /* non-fatal */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPropertyId, search]);
@@ -191,7 +323,7 @@ const ManagerSelfService = () => {
     try {
       const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
       const res = await fetch(`/api/hr-portal/mss/team/${currentPropertyId}${qs}`, { headers: authHeaders() });
-      if (res.ok) setTeam(((await res.json()) as { team: TeamMember[] }).team || []);
+      if (res.ok) setTeam(asArray(await res.json()).map((m, i) => normalizeTeamMember(m, i)));
     } catch { /* non-fatal */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPropertyId, search]);
@@ -200,7 +332,7 @@ const ManagerSelfService = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/mss/schedule/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setRoster(((await res.json()) as { roster: Roster[] }).roster || []);
+      if (res.ok) setRoster(asArray(await res.json()).map((r, i) => normalizeRoster(r, i)));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -209,7 +341,7 @@ const ManagerSelfService = () => {
     try {
       const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
       const res = await fetch(`/api/hr-portal/mss/performance/${currentPropertyId}${qs}`, { headers: authHeaders() });
-      if (res.ok) setReviews(((await res.json()) as { reviews: Review[] }).reviews || []);
+      if (res.ok) setReviews(asArray(await res.json()).map((r, i) => normalizeReview(r, i)));
     } catch { /* non-fatal */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPropertyId, search]);
@@ -219,7 +351,7 @@ const ManagerSelfService = () => {
     try {
       const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
       const res = await fetch(`/api/hr-portal/mss/recruitment/${currentPropertyId}${qs}`, { headers: authHeaders() });
-      if (res.ok) setRecruitment(((await res.json()) as { recruitment: Recruitment[] }).recruitment || []);
+      if (res.ok) setRecruitment(asArray(await res.json()).map((r, i) => normalizeRecruitment(r, i)));
     } catch { /* non-fatal */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPropertyId, search]);
@@ -258,7 +390,7 @@ const ManagerSelfService = () => {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        throw new Error(asObject(err).error || `Failed (${res.status})`);
       }
       addNotification(`Approval ${status.toLowerCase()}`, status === 'Approved' ? 'success' : 'danger', 'HR');
       refreshAll();
@@ -292,7 +424,7 @@ const ManagerSelfService = () => {
         requestedBy: recruitForm.requestedBy.trim() || null,
       };
       const res = await fetch('/api/hr-portal/mss/recruitment', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(asObject(err).error || `Failed (${res.status})`); }
       addNotification('Recruitment request created', 'success', 'HR');
       setRecruitModal(null); refreshAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'HR'); } finally { setSaving(false); }
@@ -309,7 +441,7 @@ const ManagerSelfService = () => {
         vacancies: Number(recruitForm.vacancies),
       };
       const res = await fetch(`/api/hr-portal/mss/recruitment/${recruitModal.r.id}`, { method: 'PUT', headers: authHeaders(true), body: JSON.stringify(body) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(asObject(err).error || `Failed (${res.status})`); }
       addNotification('Recruitment request updated', 'success', 'HR');
       setRecruitModal(null); refreshAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'HR'); } finally { setSaving(false); }
@@ -319,7 +451,7 @@ const ManagerSelfService = () => {
     setSaving(true);
     try {
       const res = await fetch(`/api/hr-portal/mss/recruitment/${deleteRecruit.id}`, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(asObject(err).error || `Failed (${res.status})`); }
       addNotification('Recruitment request removed', 'success', 'HR');
       setDeleteRecruit(null); refreshAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'HR'); } finally { setSaving(false); }
@@ -348,7 +480,7 @@ const ManagerSelfService = () => {
         reviewer: reviewForm.reviewer.trim() || null,
       };
       const res = await fetch('/api/hr-portal/mss/performance', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(asObject(err).error || `Failed (${res.status})`); }
       addNotification('Performance review created', 'success', 'HR');
       setReviewModal(null); refreshAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'HR'); } finally { setSaving(false); }
@@ -366,7 +498,7 @@ const ManagerSelfService = () => {
         reviewer: reviewForm.reviewer.trim() || null,
       };
       const res = await fetch(`/api/hr-portal/mss/performance/${reviewModal.r.id}`, { method: 'PUT', headers: authHeaders(true), body: JSON.stringify(body) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(asObject(err).error || `Failed (${res.status})`); }
       addNotification('Performance review updated', 'success', 'HR');
       setReviewModal(null); refreshAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'HR'); } finally { setSaving(false); }
@@ -376,7 +508,7 @@ const ManagerSelfService = () => {
     setSaving(true);
     try {
       const res = await fetch(`/api/hr-portal/mss/performance/${deleteReview.id}`, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(asObject(err).error || `Failed (${res.status})`); }
       addNotification('Performance review removed', 'success', 'HR');
       setDeleteReview(null); refreshAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'HR'); } finally { setSaving(false); }
@@ -390,10 +522,7 @@ const ManagerSelfService = () => {
     return Object.entries(map).sort((a, b) => a[0].localeCompare(b[0]));
   }, [roster]);
 
-  const dayName = (iso: string) => {
-    const d = new Date(iso + 'T00:00:00');
-    return d.toLocaleDateString(undefined, { weekday: 'long' });
-  };
+  const dayName = (iso: string) => safeDateText(iso);
 
   if (!currentPropertyId) {
     return (

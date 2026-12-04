@@ -148,8 +148,88 @@ function fmtDay(s: string | null): string {
 
 function fmtMoney(n: number | null | undefined): string {
   if (n === null || n === undefined) return '';
-  return Number(n).toLocaleString(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+  const v = Number(n);
+  if (!Number.isFinite(v)) return '';
+  return v.toLocaleString(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 }
+
+// ── Null-safety helpers (malformed API responses) ────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'projects', 'phases']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+
+const toText = (v: any): string =>
+  v == null ? '' : (typeof v === 'string' ? v : String(v));
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v).trim();
+  return t ? t : null;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const pick = <T extends string>(v: any, allowed: readonly T[], fallback: T): T =>
+  (allowed as readonly string[]).includes(v) ? (v as T) : fallback;
+
+const normalizePhase = (v: any, i: number): ProjectPhase => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as ProjectPhase),
+    id: toText(o.id) || `phase-${i}`,
+    project_id: toText(o.project_id),
+    name: toText(o.name) || `Phase ${i + 1}`,
+    status: pick(o.status, ['Pending', 'In Progress', 'Completed', 'On Hold'] as const, 'Pending'),
+    completed_date: nullableText(o.completed_date),
+    sort_order: num(o.sort_order, i),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  };
+};
+
+const normalizeProject = (v: any, i: number): Project => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as Project),
+    id: toText(o.id) || `proj-${i}`,
+    property_id: nullableText(o.property_id),
+    prj_number: toText(o.prj_number ?? o.prjNumber) || `PRJ-${i + 1}`,
+    name: toText(o.name ?? o.title) || 'Untitled Project',
+    type: pick(o.type, ALL_TYPES, 'Renovation'),
+    category: pick(o.category, ALL_CATEGORIES, 'Guest Rooms'),
+    location: toText(o.location) || '—',
+    description: toText(o.description),
+    status: pick(o.status, STATUS_FLOW, 'Planning'),
+    priority: pick(o.priority, ALL_PRIORITIES, 'Normal'),
+    start_date: nullableText(o.start_date),
+    target_completion_date: nullableText(o.target_completion_date),
+    actual_completion_date: nullableText(o.actual_completion_date),
+    project_manager: nullableText(o.project_manager),
+    budget: num(o.budget, 0),
+    spent: num(o.spent, 0),
+    progress: num(o.progress, 0),
+    approved_at: nullableText(o.approved_at),
+    in_progress_at: nullableText(o.in_progress_at),
+    completed_at: nullableText(o.completed_at),
+    on_hold_at: nullableText(o.on_hold_at),
+    cancelled_at: nullableText(o.cancelled_at),
+    created_by: nullableText(o.created_by),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+    phases: asArray(o.phases ?? o.project_phases).map(normalizePhase),
+  };
+};
 
 // ── Component ────────────────────────────────────────────────────────────
 
@@ -217,7 +297,7 @@ const ProjectsRenovations: React.FC = () => {
       const data = await fetchProjects({
         propertyId: currentPropertyId || undefined,
       });
-      setProjects(data);
+      setProjects(asArray(data).map(normalizeProject));
     } catch (e: any) {
       setError(e?.message || 'Failed to load projects');
     } finally {
@@ -252,8 +332,8 @@ const ProjectsRenovations: React.FC = () => {
     count: projects.length,
     inProgress: projects.filter(p => p.status === 'In Progress').length,
     completed: projects.filter(p => p.status === 'Completed').length,
-    budget: projects.reduce((acc, p) => acc + Number(p.budget || 0), 0),
-    spent: projects.reduce((acc, p) => acc + Number(p.spent || 0), 0),
+    budget: projects.reduce((acc, p) => acc + num(p.budget, 0), 0),
+    spent: projects.reduce((acc, p) => acc + num(p.spent, 0), 0),
   };
 
   // ── Actions ────────────────────────────────────────────────────────────
@@ -261,7 +341,7 @@ const ProjectsRenovations: React.FC = () => {
     if (!form.name.trim() || !form.type || !form.category || !form.location.trim() || !form.description.trim()) return;
     setSubmitting(true);
     try {
-      const created = await createProject({
+      const created = normalizeProject(await createProject({
         propertyId: currentPropertyId || undefined,
         name: form.name.trim(),
         type: form.type,
@@ -276,7 +356,7 @@ const ProjectsRenovations: React.FC = () => {
         spent: form.spent ? Number(form.spent) : 0,
         progress: form.progress ? Number(form.progress) : 0,
         phases: form.phases.filter(p => p.name.trim()).map(p => ({ name: p.name.trim() })),
-      });
+      }), 0);
       setProjects(prev => [created, ...prev]);
       addNotification(`Project ${created.prj_number} created for ${created.name}.`, 'task', 'Maintenance');
       setShowForm(false);
@@ -297,8 +377,9 @@ const ProjectsRenovations: React.FC = () => {
     setMenuOpen(null);
     try {
       const { project } = await updateProject(id, { status });
-      setProjects(prev => prev.map(p => (p.id === id ? { ...p, ...project, phases: p.phases } : p)));
-      addNotification(`Project ${project.prj_number} → ${status}.`, 'task', 'Maintenance');
+      const normalized = normalizeProject(project, 0);
+      setProjects(prev => prev.map(p => (p.id === id ? { ...p, ...normalized, phases: p.phases } : p)));
+      addNotification(`Project ${normalized.prj_number} → ${status}.`, 'task', 'Maintenance');
     } catch (e: any) {
       addNotification(e?.message || `Failed to update status to ${status}`, 'warning', 'Maintenance');
     } finally {
@@ -319,10 +400,11 @@ const ProjectsRenovations: React.FC = () => {
         targetCompletionDate: detailForm.targetCompletionDate || null,
         actualCompletionDate: detailForm.actualCompletionDate || null,
       });
-      setProjects(prev => prev.map(p => (p.id === detail.id ? { ...p, ...project, phases: p.phases } : p)));
-      setDetail({ ...detail, ...project, phases: detail.phases });
+      const normalized = normalizeProject(project, 0);
+      setProjects(prev => prev.map(p => (p.id === detail.id ? { ...p, ...normalized, phases: p.phases } : p)));
+      setDetail({ ...detail, ...normalized, phases: detail.phases });
       setDetailReadOnly(true);
-      addNotification(`Project ${project.prj_number} details updated.`, 'task', 'Maintenance');
+      addNotification(`Project ${normalized.prj_number} details updated.`, 'task', 'Maintenance');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to update project details', 'warning', 'Maintenance');
     } finally {
@@ -363,7 +445,7 @@ const ProjectsRenovations: React.FC = () => {
     if (!detail || !newPhaseName.trim()) return;
     setPhaseActingOn('new');
     try {
-      const phase = await addProjectPhase(detail.id, { name: newPhaseName.trim() });
+      const phase = normalizePhase(await addProjectPhase(detail.id, { name: newPhaseName.trim() }), 0);
       const updatedPhases = [...(detail.phases || []), phase];
       setDetail({ ...detail, phases: updatedPhases });
       setProjects(prev => prev.map(p => (p.id === detail.id ? { ...p, phases: updatedPhases } : p)));
@@ -384,7 +466,8 @@ const ProjectsRenovations: React.FC = () => {
       phase.status === 'Completed' ? 'Pending' : 'Pending';
     setPhaseActingOn(phase.id);
     try {
-      const { phase: updated } = await updateProjectPhase(detail.id, phase.id, { status: next });
+      const { phase: updatedRaw } = await updateProjectPhase(detail.id, phase.id, { status: next });
+      const updated = normalizePhase(updatedRaw, 0);
       const updatedPhases = (detail.phases || []).map(ph => (ph.id === phase.id ? updated : ph));
       setDetail({ ...detail, phases: updatedPhases });
       setProjects(prev => prev.map(p => (p.id === detail.id ? { ...p, phases: updatedPhases } : p)));
@@ -936,7 +1019,7 @@ const ProjectsRenovations: React.FC = () => {
               </div>
               <div className="space-y-2">
                 {(detail.phases || []).map(ph => {
-                  const phTone = PHASE_STATUS_TONE[ph.status];
+                  const phTone = PHASE_STATUS_TONE[ph.status] ?? 'neutral';
                   return (
                     <div key={ph.id} className="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/40">
                       <div className={`p-1.5 rounded-lg ${statusTone[phTone].soft}`}>

@@ -41,6 +41,89 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 const SOURCES = ['Stock Count', 'Receiving', 'Issue', 'Return', 'Transfer', 'Waste', 'Adjustment', 'Batch', 'Other'];
 const STATUSES = ['Open', 'Under Investigation', 'Resolved - Adjusted', 'Resolved - Accepted', 'Resolved - Escalated', 'Closed'];
 
+// ── Response normalization helpers ─────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'investigations', 'counts', 'created', 'skipped', 'stock', 'balances']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const INVESTIGATION_STATUSES = ['Open', 'Under Investigation', 'Resolved - Adjusted', 'Resolved - Accepted', 'Resolved - Escalated', 'Closed'] as const;
+const normalizeInvestigation = (raw: any, i: number): UinvVarianceInvestigation => {
+  const o = asObject(raw);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id ?? o.investigation_id) || `inv-${i}`,
+    investigation_number: toText(o.investigation_number ?? o.number) || `INV-${i + 1}`,
+    count_id: nullableText(o.count_id),
+    item_id: toText(o.item_id),
+    store_id: nullableText(o.store_id),
+    batch_id: nullableText(o.batch_id),
+    source: toText(o.source) || 'Other',
+    variance_quantity: num(o.variance_quantity ?? o.varianceQuantity ?? o.quantity),
+    variance_value: num(o.variance_value ?? o.varianceValue ?? o.value),
+    status: (INVESTIGATION_STATUSES as readonly string[]).includes(status) ? status : (status || 'Open'),
+    assigned_to: nullableText(o.assigned_to ?? o.assignedTo),
+    evidence: nullableText(o.evidence),
+    notes: nullableText(o.notes),
+    resolved_at: nullableText(o.resolved_at),
+    resolved_by: nullableText(o.resolved_by),
+    created_at: toText(o.created_at),
+    item: o.item ? normalizeItem(o.item, 0) : o.item,
+    store: o.store ? normalizeStore(o.store, 0) : o.store,
+  } as UinvVarianceInvestigation;
+};
+
+const normalizeItem = (raw: any, i: number): UinvItem => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.item_id) || `item-${i}`,
+    item_name: toText(o.item_name ?? o.name) || `Item ${i + 1}`,
+    item_code: toText(o.item_code ?? o.code),
+    unit_of_measure: toText(o.unit_of_measure ?? o.unit) || 'PCS',
+  } as UinvItem;
+};
+
+const normalizeStore = (raw: any, i: number): UinvStore => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.store_id) || `store-${i}`,
+    store_name: toText(o.store_name ?? o.name),
+    store_code: toText(o.store_code ?? o.code),
+    store_type: toText(o.store_type),
+  } as UinvStore;
+};
+
+const normalizeCountOption = (raw: any, i: number): any => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.count_id) || `count-${i}`,
+    count_number: toText(o.count_number ?? o.number) || `COUNT-${i + 1}`,
+    status: toText(o.status) || 'Draft',
+    count_type: toText(o.count_type ?? o.type),
+  };
+};
+
 const emptyForm = () => ({
   item_id: '',
   store_id: '',
@@ -80,10 +163,10 @@ const VarianceInvestigationModule: React.FC<{ subTabBar?: React.ReactNode }> = (
         fetchStores({ propertyId, active: 'true' }).catch(() => [] as UinvStore[]),
         fetchCounts({ propertyId }).catch(() => [] as any[]),
       ]);
-      setRows(v);
-      setItems(it);
-      setStores(st);
-      setCounts(ct);
+      setRows(asArray(v).map(normalizeInvestigation));
+      setItems(asArray(it).map(normalizeItem));
+      setStores(asArray(st).map(normalizeStore));
+      setCounts(asArray(ct).map(normalizeCountOption));
     } catch (e: any) {
       setError(e?.message || 'Failed to load variance investigations');
     } finally {
@@ -98,9 +181,9 @@ const VarianceInvestigationModule: React.FC<{ subTabBar?: React.ReactNode }> = (
     return rows.filter(r => {
       const matchesStatus = statusFilter === 'All' || r.status === statusFilter;
       const matchesSearch = !q ||
-        (r.investigation_number || '').toLowerCase().includes(q) ||
-        (r.item?.item_name || '').toLowerCase().includes(q) ||
-        (r.source || '').toLowerCase().includes(q);
+        toText(r.investigation_number).toLowerCase().includes(q) ||
+        toText(r.item?.item_name).toLowerCase().includes(q) ||
+        toText(r.source).toLowerCase().includes(q);
       return matchesStatus && matchesSearch;
     });
   }, [rows, search, statusFilter]);
@@ -108,9 +191,9 @@ const VarianceInvestigationModule: React.FC<{ subTabBar?: React.ReactNode }> = (
   const counts2 = useMemo(() => ({
     open: rows.filter(r => r.status === 'Open').length,
     investigating: rows.filter(r => r.status === 'Under Investigation').length,
-    resolved: rows.filter(r => r.status.startsWith('Resolved')).length,
+    resolved: rows.filter(r => toText(r.status).startsWith('Resolved')).length,
     total: rows.length,
-    totalVarianceValue: rows.reduce((s, r) => s + Number(r.variance_value || 0), 0),
+    totalVarianceValue: rows.reduce((s, r) => s + num(r.variance_value), 0),
   }), [rows]);
 
   const submit = async () => {
@@ -123,7 +206,7 @@ const VarianceInvestigationModule: React.FC<{ subTabBar?: React.ReactNode }> = (
         variance_quantity: Number(form.variance_quantity) || 0,
         variance_value: Number(form.variance_value) || 0,
       });
-      setRows(prev => [created, ...prev]);
+      setRows(prev => [normalizeInvestigation(created, prev.length), ...prev]);
       addNotification(`Investigation ${created.investigation_number} created.`, 'success', 'Inventory');
       setShowForm(false);
       setForm(emptyForm());
@@ -137,7 +220,8 @@ const VarianceInvestigationModule: React.FC<{ subTabBar?: React.ReactNode }> = (
     setSubmitting(true);
     try {
       const result = await createVarianceInvestigationsFromCount(fromCountId);
-      addNotification(`${result.created.length} investigations created from count.`, 'success', 'Inventory');
+      const createdCount = asArray(result?.created).length;
+      addNotification(`${createdCount} investigations created from count.`, 'success', 'Inventory');
       setShowFromCount(false);
       setFromCountId('');
       load();
@@ -154,7 +238,7 @@ const VarianceInvestigationModule: React.FC<{ subTabBar?: React.ReactNode }> = (
         patch.resolved_at = new Date().toISOString();
       }
       const updated = await updateVarianceInvestigation(r.id, patch);
-      setRows(prev => prev.map(x => (x.id === r.id ? updated : x)));
+      setRows(prev => prev.map(x => (x.id === r.id ? normalizeInvestigation(updated, 0) : x)));
       addNotification(`→ ${newStatus}.`, 'success', 'Inventory');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to update', 'warning', 'Inventory');
@@ -173,12 +257,13 @@ const VarianceInvestigationModule: React.FC<{ subTabBar?: React.ReactNode }> = (
   };
 
   const statusToneFor = (status: string): StatusTone => {
-    if (status === 'Open') return 'warning';
-    if (status === 'Under Investigation') return 'info';
-    if (status.startsWith('Resolved - Adjusted')) return 'success';
-    if (status.startsWith('Resolved - Accepted')) return 'success';
-    if (status.startsWith('Resolved - Escalated')) return 'danger';
-    if (status === 'Closed') return 'neutral';
+    const s = toText(status);
+    if (s === 'Open') return 'warning';
+    if (s === 'Under Investigation') return 'info';
+    if (s.startsWith('Resolved - Adjusted')) return 'success';
+    if (s.startsWith('Resolved - Accepted')) return 'success';
+    if (s.startsWith('Resolved - Escalated')) return 'danger';
+    if (s === 'Closed') return 'neutral';
     return 'neutral';
   };
 
@@ -300,10 +385,10 @@ const VarianceInvestigationModule: React.FC<{ subTabBar?: React.ReactNode }> = (
             align: 'right',
             render: (r: UinvVarianceInvestigation) => (
               <div className="text-right">
-                <p className={`text-sm font-bold ${Number(r.variance_quantity) < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
-                  {Number(r.variance_quantity).toLocaleString()}
+                <p className={`text-sm font-bold ${num(r.variance_quantity) < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                  {num(r.variance_quantity).toLocaleString()}
                 </p>
-                <span className="text-xs text-slate-500">{Number(r.variance_value).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                <span className="text-xs text-slate-500">{num(r.variance_value).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
               </div>
             ),
           },
@@ -424,7 +509,7 @@ const VarianceInvestigationModule: React.FC<{ subTabBar?: React.ReactNode }> = (
             <select className={inputClass} value={fromCountId} onChange={e => setFromCountId(e.target.value)}>
               <option value="">— Select Count —</option>
               {counts.filter(c => c.status === 'Completed' || c.status === 'Approved').map(c => (
-                <option key={c.id} value={c.id}>{c.count_number || c.id.slice(0, 8)} — {c.status}</option>
+                <option key={c.id} value={c.id}>{toText(c.count_number) || c.id.slice(0, 8)} — {c.status}</option>
               ))}
             </select>
           </Field>

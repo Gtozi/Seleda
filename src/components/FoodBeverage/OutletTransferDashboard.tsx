@@ -25,6 +25,84 @@ interface POSOutlet {
   outlet_type: string;
 }
 
+// ── Response-shape hardening helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'transfers', 'outlets']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any, d = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+};
+const fmtDate = (v: any): string => {
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? '' : d.toLocaleDateString();
+};
+
+const TRANSFER_STATUSES = ['pending', 'approved', 'in_transit', 'completed', 'cancelled', 'rejected'] as const;
+const ITEM_SOURCES = ['core', 'kitchen', 'bar'] as const;
+const PRIORITIES = ['low', 'normal', 'high', 'urgent'] as const;
+
+const normalizeOutlet = (o: any, i: number): POSOutlet => {
+  const obj = asObject(o);
+  return {
+    ...obj,
+    id: toText(obj.id) || `outlet-${i}`,
+    name: toText(obj.name),
+    outlet_type: toText(obj.outlet_type),
+  } as POSOutlet;
+};
+
+const normalizeTransfer = (t: any, i: number): OutletTransfer => {
+  const o = asObject(t);
+  const status = toText(o.status).toLowerCase();
+  const source = toText(o.item_source).toLowerCase();
+  const priority = toText(o.priority).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `transfer-${i}`,
+    transfer_number: toText(o.transfer_number),
+    item_source: (ITEM_SOURCES as readonly string[]).includes(source) ? source as OutletTransfer['item_source'] : 'core',
+    item_id: toText(o.item_id),
+    item_name: toText(o.item_name),
+    quantity: num(o.quantity),
+    unit: toText(o.unit) || 'pcs',
+    unit_cost: num(o.unit_cost),
+    total_cost: num(o.total_cost),
+    status: (TRANSFER_STATUSES as readonly string[]).includes(status) ? status as OutletTransfer['status'] : 'pending',
+    priority: (PRIORITIES as readonly string[]).includes(priority) ? priority as OutletTransfer['priority'] : 'normal',
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as OutletTransfer;
+};
+
+const normalizeHistory = (h: any, i: number): UnifiedTransferHistory => {
+  const o = asObject(h);
+  return {
+    ...o,
+    transfer_id: toText(o.transfer_id) || `hist-${i}`,
+    transfer_number: toText(o.transfer_number),
+    item_source: toText(o.item_source),
+    item_id: toText(o.item_id),
+    item_name: toText(o.item_name),
+    quantity: num(o.quantity),
+    unit: toText(o.unit) || 'pcs',
+    unit_cost: num(o.unit_cost),
+    total_cost: num(o.total_cost),
+    status: toText(o.status),
+    source_table: toText(o.source_table),
+    created_at: toText(o.created_at),
+  } as UnifiedTransferHistory;
+};
+
 export function OutletTransferDashboard({ outletId }: Props) {
   const [transfers, setTransfers] = useState<OutletTransfer[]>([]);
   const [history, setHistory] = useState<UnifiedTransferHistory[]>([]);
@@ -52,8 +130,8 @@ export function OutletTransferDashboard({ outletId }: Props) {
         fetchOutletTransfers(outletId || undefined),
         fetchUnifiedTransferHistory(outletId || undefined, 50),
       ]);
-      setTransfers(transfersData);
-      setHistory(historyData);
+      setTransfers(asArray(transfersData).map(normalizeTransfer));
+      setHistory(asArray(historyData).map(normalizeHistory));
     } catch { /* ignore */ }
     finally { setLoading(false); }
   }, [outletId]);
@@ -62,8 +140,8 @@ export function OutletTransferDashboard({ outletId }: Props) {
     try {
       const res = await fetch('/api/pos/outlets-list', { credentials: 'include' });
       if (res.ok) {
-        const data = await res.json();
-        setOutlets(data.outlets || []);
+        const data = await res.json().catch(() => ({}));
+        setOutlets(asArray(data?.outlets ?? data).map(normalizeOutlet));
       }
     } catch { /* ignore */ }
   }, []);
@@ -130,7 +208,8 @@ export function OutletTransferDashboard({ outletId }: Props) {
   const outletName = (id: string | null) => {
     if (!id) return 'Main Store';
     const o = outlets.find(o => o.id === id);
-    return o?.name || id.substring(0, 8);
+    const nid = toText(id);
+    return o?.name || (nid ? nid.substring(0, 8) : 'Unknown');
   };
 
   if (loading) {
@@ -269,7 +348,7 @@ export function OutletTransferDashboard({ outletId }: Props) {
                     <span className={`px-2 py-1 rounded-lg text-[10px] font-bold ${sourceBadge(t.item_source)}`}>{t.item_source}</span>
                   </td>
                   <td className="px-3 py-2 text-right">{t.quantity} {t.unit}</td>
-                  <td className="px-3 py-2 text-right">${Number(t.total_cost).toFixed(2)}</td>
+                  <td className="px-3 py-2 text-right">${num(t.total_cost).toFixed(2)}</td>
                   <td className="px-3 py-2 text-center">
                     <span className={`px-2 py-1 rounded-lg text-[10px] font-bold ${statusColors[t.status] || 'bg-slate-100'}`}>{t.status}</span>
                   </td>
@@ -329,7 +408,7 @@ export function OutletTransferDashboard({ outletId }: Props) {
                   <td className="px-3 py-2 text-center">
                     <span className="text-[10px] text-slate-400">{h.source_table}</span>
                   </td>
-                  <td className="px-3 py-2 text-slate-500 text-[10px]">{new Date(h.created_at).toLocaleDateString()}</td>
+                  <td className="px-3 py-2 text-slate-500 text-[10px]">{fmtDate(h.created_at)}</td>
                 </tr>
               ))}
               {history.length === 0 && (

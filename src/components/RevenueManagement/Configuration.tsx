@@ -11,6 +11,51 @@ type Section = 'general' | 'pricing' | 'forecast' | 'competitor' | 'alerts' | 'p
 type Setting = { id: string; setting_key: string; section: Section; name: string; description: string | null; value: any; value_type: 'boolean' | 'number' | 'select'; options: string[] | null; display_order: number; updated_at: string };
 type SysStatus = { id: string; component: string; status: 'operational' | 'warning' | 'error'; last_update: string };
 
+// ── API normalization helpers (malformed/null-safe) ──
+const ARR_KEYS = ['data', 'items', 'records', 'rows', 'results', 'list', 'payload', 'settings', 'systemStatus', 'channels', 'rates', 'forecasts', 'competitors', 'segments', 'restrictions', 'recommendations', 'scenarios', 'pickup', 'pace'];
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') for (const k of ARR_KEYS) if (Array.isArray(v[k])) return v[k];
+  return [];
+};
+const asObject = (v: any): Record<string, any> => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const toTextArray = (v: any): string[] => (Array.isArray(v) ? v : v == null || v === '' ? [] : [v]).map(toText).filter(Boolean);
+const enumVal = (v: any, allowed: readonly string[], dflt: string): string => { const t = toText(v); return (allowed as readonly string[]).includes(t) ? t : dflt; };
+
+const SECTIONS: readonly Section[] = ['general', 'pricing', 'forecast', 'competitor', 'alerts', 'preferences'];
+const VALUE_TYPES: readonly string[] = ['boolean', 'number', 'select'];
+const SYS_STATUSES: readonly string[] = ['operational', 'warning', 'error'];
+
+const normalizeSetting = (s: any, i: number): Setting => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `setting-${i}`,
+    setting_key: toText(o.setting_key ?? o.key ?? o.id),
+    section: enumVal(o.section, SECTIONS, 'general') as Section,
+    name: toText(o.name ?? o.setting_key),
+    description: o.description == null ? null : toText(o.description),
+    value: o.value,
+    value_type: enumVal(o.value_type, VALUE_TYPES, 'text') as Setting['value_type'],
+    options: o.options == null ? null : toTextArray(o.options),
+    display_order: num(o.display_order),
+    updated_at: toText(o.updated_at),
+  } as Setting;
+};
+
+const normalizeSysStatus = (s: any, i: number): SysStatus => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `status-${i}`,
+    component: toText(o.component ?? o.name),
+    status: enumVal(o.status, SYS_STATUSES, 'operational') as SysStatus['status'],
+    last_update: toText(o.last_update ?? o.updated_at),
+  } as SysStatus;
+};
+
 const configSections: { id: Section; name: string; icon: LucideIcon }[] = [
   { id: 'general', name: 'General Settings', icon: Settings },
   { id: 'pricing', name: 'Pricing Rules', icon: DollarSign },
@@ -28,7 +73,9 @@ const statusStyle: Record<string, string> = {
 const statusIcon: Record<string, React.ElementType> = { operational: CheckCircle2, warning: AlertTriangle, error: XCircle };
 
 const timeAgo = (iso: string) => {
-  const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return '—';
+  const mins = Math.max(0, Math.round((Date.now() - t) / 60000));
   if (mins < 60) return `${mins} min ago`;
   const hrs = Math.floor(mins / 60);
   return hrs < 24 ? `${hrs} hr ago` : `${Math.floor(hrs / 24)} d ago`;
@@ -49,7 +96,7 @@ export default function Configuration() {
     setLoading(true); setError(null);
     try {
       const json = await rmsGet(API, { propertyId: currentPropertyId });
-      setSettings(json.settings || []); setSystemStatus(json.systemStatus || []); setDraft({}); setSaved(false);
+      setSettings(asArray(json?.settings ?? json).map(normalizeSetting)); setSystemStatus(asArray(json?.systemStatus ?? json?.system_status ?? json).map(normalizeSysStatus)); setDraft({}); setSaved(false);
     } catch (e: any) { setError(e.message || 'Failed to load configuration'); }
     finally { setLoading(false); }
   }, [currentPropertyId]);
@@ -69,7 +116,7 @@ export default function Configuration() {
   };
   const handleReset = () => { setDraft({}); setSaved(false); };
 
-  const sectionSettings = useMemo(() => settings.filter(s => s.section === selectedSection).sort((a, b) => a.display_order - b.display_order), [settings, selectedSection]);
+  const sectionSettings = useMemo(() => settings.filter(s => s.section === selectedSection).sort((a, b) => num(a.display_order) - num(b.display_order)), [settings, selectedSection]);
   const lastSynced = useMemo(() => settings.reduce((m, s) => s.updated_at > m ? s.updated_at : m, ''), [settings]);
 
   if (loading && !settings.length) return <div className="p-6 flex justify-center py-20 text-slate-400"><Loader2 className="w-6 h-6 animate-spin mr-2"/>Loading configuration…</div>;
@@ -106,7 +153,7 @@ export default function Configuration() {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {systemStatus.map(st => { const Icon = statusIcon[st.status] || CheckCircle2; return <div key={st.id} className="p-4 bg-slate-50 dark:bg-slate-700/50 rounded-lg border border-slate-200 dark:border-slate-600">
           <div className="flex items-center justify-between mb-2"><h4 className="font-medium text-slate-900 dark:text-white">{st.component}</h4><Icon className={`w-5 h-5 ${st.status === 'operational' ? 'text-green-500' : st.status === 'warning' ? 'text-amber-500' : 'text-red-500'}`}/></div>
-          <div className="flex items-center justify-between"><span className={`px-2 py-0.5 rounded-full text-xs font-medium ${statusStyle[st.status]}`}>{st.status}</span><span className="text-xs text-slate-600 dark:text-slate-400">{timeAgo(st.last_update)}</span></div>
+          <div className="flex items-center justify-between"><span className={`px-2 py-0.5 rounded-full text-xs font-medium ${statusStyle[st.status] || ''}`}>{st.status}</span><span className="text-xs text-slate-600 dark:text-slate-400">{timeAgo(st.last_update)}</span></div>
         </div>; })}
       </div>
     </SectionCard>

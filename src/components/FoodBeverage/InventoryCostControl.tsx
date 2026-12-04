@@ -42,6 +42,33 @@ import {
   type UinvStockBalance,
 } from '../../services/inventoryService';
 
+// ── Response-shape hardening helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'balances', 'ledger', 'transactions']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any, d = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+};
+const fmtDate = (v: any): string => {
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? '' : d.toLocaleDateString();
+};
+
+const normalizeBalanceItem = (b: any): { item: Record<string, any>; store: Record<string, any>; balance: Record<string, any> } => {
+  const bal = asObject(b);
+  return { item: asObject(bal.item), store: asObject(bal.store), balance: bal };
+};
+
 interface InventoryCategory {
   id: string;
   name: string;
@@ -126,8 +153,8 @@ export default function InventoryCostControl() {
       const stockBalances = await fetchStockByDepartment('Food & Beverage', currentPropertyId).catch(() => [] as UinvStockBalance[]);
       const catSet = new Set<string>();
       const cats: InventoryCategory[] = [];
-      for (const b of stockBalances) {
-        const cat = b.item?.category;
+      for (const b of asArray(stockBalances)) {
+        const cat = toText(asObject(b)?.item?.category);
         if (cat && !catSet.has(cat)) {
           catSet.add(cat);
           cats.push({ id: cat, name: cat, code: cat, description: null, sort_order: 0, is_active: true });
@@ -143,31 +170,39 @@ export default function InventoryCostControl() {
     try {
       // Fetch stock balances for F&B department and map to component shape
       const stockBalances = await fetchStockByDepartment('Food & Beverage', currentPropertyId);
-      const mapped: InventoryItem[] = stockBalances.map((b: UinvStockBalance) => ({
-        id: b.item_id,
-        category_id: b.item?.category || '',
-        outlet_id: b.store_id || null,
-        item_code: b.item?.item_code || null,
-        sku: b.item?.sku || null,
-        name: b.item?.item_name || 'Unknown',
-        description: b.item?.description || null,
-        unit_of_measure: b.item?.unit_of_measure || 'PCS',
-        current_quantity: Number(b.on_hand || 0),
-        minimum_stock: Number(b.item?.min_stock || 0),
-        maximum_stock: b.item?.max_stock ? Number(b.item?.max_stock) : null,
-        reorder_point: Number(b.item?.reorder_point || 0),
-        unit_cost: Number(b.unit_cost || 0),
-        average_cost: b.item?.avg_cost ? Number(b.item?.avg_cost) : null,
-        total_value: Number(b.on_hand || 0) * Number(b.unit_cost || 0),
-        location: b.store?.store_name || b.location?.location_name || null,
-        supplier: b.item?.brand || null,
-        last_purchase_date: null,
-        expiry_date: null,
-        batch_number: null,
-        is_active: b.item?.is_active ?? true,
-        category: b.item ? { id: b.item.category, name: b.item.category, code: b.item.category, description: null, sort_order: 0, is_active: true } : undefined,
-        outlet: b.store || undefined,
-      }));
+      const mapped: InventoryItem[] = asArray(stockBalances).map((b: any, idx: number) => {
+        const { item: it, store: st, balance: bal } = normalizeBalanceItem(b);
+        const catName = toText(it.category);
+        const onHand = num(bal.on_hand);
+        const unitCost = num(bal.unit_cost);
+        const maxStock = it.max_stock != null ? num(it.max_stock) : null;
+        const avgCost = it.avg_cost != null ? num(it.avg_cost) : null;
+        return {
+          id: toText(bal.item_id) || toText(it.id) || `item-${idx}`,
+          category_id: catName,
+          outlet_id: toText(bal.store_id) || null,
+          item_code: toText(it.item_code) || null,
+          sku: toText(it.sku) || null,
+          name: toText(it.item_name) || 'Unknown',
+          description: toText(it.description) || null,
+          unit_of_measure: toText(it.unit_of_measure) || 'PCS',
+          current_quantity: onHand,
+          minimum_stock: num(it.min_stock),
+          maximum_stock: maxStock,
+          reorder_point: num(it.reorder_point),
+          unit_cost: unitCost,
+          average_cost: avgCost,
+          total_value: onHand * unitCost,
+          location: toText(st.store_name) || toText(asObject(bal.location).location_name) || null,
+          supplier: toText(it.brand) || null,
+          last_purchase_date: null,
+          expiry_date: null,
+          batch_number: null,
+          is_active: it.is_active !== false,
+          category: catName ? { id: catName, name: catName, code: catName, description: null, sort_order: 0, is_active: true } : undefined,
+          outlet: Object.keys(st).length ? st : undefined,
+        } as InventoryItem;
+      });
       setItems(mapped);
     } catch (error) {
       console.error('Error fetching items:', error);
@@ -177,23 +212,28 @@ export default function InventoryCostControl() {
   const fetchTransactions = async () => {
     try {
       const ledger = await fetchLedger({ propertyId: currentPropertyId });
-      const mapped: InventoryTransaction[] = (ledger as any[]).map((l: any) => ({
-        id: l.id,
-        item_id: l.item_id,
-        transaction_type: l.transaction_type || 'adjustment',
-        quantity: Number(l.quantity_in || 0) - Number(l.quantity_out || 0),
-        unit_cost: Number(l.unit_cost || 0),
-        total_cost: Number(l.value || 0),
-        reference_number: l.reference || null,
-        from_outlet_id: l.store_id || null,
-        to_outlet_id: null,
-        reason: l.reason || null,
-        performed_by: l.performed_by || 'System',
-        transaction_date: l.transaction_date || '',
-        item: l.item ? { id: l.item_id, name: l.item.item_name, unit_of_measure: l.item.unit_of_measure } as any : undefined,
-        from_outlet: l.store ? { name: l.store.store_name } as any : undefined,
-        to_outlet: undefined,
-      }));
+      const mapped: InventoryTransaction[] = asArray(ledger).map((l: any, idx: number) => {
+        const o = asObject(l);
+        const li = asObject(o.item);
+        const ls = asObject(o.store);
+        return {
+          id: toText(o.id) || `txn-${idx}`,
+          item_id: toText(o.item_id),
+          transaction_type: toText(o.transaction_type) || 'adjustment',
+          quantity: num(o.quantity_in) - num(o.quantity_out),
+          unit_cost: num(o.unit_cost),
+          total_cost: num(o.value),
+          reference_number: toText(o.reference) || null,
+          from_outlet_id: toText(o.store_id) || null,
+          to_outlet_id: null,
+          reason: toText(o.reason) || null,
+          performed_by: toText(o.performed_by) || 'System',
+          transaction_date: toText(o.transaction_date),
+          item: Object.keys(li).length ? { id: toText(o.item_id), name: toText(li.item_name), unit_of_measure: toText(li.unit_of_measure) } as any : undefined,
+          from_outlet: Object.keys(ls).length ? { name: toText(ls.store_name) } as any : undefined,
+          to_outlet: undefined,
+        } as InventoryTransaction;
+      });
       setTransactions(mapped);
     } catch (error) {
       console.error('Error fetching transactions:', error);
@@ -204,9 +244,13 @@ export default function InventoryCostControl() {
     try {
       // Derive analytics from unified stock balances
       const stockBalances = await fetchStockByDepartment('Food & Beverage', currentPropertyId).catch(() => [] as UinvStockBalance[]);
-      const totalValue = stockBalances.reduce((s, b) => s + Number(b.on_hand || 0) * Number(b.unit_cost || 0), 0);
-      const totalItems = stockBalances.length;
-      const lowStock = stockBalances.filter(b => b.item && Number(b.on_hand) <= Number(b.item.reorder_point)).length;
+      const balances = asArray(stockBalances);
+      const totalValue = balances.reduce((s, b) => s + num(asObject(b).on_hand) * num(asObject(b).unit_cost), 0);
+      const totalItems = balances.length;
+      const lowStock = balances.filter(b => {
+        const o = asObject(b);
+        return Object.keys(asObject(o.item)).length > 0 && num(o.on_hand) <= num(asObject(o.item).reorder_point);
+      }).length;
       setAnalytics({ total_value: totalValue, total_items: totalItems, low_stock_items: lowStock });
     } catch (error) {
       console.error('Error fetching analytics:', error);
@@ -218,10 +262,11 @@ export default function InventoryCostControl() {
       // Derive cost control from unified stock balances
       const stockBalances = await fetchStockByDepartment('Food & Beverage', currentPropertyId).catch(() => [] as UinvStockBalance[]);
       const byCategory: Record<string, { value: number; count: number }> = {};
-      for (const b of stockBalances) {
-        const cat = b.item?.category || 'Uncategorized';
+      for (const b of asArray(stockBalances)) {
+        const o = asObject(b);
+        const cat = toText(asObject(o.item).category) || 'Uncategorized';
         if (!byCategory[cat]) byCategory[cat] = { value: 0, count: 0 };
-        byCategory[cat].value += Number(b.on_hand || 0) * Number(b.unit_cost || 0);
+        byCategory[cat].value += num(o.on_hand) * num(o.unit_cost);
         byCategory[cat].count++;
       }
       setCostControl({ by_category: byCategory });
@@ -562,7 +607,7 @@ export default function InventoryCostControl() {
                       </div>
                       <div>
                         <p className="text-sm font-medium text-gray-900 dark:text-white">{txn.item?.name}</p>
-                        <p className="text-xs text-gray-500 dark:text-gray-400">{txn.transaction_type} • {new Date(txn.transaction_date).toLocaleDateString()}</p>
+                        <p className="text-xs text-gray-500 dark:text-gray-400">{txn.transaction_type} • {fmtDate(txn.transaction_date)}</p>
                       </div>
                     </div>
                     <div className="flex items-center gap-4">

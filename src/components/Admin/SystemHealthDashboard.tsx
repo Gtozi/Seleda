@@ -4,6 +4,7 @@ import StatCard from '../FrontOffice/StatCard';
 import { PageHeader, SectionCard, Badge } from '../FrontOffice/ui';
 import { button } from '../FrontOffice/brandTheme';
 import { adminAuthHeaders } from './shared/ResourceManager';
+import { asArray, asObject, toText, nullableText, num, fmtDateTime } from './shared/apiSafety';
 
 interface HealthResponse {
   status: string;
@@ -38,6 +39,65 @@ interface FailedJob {
   scheduled_jobs?: { name: string } | null;
 }
 
+const normalizeHealth = (h: any): HealthResponse => {
+  const o = asObject(h);
+  return {
+    ...o,
+    status: toText(o.status),
+    system: toText(o.system),
+    authStore: toText(o.authStore ?? o.auth_store),
+    timestamp: toText(o.timestamp),
+  } as HealthResponse;
+};
+
+const normalizeAuditEvent = (e: any, i: number): AuditEvent => {
+  const o = asObject(e);
+  return {
+    ...o,
+    id: toText(o.id) || `event-${i}`,
+    action: toText(o.action),
+    module: nullableText(o.module) ?? undefined,
+    outcome: nullableText(o.outcome) ?? undefined,
+    timestamp: nullableText(o.timestamp) ?? undefined,
+    user_name: nullableText(o.user_name ?? o.userName) ?? undefined,
+  } as AuditEvent;
+};
+
+const normalizeErrorLog = (l: any, i: number): ErrorLog => {
+  const o = asObject(l);
+  return {
+    ...o,
+    id: toText(o.id) || `log-${i}`,
+    level: toText(o.level),
+    message: toText(o.message),
+    stack_trace: nullableText(o.stack_trace ?? o.stackTrace),
+    context: o.context ?? null,
+    timestamp: toText(o.timestamp),
+  } as ErrorLog;
+};
+
+const normalizeFailedJob = (j: any, i: number): FailedJob => {
+  const o = asObject(j);
+  const sj = asObject(o.scheduled_jobs ?? o.scheduledJob);
+  return {
+    ...o,
+    id: toText(o.id) || `job-${i}`,
+    status: toText(o.status),
+    error: nullableText(o.error),
+    created_at: toText(o.created_at ?? o.createdAt),
+    scheduled_jobs: Object.keys(sj).length ? ({ name: toText(sj.name) } as { name: string }) : null,
+  } as FailedJob;
+};
+
+const normalizeTableCounts = (v: any): Record<string, number> => {
+  const o = asObject(v);
+  const out: Record<string, number> = {};
+  for (const [k, val] of Object.entries(o)) {
+    if (typeof k === 'string' && k) out[k] = num(val, 0);
+  }
+  return out;
+};
+
 export default function SystemHealthDashboard({ embedded }: { embedded?: boolean } = {}) {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
@@ -60,8 +120,8 @@ export default function SystemHealthDashboard({ embedded }: { embedded?: boolean
       const res = await fetch('/api/health');
       const elapsed = Math.round(performance.now() - started);
       if (!res.ok) throw new Error(`Health check failed (${res.status})`);
-      const data: HealthResponse = await res.json();
-      setHealth(data);
+      const data = await res.json().catch(() => ({}));
+      setHealth(normalizeHealth(data));
       setLatencyMs(elapsed);
       setLastChecked(new Date());
     } catch (err: any) {
@@ -72,8 +132,8 @@ export default function SystemHealthDashboard({ embedded }: { embedded?: boolean
     try {
       const res = await fetch('/api/audit/events', { headers: adminAuthHeaders(), credentials: 'include' });
       if (res.ok) {
-        const data = await res.json();
-        setEvents(Array.isArray(data?.events) ? data.events.slice(0, 12) : []);
+        const data = await res.json().catch(() => ({}));
+        setEvents(asArray(data?.events ?? data).slice(0, 12).map(normalizeAuditEvent));
       } else {
         setEvents([]);
       }
@@ -87,12 +147,13 @@ export default function SystemHealthDashboard({ embedded }: { embedded?: boolean
         fetch('/api/admin/health/job-failures', { headers: adminAuthHeaders() }).then(r => r.json()).catch(() => ({ failedJobs: [] })),
         fetch('/api/admin/health/db-stats', { headers: adminAuthHeaders() }).then(r => r.json()).catch(() => ({ tableCounts: {} })),
       ]);
-      setErrorLogs(errRes.logs || []);
-      setFailedJobs(jobRes.failedJobs || []);
-      setTableCounts(dbRes.tableCounts || {});
-      setTotalTables(typeof dbRes.totalTables === 'number' ? dbRes.totalTables : Object.keys(dbRes.tableCounts || {}).length);
-      setCountedTables(typeof dbRes.countedTables === 'number' ? dbRes.countedTables : Object.keys(dbRes.tableCounts || {}).length);
-      setDbStatsPartial(Boolean(dbRes.partial));
+      setErrorLogs(asArray(errRes?.logs ?? errRes).map(normalizeErrorLog));
+      setFailedJobs(asArray(jobRes?.failedJobs ?? jobRes?.failed_jobs ?? jobRes).map(normalizeFailedJob));
+      const counts = normalizeTableCounts(asObject(dbRes?.tableCounts ?? dbRes?.table_counts));
+      setTableCounts(counts);
+      setTotalTables(typeof dbRes?.totalTables === 'number' ? dbRes.totalTables : typeof dbRes?.total_tables === 'number' ? dbRes.total_tables : Object.keys(counts).length);
+      setCountedTables(typeof dbRes?.countedTables === 'number' ? dbRes.countedTables : typeof dbRes?.counted_tables === 'number' ? dbRes.counted_tables : Object.keys(counts).length);
+      setDbStatsPartial(Boolean(dbRes?.partial));
     } catch {
       // non-critical
     }
@@ -212,7 +273,7 @@ export default function SystemHealthDashboard({ embedded }: { embedded?: boolean
             </div>
             <div className="flex items-center justify-between py-2 border-b border-gray-100 dark:border-slate-700">
               <span className="text-sm text-gray-600 dark:text-gray-400">Server Time</span>
-              <span className="text-sm font-mono font-bold text-gray-900 dark:text-white">{health?.timestamp ? new Date(health.timestamp).toLocaleString() : '--'}</span>
+              <span className="text-sm font-mono font-bold text-gray-900 dark:text-white">{fmtDateTime(health?.timestamp)}</span>
             </div>
             <div className="flex items-center justify-between py-2">
               <span className="text-sm text-gray-600 dark:text-gray-400">Status</span>
@@ -258,7 +319,7 @@ export default function SystemHealthDashboard({ embedded }: { embedded?: boolean
               return (
                 <div key={e.id || i} className="flex items-center gap-3 px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-700/30 transition">
                   <span className={`w-2 h-2 rounded-full shrink-0 ${isError ? 'bg-rose-500' : 'bg-emerald-500'}`} />
-                  <span className="text-xs font-mono text-gray-400 w-40 shrink-0">{e.timestamp ? new Date(e.timestamp).toLocaleString() : '--'}</span>
+                  <span className="text-xs font-mono text-gray-400 w-40 shrink-0">{fmtDateTime(e.timestamp)}</span>
                   <span className="text-xs font-bold text-gray-700 dark:text-gray-300 w-44 shrink-0 truncate">{e.action}</span>
                   <span className="text-xs text-gray-500 dark:text-gray-400 truncate">{e.module || 'system'}{e.user_name ? ` · ${e.user_name}` : ''}</span>
                   {isError && <Badge tone="danger">Error</Badge>}
@@ -279,7 +340,7 @@ export default function SystemHealthDashboard({ embedded }: { embedded?: boolean
               errorLogs.slice(0, 20).map((log) => (
                 <div key={log.id} className="flex items-start gap-3 px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-700/30 transition">
                   <span className={`w-2 h-2 rounded-full shrink-0 mt-1.5 ${log.level === 'error' ? 'bg-rose-500' : 'bg-amber-500'}`} />
-                  <span className="text-xs font-mono text-gray-400 w-36 shrink-0">{new Date(log.timestamp).toLocaleString()}</span>
+                  <span className="text-xs font-mono text-gray-400 w-36 shrink-0">{fmtDateTime(log.timestamp)}</span>
                   <span className="text-xs font-bold text-gray-700 dark:text-gray-300 truncate">{log.message}</span>
                 </div>
               ))
@@ -296,7 +357,7 @@ export default function SystemHealthDashboard({ embedded }: { embedded?: boolean
               failedJobs.map((job) => (
                 <div key={job.id} className="flex items-start gap-3 px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-700/30 transition">
                   <XCircle size={14} className="text-rose-500 shrink-0 mt-0.5" />
-                  <span className="text-xs font-mono text-gray-400 w-36 shrink-0">{new Date(job.created_at).toLocaleString()}</span>
+                  <span className="text-xs font-mono text-gray-400 w-36 shrink-0">{fmtDateTime(job.created_at)}</span>
                   <span className="text-xs font-bold text-gray-700 dark:text-gray-300 w-32 shrink-0 truncate">{job.scheduled_jobs?.name || 'Unknown'}</span>
                   <span className="text-xs text-rose-600 dark:text-rose-400 truncate">{job.error}</span>
                 </div>

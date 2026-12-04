@@ -12,6 +12,56 @@ import {
 import { fetchTrialBalance, type TrialBalanceResponse, type TrialBalanceAccount } from '../../services/trialBalanceService';
 import { DataTable, Column } from '../Shared/DataTable';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'trial_balance', 'accounts', 'entries', 'journals', 'transactions']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const normalizeTBAccount = (a: any, i: number): TrialBalanceAccount => {
+  const o = asObject(a);
+  return {
+    ...o,
+    account_id: toText(o.account_id ?? o.id) || `tb-account-${i}`,
+    account_code: toText(o.account_code ?? o.code),
+    account_name: toText(o.account_name ?? o.name),
+    account_type: toText(o.account_type ?? o.type) || 'Unknown',
+    debit: num(o.debit),
+    credit: num(o.credit),
+    net_balance: num(o.net_balance),
+  } as TrialBalanceAccount;
+};
+
+const normalizeTBResponse = (data: any): TrialBalanceResponse => {
+  const o = asObject(data);
+  const totals = asObject(o.totals ?? o.summary);
+  return {
+    ...o,
+    trial_balance: asArray(o.trial_balance ?? o.accounts ?? o.data).map(normalizeTBAccount),
+    totals: {
+      total_debit: num(totals.total_debit),
+      total_credit: num(totals.total_credit),
+      is_balanced: totals.is_balanced === true || totals.is_balanced === 'true',
+      difference: num(totals.difference),
+    },
+    period: asObject(o.period),
+  } as TrialBalanceResponse;
+};
+
 const TrialBalance = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -29,7 +79,7 @@ const TrialBalance = () => {
         periodStart || undefined,
         periodEnd || undefined
       );
-      setTrialBalance(data);
+      setTrialBalance(normalizeTBResponse(data));
     } catch (err: any) {
       console.error('Error loading trial balance:', err);
       setError(err.message || 'Failed to load trial balance');

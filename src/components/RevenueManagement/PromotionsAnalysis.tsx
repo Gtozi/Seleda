@@ -8,10 +8,65 @@ import { rmsGet, rmsRequest } from '../../services/rmsService';
 
 const API = '/api/rms-portal/promotions-analysis';
 
+// ── Response normalization helpers (malformed/null API safety) ────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'promotions', 'coupons']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : 0;
+};
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t || null;
+};
 
 type PromoStatus = 'active' | 'scheduled' | 'ended';
 type Promo = { id: string; name: string; code: string; promo_type: string; discount: number; status: PromoStatus; start_date: string | null; end_date: string | null; bookings: number; revenue: number; incremental_revenue: number; roi: number; target_segment: string };
 type Coupon = { id: string; code: string; usage_count: number; redemptions: number; conversion: number; avg_discount: number };
+
+const PROMO_STATUSES: PromoStatus[] = ['active', 'scheduled', 'ended'];
+const normalizePromo = (p: any, i: number): Promo => {
+  const o = asObject(p);
+  const st = toText(o.status).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `promo-${i}`,
+    name: toText(o.name),
+    code: toText(o.code),
+    promo_type: toText(o.promo_type) || 'discount',
+    discount: num(o.discount),
+    status: (PROMO_STATUSES as string[]).includes(st) ? (st as PromoStatus) : 'active',
+    start_date: nullableText(o.start_date),
+    end_date: nullableText(o.end_date),
+    bookings: num(o.bookings),
+    revenue: num(o.revenue),
+    incremental_revenue: num(o.incremental_revenue),
+    roi: num(o.roi),
+    target_segment: toText(o.target_segment) || 'all',
+  } as Promo;
+};
+const normalizeCoupon = (c: any, i: number): Coupon => {
+  const o = asObject(c);
+  return {
+    ...o,
+    id: toText(o.id) || `coupon-${i}`,
+    code: toText(o.code),
+    usage_count: num(o.usage_count),
+    redemptions: num(o.redemptions),
+    conversion: num(o.conversion),
+    avg_discount: num(o.avg_discount),
+  } as Coupon;
+};
 
 const statusTone: Record<PromoStatus, 'success' | 'info' | 'neutral'> = { active: 'success', scheduled: 'info', ended: 'neutral' };
 const typeTone: Record<string, 'accent' | 'warning' | 'info' | 'success'> = { discount: 'accent', flash: 'warning', loyalty: 'info', group: 'success' };
@@ -31,7 +86,9 @@ export default function PromotionsAnalysis() {
     setLoading(true); setError(null);
     try {
       const json = await rmsGet(API, { propertyId: currentPropertyId });
-      setPromotions(json.promotions || []); setCoupons(json.coupons || []);
+      const o = asObject(json);
+      setPromotions(asArray(o.promotions ?? (Array.isArray(json) ? json : null)).map(normalizePromo));
+      setCoupons(asArray(o.coupons).map(normalizeCoupon));
     } catch (e: any) { setError(e.message || 'Failed to load promotions'); }
     finally { setLoading(false); }
   }, [currentPropertyId]);

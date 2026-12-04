@@ -62,6 +62,67 @@ import {
   type PeriodCloseChecklistItem,
 } from '../../services/periodCloseService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'periods', 'checklist', 'tasks', 'entries', 'journals', 'accounts']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s === '' ? null : s;
+};
+
+const fmtDate = (v: any): string => {
+  if (v == null || v === '') return '';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString();
+};
+
+const normalizeAccountingPeriod = (p: any, i: number): AccountingPeriod => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `period-${i}`,
+    period_name: toText(o.period_name ?? o.name) || 'Unnamed Period',
+    period_start: toText(o.period_start),
+    period_end: toText(o.period_end),
+    status: toText(o.status) || 'Open',
+    closed_by: nullableText(o.closed_by),
+    closed_at: nullableText(o.closed_at),
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as AccountingPeriod;
+};
+
+const normalizeChecklistItem = (c: any, i: number): PeriodCloseChecklistItem => {
+  const o = asObject(c);
+  return {
+    ...o,
+    id: toText(o.id) || `checklist-${i}`,
+    period_id: nullableText(o.period_id),
+    category: toText(o.category) || 'General',
+    task: toText(o.task ?? o.name ?? o.description) || 'Untitled task',
+    assigned_to: nullableText(o.assitted_to ?? o.assigned_to ?? o.assignee),
+    completed: o.completed === true || o.completed === 'true' || o.completed === 1,
+    completed_by: nullableText(o.completed_by),
+    completed_at: nullableText(o.completed_at),
+    notes: nullableText(o.notes),
+    sort_order: typeof o.sort_order === 'number' ? o.sort_order : parseInt(String(o.sort_order ?? '0'), 10) || 0,
+    property_id: nullableText(o.property_id),
+  } as PeriodCloseChecklistItem;
+};
+
 type TabKey = 'checklist' | 'activities' | 'history' | 'settings';
 
 const TABS: { id: TabKey; label: string; icon: typeof ListChecks }[] = [
@@ -153,10 +214,12 @@ const PeriodClose = () => {
         fetchAccountingPeriods().catch(() => [] as AccountingPeriod[]),
         fetchChecklistItems({ propertyId: pid }).catch(() => [] as PeriodCloseChecklistItem[]),
       ]);
-      setPeriods(periodData);
-      setChecklist(checklistData);
-      if (periodData.length > 0 && !selectedPeriodId) {
-        setSelectedPeriodId(periodData[0].id);
+      const periodsArr = asArray(periodData).map(normalizeAccountingPeriod);
+      const checklistArr = asArray(checklistData).map(normalizeChecklistItem);
+      setPeriods(periodsArr);
+      setChecklist(checklistArr);
+      if (periodsArr.length > 0 && !selectedPeriodId) {
+        setSelectedPeriodId(periodsArr[0].id);
       }
     } catch (e: any) {
       setError(e?.message || 'Failed to load period close data');
@@ -174,18 +237,20 @@ const PeriodClose = () => {
   );
 
   const filteredChecklist = useMemo(() =>
-    periodChecklist.filter(c =>
-      c.task.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      c.category.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (c.assigned_to || '').toLowerCase().includes(searchTerm.toLowerCase())
-    ), [periodChecklist, searchTerm]);
+    periodChecklist.filter(c => {
+      const q = searchTerm.toLowerCase();
+      return toText(c.task).toLowerCase().includes(q) ||
+        toText(c.category).toLowerCase().includes(q) ||
+        toText(c.assigned_to).toLowerCase().includes(q);
+    }), [periodChecklist, searchTerm]);
 
   const filteredPeriods = useMemo(() =>
-    periods.filter(p =>
-      p.period_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.status.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (p.closed_by || '').toLowerCase().includes(searchTerm.toLowerCase())
-    ), [periods, searchTerm]);
+    periods.filter(p => {
+      const q = searchTerm.toLowerCase();
+      return toText(p.period_name).toLowerCase().includes(q) ||
+        toText(p.status).toLowerCase().includes(q) ||
+        toText(p.closed_by).toLowerCase().includes(q);
+    }), [periods, searchTerm]);
 
   // ── Stats ─────────────────────────────────────────────────────────────
   const stats = useMemo(() => {
@@ -364,7 +429,7 @@ const PeriodClose = () => {
             <StatCard title="Total Periods" value={periods.length} icon={Calendar} tone="info" />
             <StatCard title="Open" value={stats.openPeriods} icon={Unlock} tone="warning" />
             <StatCard title="Closed" value={stats.closedPeriods} icon={Lock} tone="success" />
-            <StatCard title="Current Period" value={periods.find(p => p.status === 'Open')?.period_name || '—'} icon={FileText} tone="neutral" />
+            <StatCard title="Current Period" value={toText(periods.find(p => p.status === 'Open')?.period_name) || '—'} icon={FileText} tone="neutral" />
           </>
         )}
         {activeTab === 'settings' && (
@@ -399,7 +464,7 @@ const PeriodClose = () => {
             className={inputCls + ' max-w-xs'}
           >
             {periods.map(p => (
-              <option key={p.id} value={p.id}>{p.period_name} ({p.status})</option>
+              <option key={p.id} value={p.id}>{toText(p.period_name)} ({toText(p.status)})</option>
             ))}
           </select>
           <div className="flex-1 w-full">
@@ -449,8 +514,8 @@ const PeriodClose = () => {
                           {item.completed && <CheckCircle2 size={14} className="text-white" />}
                         </button>
                         <div>
-                          <p className={`text-xs font-bold ${item.completed ? 'text-slate-400 line-through' : 'text-slate-900 dark:text-white'}`}>{item.task}</p>
-                          <p className="text-[9px] text-slate-500 font-bold mt-0.5">Assigned to: {item.assigned_to || 'Unassigned'}</p>
+                          <p className={`text-xs font-bold ${item.completed ? 'text-slate-400 line-through' : 'text-slate-900 dark:text-white'}`}>{toText(item.task)}</p>
+                          <p className="text-[9px] text-slate-500 font-bold mt-0.5">Assigned to: {toText(item.assigned_to) || 'Unassigned'}</p>
                         </div>
                       </div>
                       <div className="relative">
@@ -585,11 +650,11 @@ const PeriodClose = () => {
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {filteredPeriods.map(p => (
                 <tr key={p.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors">
-                  <td className={td}><span className="font-medium text-slate-900 dark:text-white">{p.period_name}</span></td>
-                  <td className={td}><span className="text-xs text-slate-500">{p.period_start} to {p.period_end}</span></td>
-                  <td className={td}><Badge tone={STATUS_COLORS[p.status] || 'neutral'}>{p.status}</Badge></td>
-                  <td className={td}><span className="text-xs text-slate-500">{p.closed_by || '—'}</span></td>
-                  <td className={td}><span className="text-xs text-slate-500">{p.closed_at ? new Date(p.closed_at).toLocaleDateString() : '—'}</span></td>
+                  <td className={td}><span className="font-medium text-slate-900 dark:text-white">{toText(p.period_name)}</span></td>
+                  <td className={td}><span className="text-xs text-slate-500">{toText(p.period_start)} to {toText(p.period_end)}</span></td>
+                  <td className={td}><Badge tone={STATUS_COLORS[toText(p.status)] || 'neutral'}>{toText(p.status)}</Badge></td>
+                  <td className={td}><span className="text-xs text-slate-500">{toText(p.closed_by) || '—'}</span></td>
+                  <td className={td}><span className="text-xs text-slate-500">{fmtDate(p.closed_at) || '—'}</span></td>
                   <td className={tdR}>
                     <div className="relative inline-block">
                       <button onClick={() => setActionMenuId(actionMenuId === p.id ? null : p.id)}

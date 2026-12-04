@@ -118,6 +118,121 @@ const CLASS_TONE: Record<MenuMetric['classification'], 'success' | 'info' | 'war
 
 const API = '/api/fb/analytics';
 
+// ── API response normalization helpers (null/malformed-safe) ──────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'outlets', 'analytics', 'metrics', 'snapshots']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const outletJoin = (o: any): { name: string; type?: string } | null => {
+  const j = asObject(o);
+  const name = toText(j.name ?? j.outlet_name ?? j.label);
+  if (!name) return null;
+  const type = toText(j.type ?? j.outlet_type);
+  return type ? { name, type } : { name };
+};
+
+const normalizeOutletMetric = (m: any, i: number): OutletMetric => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `om-${i}`,
+    outlet_id: toText(o.outlet_id ?? o.outletId) || null,
+    period: (['Today', 'MTD', 'YTD'] as const).includes(o.period) ? o.period : 'MTD',
+    revenue: num(o.revenue),
+    covers: num(o.covers),
+    avg_check: num(o.avg_check ?? o.avgCheck),
+    rev_pash: num(o.rev_pash ?? o.revPash),
+    occupancy: num(o.occupancy),
+    turnover: num(o.turnover),
+    change_percent: num(o.change_percent ?? o.changePercent),
+    outlets: outletJoin(o.outlets ?? o.outlet),
+  } as OutletMetric;
+};
+
+const normalizeMenuMetric = (m: any, i: number): MenuMetric => {
+  const o = asObject(m);
+  const cls = toText(o.classification);
+  return {
+    ...o,
+    id: toText(o.id) || `mm-${i}`,
+    menu_item_id: toText(o.menu_item_id ?? o.menuItemId ?? o.item_id) || null,
+    outlet_id: toText(o.outlet_id ?? o.outletId) || null,
+    period: (['Today', 'MTD', 'YTD'] as const).includes(o.period) ? o.period : 'MTD',
+    item_name: toText(o.item_name ?? o.name ?? o.itemName),
+    category: toText(o.category),
+    sold: num(o.sold ?? o.quantity ?? o.qty),
+    price: num(o.price),
+    cost: num(o.cost),
+    margin: num(o.margin),
+    food_cost_pct: num(o.food_cost_pct ?? o.foodCostPct),
+    classification: (['Star', 'Plow Horse', 'Puzzle', 'Dog'] as const).includes(cls) ? (cls as MenuMetric['classification']) : 'Dog',
+    outlets: outletJoin(o.outlets ?? o.outlet),
+  } as MenuMetric;
+};
+
+const normalizeKitchenMetric = (m: any, i: number): KitchenMetric => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `km-${i}`,
+    outlet_id: toText(o.outlet_id ?? o.outletId) || null,
+    period: (['Today', 'MTD', 'YTD'] as const).includes(o.period) ? o.period : 'MTD',
+    station: toText(o.station ?? o.station_name ?? o.name),
+    avg_ticket_time_min: num(o.avg_ticket_time_min ?? o.avgTicketTimeMin),
+    volume: num(o.volume ?? o.orders ?? o.count),
+    accuracy: num(o.accuracy),
+    downtime_min: num(o.downtime_min ?? o.downtimeMin),
+    outlets: outletJoin(o.outlets ?? o.outlet),
+  } as KitchenMetric;
+};
+
+const normalizeCostMetric = (m: any, i: number): CostMetric => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `cm-${i}`,
+    outlet_id: toText(o.outlet_id ?? o.outletId) || null,
+    period: (['Today', 'MTD', 'YTD'] as const).includes(o.period) ? o.period : 'MTD',
+    food_cost_pct: num(o.food_cost_pct ?? o.foodCostPct),
+    bev_cost_pct: num(o.bev_cost_pct ?? o.bevCostPct),
+    waste: num(o.waste),
+    variance: num(o.variance),
+    theoretical: num(o.theoretical),
+    actual: num(o.actual),
+    outlets: outletJoin(o.outlets ?? o.outlet),
+  } as CostMetric;
+};
+
+const normalizeSummary = (s: any): Summary => {
+  const o = asObject(s);
+  return {
+    period: (['Today', 'MTD', 'YTD'] as const).includes(o.period) ? o.period : 'MTD',
+    totalRevenue: num(o.totalRevenue ?? o.total_revenue ?? o.revenue),
+    totalCovers: num(o.totalCovers ?? o.total_covers ?? o.covers),
+    avgChange: num(o.avgChange ?? o.avg_change ?? o.change),
+    avgFoodCost: num(o.avgFoodCost ?? o.avg_food_cost),
+    avgBevCost: num(o.avgBevCost ?? o.avg_bev_cost),
+    totalWaste: num(o.totalWaste ?? o.total_waste ?? o.waste),
+    outletCount: num(o.outletCount ?? o.outlet_count ?? o.outlets),
+  };
+};
+
 export default function FBAnalytics() {
   const { addNotification, formatAmount } = useERP();
   const [tab, setTab] = useState<AnalyticsTab>('outlet');
@@ -149,7 +264,7 @@ export default function FBAnalytics() {
     setLoadingSummary(true);
     try {
       const data = await apiGet(`/summary?period=${encodeURIComponent(p)}`);
-      setSummary(data);
+      setSummary(normalizeSummary(data));
     } catch (e: any) {
       addNotification(e.message || 'Failed to load analytics summary', 'warning', 'F&B');
     } finally { setLoadingSummary(false); }
@@ -159,7 +274,7 @@ export default function FBAnalytics() {
     setLoadingOutlets(true);
     try {
       const data = await apiGet(`/outlet-analytics?period=${encodeURIComponent(p)}`);
-      setOutlets(data);
+      setOutlets(asArray(data).map(normalizeOutletMetric));
     } catch (e: any) {
       addNotification(e.message || 'Failed to load outlet analytics', 'warning', 'F&B');
     } finally { setLoadingOutlets(false); }
@@ -169,7 +284,7 @@ export default function FBAnalytics() {
     setLoadingMenu(true);
     try {
       const data = await apiGet(`/menu-engineering?period=${encodeURIComponent(p)}`);
-      setMenu(data);
+      setMenu(asArray(data).map(normalizeMenuMetric));
     } catch (e: any) {
       addNotification(e.message || 'Failed to load menu analytics', 'warning', 'F&B');
     } finally { setLoadingMenu(false); }
@@ -179,7 +294,7 @@ export default function FBAnalytics() {
     setLoadingKitchen(true);
     try {
       const data = await apiGet(`/kitchen-analytics?period=${encodeURIComponent(p)}`);
-      setKitchen(data);
+      setKitchen(asArray(data).map(normalizeKitchenMetric));
     } catch (e: any) {
       addNotification(e.message || 'Failed to load kitchen analytics', 'warning', 'F&B');
     } finally { setLoadingKitchen(false); }
@@ -189,7 +304,7 @@ export default function FBAnalytics() {
     setLoadingCosts(true);
     try {
       const data = await apiGet(`/cost-analytics?period=${encodeURIComponent(p)}`);
-      setCosts(data);
+      setCosts(asArray(data).map(normalizeCostMetric));
     } catch (e: any) {
       addNotification(e.message || 'Failed to load cost analytics', 'warning', 'F&B');
     } finally { setLoadingCosts(false); }
@@ -383,7 +498,7 @@ export default function FBAnalytics() {
                           <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{formatAmount(Number(m.cost))}</td>
                           <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{formatAmount(Number(m.margin))}</td>
                           <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{Number(m.food_cost_pct).toFixed(1)}%</td>
-                          <td className="px-6 py-3"><Badge tone={CLASS_TONE[m.classification]}>{m.classification}</Badge></td>
+                          <td className="px-6 py-3"><Badge tone={CLASS_TONE[m.classification] || 'neutral'}>{m.classification}</Badge></td>
                         </tr>
                       ))}
                     </tbody>

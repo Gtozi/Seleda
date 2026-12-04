@@ -19,8 +19,52 @@ import {
 import { useERP } from '../../../context/ERPContext';
 import { DataTable, Column } from '../../Shared/DataTable';
 
+// ── Null-safety helpers (context/API rows must not crash render) ──────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'expenses', 'requests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const EXPENSE_STATUSES = ['Under Review', 'Approved', 'Paid', 'Rejected', 'Pending'] as const;
+
+const normalizeExpense = (e: any, i: number) => {
+  const o = asObject(e);
+  const status = toText(o.status ?? o.Status);
+  return {
+    ...o,
+    id: toText(o.id ?? o.expense_id ?? o.expenseId) || `expense-${i}`,
+    date: toText(o.date ?? o.request_date ?? o.requestDate ?? o.created_at),
+    subcategory: toText(o.subcategory ?? o.category ?? o.expense_category),
+    category: toText(o.category ?? o.expense_category),
+    department: toText(o.department ?? o.dept),
+    description: toText(o.description ?? o.justification ?? o.notes),
+    amount: num(o.amount ?? o.total ?? o.value),
+    approver: toText(o.approver ?? o.approved_by ?? o.requested_by),
+    status: (EXPENSE_STATUSES as readonly string[]).includes(status) ? status : 'Under Review',
+    isGrn: !!(o.isGrn ?? o.is_grn ?? o.grn),
+    grnId: toText(o.grnId ?? o.grn_id ?? o.grn),
+    supplierName: toText(o.supplierName ?? o.supplier_name ?? o.vendor),
+  };
+};
+
 const ExpenseRegistry = () => {
   const { expenseRequests: expenses, formatAmount } = useERP();
+  const rows = asArray(expenses).map(normalizeExpense);
 
   const statusColors = {
     'Under Review': 'bg-amber-50 text-amber-600 border-amber-100',
@@ -90,7 +134,7 @@ const ExpenseRegistry = () => {
           {
             key: 'status', label: 'Status', align: 'center' as const,
             render: (exp: any) => (
-              <span className={`px-2 py-0.5 rounded-lg border text-[8px] font-black uppercase tracking-widest ${statusColors[exp.status as keyof typeof statusColors]}`}>{exp.status}</span>
+              <span className={`px-2 py-0.5 rounded-lg border text-[8px] font-black uppercase tracking-widest ${statusColors[exp.status as keyof typeof statusColors] || 'bg-slate-50 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700'}`}>{exp.status}</span>
             ),
           },
           {
@@ -104,8 +148,8 @@ const ExpenseRegistry = () => {
             ),
           },
         ] as Column<any>[]}
-        data={expenses}
-        rowKey={(exp) => exp.id}
+        data={rows}
+        rowKey={(exp, i) => exp.id || `expense-row-${i}`}
         sortable
         filterable
         filterPlaceholder="Search expense ID or dept..."

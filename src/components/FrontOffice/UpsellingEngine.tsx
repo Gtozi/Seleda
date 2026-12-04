@@ -62,6 +62,90 @@ interface UpsellingCampaign {
   };
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'packages', 'promotions', 'campaigns', 'offers']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const formatDateSafe = (v: any): string => {
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? '' : d.toLocaleDateString();
+};
+
+const OFFER_SEGMENTS = ['all', 'first_time', 'returning', 'vip', 'corporate'] as const;
+const OFFER_TYPES = ['room_upgrade', 'late_checkout', 'spa_package', 'dining', 'airport_transfer', 'experience'] as const;
+
+const mapPkgType = (t: any): UpsellingOffer['offerType'] => {
+  const v = toText(t).toLowerCase();
+  if (v === 'wellness') return 'spa_package';
+  if (v === 'dining') return 'dining';
+  if (v === 'transport') return 'airport_transfer';
+  if ((OFFER_TYPES as readonly string[]).includes(v)) return v as UpsellingOffer['offerType'];
+  return 'room_upgrade';
+};
+
+const normalizeOffer = (o: any, i: number): UpsellingOffer => {
+  const obj = asObject(o);
+  const seg = toText(obj.guestSegment ?? obj.guest_segment).toLowerCase();
+  const type = toText(obj.offerType ?? obj.offer_type ?? obj.type).toLowerCase();
+  const vp = asObject(obj.validityPeriod ?? obj.validity_period);
+  return {
+    ...obj,
+    offerId: toText(obj.offerId ?? obj.offer_id ?? obj.id) || `offer-${i}`,
+    name: toText(obj.name ?? obj.title),
+    description: toText(obj.description),
+    guestSegment: (OFFER_SEGMENTS as readonly string[]).includes(seg) ? seg as UpsellingOffer['guestSegment'] : 'all',
+    offerType: (OFFER_TYPES as readonly string[]).includes(type) ? type as UpsellingOffer['offerType'] : mapPkgType(type),
+    originalPrice: num(obj.originalPrice ?? obj.original_price ?? obj.price),
+    discountedPrice: num(obj.discountedPrice ?? obj.discounted_price ?? obj.price),
+    discountPercentage: num(obj.discountPercentage ?? obj.discount_percentage),
+    validityPeriod: {
+      daysBeforeArrival: num(vp.daysBeforeArrival ?? vp.days_before_arrival) || 7,
+      daysAfterArrival: num(vp.daysAfterArrival ?? vp.days_after_arrival) || 1,
+    },
+    conditions: asArray(obj.conditions).map(toText).filter(Boolean),
+    conversionRate: num(obj.conversionRate ?? obj.conversion_rate),
+    active: obj.active !== false,
+    imageUrl: toText(obj.imageUrl ?? obj.image_url) || undefined,
+  } as UpsellingOffer;
+};
+
+const normalizeCampaign = (c: any, i: number): UpsellingCampaign => {
+  const o = asObject(c);
+  const st = asObject(o.stats);
+  return {
+    ...o,
+    id: toText(o.id) || `camp-${i}`,
+    name: toText(o.name ?? o.campaign_name ?? o.title),
+    description: toText(o.description),
+    offers: asArray(o.offers).map(normalizeOffer),
+    startDate: toText(o.startDate ?? o.start_date),
+    endDate: toText(o.endDate ?? o.end_date),
+    active: o.active !== false,
+    stats: {
+      impressions: num(st.impressions),
+      clicks: num(st.clicks),
+      conversions: num(st.conversions),
+      revenue: num(st.revenue),
+    },
+  } as UpsellingCampaign;
+};
+
 const UpsellingEngine = () => {
   const [campaigns, setCampaigns] = useState<UpsellingCampaign[]>([]);
   const [selectedCampaign, setSelectedCampaign] = useState<UpsellingCampaign | null>(null);
@@ -80,47 +164,56 @@ const UpsellingEngine = () => {
         supabase.from('reservations').select('id, package_id, total_amount').not('package_id', 'is', null),
       ]);
 
-      const totalRes = (resRes.data || []).length;
+      const reservations = asArray(resRes.data);
+      const totalRes = reservations.length;
       const countByPkg = new Map<string, number>();
-      (resRes.data || []).forEach((r: any) => {
-        if (r.package_id) countByPkg.set(r.package_id, (countByPkg.get(r.package_id) || 0) + 1);
+      reservations.forEach((r: any) => {
+        const pkgId = toText(asObject(r).package_id ?? asObject(r).packageId);
+        if (pkgId) countByPkg.set(pkgId, (countByPkg.get(pkgId) || 0) + 1);
       });
 
-      const mappedOffers: UpsellingOffer[] = (pkgRes.data || []).map((p: any) => {
-        const price = Number(p.price) || 0;
-        const cnt = countByPkg.get(p.id) || 0;
-        return {
-          offerId: p.id,
-          name: p.name,
-          description: p.description || '',
+      const mappedOffers: UpsellingOffer[] = asArray(pkgRes.data).map((pRaw: any, idx: number) => {
+        const p = asObject(pRaw);
+        const price = num(p.price);
+        const pid = toText(p.id) || `pkg-${idx}`;
+        const cnt = countByPkg.get(pid) || 0;
+        const roomTypes = asArray(p.applicable_room_types).map(toText).filter(Boolean);
+        return normalizeOffer({
+          offerId: pid,
+          name: toText(p.name),
+          description: toText(p.description),
           guestSegment: 'all',
-          offerType: p.type === 'wellness' ? 'spa_package' : p.type === 'dining' ? 'dining' : p.type === 'transport' ? 'airport_transfer' : 'room_upgrade',
+          offerType: mapPkgType(p.type),
           originalPrice: price,
           discountedPrice: price,
           discountPercentage: 0,
           validityPeriod: { daysBeforeArrival: 7, daysAfterArrival: 1 },
-          conditions: Array.isArray(p.applicable_room_types) ? p.applicable_room_types : ['Subject to availability'],
+          conditions: roomTypes.length > 0 ? roomTypes : ['Subject to availability'],
           conversionRate: totalRes > 0 ? +((cnt / totalRes) * 100).toFixed(1) : 0,
           active: true,
-        };
+        }, idx);
       });
       setOffers(mappedOffers);
 
-      setCampaignTemplates((promoRes.data || []).map((pr: any) => ({
-        id: pr.id,
-        name: pr.name,
-        description: `Code: ${pr.code || 'PROMO'} · ${pr.discount || 0}% off`,
-        offers: mappedOffers.slice(0, 3),
-        startDate: pr.start_date || '',
-        endDate: pr.end_date || '',
-        active: pr.status === 'active',
-        stats: {
-          impressions: Number(pr.bookings) || 0,
-          clicks: Number(pr.bookings) || 0,
-          conversions: Number(pr.bookings) || 0,
-          revenue: Number(pr.revenue) || 0,
-        },
-      })));
+      setCampaignTemplates(asArray(promoRes.data).map((prRaw: any, idx: number) => {
+        const pr = asObject(prRaw);
+        const pid = toText(pr.id) || `promo-${idx}`;
+        return normalizeCampaign({
+          id: pid,
+          name: toText(pr.name),
+          description: `Code: ${toText(pr.code) || 'PROMO'} · ${num(pr.discount)}% off`,
+          offers: mappedOffers.slice(0, 3),
+          startDate: toText(pr.start_date),
+          endDate: toText(pr.end_date),
+          active: toText(pr.status).toLowerCase() === 'active',
+          stats: {
+            impressions: num(pr.bookings),
+            clicks: num(pr.bookings),
+            conversions: num(pr.bookings),
+            revenue: num(pr.revenue),
+          },
+        }, idx);
+      }));
     } catch (err) {
       console.error('Failed to load upselling data:', err);
     }
@@ -278,7 +371,7 @@ const UpsellingEngine = () => {
               <div className="flex items-center gap-2">
                 <span className="text-xs text-slate-500 dark:text-slate-500">Campaign Period:</span>
                 <span className="text-xs text-slate-600 dark:text-slate-400">
-                  {new Date(campaign.startDate).toLocaleDateString()} - {new Date(campaign.endDate).toLocaleDateString()}
+                  {formatDateSafe(campaign.startDate)} - {formatDateSafe(campaign.endDate)}
                 </span>
               </div>
             </div>

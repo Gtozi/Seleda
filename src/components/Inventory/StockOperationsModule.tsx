@@ -23,7 +23,8 @@ import { useERP } from '../../context/ERPContext';
 import {
   fetchIssues, createIssue, updateIssue, type UinvIssue, type UinvStockBalance,
   fetchTransfers, createTransfer, updateTransfer, type UinvTransfer,
-  fetchReceipts as fetchGRNs, createReceipt as createGRN, updateReceipt as updateGRN, type UinvGoodsReceipt as UinvGRN,
+  fetchReceipts as fetchGRNs, createReceipt as createGRN, updateReceipt as updateGRN,
+  type UinvGoodsReceipt as UinvGRN, type IssueLine, type TransferLine, type GRNLine,
   fetchStores, fetchItems, fetchStock, type UinvStore, type UinvItem,
 } from '../../services/inventoryService';
 import { filterItemsForDepartment } from '../../config/departmentCategories';
@@ -71,6 +72,184 @@ const GRN_STATUS_TONE: Record<string, 'warning' | 'info' | 'success' | 'danger' 
   'Accepted': 'success',
   'Put Away': 'accent',
   'Rejected': 'danger',
+};
+
+// ── Response normalization helpers ─────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'issues', 'transfers', 'receipts', 'grns', 'lines', 'stock', 'balances', 'ledger', 'transactions', 'requisitions', 'adjustments', 'waste', 'reservations', 'stores', 'locations', 'assets', 'par_levels', 'consumption', 'stats', 'reports', 'valuation', 'batches', 'suppliers', 'vendors']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const normalizeItem = (raw: any, i: number): UinvItem => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.item_id) || `item-${i}`,
+    item_name: toText(o.item_name ?? o.name) || `Item ${i + 1}`,
+    item_code: toText(o.item_code ?? o.code),
+    unit_of_measure: toText(o.unit_of_measure ?? o.unit) || 'PCS',
+    last_cost: num(o.last_cost ?? o.lastCost ?? o.avg_cost),
+  } as UinvItem;
+};
+
+const normalizeStore = (raw: any, i: number): UinvStore => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.store_id) || `store-${i}`,
+    store_name: toText(o.store_name ?? o.name),
+    store_code: toText(o.store_code ?? o.code),
+    store_type: toText(o.store_type),
+  } as UinvStore;
+};
+
+const normalizeStockBalance = (raw: any, i: number): UinvStockBalance => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.balance_id) || `stock-${i}`,
+    item_id: toText(o.item_id ?? o.itemId),
+    store_id: toText(o.store_id),
+    on_hand: num(o.on_hand ?? o.quantity),
+    unit_cost: num(o.unit_cost ?? o.unitCost ?? o.cost),
+    status: toText(o.status) || 'Available',
+    item: o.item ? normalizeItem(o.item, 0) : o.item,
+    store: o.store ? normalizeStore(o.store, 0) : o.store,
+  } as UinvStockBalance;
+};
+
+const normalizeIssueLine = (raw: any, i: number): IssueLine => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    itemId: toText(o.itemId ?? o.item_id) || `line-${i}`,
+    itemName: toText(o.itemName ?? o.item_name ?? o.name) || `Item ${i + 1}`,
+    requestedQty: num(o.requestedQty ?? o.requested_qty ?? o.quantity),
+    approvedQty: num(o.approvedQty ?? o.approved_qty),
+    issuedQty: num(o.issuedQty ?? o.issued_qty),
+    unit: toText(o.unit ?? o.unit_of_measure) || 'PCS',
+    cost: num(o.cost ?? o.unitCost ?? o.unit_cost),
+  } as IssueLine;
+};
+
+const normalizeIssue = (raw: any, i: number): UinvIssue => {
+  const o = asObject(raw);
+  const src = toText(o.source);
+  return {
+    ...o,
+    id: toText(o.id ?? o.issue_id) || `issue-${i}`,
+    issue_number: toText(o.issue_number ?? o.number ?? o.requisition_number) || `ISS-${i + 1}`,
+    department: toText(o.department),
+    requester: nullableText(o.requester),
+    store_id: nullableText(o.store_id),
+    required_date: nullableText(o.required_date),
+    priority: toText(o.priority) || 'Normal',
+    cost_center: nullableText(o.cost_center),
+    purpose: nullableText(o.purpose),
+    lines: asArray(o.lines).map(normalizeIssueLine),
+    approval_status: toText(o.approval_status ?? o.status) || 'Draft',
+    approved_by: nullableText(o.approved_by),
+    approved_at: nullableText(o.approved_at),
+    issued_by: nullableText(o.issued_by),
+    issued_at: nullableText(o.issued_at),
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+    source: src || undefined,
+    requisition_id: nullableText(o.requisition_id),
+    store: o.store ? normalizeStore(o.store, 0) : o.store,
+  } as UinvIssue;
+};
+
+const normalizeTransferLine = (raw: any, i: number): TransferLine => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    itemId: toText(o.itemId ?? o.item_id) || `line-${i}`,
+    itemName: toText(o.itemName ?? o.item_name ?? o.name) || `Item ${i + 1}`,
+    quantity: num(o.quantity),
+    unit: toText(o.unit ?? o.unit_of_measure) || 'PCS',
+    unitCost: num(o.unitCost ?? o.unit_cost ?? o.cost),
+  } as TransferLine;
+};
+
+const normalizeTransfer = (raw: any, i: number): UinvTransfer => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.transfer_id) || `transfer-${i}`,
+    transfer_number: toText(o.transfer_number ?? o.number) || `TRF-${i + 1}`,
+    from_store_id: nullableText(o.from_store_id),
+    to_store_id: nullableText(o.to_store_id),
+    lines: asArray(o.lines).map(normalizeTransferLine),
+    transfer_value: num(o.transfer_value),
+    status: toText(o.status) || 'Draft',
+    priority: toText(o.priority) || 'Normal',
+    reason: nullableText(o.reason),
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+    from_store: o.from_store ? normalizeStore(o.from_store, 0) : o.from_store,
+    to_store: o.to_store ? normalizeStore(o.to_store, 0) : o.to_store,
+  } as UinvTransfer;
+};
+
+const normalizeGRNLine = (raw: any, i: number): GRNLine => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    itemId: toText(o.itemId ?? o.item_id) || `line-${i}`,
+    itemName: toText(o.itemName ?? o.item_name ?? o.name) || `Item ${i + 1}`,
+    orderedQty: num(o.orderedQty ?? o.ordered_qty),
+    deliveredQty: num(o.deliveredQty ?? o.delivered_qty),
+    acceptedQty: num(o.acceptedQty ?? o.accepted_qty),
+    rejectedQty: num(o.rejectedQty ?? o.rejected_qty),
+    unit: toText(o.unit ?? o.unit_of_measure) || 'PCS',
+    unitCost: num(o.unitCost ?? o.unit_cost ?? o.cost),
+    batchNumber: nullableText(o.batchNumber ?? o.batch_number),
+    lotNumber: nullableText(o.lotNumber ?? o.lot_number),
+    expiryDate: nullableText(o.expiryDate ?? o.expiry_date),
+  } as GRNLine;
+};
+
+const normalizeGRN = (raw: any, i: number): UinvGRN => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.grn_id) || `grn-${i}`,
+    grn_number: toText(o.grn_number ?? o.number) || `GRN-${i + 1}`,
+    purchase_order: nullableText(o.purchase_order ?? o.po_number),
+    supplier: nullableText(o.supplier),
+    store_id: nullableText(o.store_id ?? o.storeId),
+    receiving_date: nullableText(o.receiving_date ?? o.receivingDate),
+    receiver: nullableText(o.receiver),
+    vehicle_reference: nullableText(o.vehicle_reference),
+    inspection_status: toText(o.inspection_status) || 'Pending',
+    lines: asArray(o.lines).map(normalizeGRNLine),
+    total_value: num(o.total_value),
+    status: toText(o.status) || 'Draft',
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+    store: o.store ? normalizeStore(o.store, 0) : o.store,
+  } as UinvGRN;
 };
 
 interface GRNLineDraft {
@@ -199,11 +378,11 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
         fetchStores({ propertyId: currentPropertyId || undefined, active: 'true' }),
         fetchItems({ propertyId: currentPropertyId || undefined, active: 'true' }),
       ]);
-      setIssues(i);
-      setTransfers(t);
-      setGrns(g);
-      setStores(s);
-      setItems(it);
+      setIssues(asArray(i).map(normalizeIssue));
+      setTransfers(asArray(t).map(normalizeTransfer));
+      setGrns(asArray(g).map(normalizeGRN));
+      setStores(asArray(s).map(normalizeStore));
+      setItems(asArray(it).map(normalizeItem));
     } catch (e: any) {
       setError(e?.message || 'Failed to load stock operations');
     } finally {
@@ -357,8 +536,8 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
   const approveRequisition = async (id: string) => {
     setActingOn(id); setMenuOpen(null);
     try {
-      const updated = await updateIssue(id, { approval_status: 'Approved' });
-      setIssues(prev => prev.map(i => (i.id === id ? updated : i)));
+      const updated = normalizeIssue(await updateIssue(id, { approval_status: 'Approved' }), 0);
+      setIssues(prev => prev.map(i => (i.id === id ? { ...i, ...updated, id: i.id } : i)));
       addNotification('Requisition approved.', 'success', 'Inventory');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to approve', 'error', 'Inventory');
@@ -368,8 +547,8 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
   const rejectRequisition = async (id: string) => {
     setActingOn(id); setMenuOpen(null);
     try {
-      const updated = await updateIssue(id, { approval_status: 'Rejected' });
-      setIssues(prev => prev.map(i => (i.id === id ? updated : i)));
+      const updated = normalizeIssue(await updateIssue(id, { approval_status: 'Rejected' }), 0);
+      setIssues(prev => prev.map(i => (i.id === id ? { ...i, ...updated, id: i.id } : i)));
       addNotification('Requisition rejected.', 'warning', 'Inventory');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to reject', 'error', 'Inventory');
@@ -386,7 +565,7 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
       try {
         // Fetch stock from the Main Warehouse (the central gate)
         const stock = await fetchStock({ propertyId: currentPropertyId || undefined, storeId: MAIN_STORE_ID, itemId: line.itemId });
-        stockByItem[line.itemId] = stock;
+        stockByItem[line.itemId] = asArray(stock).map(normalizeStockBalance);
       } catch { stockByItem[line.itemId] = []; }
     }
     setStockMap(stockByItem);
@@ -408,11 +587,11 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
         issuedQty: fulfillQty[line.itemId] ?? 0,
         approvedQty: line.approvedQty || line.requestedQty || 0,
       }));
-      const updated = await updateIssue(fulfillIssue.id, {
+      const updated = normalizeIssue(await updateIssue(fulfillIssue.id, {
         approval_status: 'Issued',
         lines: issueLines,
-      });
-      setIssues(prev => prev.map(i => (i.id === fulfillIssue.id ? updated : i)));
+      }), 0);
+      setIssues(prev => prev.map(i => (i.id === fulfillIssue.id ? { ...i, ...updated, id: i.id } : i)));
       const isPartial = updated.approval_status === 'Partially Issued';
       addNotification(
         `Requisition ${fulfillIssue.issue_number} ${isPartial ? 'partially ' : ''}issued.${isPartial ? ' Remaining items can be fulfilled later.' : ''}`,
@@ -440,7 +619,7 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
       storeId: MAIN_STORE_ID,
       requester: req.requester || '',
       priority: req.priority,
-      requiredDate: req.required_date?.slice(0, 10) || new Date().toISOString().slice(0, 10),
+      requiredDate: toText(req.required_date).slice(0, 10) || new Date().toISOString().slice(0, 10),
       costCenter: req.cost_center || '',
       purpose: req.purpose ? `${req.purpose} (from ${req.issue_number})` : '',
       notes: req.notes || '',
@@ -448,8 +627,8 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
         itemId: l.itemId,
         itemName: l.itemName,
         unit: l.unit,
-        unitCost: l.cost || 0,
-        requestedQty: Math.max(0, (l.requestedQty || 0) - (l.issuedQty || 0)),
+        unitCost: num(l.cost ?? l.unitCost),
+        requestedQty: Math.max(0, num(l.requestedQty) - num(l.issuedQty)),
       })),
     });
   };
@@ -490,7 +669,7 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
     }
     setSubmitting(true);
     try {
-      const created = await createIssue({
+      const created = normalizeIssue(await createIssue({
         property_id: currentPropertyId,
         department: issueForm.department,
         store_id: issueForm.storeId,
@@ -505,13 +684,13 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
           itemName: l.itemName,
           unit: l.unit,
           unitCost: l.unitCost,
-          requestedQty: Number(l.requestedQty),
+          requestedQty: num(l.requestedQty),
           approvedQty: 0,
           issuedQty: 0,
         })),
         source: 'Direct',
         requisition_id: linkedRequisitionId || undefined,
-      });
+      }), 0);
       setIssues(prev => [created, ...prev]);
       addNotification(`Issue ${created.issue_number} created${linkedRequisitionId ? ' from requisition' : ''}.`, 'success', 'Inventory');
       setShowForm(false);
@@ -567,8 +746,8 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
     }
     setSubmitting(true);
     try {
-      const transferValue = transferForm.lines.reduce((s, l) => s + Number(l.quantity) * Number(l.unitCost), 0);
-      const created = await createTransfer({
+      const transferValue = transferForm.lines.reduce((s, l) => s + num(l.quantity) * num(l.unitCost), 0);
+      const created = normalizeTransfer(await createTransfer({
         property_id: currentPropertyId,
         from_store_id: transferForm.fromStoreId,
         to_store_id: transferForm.toStoreId,
@@ -581,9 +760,9 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
           itemName: l.itemName,
           unit: l.unit,
           unitCost: l.unitCost,
-          quantity: Number(l.quantity),
+          quantity: num(l.quantity),
         })),
-      });
+      }), 0);
       setTransfers(prev => [created, ...prev]);
       if ((created as any)._twoLeg) {
         const leg2 = (created as any)._leg2;
@@ -635,8 +814,8 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
     }
     setSubmitting(true);
     try {
-      const totalValue = (grnForm.lines as GRNLineDraft[]).reduce((s, l) => s + Number(l.acceptedQty) * Number(l.unitCost), 0);
-      const created = await createGRN({
+      const totalValue = (grnForm.lines as GRNLineDraft[]).reduce((s, l) => s + num(l.acceptedQty) * num(l.unitCost), 0);
+      const created = normalizeGRN(await createGRN({
         ...grnForm,
         property_id: currentPropertyId,
         storeId: grnForm.store_id,
@@ -646,15 +825,15 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
           itemId: l.itemId,
           itemName: l.itemName,
           unit: l.unit,
-          orderedQty: Number(l.orderedQty),
-          deliveredQty: Number(l.deliveredQty),
-          acceptedQty: Number(l.acceptedQty),
-          rejectedQty: Number(l.rejectedQty),
-          unitCost: Number(l.unitCost),
+          orderedQty: num(l.orderedQty),
+          deliveredQty: num(l.deliveredQty),
+          acceptedQty: num(l.acceptedQty),
+          rejectedQty: num(l.rejectedQty),
+          unitCost: num(l.unitCost),
           batchNumber: l.batchNumber || undefined,
           expiryDate: l.expiryDate || undefined,
         })),
-      });
+      }), 0);
       setGrns(prev => [created, ...prev]);
       addNotification(`GRN ${created.grn_number} created.`, 'success', 'Inventory');
       setShowForm(false);
@@ -673,8 +852,8 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
     const newStatus = next[action];
     if (!newStatus) return;
     try {
-      const updated = await updateGRN(g.id, { status: newStatus });
-      setGrns(prev => prev.map(x => (x.id === g.id ? updated : x)));
+      const updated = normalizeGRN(await updateGRN(g.id, { status: newStatus }), 0);
+      setGrns(prev => prev.map(x => (x.id === g.id ? { ...x, ...updated, id: x.id } : x)));
       addNotification(`GRN ${g.grn_number} → ${newStatus}.`, 'success', 'Inventory');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to update GRN', 'error', 'Inventory');
@@ -691,12 +870,12 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
     if (!newStatus) return;
     try {
       if (tab === 'transfers') {
-        const updated = await updateTransfer(x.id, { status: newStatus });
-        setTransfers(prev => prev.map(t => (t.id === x.id ? updated : t)));
+        const updated = normalizeTransfer(await updateTransfer(x.id, { status: newStatus }), 0);
+        setTransfers(prev => prev.map(t => (t.id === x.id ? { ...t, ...updated, id: t.id } : t)));
         addNotification(`Transfer ${x.transfer_number} → ${newStatus}.`, 'success', 'Inventory');
       } else {
-        const updated = await updateIssue(x.id, { approval_status: newStatus });
-        setIssues(prev => prev.map(i => (i.id === x.id ? updated : i)));
+        const updated = normalizeIssue(await updateIssue(x.id, { approval_status: newStatus }), 0);
+        setIssues(prev => prev.map(i => (i.id === x.id ? { ...i, ...updated, id: i.id } : i)));
         addNotification(`${x.source === 'Requisition' ? 'Requisition' : 'Issue'} ${x.issue_number} → ${newStatus}.`, 'success', 'Inventory');
       }
     } catch (e: any) {
@@ -976,7 +1155,7 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
             key: 'date',
             header: 'Required',
             widthClass: 'md:w-28 shrink-0',
-            render: (x: any) => <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">{x.requiredDate?.slice(0, 10) || '—'}</span>,
+            render: (x: any) => <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">{toText(x.requiredDate).slice(0, 10) || '—'}</span>,
           },
           // ── Col 10: Priority ──
           {
@@ -1059,7 +1238,7 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
                             </button>
                           )}
                           {canCancel && (
-                            <button onClick={() => { setActingOn(p.id); updateIssue(p.id, { approval_status: 'Cancelled' }).then(u => { setIssues(prev => prev.map(i => i.id === p.id ? u : i)); setActingOn(null); setMenuOpen(null); addNotification(`${isRequisition ? 'Requisition' : 'Issue'} ${p.issue_number} cancelled.`, 'warning', 'Inventory'); }).catch(() => { setActingOn(null); setMenuOpen(null); }); }} disabled={actingOn === p.id}
+                            <button onClick={() => { setActingOn(p.id); updateIssue(p.id, { approval_status: 'Cancelled' }).then(u => { const nu = normalizeIssue(u, 0); setIssues(prev => prev.map(i => i.id === p.id ? { ...i, ...nu, id: i.id } : i)); setActingOn(null); setMenuOpen(null); addNotification(`${isRequisition ? 'Requisition' : 'Issue'} ${p.issue_number} cancelled.`, 'warning', 'Inventory'); }).catch(() => { setActingOn(null); setMenuOpen(null); }); }} disabled={actingOn === p.id}
                               className="w-full px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 flex items-center gap-2 disabled:opacity-50">
                               {actingOn === p.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <XCircle className="w-4 h-4" />} Cancel
                             </button>
@@ -1187,7 +1366,7 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
             align: 'right' as const,
             render: (x: any) => {
               const val = tab === 'transfers' ? x.transfer_value : x.total_value;
-              return <span className="text-sm font-bold text-slate-700 dark:text-slate-200 tabular-nums">{val != null ? `$${Number(val).toFixed(2)}` : '—'}</span>;
+              return <span className="text-sm font-bold text-slate-700 dark:text-slate-200 tabular-nums">{val != null ? `$${num(val).toFixed(2)}` : '—'}</span>;
             },
           },
           // ── Col 6: Store (receiving only) ──
@@ -1205,7 +1384,7 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
             header: tab === 'transfers' ? 'Date' : 'Received',
             widthClass: 'md:w-28 shrink-0',
             render: (x: any) => {
-              const dateVal = tab === 'receiving' ? x.receiving_date : (x.required_date || x.created_at?.slice(0, 10));
+              const dateVal = tab === 'receiving' ? x.receiving_date : (x.required_date || toText(x.created_at).slice(0, 10));
               return <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">{dateVal || '—'}</span>;
             },
           },
@@ -1312,18 +1491,18 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
                 </thead>
                 <tbody className="divide-y divide-gray-200 dark:divide-slate-700">
                   {lines.map((line: any, idx: number) => {
-                    const requested = Number(line.requestedQty || line.quantity || 0);
-                    const unitCost = Number(line.cost || line.unitCost || 0);
-                    const qtyForTotal = isTransfer ? requested : Number(line.acceptedQty || 0);
+                    const requested = num(line.requestedQty ?? line.quantity);
+                    const unitCost = num(line.cost ?? line.unitCost ?? line.unit_cost);
+                    const qtyForTotal = isTransfer ? requested : num(line.acceptedQty);
                     const total = qtyForTotal * unitCost;
                     return (
                       <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-slate-700/40 transition-colors">
                         <td className="px-4 py-3 font-medium text-slate-700 dark:text-slate-200">{line.itemName || '—'}</td>
                         {isTransfer && <td className="px-4 py-3 text-right tabular-nums">{requested}</td>}
-                        {isReceiving && <td className="px-4 py-3 text-right tabular-nums">{Number(line.orderedQty || 0)}</td>}
-                        {isReceiving && <td className="px-4 py-3 text-right tabular-nums">{Number(line.deliveredQty || 0)}</td>}
-                        {isReceiving && <td className="px-4 py-3 text-right tabular-nums text-emerald-600 font-medium">{Number(line.acceptedQty || 0)}</td>}
-                        {isReceiving && <td className="px-4 py-3 text-right tabular-nums text-red-500">{Number(line.rejectedQty || 0)}</td>}
+                        {isReceiving && <td className="px-4 py-3 text-right tabular-nums">{num(line.orderedQty)}</td>}
+                        {isReceiving && <td className="px-4 py-3 text-right tabular-nums">{num(line.deliveredQty)}</td>}
+                        {isReceiving && <td className="px-4 py-3 text-right tabular-nums text-emerald-600 font-medium">{num(line.acceptedQty)}</td>}
+                        {isReceiving && <td className="px-4 py-3 text-right tabular-nums text-red-500">{num(line.rejectedQty)}</td>}
                         <td className="px-4 py-3 text-right tabular-nums text-slate-500">${unitCost.toFixed(2)}</td>
                         <td className="px-4 py-3 text-right tabular-nums font-medium">${total.toFixed(2)}</td>
                         <td className="px-4 py-3 text-right text-slate-400">{line.unit || '—'}</td>
@@ -1349,7 +1528,7 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
               <div><p className="text-[10px] uppercase font-black text-slate-400">Requester</p><p className="text-sm font-bold">{detailIssue.requester || '—'}</p></div>
               <div><p className="text-[10px] uppercase font-black text-slate-400">Store</p><p className="text-sm font-bold">{detailIssue.store?.store_name || '—'}</p></div>
               <div><p className="text-[10px] uppercase font-black text-slate-400">Priority</p><p className="text-sm font-bold">{detailIssue.priority || 'Normal'}</p></div>
-              <div><p className="text-[10px] uppercase font-black text-slate-400">Required Date</p><p className="text-sm font-bold">{detailIssue.required_date?.slice(0, 10) || '—'}</p></div>
+              <div><p className="text-[10px] uppercase font-black text-slate-400">Required Date</p><p className="text-sm font-bold">{toText(detailIssue.required_date).slice(0, 10) || '—'}</p></div>
               <div><p className="text-[10px] uppercase font-black text-slate-400">Status</p><Badge tone={statusToneFor(detailIssue.approval_status || detailIssue.status)} variant="solid">{detailIssue.approval_status || detailIssue.status}</Badge></div>
               <div><p className="text-[10px] uppercase font-black text-slate-400">Approved By</p><p className="text-sm font-bold">{detailIssue.approved_by || '—'}</p></div>
               <div><p className="text-[10px] uppercase font-black text-slate-400">Issued By</p><p className="text-sm font-bold">{detailIssue.issued_by || '—'}</p></div>
@@ -1406,10 +1585,10 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
                   </thead>
                   <tbody className="divide-y divide-gray-200 dark:divide-slate-700">
                     {(detailIssue.lines || []).map((line, idx) => {
-                      const requested = line.requestedQty || line.quantity || 0;
-                      const issued = line.issuedQty || 0;
+                      const requested = num(line.requestedQty ?? line.quantity);
+                      const issued = num(line.issuedQty);
                       const remaining = Math.max(0, requested - issued);
-                      const unitCost = line.cost || line.unitCost || 0;
+                      const unitCost = num(line.cost ?? line.unitCost ?? line.unit_cost);
                       const totalCost = issued * unitCost;
                       return (
                         <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-slate-700/40 transition-colors">
@@ -1443,8 +1622,8 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
             <p className="text-xs text-slate-500">Enter the quantity to issue <strong>now</strong>. Remaining items can be fulfilled later. The backend accumulates issued quantities across multiple partial issues.</p>
             {(fulfillIssue.lines || []).map((line, idx) => {
               const stock = stockMap[line.itemId] || [];
-              const requested = line.requestedQty || 0;
-              const alreadyIssued = line.issuedQty || 0;
+              const requested = num(line.requestedQty);
+              const alreadyIssued = num(line.issuedQty);
               const remaining = Math.max(0, requested - alreadyIssued);
               const issueNow = fulfillQty[line.itemId] ?? 0;
               const newRemaining = Math.max(0, remaining - issueNow);
@@ -1532,7 +1711,7 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
                           {items.map(it => <option key={it.id} value={it.id}>{it.item_name} ({it.item_code})</option>)}
                         </select>
                       </div>
-                      <div className="col-span-2 text-xs text-gray-500">{l.unit} · ${l.unitCost.toFixed(2)}</div>
+                      <div className="col-span-2 text-xs text-gray-500">{l.unit} · ${num(l.unitCost).toFixed(2)}</div>
                       <div className="col-span-1 flex justify-end">
                         <button onClick={() => removeGRNLine(idx)} className="p-1 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20"><Trash2 className="w-4 h-4 text-red-500" /></button>
                       </div>
@@ -1622,7 +1801,7 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
                     <div className="col-span-3">
                       <input type="number" min={0} placeholder="Qty" className={inputClass} value={l.requestedQty} onChange={e => updateIssueLine(idx, { requestedQty: +e.target.value })} />
                     </div>
-                    <div className="col-span-2 text-xs text-gray-500">{l.unit} · ${l.unitCost.toFixed(2)}</div>
+                    <div className="col-span-2 text-xs text-gray-500">{l.unit} · ${num(l.unitCost).toFixed(2)}</div>
                     <div className="col-span-1 flex justify-end">
                       <button onClick={() => removeIssueLine(idx)} className="p-1 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20"><Trash2 className="w-4 h-4 text-red-500" /></button>
                     </div>
@@ -1691,7 +1870,7 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
                     <div className="col-span-3">
                       <input type="number" min={0} placeholder="Qty" className={inputClass} value={l.quantity} onChange={e => updateTransferLine(idx, { quantity: +e.target.value })} />
                     </div>
-                    <div className="col-span-2 text-xs text-gray-500">{l.unit} · ${l.unitCost.toFixed(2)}</div>
+                    <div className="col-span-2 text-xs text-gray-500">{l.unit} · ${num(l.unitCost).toFixed(2)}</div>
                     <div className="col-span-1 flex justify-end">
                       <button onClick={() => removeTransferLine(idx)} className="p-1 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20"><Trash2 className="w-4 h-4 text-red-500" /></button>
                     </div>
@@ -1713,7 +1892,7 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
               <div><span className="text-gray-500">Received:</span> {detailGRN.receiving_date}</div>
               <div><span className="text-gray-500">PO Ref:</span> {detailGRN.purchase_order || '—'}</div>
               <div><span className="text-gray-500">Vehicle:</span> {detailGRN.vehicle_reference || '—'}</div>
-              {detailGRN.total_value != null && <div><span className="text-gray-500">Total Value:</span> ${detailGRN.total_value.toFixed(2)}</div>}
+              {detailGRN.total_value != null && <div><span className="text-gray-500">Total Value:</span> ${num(detailGRN.total_value).toFixed(2)}</div>}
             </div>
             {detailGRN.notes && <div><span className="text-gray-500">Notes:</span> {detailGRN.notes}</div>}
             {detailGRN.lines && detailGRN.lines.length > 0 && (

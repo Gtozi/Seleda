@@ -60,6 +60,77 @@ const AUDIT_RESULT_TONE: Record<SecAuditResult, StatusTone> = {
   Pass: 'success', 'Pass with Findings': 'warning', Fail: 'danger',
 };
 
+// ── Response hardening helpers ────────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'audits', 'staff', 'incidents', 'alerts', 'visitors', 'patrols', 'cameras', 'keys', 'evidence', 'investigations', 'risks', 'reports', 'shifts', 'events', 'cases', 'messages', 'requests', 'timeline', 'logs']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null ? null : typeof v === 'object' ? null : String(v));
+
+const normalizeComplianceItem = (row: any, i: number): SecComplianceItem => {
+  const o = asObject(row);
+  const category = toText(o.category);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `item-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    title: toText(o.title),
+    category: (CATEGORIES as readonly string[]).includes(category) ? (category as SecComplianceCategory) : 'Other',
+    authority: nullableText(o.authority),
+    reference_no: nullableText(o.reference_no ?? o.referenceNo),
+    status: (ITEM_STATUSES as readonly string[]).includes(status) ? (status as SecComplianceStatus) : 'Pending',
+    issue_date: nullableText(o.issue_date ?? o.issueDate),
+    expiry_date: nullableText(o.expiry_date ?? o.expiryDate),
+    last_audit: nullableText(o.last_audit ?? o.lastAudit),
+    responsible: nullableText(o.responsible),
+    notes: nullableText(o.notes),
+    created_by: nullableText(o.created_by ?? o.createdBy),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SecComplianceItem;
+};
+
+const normalizeComplianceAudit = (row: any, i: number): SecComplianceAudit => {
+  const o = asObject(row);
+  const auditType = toText(o.audit_type ?? o.auditType);
+  const status = toText(o.status);
+  const result = nullableText(o.result);
+  return {
+    ...o,
+    id: toText(o.id) || `audit-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    title: toText(o.title),
+    audit_type: (AUDIT_TYPES as readonly string[]).includes(auditType) ? (auditType as SecAuditType) : 'Internal',
+    auditor: nullableText(o.auditor),
+    scope: nullableText(o.scope),
+    status: (AUDIT_STATUSES as readonly string[]).includes(status) ? (status as SecAuditStatus) : 'Scheduled',
+    result: result && (AUDIT_RESULTS as readonly string[]).includes(result) ? (result as SecAuditResult) : null,
+    findings: nullableText(o.findings),
+    scheduled_at: nullableText(o.scheduled_at ?? o.scheduledAt),
+    completed_at: nullableText(o.completed_at ?? o.completedAt),
+    created_by: nullableText(o.created_by ?? o.createdBy),
+    created_at: toText(o.created_at),
+  } as SecComplianceAudit;
+};
+
+const normalizeStaffRow = (row: any, i: number): SecStaff => {
+  const o = asObject(row);
+  return { ...o, id: toText(o.id) || `staff-${i}`, name: toText(o.name), role: toText(o.role) } as SecStaff;
+};
+
 // ── UI helpers ───────────────────────────────────────────────────────────
 
 const inputClass =
@@ -96,6 +167,8 @@ function fmtDateTime(iso: string | null | undefined): string {
 
 function daysToExpiry(expiry: string | null | undefined): number | null {
   if (!expiry) return null;
+  const t = new Date(expiry).getTime();
+  if (isNaN(t)) return null;
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const exp = new Date(expiry); exp.setHours(0, 0, 0, 0);
   return Math.round((exp.getTime() - today.getTime()) / 86400000);
@@ -210,9 +283,9 @@ const ComplianceManagement: React.FC = () => {
         fetchSecComplianceAudits(currentPropertyId),
         fetchSecStaff(currentPropertyId),
       ]);
-      setItems(i);
-      setAudits(a);
-      setStaff(s);
+      setItems(asArray(i).map((x, idx) => normalizeComplianceItem(x, idx)));
+      setAudits(asArray(a).map((x, idx) => normalizeComplianceAudit(x, idx)));
+      setStaff(asArray(s).map((x, idx) => normalizeStaffRow(x, idx)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load compliance data');
     } finally {
@@ -242,11 +315,11 @@ const ComplianceManagement: React.FC = () => {
       const matchesStatus = itemFilterStatus === 'all' || i.status === itemFilterStatus;
       const matchesCategory = itemFilterCategory === 'all' || i.category === itemFilterCategory;
       const matchesSearch = !q ||
-        i.id.toLowerCase().includes(q) ||
-        i.title.toLowerCase().includes(q) ||
-        (i.authority?.toLowerCase().includes(q) ?? false) ||
-        (i.reference_no?.toLowerCase().includes(q) ?? false) ||
-        (i.responsible?.toLowerCase().includes(q) ?? false);
+        toText(i.id).toLowerCase().includes(q) ||
+        toText(i.title).toLowerCase().includes(q) ||
+        toText(i.authority).toLowerCase().includes(q) ||
+        toText(i.reference_no).toLowerCase().includes(q) ||
+        toText(i.responsible).toLowerCase().includes(q);
       return matchesStatus && matchesCategory && matchesSearch;
     });
   }, [items, itemFilterStatus, itemFilterCategory, itemSearch]);
@@ -257,10 +330,10 @@ const ComplianceManagement: React.FC = () => {
       const matchesStatus = audFilterStatus === 'all' || a.status === audFilterStatus;
       const matchesType = audFilterType === 'all' || a.audit_type === audFilterType;
       const matchesSearch = !q ||
-        a.id.toLowerCase().includes(q) ||
-        a.title.toLowerCase().includes(q) ||
-        (a.auditor?.toLowerCase().includes(q) ?? false) ||
-        (a.scope?.toLowerCase().includes(q) ?? false);
+        toText(a.id).toLowerCase().includes(q) ||
+        toText(a.title).toLowerCase().includes(q) ||
+        toText(a.auditor).toLowerCase().includes(q) ||
+        toText(a.scope).toLowerCase().includes(q);
       return matchesStatus && matchesType && matchesSearch;
     });
   }, [audits, audFilterStatus, audFilterType, audSearch]);
@@ -309,13 +382,19 @@ const ComplianceManagement: React.FC = () => {
       };
       if (editingItem) {
         const res = await updateSecComplianceItem(editingItem.id, payload);
-        setItems(prev => prev.map(i => (i.id === editingItem.id ? res.item : i)));
-        if (itemDetail?.id === editingItem.id) setItemDetail(res.item);
-        addNotification(`Item ${editingItem.id} updated → ${res.item.status}`, 'task', 'Security');
+        const updated = res?.item ? normalizeComplianceItem(res.item, 0) : null;
+        if (updated) {
+          setItems(prev => (Array.isArray(prev) ? prev.map(i => (i.id === editingItem.id ? updated : i)) : prev));
+          if (itemDetail?.id === editingItem.id) setItemDetail(updated);
+          addNotification(`Item ${toText(editingItem.id)} updated → ${toText(updated.status)}`, 'task', 'Security');
+        }
       } else {
-        const created = await createSecComplianceItem({ propertyId: currentPropertyId, ...payload });
-        setItems(prev => [created, ...prev]);
-        addNotification(`Compliance item registered — ${created.id} (${created.status})`, 'task', 'Security');
+        const createdRaw = await createSecComplianceItem({ propertyId: currentPropertyId, ...payload });
+        const created = createdRaw ? normalizeComplianceItem(createdRaw, 0) : null;
+        if (created) {
+          setItems(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
+          addNotification(`Compliance item registered — ${toText(created.id)} (${toText(created.status)})`, 'task', 'Security');
+        }
       }
       setShowItemForm(false);
       setEditingItem(null);
@@ -330,9 +409,12 @@ const ComplianceManagement: React.FC = () => {
     setActingOn(i.id);
     try {
       const res = await updateSecComplianceItem(i.id, patch);
-      setItems(prev => prev.map(x => (x.id === i.id ? res.item : x)));
-      if (itemDetail?.id === i.id) setItemDetail(res.item);
-      addNotification(toast || `Item ${i.id} → ${res.item.status}`, 'task', 'Security');
+      const updated = res?.item ? normalizeComplianceItem(res.item, 0) : null;
+      if (updated) {
+        setItems(prev => (Array.isArray(prev) ? prev.map(x => (x.id === i.id ? updated : x)) : prev));
+        if (itemDetail?.id === i.id) setItemDetail(updated);
+      }
+      addNotification(toast || `Item ${toText(i.id)} → ${toText(updated?.status)}`, 'task', 'Security');
     } catch (e: any) {
       addNotification(e?.message || 'Update failed', 'warning', 'Security');
     } finally {
@@ -394,12 +476,18 @@ const ComplianceManagement: React.FC = () => {
       };
       if (editingAudit) {
         const res = await updateSecComplianceAudit(editingAudit.id, payload);
-        setAudits(prev => prev.map(a => (a.id === editingAudit.id ? res.audit : a)));
-        addNotification(`Audit ${editingAudit.id} updated`, 'task', 'Security');
+        const updated = res?.audit ? normalizeComplianceAudit(res.audit, 0) : null;
+        if (updated) {
+          setAudits(prev => (Array.isArray(prev) ? prev.map(a => (a.id === editingAudit.id ? updated : a)) : prev));
+          addNotification(`Audit ${toText(editingAudit.id)} updated`, 'task', 'Security');
+        }
       } else {
-        const created = await createSecComplianceAudit({ propertyId: currentPropertyId, ...payload });
-        setAudits(prev => [created, ...prev]);
-        addNotification(`Audit scheduled — ${created.id}`, 'task', 'Security');
+        const createdRaw = await createSecComplianceAudit({ propertyId: currentPropertyId, ...payload });
+        const created = createdRaw ? normalizeComplianceAudit(createdRaw, 0) : null;
+        if (created) {
+          setAudits(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
+          addNotification(`Audit scheduled — ${toText(created.id)}`, 'task', 'Security');
+        }
       }
       setShowAuditForm(false);
       setEditingAudit(null);
@@ -414,8 +502,11 @@ const ComplianceManagement: React.FC = () => {
     setActingOn(a.id);
     try {
       const res = await updateSecComplianceAudit(a.id, patch);
-      setAudits(prev => prev.map(x => (x.id === a.id ? res.audit : x)));
-      addNotification(toast || `Audit ${a.id} updated`, 'task', 'Security');
+      const updated = res?.audit ? normalizeComplianceAudit(res.audit, 0) : null;
+      if (updated) {
+        setAudits(prev => (Array.isArray(prev) ? prev.map(x => (x.id === a.id ? updated : x)) : prev));
+      }
+      addNotification(toast || `Audit ${toText(a.id)} updated`, 'task', 'Security');
     } catch (e: any) {
       addNotification(e?.message || 'Update failed', 'warning', 'Security');
     } finally {
@@ -438,8 +529,11 @@ const ComplianceManagement: React.FC = () => {
         result: audResult,
         findings: audFindings || null,
       });
-      setAudits(prev => prev.map(x => (x.id === completeAuditTarget.id ? res.audit : x)));
-      addNotification(`Audit ${completeAuditTarget.id} completed — ${audResult}`, 'task', 'Security');
+      const updated = res?.audit ? normalizeComplianceAudit(res.audit, 0) : null;
+      if (updated) {
+        setAudits(prev => (Array.isArray(prev) ? prev.map(x => (x.id === completeAuditTarget.id ? updated : x)) : prev));
+      }
+      addNotification(`Audit ${toText(completeAuditTarget.id)} completed — ${toText(audResult)}`, 'task', 'Security');
       setCompleteAuditTarget(null);
     } catch (e: any) {
       addNotification(e?.message || 'Failed to complete audit', 'warning', 'Security');
@@ -568,22 +662,22 @@ const ComplianceManagement: React.FC = () => {
                         <Award className={`w-4 h-4 ${i.status === 'Expired' || i.status === 'Non-Compliant' ? 'text-red-500' : 'text-[var(--color-accent-operations)]'}`} />
                       </div>
                       <div className="min-w-0">
-                        <button onClick={() => setItemDetail(i)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{i.title}</button>
-                        <p className="text-[10px] text-slate-400 font-mono">{i.id}{i.reference_no ? ` · ${i.reference_no}` : ''}</p>
+                        <button onClick={() => setItemDetail(i)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{toText(i.title)}</button>
+                        <p className="text-[10px] text-slate-400 font-mono">{toText(i.id)}{i.reference_no ? ` · ${toText(i.reference_no)}` : ''}</p>
                       </div>
                     </div>,
-                    <Badge tone="neutral">{i.category}</Badge>,
-                    <span className="text-xs">{i.authority || '—'}</span>,
+                    <Badge tone="neutral">{toText(i.category)}</Badge>,
+                    <span className="text-xs">{toText(i.authority) || '—'}</span>,
                     <select
                       value={i.status}
-                      onChange={e => patchItem(i, { status: e.target.value as SecComplianceStatus }, `Item ${i.id} → ${e.target.value}`)}
+                      onChange={e => patchItem(i, { status: e.target.value as SecComplianceStatus }, `Item ${toText(i.id)} → ${e.target.value}`)}
                       disabled={actingOn === i.id}
                       className={inlineStatusSelect}
                     >
                       {ITEM_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
                     </select>,
                     <span className={`text-xs ${exp.cls}`}>{exp.text}</span>,
-                    <span className="text-xs flex items-center gap-1"><User size={11} className="text-slate-400" />{i.responsible || '—'}</span>,
+                    <span className="text-xs flex items-center gap-1"><User size={11} className="text-slate-400" />{toText(i.responsible) || '—'}</span>,
                     <div className="inline-flex gap-2">
                       <button onClick={() => setItemDetail(i)} className="p-1 text-slate-400 hover:text-[var(--color-accent-operations)]" title="View"><Eye className="w-4 h-4" /></button>
                       <button onClick={() => openEditItem(i)} disabled={actingOn === i.id} className="p-1 text-slate-400 hover:text-[var(--color-accent-operations)]" title="Edit"><Pencil className="w-4 h-4" /></button>
@@ -643,17 +737,17 @@ const ComplianceManagement: React.FC = () => {
                       <ClipboardCheck className={`w-4 h-4 ${a.result === 'Fail' ? 'text-red-500' : 'text-[var(--color-accent-operations)]'}`} />
                     </div>
                     <div className="min-w-0">
-                      <p className="font-medium text-slate-900 dark:text-white">{a.title}</p>
-                      <p className="text-[10px] text-slate-400 font-mono">{a.id}{a.scope ? ` · ${a.scope}` : ''}</p>
+                      <p className="font-medium text-slate-900 dark:text-white">{toText(a.title)}</p>
+                      <p className="text-[10px] text-slate-400 font-mono">{toText(a.id)}{a.scope ? ` · ${toText(a.scope)}` : ''}</p>
                     </div>
                   </div>,
-                  <Badge tone="neutral">{a.audit_type}</Badge>,
-                  <span className="text-xs flex items-center gap-1"><User size={11} className="text-slate-400" />{a.auditor || '—'}</span>,
+                  <Badge tone="neutral">{toText(a.audit_type)}</Badge>,
+                  <span className="text-xs flex items-center gap-1"><User size={11} className="text-slate-400" />{toText(a.auditor) || '—'}</span>,
                   <span className="text-xs text-slate-500 flex items-center gap-1"><CalendarClock size={11} />{fmtDateTime(a.scheduled_at)}</span>,
                   <div className="inline-flex items-center gap-2">
                     <select
                       value={a.status}
-                      onChange={e => patchAudit(a, { status: e.target.value as SecAuditStatus }, `Audit ${a.id} → ${e.target.value}`)}
+                      onChange={e => patchAudit(a, { status: e.target.value as SecAuditStatus }, `Audit ${toText(a.id)} → ${e.target.value}`)}
                       disabled={actingOn === a.id || a.status === 'Completed'}
                       className={inlineStatusSelect}
                     >
@@ -665,7 +759,7 @@ const ComplianceManagement: React.FC = () => {
                       </button>
                     )}
                   </div>,
-                  a.result ? <Badge tone={AUDIT_RESULT_TONE[a.result]}>{a.result}</Badge> : <span className="text-xs text-slate-400">—</span>,
+                  a.result ? <Badge tone={AUDIT_RESULT_TONE[a.result] || 'neutral'}>{toText(a.result)}</Badge> : <span className="text-xs text-slate-400">—</span>,
                   <div className="inline-flex gap-2">
                     <button onClick={() => openEditAudit(a)} disabled={actingOn === a.id} className="p-1 text-slate-400 hover:text-[var(--color-accent-operations)]" title="Edit"><Pencil className="w-4 h-4" /></button>
                     <button onClick={() => setDeleteAuditTarget(a)} disabled={actingOn === a.id} className="p-1 text-slate-400 hover:text-[var(--color-danger)]" title="Delete">
@@ -687,8 +781,8 @@ const ComplianceManagement: React.FC = () => {
         isOpen={showItemForm}
         onClose={() => { setShowItemForm(false); setEditingItem(null); }}
         onConfirm={saveItem}
-        title={editingItem ? `Edit ${editingItem.id}` : 'New Compliance Item'}
-        subtitle={editingItem ? editingItem.title : 'Register a license, certification, permit, or policy'}
+        title={editingItem ? `Edit ${toText(editingItem.id)}` : 'New Compliance Item'}
+        subtitle={editingItem ? toText(editingItem.title) : 'Register a license, certification, permit, or policy'}
         variant="form"
         size="lg"
         loading={submitting}
@@ -735,7 +829,7 @@ const ComplianceManagement: React.FC = () => {
               placeholder="Select or type owner"
             />
             <datalist id="sec-compliance-owners">
-              {staff.map(s => <option key={s.id} value={s.name}>{s.role}</option>)}
+              {staff.map(s => <option key={toText(s.id)} value={toText(s.name)}>{toText(s.role)}</option>)}
             </datalist>
           </Field>
           <Field label="Notes">
@@ -749,8 +843,8 @@ const ComplianceManagement: React.FC = () => {
       <ModalSystem
         isOpen={!!itemDetail}
         onClose={() => setItemDetail(null)}
-        title={itemDetail ? `Item ${itemDetail.id}` : 'Item Detail'}
-        subtitle={itemDetail ? `${itemDetail.title} · ${itemDetail.category}` : ''}
+        title={itemDetail ? `Item ${toText(itemDetail.id)}` : 'Item Detail'}
+        subtitle={itemDetail ? `${toText(itemDetail.title)} · ${toText(itemDetail.category)}` : ''}
         variant="info"
         showFooter={false}
       >
@@ -759,19 +853,19 @@ const ComplianceManagement: React.FC = () => {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Status</p>
-                <Badge tone={ITEM_STATUS_TONE[itemDetail.status]}>{itemDetail.status}</Badge>
+                <Badge tone={ITEM_STATUS_TONE[itemDetail.status] || 'neutral'}>{toText(itemDetail.status)}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Category</p>
-                <Badge tone="neutral">{itemDetail.category}</Badge>
+                <Badge tone="neutral">{toText(itemDetail.category)}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Authority</p>
-                <p className="text-slate-600 dark:text-slate-300">{itemDetail.authority || '—'}</p>
+                <p className="text-slate-600 dark:text-slate-300">{toText(itemDetail.authority) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Reference</p>
-                <p className="font-mono text-xs text-slate-600 dark:text-slate-300">{itemDetail.reference_no || '—'}</p>
+                <p className="font-mono text-xs text-slate-600 dark:text-slate-300">{toText(itemDetail.reference_no) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Issued</p>
@@ -787,24 +881,24 @@ const ComplianceManagement: React.FC = () => {
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Responsible</p>
-                <p className="font-medium text-slate-900 dark:text-white flex items-center gap-1"><User size={11} />{itemDetail.responsible || '—'}</p>
+                <p className="font-medium text-slate-900 dark:text-white flex items-center gap-1"><User size={11} />{toText(itemDetail.responsible) || '—'}</p>
               </div>
-              {itemDetail.notes && (
+              {toText(itemDetail.notes) && (
                 <div className="col-span-2 sm:col-span-4">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Notes</p>
-                  <p className="text-sm text-slate-600 dark:text-slate-300">{itemDetail.notes}</p>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">{toText(itemDetail.notes)}</p>
                 </div>
               )}
             </div>
 
             <div className="flex flex-wrap gap-2">
               {(itemDetail.status === 'Expired' || itemDetail.status === 'Non-Compliant') && (
-                <button onClick={() => patchItem(itemDetail, { status: 'Pending' }, `Item ${itemDetail.id} → Pending renewal`)} disabled={actingOn === itemDetail.id} className={button.primary + ' disabled:opacity-50'}>
+                <button onClick={() => patchItem(itemDetail, { status: 'Pending' }, `Item ${toText(itemDetail.id)} → Pending renewal`)} disabled={actingOn === itemDetail.id} className={button.primary + ' disabled:opacity-50'}>
                   <RefreshCw className="w-4 h-4" /> Mark Pending Renewal
                 </button>
               )}
               {itemDetail.status === 'Pending' && (
-                <button onClick={() => patchItem(itemDetail, { status: 'Compliant', issueDate: new Date().toISOString().slice(0, 10) }, `Item ${itemDetail.id} compliant`)} disabled={actingOn === itemDetail.id} className={button.primary + ' disabled:opacity-50'}>
+                <button onClick={() => patchItem(itemDetail, { status: 'Compliant', issueDate: new Date().toISOString().slice(0, 10) }, `Item ${toText(itemDetail.id)} compliant`)} disabled={actingOn === itemDetail.id} className={button.primary + ' disabled:opacity-50'}>
                   <CheckCircle2 className="w-4 h-4" /> Mark Compliant
                 </button>
               )}
@@ -824,8 +918,8 @@ const ComplianceManagement: React.FC = () => {
         isOpen={showAuditForm}
         onClose={() => { setShowAuditForm(false); setEditingAudit(null); }}
         onConfirm={saveAudit}
-        title={editingAudit ? `Edit ${editingAudit.id}` : 'Schedule Audit'}
-        subtitle={editingAudit ? editingAudit.title : 'Internal, external, regulatory, or insurance audit'}
+        title={editingAudit ? `Edit ${toText(editingAudit.id)}` : 'Schedule Audit'}
+        subtitle={editingAudit ? toText(editingAudit.title) : 'Internal, external, regulatory, or insurance audit'}
         variant="form"
         loading={submitting}
         confirmLabel={editingAudit ? 'Save Changes' : 'Schedule Audit'}
@@ -851,7 +945,7 @@ const ComplianceManagement: React.FC = () => {
                 placeholder="Select or type auditor"
               />
               <datalist id="sec-auditors">
-                {staff.map(s => <option key={s.id} value={s.name}>{s.role}</option>)}
+                {staff.map(s => <option key={toText(s.id)} value={toText(s.name)}>{toText(s.role)}</option>)}
               </datalist>
             </Field>
             <Field label="Scheduled At">
@@ -873,7 +967,7 @@ const ComplianceManagement: React.FC = () => {
         onClose={() => setCompleteAuditTarget(null)}
         onConfirm={submitCompleteAudit}
         title="Record Audit Result"
-        subtitle={completeAuditTarget ? `${completeAuditTarget.id} — ${completeAuditTarget.title}` : ''}
+        subtitle={completeAuditTarget ? `${toText(completeAuditTarget.id)} — ${toText(completeAuditTarget.title)}` : ''}
         variant="form"
         loading={submitting}
         confirmLabel="Complete Audit"
@@ -908,7 +1002,7 @@ const ComplianceManagement: React.FC = () => {
         onClose={() => setDeleteItemTarget(null)}
         onConfirm={removeItem}
         title="Remove Compliance Item"
-        subtitle={deleteItemTarget ? `Permanently remove ${deleteItemTarget.id} (${deleteItemTarget.title})?` : ''}
+        subtitle={deleteItemTarget ? `Permanently remove ${toText(deleteItemTarget.id)} (${toText(deleteItemTarget.title)})?` : ''}
         variant="confirm"
         loading={actingOn === deleteItemTarget?.id}
         confirmLabel="Remove"
@@ -921,7 +1015,7 @@ const ComplianceManagement: React.FC = () => {
         onClose={() => setDeleteAuditTarget(null)}
         onConfirm={removeAudit}
         title="Remove Audit"
-        subtitle={deleteAuditTarget ? `Permanently remove audit ${deleteAuditTarget.id} (${deleteAuditTarget.title})?` : ''}
+        subtitle={deleteAuditTarget ? `Permanently remove audit ${toText(deleteAuditTarget.id)} (${toText(deleteAuditTarget.title)})?` : ''}
         variant="confirm"
         loading={actingOn === deleteAuditTarget?.id}
         confirmLabel="Remove"

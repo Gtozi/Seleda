@@ -32,6 +32,64 @@ import {
   type BanquetEvent as ApiBanquetEvent
 } from '../../services/foodBeverageService';
 
+// ── API response normalization helpers (null/malformed-safe) ──────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'events']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const EVENT_TYPES = ['Wedding', 'Corporate', 'Conference', 'Birthday', 'Other'] as const;
+const EVENT_STATUSES = ['Draft', 'Confirmed', 'In Progress', 'Completed', 'Cancelled'] as const;
+
+const normalizeApiBanquetEvent = (e: any, i: number): ApiBanquetEvent => {
+  const o = asObject(e);
+  return {
+    ...o,
+    id: toText(o.id) || `event-${i}`,
+    event_name: toText(o.event_name ?? o.name ?? o.eventName),
+    event_date: toText(o.event_date ?? o.date ?? o.eventDate),
+    client_name: toText(o.client_name ?? o.clientName ?? o.client),
+    guest_count: Math.max(0, Math.round(num(o.guest_count ?? o.guests, 0))),
+    estimated_revenue: num(o.estimated_revenue ?? o.estimatedRevenue, 0),
+    actual_revenue: num(o.actual_revenue ?? o.actualRevenue, 0),
+    status: toText(o.status) || 'Draft',
+  } as ApiBanquetEvent;
+};
+
+const apiToLocalEvent = (event: ApiBanquetEvent, i = 0): BanquetEvent => {
+  const o = asObject(event);
+  const type = toText(o.type);
+  const status = toText(o.status);
+  return {
+    id: toText(o.id) || `EV-${3000 + i}`,
+    name: toText(o.event_name ?? o.name ?? o.eventName),
+    type: (EVENT_TYPES as readonly string[]).includes(type) ? (type as BanquetEvent['type']) : 'Corporate',
+    date: toText(o.event_date ?? o.date ?? o.eventDate),
+    time: toText(o.time) || '09:00 AM - 05:00 PM',
+    venue: toText(o.venue) || 'Grand Ball Room A',
+    guests: Math.max(0, Math.round(num(o.guest_count ?? o.guests, 0))),
+    status: (EVENT_STATUSES as readonly string[]).includes(status) ? (status as BanquetEvent['status']) : 'Draft',
+    totalQuote: num(o.estimated_revenue ?? o.totalQuote ?? o.total_quote, 0),
+    contactPerson: toText(o.client_name ?? o.contactPerson ?? o.contact_person ?? o.client) || 'Guest',
+    contactPhone: toText(o.contactPhone ?? o.contact_phone ?? o.phone),
+  };
+};
+
 interface BanquetEvent {
   id: string;
   name: string;
@@ -94,22 +152,11 @@ export default function BanquetModule() {
       setLoading(true);
       try {
         const data = await fetchBanquetEvents();
-        setApiEvents(data);
+        const normalized = asArray(data).map(normalizeApiBanquetEvent);
+        setApiEvents(normalized);
 
         // Convert API events to local format
-        const convertedEvents: BanquetEvent[] = Array.isArray(data) ? data.map(event => ({
-          id: event.id,
-          name: event.event_name,
-          type: 'Corporate' as any, // Could be derived from event details
-          date: event.event_date,
-          time: '09:00 AM - 05:00 PM', // Default, could be stored separately
-          venue: 'Grand Ball Room A', // Default, could be stored separately
-          guests: event.guest_count,
-          status: event.status as any,
-          totalQuote: event.estimated_revenue,
-          contactPerson: event.client_name,
-          contactPhone: '' // Could be stored separately
-        })) : [];
+        const convertedEvents: BanquetEvent[] = normalized.map(apiToLocalEvent);
 
         if (convertedEvents.length > 0) {
           setEvents(convertedEvents);
@@ -136,31 +183,19 @@ export default function BanquetModule() {
         room_setup: 'Standard Setup',
         payment_terms: 'To be determined',
         status: 'Confirmed',
-        estimated_revenue: newEvent.guests * 65,
+        estimated_revenue: num(newEvent.guests, 0) * 65,
         actual_revenue: 0,
         notes: ''
       };
 
-      const createdEvent = await createBanquetEvent(apiEvent);
+      const createdEvent = normalizeApiBanquetEvent(await createBanquetEvent(apiEvent), 0);
 
       // Reload events
-      const updatedEvents = await fetchBanquetEvents();
+      const updatedEvents = asArray(await fetchBanquetEvents()).map(normalizeApiBanquetEvent);
       setApiEvents(updatedEvents);
 
       // Convert and update local state
-      const convertedEvent: BanquetEvent = {
-        id: createdEvent.id,
-        name: createdEvent.event_name,
-        type: 'Corporate' as any,
-        date: createdEvent.event_date,
-        time: '09:00 AM - 05:00 PM',
-        venue: 'Grand Ball Room A',
-        guests: createdEvent.guest_count,
-        status: createdEvent.status as any,
-        totalQuote: createdEvent.estimated_revenue,
-        contactPerson: createdEvent.client_name,
-        contactPhone: ''
-      };
+      const convertedEvent: BanquetEvent = apiToLocalEvent(createdEvent);
 
       setEvents([convertedEvent, ...events]);
       addNotification(`Event ${newEvent.name} booked successfully.`, 'success', 'Banquets');

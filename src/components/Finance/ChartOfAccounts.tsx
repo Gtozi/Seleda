@@ -50,6 +50,76 @@ const DEPARTMENTS = [
   'Administration', 'Security', 'IT',
 ];
 
+// ── API response hardening helpers ──────────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'accounts', 'chart_of_accounts']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s || null;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const toTextArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(toText).filter(Boolean);
+  if (typeof v === 'string' && v.trim()) return v.split(',').map((s) => s.trim()).filter(Boolean);
+  return [];
+};
+
+const fmtDate = (v: any): string => {
+  if (v == null || v === '') return '—';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? toText(v) || '—' : d.toLocaleDateString();
+};
+
+const fmtDateTime = (v: any): string => {
+  if (v == null || v === '') return '—';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? toText(v) || '—' : d.toLocaleString();
+};
+
+const normalizeAccount = (a: any, i: number): ChartOfAccountFE => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `account-${i}`,
+    code: toText(o.code),
+    name: toText(o.name),
+    account_type: toText(o.account_type) || toText(o.category),
+    category: toText(o.category) || toText(o.account_type),
+    subcategory: nullableText(o.subcategory),
+    department: nullableText(o.department),
+    cost_center: nullableText(o.cost_center),
+    profit_center: nullableText(o.profit_center),
+    project: nullableText(o.project),
+    normal_balance: toText(o.normal_balance),
+    parent_code: nullableText(o.parent_code),
+    balance: num(o.balance, 0),
+    currency: toText(o.currency) || 'ETB',
+    is_active: o.is_active !== false,
+    is_control_account: !!o.is_control_account,
+    description: nullableText(o.description),
+    property_id: nullableText(o.property_id),
+    property_name: nullableText(o.property_name),
+  } as ChartOfAccountFE;
+};
+
 const ChartOfAccounts = () => {
   const { currentPropertyId, addNotification, properties } = useERP();
   const [accounts, setAccounts] = useState<ChartOfAccountFE[]>([]);
@@ -73,12 +143,7 @@ const ChartOfAccounts = () => {
       const data = await fetchChartOfAccounts({
         propertyId: currentPropertyId || undefined,
       });
-      const list = Array.isArray(data)
-        ? data
-        : Array.isArray((data as any)?.data)
-          ? (data as any).data
-          : [];
-      setAccounts(list);
+      setAccounts(asArray(data).map(normalizeAccount));
     } catch (e: any) {
       setError(e?.message || 'Failed to load Chart of Accounts');
     } finally {
@@ -429,12 +494,13 @@ const ChartOfAccounts = () => {
         {!loading && viewMode === 'tree' && filteredAccounts.length > 0 && (() => {
           const childMap = new Map<string | null, ChartOfAccountFE[]>();
           filteredAccounts.forEach(a => {
-            const parent = a.parent_code || null;
+            const parent = (a.parent_code && a.parent_code !== a.code) ? a.parent_code : null;
             if (!childMap.has(parent)) childMap.set(parent, []);
             childMap.get(parent)!.push(a);
           });
           const roots = childMap.get(null) || filteredAccounts.filter(a => !a.parent_code);
           const renderNode = (acc: ChartOfAccountFE, depth: number): React.ReactNode => {
+            if (depth > 20) return null; // cycle guard
             const children = childMap.get(acc.code) || [];
             return (
               <div key={acc.id}>

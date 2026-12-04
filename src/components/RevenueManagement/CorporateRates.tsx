@@ -65,6 +65,62 @@ interface CorporateAccount {
   rates: CorporateRate[];
 }
 
+// ── API normalization helpers (malformed/null-safe) ──
+const ARR_KEYS = ['data', 'items', 'records', 'rows', 'results', 'list', 'payload', 'accounts', 'rates', 'corporateRates', 'corporate_rates', 'channels', 'forecasts', 'competitors', 'segments', 'restrictions', 'recommendations', 'scenarios', 'pickup', 'pace'];
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') for (const k of ARR_KEYS) if (Array.isArray(v[k])) return v[k];
+  return [];
+};
+const asObject = (v: any): Record<string, any> => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const nullableText = (v: any): string | null => { const t = toText(v).trim(); return t === '' ? null : t; };
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const enumVal = (v: any, allowed: readonly string[], dflt: string): string => { const t = toText(v); return (allowed as readonly string[]).includes(t) ? t : dflt; };
+const fmtDate = (v: any): string => { if (v == null || v === '') return '—'; const d = new Date(v); if (Number.isNaN(d.getTime())) return toText(v) || '—'; return d.toLocaleDateString(); };
+
+const ACCOUNT_STATUSES = ['active', 'pending', 'expired', 'terminated'] as const;
+const RATE_TYPES = ['fixed', 'floating'] as const;
+const MEAL_PLANS = ['RO', 'BB', 'HB', 'FB'] as const;
+
+const normalizeRate = (r: any, i: number): CorporateRate => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `rate-${i}`,
+    account_id: toText(o.account_id ?? o.accountId ?? o.corporate_account_id),
+    room_type: toText(o.room_type ?? o.roomType),
+    rate_plan: toText(o.rate_plan ?? o.ratePlan ?? o.plan) || 'Corporate',
+    rate_type: enumVal(o.rate_type ?? o.rateType, RATE_TYPES, 'fixed') as CorporateRate['rate_type'],
+    rate_value: num(o.rate_value ?? o.rateValue ?? o.rate),
+    currency: toText(o.currency) || 'ETB',
+    meal_plan: enumVal(o.meal_plan ?? o.mealPlan, MEAL_PLANS, 'BB') as CorporateRate['meal_plan'],
+    start_date: toText(o.start_date ?? o.startDate),
+    end_date: nullableText(o.end_date ?? o.endDate),
+    status: enumVal(o.status, ACCOUNT_STATUSES, 'active') as CorporateRate['status'],
+    notes: nullableText(o.notes),
+  } as CorporateRate;
+};
+
+const normalizeAccount = (a: any, i: number): CorporateAccount => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `acct-${i}`,
+    name: toText(o.name ?? o.company ?? o.account_name),
+    contact_name: nullableText(o.contact_name ?? o.contactName),
+    contact_email: nullableText(o.contact_email ?? o.email),
+    contact_phone: nullableText(o.contact_phone ?? o.phone),
+    industry: nullableText(o.industry),
+    annual_volume: num(o.annual_volume ?? o.annualVolume),
+    status: enumVal(o.status, ACCOUNT_STATUSES, 'active') as CorporateAccount['status'],
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at ?? o.createdAt),
+    updated_at: toText(o.updated_at ?? o.updatedAt),
+    rates: asArray(o.rates ?? o.corporate_rates ?? o.corporateRates).map(normalizeRate),
+  } as CorporateAccount;
+};
+
 // ── Helpers ─────────────────────────────────────────────────────────────
 const STATUS_TONE: Record<string, StatusTone> = {
   active: 'success',
@@ -84,16 +140,16 @@ const RATE_TYPE_TONE: Record<string, StatusTone> = {
 };
 
 function formatRateValue(rate: CorporateRate): string {
+  const v = num(rate.rate_value);
   if (rate.rate_type === 'floating') {
-    const v = Number(rate.rate_value);
     return `${v < 0 ? '−' : '+'}${Math.abs(v)}% off BAR`;
   }
-  return `${rate.currency} ${Number(rate.rate_value).toFixed(0)}`;
+  return `${rate.currency} ${v.toFixed(0)}`;
 }
 
 function formatDateRange(start: string, end: string | null): string {
-  const s = start ? new Date(start).toLocaleDateString() : '—';
-  const e = end ? new Date(end).toLocaleDateString() : 'Open';
+  const s = start ? fmtDate(start) : '—';
+  const e = end ? fmtDate(end) : 'Open';
   return `${s} → ${e}`;
 }
 
@@ -117,7 +173,7 @@ const CorporateRates = () => {
     setError(null);
     try {
       const json = await rmsGet('/api/rms-portal/corporate-rates', { propertyId: currentPropertyId });
-      setAccounts(Array.isArray(json.data) ? json.data : []);
+      setAccounts(asArray(json?.data ?? json?.accounts ?? json).map(normalizeAccount));
     } catch (e: any) {
       setError(e.message || 'Failed to load corporate rates');
     } finally {
@@ -128,7 +184,7 @@ const CorporateRates = () => {
   useEffect(() => { load(); }, [load]);
 
   const stats = useMemo(() => {
-    const allRates = accounts.flatMap(a => a.rates);
+    const allRates = accounts.flatMap(a => asArray(a.rates));
     return {
       accounts: accounts.length,
       activeAccounts: accounts.filter(a => a.status === 'active').length,

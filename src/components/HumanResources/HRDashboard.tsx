@@ -64,6 +64,59 @@ interface RealtimeDashboard {
 
 const arr = (v: any): any[] => (Array.isArray(v) ? v : []);
 const obj = (v: any): any | null => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+
+const normalizeKpi = (k: any, i: number): KpiData => {
+  const o = obj(k) ?? {};
+  return {
+    metric_key: toText(o.metric_key) || `kpi-${i}`,
+    metric_label: toText(o.metric_label),
+    metric_value: toText(o.metric_value),
+    sub_label: toText(o.sub_label),
+    color_tone: toText(o.color_tone),
+  };
+};
+
+const normalizeAlert = (a: any, i: number): AlertData => {
+  const o = obj(a) ?? {};
+  return {
+    metric_key: toText(o.metric_key) || `alert-${i}`,
+    metric_label: toText(o.metric_label),
+    metric_value: toText(o.metric_value),
+    color_tone: toText(o.color_tone),
+  };
+};
+
+const normalizeDept = (d: any, i: number) => {
+  const o = obj(d) ?? {};
+  return { name: toText(o.name) || `Dept ${i + 1}`, value: num(o.value) };
+};
+
+const normalizeTrendDay = (d: any) => {
+  const o = obj(d) ?? {};
+  return { day: toText(o.day), present: num(o.present), absent: num(o.absent) };
+};
+
+const normalizeTraining = (t: any, i: number) => {
+  const o = obj(t) ?? {};
+  return {
+    title: toText(o.title) || `Training ${i + 1}`,
+    date: toText(o.date),
+    dept: toText(o.dept ?? o.department),
+    attendees: num(o.attendees),
+  };
+};
+
+const normalizeLeave = (l: any, i: number) => {
+  const o = obj(l) ?? {};
+  return {
+    name: toText(o.name),
+    type: toText(o.type),
+    dates: toText(o.dates),
+    dept: toText(o.dept ?? o.department),
+  };
+};
 
 const ICON_MAP: Record<string, any> = {
   'Total Employees': Users, 'Active Employees': UserCheck, 'Vacant Positions': Briefcase,
@@ -110,10 +163,10 @@ const HRDashboard = () => {
 
   useEffect(() => { if (currentPropertyId) fetchDashboard(); }, [currentPropertyId, fetchDashboard]);
 
-  const kpis = useMemo(() => arr(data?.kpis), [data]);
-  const alerts = useMemo(() => arr(data?.alerts), [data]);
-  const deptDistribution = useMemo(() => arr(data?.deptDistribution), [data]);
-  const attendanceTrend = useMemo(() => arr(data?.attendanceTrend), [data]);
+  const kpis = useMemo(() => arr(data?.kpis).map(normalizeKpi), [data]);
+  const alerts = useMemo(() => arr(data?.alerts).map(normalizeAlert), [data]);
+  const deptDistribution = useMemo(() => arr(data?.deptDistribution).map(normalizeDept), [data]);
+  const attendanceTrend = useMemo(() => arr(data?.attendanceTrend).map(normalizeTrendDay), [data]);
   const funnel = useMemo(() => {
     const f = obj(data?.recruitmentFunnel) ?? {};
     return {
@@ -123,8 +176,8 @@ const HRDashboard = () => {
       offersSent: Number(f.offersSent) || 0,
     };
   }, [data]);
-  const trainings = useMemo(() => arr(data?.upcomingTrainings), [data]);
-  const pendingLeaves = useMemo(() => arr(data?.pendingLeaves), [data]);
+  const trainings = useMemo(() => arr(data?.upcomingTrainings).map(normalizeTraining), [data]);
+  const pendingLeaves = useMemo(() => arr(data?.pendingLeaves).map(normalizeLeave), [data]);
 
   if (!currentPropertyId) {
     return (

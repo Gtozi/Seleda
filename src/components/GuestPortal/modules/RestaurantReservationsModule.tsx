@@ -58,6 +58,82 @@ interface ReservationListItem {
 
 const IN_HOUSE_STATUSES = new Set(['CheckedIn', 'Checked In', 'InHouse', 'In House']);
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reservations', 'restaurants', 'bookings', 'availability', 'availableSlots', 'slots']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const toTextArray = (v: any): string[] =>
+  asArray(v).map(x => toText(x)).filter(Boolean);
+
+const normalizeReservationRow = (r: any): DiningReservation => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id),
+    guestId: toText(o.guestId ?? o.guest_id) || undefined,
+    guestName: toText(o.guestName ?? o.guest_name ?? o.name) || undefined,
+    propertyId: toText(o.propertyId ?? o.property_id) || undefined,
+    status: toText(o.status) || undefined,
+  } as DiningReservation;
+};
+
+const normalizeReservationListItem = (r: any): ReservationListItem => {
+  const o = asObject(r);
+  return {
+    id: toText(o.id),
+    status: toText(o.status) || undefined,
+    checkOutDate: toText(o.checkOutDate ?? o.check_out_date ?? o.checkOut ?? o.check_out) || undefined,
+  };
+};
+
+const normalizeRestaurant = (r: any, i: number): Restaurant => {
+  const o = asObject(r);
+  const hours = o.operatingHours ?? o.operating_hours ?? o.hours;
+  const today = o.todayHours ?? o.today_hours;
+  return {
+    ...o,
+    id: toText(o.id) || `restaurant-${i}`,
+    name: toText(o.name ?? o.outlet_name ?? o.outlet?.name),
+    type: toText(o.type ?? o.outlet_type ?? o.category) || 'Restaurant',
+    operatingHours: hours && typeof hours === 'object' && !Array.isArray(hours) ? hours : {},
+    todayHours: today && typeof today === 'object' && !Array.isArray(today)
+      ? { open: toText(today.open) || undefined, close: toText(today.close) || undefined }
+      : null,
+  } as Restaurant;
+};
+
+const normalizeBooking = (b: any, i: number): Booking => {
+  const o = asObject(b);
+  return {
+    ...o,
+    id: toText(o.id) || `booking-${i}`,
+    outletId: toText(o.outletId ?? o.outlet_id ?? o.restaurantId ?? o.restaurant_id),
+    restaurantName: toText(o.restaurantName ?? o.restaurant_name ?? o.outlet?.name ?? o.outlet_name ?? o.name),
+    arrivalTime: toText(o.arrivalTime ?? o.arrival_time ?? o.date ?? o.scheduled_time ?? o.datetime),
+    partySize: num(o.partySize ?? o.party_size ?? o.guests ?? o.party),
+    duration: o.duration == null ? undefined : num(o.duration),
+    status: toText(o.status) || 'confirmed',
+    specialRequests: toText(o.specialRequests ?? o.special_requests ?? o.notes) || null,
+    createdAt: toText(o.createdAt ?? o.created_at) || undefined,
+  } as Booking;
+};
+
 function authHeaders(): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -96,13 +172,13 @@ const RestaurantReservationsModule: React.FC<RestaurantReservationsModuleProps> 
       credentials: 'include'
     });
     if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new Error(body.error || `Failed to load restaurants (${res.status})`);
+      const body = asObject(await res.json().catch(() => ({})));
+      throw new Error(toText(body.error) || `Failed to load restaurants (${res.status})`);
     }
-    const body = await res.json();
-    setReservation(body.reservation || null);
-    setRestaurants(body.restaurants || []);
-    setBookings(body.bookings || []);
+    const body = asObject(await res.json());
+    setReservation(body.reservation == null ? null : normalizeReservationRow(body.reservation));
+    setRestaurants(asArray(body.restaurants ?? body.outlets ?? body.items).map((r, i) => normalizeRestaurant(r, i)));
+    setBookings(asArray(body.bookings ?? body.reservations).map((b, i) => normalizeBooking(b, i)));
   }, []);
 
   useEffect(() => {
@@ -118,11 +194,11 @@ const RestaurantReservationsModule: React.FC<RestaurantReservationsModuleProps> 
             { headers: authHeaders(), credentials: 'include' }
           );
           if (!res.ok) {
-            const body = await res.json().catch(() => ({}));
-            throw new Error(body.error || `Failed to load reservations (${res.status})`);
+            const body = asObject(await res.json().catch(() => ({})));
+            throw new Error(toText(body.error) || `Failed to load reservations (${res.status})`);
           }
-          const body = await res.json();
-          const list: ReservationListItem[] = body.reservations || [];
+          const body = asObject(await res.json());
+          const list: ReservationListItem[] = asArray(body.reservations).map(normalizeReservationListItem);
           const today = new Date().toISOString().slice(0, 10);
           const inHouse = list.find(r => IN_HOUSE_STATUSES.has(String(r.status)));
           const upcoming = list
@@ -159,9 +235,10 @@ const RestaurantReservationsModule: React.FC<RestaurantReservationsModuleProps> 
         `/api/guest-portal/restaurants/availability/${encodeURIComponent(reservation.propertyId)}?date=${encodeURIComponent(date)}&partySize=${party}&restaurantId=${encodeURIComponent(restaurant.id)}`,
         { headers: authHeaders(), credentials: 'include' }
       );
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || 'Failed to load availability');
-      setSlots(body.availability?.[0]?.availableSlots || []);
+      const body = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(body.error) || 'Failed to load availability');
+      const first = asArray(body.availability)[0];
+      setSlots(toTextArray(asObject(first).availableSlots ?? asObject(first).slots ?? body.availableSlots ?? body.slots));
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'Failed to load availability');
       setSlots([]);
@@ -223,8 +300,8 @@ const RestaurantReservationsModule: React.FC<RestaurantReservationsModuleProps> 
           specialRequests: bookingRequests || null
         })
       });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || `Booking failed (${res.status})`);
+      const body = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(body.error) || `Booking failed (${res.status})`);
       setShowReservationModal(false);
       setSelectedRestaurant(null);
       await loadOverview(reservationId);
@@ -246,8 +323,8 @@ const RestaurantReservationsModule: React.FC<RestaurantReservationsModuleProps> 
         credentials: 'include',
         body: JSON.stringify({ reservationId })
       });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || `Cancel failed (${res.status})`);
+      const body = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(body.error) || `Cancel failed (${res.status})`);
       setBookings(prev => prev.map(b => b.id === bookingId ? { ...b, status: 'cancelled' } : b));
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'Failed to cancel booking');

@@ -52,6 +52,71 @@ interface Provider {
   title?: string | null;
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'treatments', 'bookings', 'providers', 'services', 'appointments']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeTreatment = (t: any, i: number): Treatment => {
+  const o = asObject(t);
+  return {
+    ...o,
+    id: toText(o.id) || `treatment-${i}`,
+    name: toText(o.name ?? o.title ?? o.service_name),
+    category: toText(o.category ?? o.type ?? o.service_type) || 'Wellness',
+    description: toText(o.description),
+    duration: num(o.duration ?? o.duration_minutes ?? o.durationMinutes),
+    price: num(o.price ?? o.amount ?? o.price_per_session),
+    popular: o.popular === true || o.is_popular === true || o.featured === true,
+  } as Treatment;
+};
+
+const normalizeBooking = (b: any, i: number): Booking => {
+  const o = asObject(b);
+  return {
+    ...o,
+    id: toText(o.id) || `booking-${i}`,
+    treatment: toText(o.treatment ?? o.treatment_name ?? o.service_name ?? o.name ?? o.treatment?.name),
+    appointment_date: toText(o.appointment_date ?? o.appointmentDate ?? o.date ?? o.appointment?.date),
+    start_time: toText(o.start_time ?? o.startTime ?? o.time ?? o.appointment?.time),
+    duration_minutes: num(o.duration_minutes ?? o.durationMinutes ?? o.duration),
+    therapist: toText(o.therapist ?? o.therapist_name ?? o.therapistName ?? o.provider?.name) || undefined,
+    status: toText(o.status) || 'Requested',
+    amount: num(o.amount ?? o.price ?? o.total_amount),
+  } as Booking;
+};
+
+const normalizeProvider = (p: any, i: number): Provider => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `provider-${i}`,
+    name: toText(o.name ?? o.full_name ?? o.therapist_name),
+    title: toText(o.title ?? o.role ?? o.specialization) || null,
+  } as Provider;
+};
+
+function formatBookingDate(value: string): string {
+  if (!value) return '—';
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleDateString();
+}
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -97,12 +162,12 @@ const SpaWellnessModule: React.FC<SpaWellnessModuleProps> = ({ reservationId, gu
           headers: authHeaders(), credentials: 'include',
         }),
       ]);
-      const catJson = await catRes.json().catch(() => ({}));
-      const bookJson = await bookRes.json().catch(() => ({}));
-      if (!catRes.ok) throw new Error(catJson.error || 'Failed to load treatments');
-      if (!bookRes.ok) throw new Error(bookJson.error || 'Failed to load bookings');
-      setTreatments(catJson.treatments || []);
-      setBookings(bookJson.bookings || []);
+      const catJson = asObject(await catRes.json().catch(() => ({})));
+      const bookJson = asObject(await bookRes.json().catch(() => ({})));
+      if (!catRes.ok) throw new Error(toText(catJson.error) || 'Failed to load treatments');
+      if (!bookRes.ok) throw new Error(toText(bookJson.error) || 'Failed to load bookings');
+      setTreatments(asArray(catJson.treatments ?? catJson.services ?? catJson.data).map((t, i) => normalizeTreatment(t, i)));
+      setBookings(asArray(bookJson.bookings ?? bookJson.appointments ?? bookJson.data).map((b, i) => normalizeBooking(b, i)));
     } catch (e: any) {
       setError(e.message || 'Failed to load spa data');
     } finally {
@@ -129,7 +194,7 @@ const SpaWellnessModule: React.FC<SpaWellnessModuleProps> = ({ reservationId, gu
       headers: authHeaders(), credentials: 'include',
     })
       .then(r => r.json())
-      .then(j => { if (!cancelled) setProviders(j.providers || []); })
+      .then(j => { if (!cancelled) setProviders(asArray(asObject(j).providers ?? asObject(j).data).map((p, i) => normalizeProvider(p, i))); })
       .catch(() => { if (!cancelled) setProviders([]); })
       .finally(() => { if (!cancelled) setProvidersLoading(false); });
     return () => { cancelled = true; };
@@ -209,13 +274,13 @@ const SpaWellnessModule: React.FC<SpaWellnessModuleProps> = ({ reservationId, gu
           notes: newBooking.notes || null,
         }),
       });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || 'Booking failed');
+      const json = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(json.error) || 'Booking failed');
       if (Array.isArray(json.warnings) && json.warnings.length) {
-        setModalWarnings(json.warnings);
+        setModalWarnings(asArray(json.warnings).map(toText).filter(Boolean));
       }
       await loadData();
-      if (!json.warnings?.length) {
+      if (!asArray(json.warnings).length) {
         setShowBookingModal(false);
         setSelectedTreatment(null);
       }
@@ -235,8 +300,8 @@ const SpaWellnessModule: React.FC<SpaWellnessModuleProps> = ({ reservationId, gu
         credentials: 'include',
         body: JSON.stringify({ reservation_id: reservationId || undefined }),
       });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || 'Cancel failed');
+      const json = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(json.error) || 'Cancel failed');
       await loadData();
     } catch (e: any) {
       alert(e.message || 'Could not cancel booking');
@@ -262,8 +327,8 @@ const SpaWellnessModule: React.FC<SpaWellnessModuleProps> = ({ reservationId, gu
           start_time: rescheduleForm.time,
         }),
       });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || 'Reschedule failed');
+      const json = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(json.error) || 'Reschedule failed');
       setRescheduling(null);
       await loadData();
     } catch (e: any) {
@@ -292,8 +357,8 @@ const SpaWellnessModule: React.FC<SpaWellnessModuleProps> = ({ reservationId, gu
           notes: newBooking.notes || null,
         }),
       });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || 'Could not join waitlist');
+      const json = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(json.error) || 'Could not join waitlist');
       setShowBookingModal(false);
       setSelectedTreatment(null);
       alert('You have been added to the waitlist — we will notify you if a slot opens.');
@@ -473,7 +538,7 @@ const SpaWellnessModule: React.FC<SpaWellnessModuleProps> = ({ reservationId, gu
                       <div>
                         <div className="text-slate-500 dark:text-slate-400">Date</div>
                         <div className="font-medium text-slate-900 dark:text-white">
-                          {new Date(booking.appointment_date).toLocaleDateString()}
+                          {formatBookingDate(booking.appointment_date)}
                         </div>
                       </div>
                       <div>
@@ -657,7 +722,7 @@ const SpaWellnessModule: React.FC<SpaWellnessModuleProps> = ({ reservationId, gu
               Reschedule {rescheduling.treatment}
             </h3>
             <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">
-              Currently {new Date(rescheduling.appointment_date).toLocaleDateString()} at {rescheduling.start_time}
+              Currently {formatBookingDate(rescheduling.appointment_date)} at {rescheduling.start_time}
             </p>
             {rescheduleError && (
               <div className="flex items-center gap-2 p-3 mb-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-700/50 rounded-lg text-red-700 dark:text-red-400 text-sm">

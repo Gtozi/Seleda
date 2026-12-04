@@ -15,7 +15,58 @@ type InquiryStatus = 'pending' | 'approved' | 'rejected' | 'all';
 type GroupInquiry = { id: string; name: string; company: string; contact: string | null; status: 'pending' | 'approved' | 'rejected'; rooms: number; nights: number; check_in: string | null; check_out: string | null; proposed_rate: number; projected_revenue: number; profitability: number; space_utilization: number; recommendation: 'accept' | 'reject' | 'review'; confidence: number; priority: 'high' | 'medium' | 'low' };
 type EvalCriteria = { id: string; title: string; description: string | null; weight: number; icon_name: string | null; display_order: number };
 
+// ── API normalization helpers (malformed/null-safe) ──
+const ARR_KEYS = ['data', 'items', 'records', 'rows', 'results', 'list', 'payload', 'inquiries', 'criteria', 'channels', 'rates', 'forecasts', 'competitors', 'segments', 'restrictions', 'recommendations', 'scenarios', 'pickup', 'pace'];
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') for (const k of ARR_KEYS) if (Array.isArray(v[k])) return v[k];
+  return [];
+};
+const asObject = (v: any): Record<string, any> => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const nullableText = (v: any): string | null => { const t = toText(v).trim(); return t === '' ? null : t; };
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const enumVal = (v: any, allowed: readonly string[], dflt: string): string => { const t = toText(v); return (allowed as readonly string[]).includes(t) ? t : dflt; };
 
+const INQUIRY_STATUSES = ['pending', 'approved', 'rejected'] as const;
+const RECOMMENDATIONS = ['accept', 'reject', 'review'] as const;
+const PRIORITIES = ['high', 'medium', 'low'] as const;
+
+const normalizeInquiry = (q: any, i: number): GroupInquiry => {
+  const o = asObject(q);
+  return {
+    ...o,
+    id: toText(o.id) || `inquiry-${i}`,
+    name: toText(o.name ?? o.company),
+    company: toText(o.company ?? o.name),
+    contact: nullableText(o.contact),
+    status: enumVal(o.status, INQUIRY_STATUSES, 'pending') as GroupInquiry['status'],
+    rooms: num(o.rooms),
+    nights: num(o.nights),
+    check_in: nullableText(o.check_in ?? o.checkIn),
+    check_out: nullableText(o.check_out ?? o.checkOut),
+    proposed_rate: num(o.proposed_rate),
+    projected_revenue: num(o.projected_revenue),
+    profitability: num(o.profitability),
+    space_utilization: num(o.space_utilization),
+    recommendation: enumVal(o.recommendation, RECOMMENDATIONS, 'review') as GroupInquiry['recommendation'],
+    confidence: num(o.confidence),
+    priority: enumVal(o.priority, PRIORITIES, 'medium') as GroupInquiry['priority'],
+  } as GroupInquiry;
+};
+
+const normalizeCriteria = (c: any, i: number): EvalCriteria => {
+  const o = asObject(c);
+  return {
+    ...o,
+    id: toText(o.id) || `criteria-${i}`,
+    title: toText(o.title ?? o.name),
+    description: nullableText(o.description),
+    weight: num(o.weight),
+    icon_name: nullableText(o.icon_name),
+    display_order: num(o.display_order),
+  } as EvalCriteria;
+};
 
 export default function GroupEvaluation() {
   const { currentPropertyId } = useERP();
@@ -32,7 +83,7 @@ export default function GroupEvaluation() {
     setLoading(true); setError(null);
     try {
       const json = await rmsGet(API, { propertyId: currentPropertyId });
-      setInquiries(json.inquiries || []); setCriteria(json.criteria || []);
+      setInquiries(asArray(json?.inquiries ?? json).map(normalizeInquiry)); setCriteria(asArray(json?.criteria ?? json).map(normalizeCriteria));
     } catch (e: any) { setError(e.message || 'Failed to load group evaluation'); }
     finally { setLoading(false); }
   }, [currentPropertyId]);
@@ -61,7 +112,7 @@ export default function GroupEvaluation() {
   const pending = useMemo(() => inquiries.filter(i => i.status === 'pending'), [inquiries]);
   const totalProjected = useMemo(() => pending.reduce((s, i) => s + Number(i.projected_revenue), 0), [pending]);
   const avgProfitability = useMemo(() => pending.length ? Math.round(pending.reduce((s, i) => s + Number(i.profitability), 0) / pending.length) : 0, [pending]);
-  const totalRooms = useMemo(() => pending.reduce((s, i) => s + i.rooms, 0), [pending]);
+  const totalRooms = useMemo(() => pending.reduce((s, i) => s + num(i.rooms), 0), [pending]);
 
   if (loading && !inquiries.length) return <div className="p-6 flex justify-center py-20 text-slate-400"><Loader2 className="w-6 h-6 animate-spin mr-2"/>Loading group evaluation…</div>;
   if (error && !inquiries.length) return <div className="p-6 flex flex-col items-center py-20 text-rose-600"><ServerCrash className="w-10 h-10 mb-3"/><p>{error}</p><button onClick={load} className="mt-4 text-blue-600">Retry</button></div>;

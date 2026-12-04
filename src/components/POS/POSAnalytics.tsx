@@ -28,6 +28,48 @@ interface POSAnalyticsProps {
   outletName?: string;
 }
 
+// ── API response normalization helpers ─────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of [
+      'data', 'items', 'records', 'rows', 'results', 'transactions',
+      'orders', 'line_items', 'split_payments', 'payments',
+    ]) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizePosTransaction = (t: any, i: number): any => {
+  const o = asObject(t);
+  return {
+    ...o,
+    id: toText(o.id) || toText(o.invoice_number) || `txn-${i}`,
+    status: toText(o.status),
+    total_amount: num(o.total_amount ?? o.totalAmount ?? o.total),
+    discount_amount: num(o.discount_amount ?? o.discountAmount),
+    payment_method: toText(o.payment_method ?? o.paymentMethod),
+    transaction_date: toText(o.transaction_date ?? o.created_at ?? o.createdAt),
+    room_number: toText(o.room_number ?? o.roomNumber),
+    guest_name: toText(o.guest_name ?? o.guestName),
+    invoice_number: toText(o.invoice_number ?? o.invoiceNumber),
+    line_items: asArray(o.line_items ?? o.items ?? o.lines),
+    split_payments: asArray(o.split_payments ?? o.splitPayments ?? o.payments),
+  };
+};
+
 interface MetricCard {
   label: string;
   value: string;
@@ -80,17 +122,18 @@ export default function POSAnalytics({ outletId, outletName }: POSAnalyticsProps
 
       const res = await fetch(`/api/pos/transactions?${params}`, { credentials: 'include' });
       if (!res.ok) throw new Error(`Failed to load transactions (${res.status})`);
-      const { transactions = [] } = await res.json();
+      const body = asObject(await res.json().catch(() => ({})));
+      const transactions = asArray(body.transactions ?? body.data ?? body.items).map(normalizePosTransaction);
 
       const completed = transactions.filter((t: any) => t.status === 'completed');
       const totalRevenue = completed.reduce((s: number, t: any) => s + (Number(t.total_amount) || 0), 0);
       const orderCount = completed.length;
       const avgOrder = orderCount > 0 ? totalRevenue / orderCount : 0;
       const customers = new Set(
-        completed.map((t: any) => t.room_number || t.guest_name || t.invoice_number)
+        completed.map((t: any) => t.room_number || t.guest_name || t.invoice_number || t.id).filter(Boolean)
       ).size;
       const itemsSold = completed.reduce(
-        (s: number, t: any) => s + (Array.isArray(t.line_items) ? t.line_items.reduce((a: number, li: any) => a + (Number(li.quantity) || 0), 0) : 0),
+        (s: number, t: any) => s + asArray(t.line_items).reduce((a: number, li: any) => a + num(asObject(li).quantity), 0),
         0
       );
       const discountsGiven = completed.reduce((s: number, t: any) => s + (Number(t.discount_amount) || 0), 0);
@@ -107,12 +150,13 @@ export default function POSAnalytics({ outletId, outletName }: POSAnalyticsProps
       // Top selling items aggregated from line_items
       const itemAgg = new Map<string, { quantity: number; revenue: number }>();
       for (const t of completed) {
-        if (!Array.isArray(t.line_items)) continue;
-        for (const li of t.line_items) {
-          const name = li.name || 'Item';
+        for (const liRaw of asArray(t.line_items)) {
+          const li = asObject(liRaw);
+          const name = toText(li.name) || 'Item';
+          const qty = num(li.quantity);
           const agg = itemAgg.get(name) || { quantity: 0, revenue: 0 };
-          agg.quantity += Number(li.quantity) || 0;
-          agg.revenue += Number(li.line_total ?? (Number(li.unit_price) || 0) * (Number(li.quantity) || 0));
+          agg.quantity += qty;
+          agg.revenue += num(li.line_total ?? (num(li.unit_price) * qty));
           itemAgg.set(name, agg);
         }
       }
@@ -127,6 +171,7 @@ export default function POSAnalytics({ outletId, outletName }: POSAnalyticsProps
       const hourlyMap = new Map<number, { sales: number; orders: number }>();
       for (const t of completed) {
         const d = new Date(t.transaction_date);
+        if (isNaN(d.getTime())) continue;
         const h = d.getHours();
         const bucket = hourlyMap.get(h) || { sales: 0, orders: 0 };
         bucket.sales += Number(t.total_amount) || 0;
@@ -139,14 +184,16 @@ export default function POSAnalytics({ outletId, outletName }: POSAnalyticsProps
       // Payment method breakdown — split payments count per leg
       const methodTotals = new Map<string, number>();
       for (const t of completed) {
-        if (Array.isArray(t.split_payments) && t.split_payments.length > 0) {
-          for (const s of t.split_payments) {
-            const m = String(s.method || 'cash');
-            methodTotals.set(m, (methodTotals.get(m) || 0) + (Number(s.amount) || 0));
+        const splitLegs = asArray(t.split_payments);
+        if (splitLegs.length > 0) {
+          for (const sRaw of splitLegs) {
+            const s = asObject(sRaw);
+            const m = toText(s.method) || 'cash';
+            methodTotals.set(m, (methodTotals.get(m) || 0) + num(s.amount));
           }
         } else {
-          const m = String(t.payment_method || 'cash');
-          methodTotals.set(m, (methodTotals.get(m) || 0) + (Number(t.total_amount) || 0));
+          const m = toText(t.payment_method) || 'cash';
+          methodTotals.set(m, (methodTotals.get(m) || 0) + num(t.total_amount));
         }
       }
       const methodLabel = (m: string) =>
@@ -164,7 +211,9 @@ export default function POSAnalytics({ outletId, outletName }: POSAnalyticsProps
 
       // Recent transactions
       const timeAgo = (iso: string) => {
-        const mins = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
+        const ms = new Date(iso).getTime();
+        if (isNaN(ms)) return '';
+        const mins = Math.floor((Date.now() - ms) / 60000);
         if (mins < 1) return 'just now';
         if (mins < 60) return `${mins} min ago`;
         const hrs = Math.floor(mins / 60);

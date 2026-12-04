@@ -42,6 +42,161 @@ import PaymentSystem, { PaymentSplit } from '../Shared/PaymentSystem';
 import UnifiedInvoiceTemplate from '../Shared/UnifiedInvoiceTemplate';
 import { ManagerPinModal } from '../Shared/ManagerPinModal';
 
+// ── API response normalization helpers ─────────────────────────────
+// POS endpoints sometimes return envelopes ({items:[...]}) or malformed
+// payloads; these helpers keep setState-fed data render-safe.
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of [
+      'data', 'items', 'records', 'rows', 'results',
+      'transactions', 'orders', 'line_items', 'split_payments', 'payments',
+      'shifts', 'outlets', 'categories', 'menu_items', 'checks', 'tables',
+      'rooms', 'printers', 'payment_terminals', 'terminals', 'modifiers',
+      'additional', 'taxes',
+    ]) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const optNum = (v: any): number | undefined => (v == null || v === '' ? undefined : num(v));
+
+const optText = (v: any): string | undefined => {
+  const t = toText(v);
+  return t || undefined;
+};
+
+const fmtTime = (v: any): string => {
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+};
+
+const fmtDateTime = (v: any): string => {
+  const d = new Date(v);
+  return isNaN(d.getTime())
+    ? ''
+    : d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+};
+
+const normalizeMenuItem = (m: any, i: number): MenuItem => {
+  const o = asObject(m);
+  return {
+    id: toText(o.id) || `item-${i}`,
+    outlet_id: toText(o.outlet_id),
+    category_id: optText(o.category_id ?? o.categoryId) ?? null,
+    name: toText(o.name) || 'Item',
+    description: optText(o.description),
+    sku: optText(o.sku),
+    barcode: optText(o.barcode),
+    selling_price: num(o.selling_price ?? o.price ?? o.unit_price),
+    cost_price: optNum(o.cost_price ?? o.costPrice),
+    is_active: !!o.is_active,
+    is_available: !!o.is_available,
+    image_url: optText(o.image_url ?? o.imageUrl),
+    preparation_time: optNum(o.preparation_time ?? o.preparationTime),
+    is_taxable: !!o.is_taxable,
+    tax_rate: optNum(o.tax_rate ?? o.taxRate),
+    is_service_charge_applicable: !!o.is_service_charge_applicable,
+  };
+};
+
+const normalizeMenuCategory = (c: any, i: number): MenuCategory => {
+  const o = asObject(c);
+  return {
+    id: toText(o.id) || `cat-${i}`,
+    name: toText(o.name) || 'Category',
+    display_order: num(o.display_order ?? o.displayOrder ?? o.sort_order),
+    icon: optText(o.icon),
+    is_active: !!o.is_active,
+  };
+};
+
+const TABLE_STATUSES = ['available', 'occupied', 'reserved', 'dirty'] as const;
+
+const normalizeDbTable = (t: any, i: number): DbTable => {
+  const o = asObject(t);
+  const status = toText(o.status);
+  return {
+    id: toText(o.id) || `table-${i}`,
+    table_number: toText(o.table_number ?? o.number ?? o.name) || `T${i + 1}`,
+    seats: num(o.seats ?? o.capacity),
+    section: toText(o.section ?? o.area),
+    outlet_id: toText(o.outlet_id),
+    status: (TABLE_STATUSES as readonly string[]).includes(status) ? status : 'available',
+    current_order_id: optText(o.current_order_id ?? o.currentOrderId),
+    is_active: o.is_active !== false,
+  };
+};
+
+const normalizeInHouseRoom = (r: any, i: number): InHouseRoom => {
+  const o = asObject(r);
+  return {
+    reservationId: toText(o.reservation_id ?? o.reservationId ?? o.id) || `room-${i}`,
+    roomNumber: toText(o.room_number ?? o.roomNumber ?? o.room) || `--`,
+    guestName: toText(o.guest_name ?? o.guestName ?? o.name ?? o.guest),
+  };
+};
+
+const normalizePosTransaction = (t: any, i: number): any => {
+  const o = asObject(t);
+  return {
+    ...o,
+    id: toText(o.id) || toText(o.invoice_number) || `txn-${i}`,
+    invoice_number: toText(o.invoice_number ?? o.invoiceNumber),
+    transaction_date: toText(o.transaction_date ?? o.created_at ?? o.createdAt),
+    status: toText(o.status),
+    payment_method: toText(o.payment_method ?? o.paymentMethod),
+    room_number: toText(o.room_number ?? o.roomNumber),
+    guest_name: toText(o.guest_name ?? o.guestName),
+    subtotal: num(o.subtotal),
+    discount_amount: num(o.discount_amount ?? o.discountAmount),
+    discount_percent: num(o.discount_percent ?? o.discountPercent),
+    service_charge_amount: num(o.service_charge_amount ?? o.serviceChargeAmount),
+    additional_tax_amount: num(o.additional_tax_amount ?? o.additionalTaxAmount),
+    tax_amount: num(o.tax_amount ?? o.taxAmount),
+    total_amount: num(o.total_amount ?? o.totalAmount ?? o.total),
+    line_items: asArray(o.line_items ?? o.items ?? o.lines),
+    split_payments: asArray(o.split_payments ?? o.splitPayments ?? o.payments),
+  };
+};
+
+const normalizeKdsOrder = (o: any, i: number): any => {
+  const r = asObject(o);
+  return {
+    ...r,
+    id: toText(r.id) || toText(r.order_id) || `kds-${i}`,
+    order_id: toText(r.order_id ?? r.orderId ?? r.id),
+    table_number: toText(r.table_number ?? r.tableNumber),
+    status: toText(r.status),
+    fired_at: optText(r.fired_at ?? r.firedAt),
+    created_at: optText(r.created_at ?? r.createdAt),
+    items: asArray(r.items ?? r.order_items ?? r.lines),
+  };
+};
+
+const normalizeShift = (s: any, i: number): any => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `shift-${i}`,
+    shift_number: toText(o.shift_number ?? o.shiftNumber),
+    cashier_id: toText(o.cashier_id ?? o.cashierId),
+    status: toText(o.status),
+  };
+};
+
 interface ModernPOSTerminalProps {
   outlet: {
     id: string;
@@ -205,33 +360,34 @@ export default function ModernPOSTerminal({ outlet, user, onOpenSettings }: Mode
 
       if (itemsRes.ok) {
         const itemsData = await itemsRes.json();
-        setMenuItems(itemsData.items || []);
+        setMenuItems(asArray(itemsData).map(normalizeMenuItem));
       }
       if (catRes.ok) {
         const catData = await catRes.json();
-        setCategories(catData.categories || []);
+        setCategories(asArray(catData).map(normalizeMenuCategory));
       }
       if (tablesRes.ok) {
         const tablesData = await tablesRes.json();
-        setDbTables(tablesData.tables || []);
+        setDbTables(asArray(tablesData).map(normalizeDbTable));
       }
       if (roomsRes.ok) {
         const roomsData = await roomsRes.json();
-        setInHouseRooms(roomsData.rooms || []);
+        setInHouseRooms(asArray(roomsData).map(normalizeInHouseRoom));
       }
       if (ordersRes.ok) {
         const ordersData = await ordersRes.json();
-        setRecentOrders(ordersData.transactions || []);
+        setRecentOrders(asArray(ordersData).map(normalizePosTransaction));
       }
       if (kdsRes.ok) {
         const kdsData = await kdsRes.json();
         setActiveKdsOrders(
-          (kdsData.orders || []).filter((o: any) => ['fired', 'in_progress', 'ready'].includes(o.status))
+          asArray(kdsData).map(normalizeKdsOrder)
+            .filter((o: any) => ['fired', 'in_progress', 'ready'].includes(o.status))
         );
       }
       if (shiftsRes.ok) {
         const shiftsData = await shiftsRes.json();
-        setOpenShift((shiftsData.shifts || []).find((s: any) => s.cashier_id === cashierId) || null);
+        setOpenShift(asArray(shiftsData).map(normalizeShift).find((s: any) => s.cashier_id === cashierId) || null);
       }
     } catch (error) {
       console.error('Failed to fetch POS data:', error);
@@ -251,7 +407,8 @@ export default function ModernPOSTerminal({ outlet, user, onOpenSettings }: Mode
   const flushOfflineQueue = useCallback(async () => {
     try {
       const raw = localStorage.getItem(OFFLINE_QUEUE_KEY);
-      const queue: any[] = raw ? JSON.parse(raw) : [];
+      const parsed = raw ? JSON.parse(raw) : [];
+      const queue: any[] = Array.isArray(parsed) ? parsed : [];
       if (queue.length === 0) return;
 
       const res = await fetch('/api/pos/sync/transactions', {
@@ -261,13 +418,16 @@ export default function ModernPOSTerminal({ outlet, user, onOpenSettings }: Mode
         body: JSON.stringify({ transactions: queue }),
       });
       if (!res.ok) return;
-      const result = await res.json();
+      const result = asObject(await res.json().catch(() => ({})));
 
       // Keep only transactions that failed with non-duplicate errors
       const failedInvoices = new Set(
-        (result.results || []).filter((r: any) => !r.success).map((r: any) => r.transactionId)
+        asArray(result.results)
+          .map((r: any) => asObject(r))
+          .filter((r: any) => !r.success)
+          .map((r: any) => toText(r.transactionId ?? r.transaction_id ?? r.invoice_number))
       );
-      const remaining = queue.filter(tx => failedInvoices.has(tx.invoice_number));
+      const remaining = queue.filter(tx => failedInvoices.has(toText(asObject(tx).invoice_number)));
       if (remaining.length === 0) {
         localStorage.removeItem(OFFLINE_QUEUE_KEY);
         addNotification(`${result.synced} offline transaction(s) synced`, 'success', 'F&B');
@@ -282,7 +442,8 @@ export default function ModernPOSTerminal({ outlet, user, onOpenSettings }: Mode
   const enqueueOfflineTransaction = useCallback((payload: any) => {
     try {
       const raw = localStorage.getItem(OFFLINE_QUEUE_KEY);
-      const queue: any[] = raw ? JSON.parse(raw) : [];
+      const parsed = raw ? JSON.parse(raw) : [];
+      const queue: any[] = Array.isArray(parsed) ? parsed : [];
       queue.push(payload);
       localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
     } catch (err) {
@@ -307,11 +468,11 @@ export default function ModernPOSTerminal({ outlet, user, onOpenSettings }: Mode
   // Transform menu items to products
   const products: Product[] = useMemo(() => {
     return menuItems
-      .filter(item => item.is_active && item.is_available)
+      .filter(item => item && item.is_active && item.is_available)
       .map(item => ({
         id: item.id,
         name: item.name,
-        price: Number(item.selling_price),
+        price: num(item.selling_price),
         category: item.category_id ? (categoryNameMap.get(item.category_id) || 'Uncategorized') : 'Uncategorized',
         categoryId: item.category_id || undefined,
         image: item.image_url,
@@ -328,8 +489,8 @@ export default function ModernPOSTerminal({ outlet, user, onOpenSettings }: Mode
     return dbTables.map(t => ({
       id: t.id,
       number: t.table_number,
-      seats: t.seats,
-      status: (t.status as Table['status']) || 'available',
+      seats: num(t.seats),
+      status: (TABLE_STATUSES as readonly string[]).includes(t.status) ? (t.status as Table['status']) : 'available',
     }));
   }, [dbTables]);
 
@@ -346,16 +507,17 @@ export default function ModernPOSTerminal({ outlet, user, onOpenSettings }: Mode
 
   // Cart Calculations
   const { subtotal, discountAmount, tax, taxData, total } = useMemo(() => {
-    const sub = cart.reduce((acc, item) => acc + (item.product.price * item.quantity), 0);
-    const disc = (sub * discountPercent) / 100;
+    const sub = cart.reduce((acc, item) => acc + (num(item.product?.price) * num(item.quantity)), 0);
+    const pct = Number.isFinite(discountPercent) ? discountPercent : 0;
+    const disc = (sub * pct) / 100;
     const taxable = sub - disc;
-    const tData = formatTaxesAndFees(taxable);
+    const tData = formatTaxesAndFees(taxable) || {};
     return {
       subtotal: sub,
       discountAmount: disc,
-      tax: tData.taxAmount,
+      tax: num(tData.taxAmount),
       taxData: tData,
-      total: tData.totalWithTaxes
+      total: num(tData.totalWithTaxes)
     };
   }, [cart, discountPercent, formatTaxesAndFees]);
 
@@ -424,10 +586,11 @@ export default function ModernPOSTerminal({ outlet, user, onOpenSettings }: Mode
       subtotal,
       discount_amount: discountAmount,
       discount_percent: discountPercent,
-      service_charge_amount: taxData.addonDetails
-        .filter(a => a.name.toLowerCase().includes('service'))
-        .reduce((sum, a) => sum + a.amount, 0),
-      tax_amount: taxData.taxAmount,
+      service_charge_amount: asArray(taxData?.addonDetails)
+        .map((a: any) => asObject(a))
+        .filter(a => toText(a.name).toLowerCase().includes('service'))
+        .reduce((sum, a) => sum + num(a.amount), 0),
+      tax_amount: num(taxData?.taxAmount),
       total_amount: total,
       payment_method: splits[0]?.method || 'Cash',
       split_payments: splits.length > 1 ? splits.map(s => ({
@@ -446,12 +609,12 @@ export default function ModernPOSTerminal({ outlet, user, onOpenSettings }: Mode
       });
 
       if (!response.ok) {
-        const err = await response.json();
-        addNotification(err.error || 'Failed to record transaction', 'warning', 'F&B');
+        const errBody = asObject(await response.json().catch(() => ({})));
+        addNotification(toText(errBody.error) || 'Failed to record transaction', 'warning', 'F&B');
         setProcessingPayment(false);
         return;
       }
-      const saved = await response.json();
+      const saved = asObject(await response.json().catch(() => ({})));
       if (saved.folio_posted === false && saved.folio_error) {
         addNotification(`Payment recorded, but room charge was NOT posted to the folio: ${saved.folio_error}`, 'warning', 'F&B');
       } else {
@@ -478,8 +641,8 @@ export default function ModernPOSTerminal({ outlet, user, onOpenSettings }: Mode
         ...(discountAmount > 0
           ? [{ label: discountReason ? `Discount (${discountReason})` : `Discount (${discountPercent}%)`, amount: discountAmount, isDiscount: true }]
           : []),
-        ...taxData.addonDetails.map(a => ({ label: a.name, amount: a.amount })),
-        ...(taxData.taxAmount > 0 ? [{ label: vatLabel, amount: taxData.taxAmount }] : []),
+        ...asArray(taxData?.addonDetails).map((a: any) => ({ label: toText(asObject(a).name), amount: num(asObject(a).amount) })),
+        ...(num(taxData?.taxAmount) > 0 ? [{ label: vatLabel, amount: num(taxData?.taxAmount) }] : []),
       ],
       total,
       payments: splits.map(s => ({
@@ -516,18 +679,23 @@ export default function ModernPOSTerminal({ outlet, user, onOpenSettings }: Mode
         addNotification('No menu item found for that barcode', 'warning', 'F&B');
         return;
       }
-      const item = await res.json();
+      const rawItem = asObject(await res.json());
+      if (!toText(rawItem.id)) {
+        addNotification('No menu item found for that barcode', 'warning', 'F&B');
+        return;
+      }
+      const item = normalizeMenuItem(rawItem, 0);
       const product: Product = {
         id: item.id,
         name: item.name,
-        price: Number(item.selling_price),
+        price: num(item.selling_price),
         category: item.category_id ? (categoryNameMap.get(item.category_id) || 'Uncategorized') : 'Uncategorized',
         categoryId: item.category_id || undefined,
         image: item.image_url,
-        isAvailable: item.is_available !== false,
+        isAvailable: rawItem.is_available !== false,
         description: item.description,
-        taxable: item.is_taxable !== false,
-        serviceChargeApplicable: item.is_service_charge_applicable !== false,
+        taxable: rawItem.is_taxable !== false,
+        serviceChargeApplicable: rawItem.is_service_charge_applicable !== false,
         preparationTime: item.preparation_time,
       };
       addToCart(product);
@@ -552,13 +720,14 @@ export default function ModernPOSTerminal({ outlet, user, onOpenSettings }: Mode
         }),
       });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        addNotification(err.error || 'Failed to open shift', 'warning', 'F&B');
+        const errBody = asObject(await res.json().catch(() => ({})));
+        addNotification(toText(errBody.error) || 'Failed to open shift', 'warning', 'F&B');
         return;
       }
-      const shift = await res.json();
+      const shiftBody = asObject(await res.json().catch(() => ({})));
+      const shift = normalizeShift(shiftBody.shift ?? shiftBody, 0);
       setOpenShift(shift);
-      addNotification(`Shift #${shift.shift_number} opened`, 'success', 'F&B');
+      addNotification(`Shift #${shift.shift_number || shift.id} opened`, 'success', 'F&B');
     } catch (err) {
       console.error('Open shift failed:', err);
       addNotification('Failed to open shift', 'warning', 'F&B');
@@ -576,42 +745,48 @@ export default function ModernPOSTerminal({ outlet, user, onOpenSettings }: Mode
 
   // Reprint a past order from the Orders list
   const reprintOrder = (order: any) => {
-    const items = Array.isArray(order.line_items) ? order.line_items : [];
-    const orderDate = new Date(order.transaction_date).toLocaleDateString() + ' ' +
-      new Date(order.transaction_date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const orderPayments = Array.isArray(order.split_payments) && order.split_payments.length > 0
-      ? order.split_payments.map((s: any) => ({
-          method: s.method || 'Cash',
-          amount: Number(s.amount) || 0,
-          date: orderDate,
-        }))
+    const o = asObject(order);
+    const items = asArray(o.line_items);
+    const orderDate = fmtDateTime(o.transaction_date);
+    const orderPayments = asArray(o.split_payments).length > 0
+      ? asArray(o.split_payments).map((s: any) => {
+          const sp = asObject(s);
+          return {
+            method: toText(sp.method) || 'Cash',
+            amount: num(sp.amount),
+            date: orderDate,
+          };
+        })
       : [{
-          method: order.payment_method || 'Cash',
-          amount: Number(order.total_amount) || 0,
+          method: toText(o.payment_method) || 'Cash',
+          amount: num(o.total_amount),
           date: orderDate,
         }];
     setInvoicePrintData({
       title: 'POS RECEIPT',
-      invoiceNumber: order.invoice_number,
+      invoiceNumber: toText(o.invoice_number) || toText(o.id),
       date: orderDate,
-      customerName: order.guest_name || order.room_number || 'Walk-in',
+      customerName: toText(o.guest_name) || toText(o.room_number) || 'Walk-in',
       customerEmail: '',
-      roomNo: order.room_number || '',
-      items: items.map((li: any) => ({
-        productName: li.name || 'Item',
-        quantity: li.quantity || 1,
-        price: Number(li.unit_price) || 0,
-      })),
-      subtotal: Number(order.subtotal) || 0,
+      roomNo: toText(o.room_number) || '',
+      items: items.map((li: any) => {
+        const l = asObject(li);
+        return {
+          productName: toText(l.name) || 'Item',
+          quantity: num(l.quantity) || 1,
+          price: num(l.unit_price),
+        };
+      }),
+      subtotal: num(o.subtotal),
       fees: [
-        ...(Number(order.discount_amount) > 0
-          ? [{ label: order.discount_percent ? `Discount (${order.discount_percent}%)` : 'Discount', amount: Number(order.discount_amount), isDiscount: true }]
+        ...(num(o.discount_amount) > 0
+          ? [{ label: num(o.discount_percent) ? `Discount (${num(o.discount_percent)}%)` : 'Discount', amount: num(o.discount_amount), isDiscount: true }]
           : []),
-        ...(Number(order.service_charge_amount) > 0 ? [{ label: 'Service Charge', amount: Number(order.service_charge_amount) }] : []),
-        ...(Number(order.additional_tax_amount) > 0 ? [{ label: 'Additional Tax', amount: Number(order.additional_tax_amount) }] : []),
-        ...(Number(order.tax_amount) > 0 ? [{ label: 'VAT', amount: Number(order.tax_amount) }] : []),
+        ...(num(o.service_charge_amount) > 0 ? [{ label: 'Service Charge', amount: num(o.service_charge_amount) }] : []),
+        ...(num(o.additional_tax_amount) > 0 ? [{ label: 'Additional Tax', amount: num(o.additional_tax_amount) }] : []),
+        ...(num(o.tax_amount) > 0 ? [{ label: 'VAT', amount: num(o.tax_amount) }] : []),
       ],
-      total: Number(order.total_amount) || 0,
+      total: num(o.total_amount),
       payments: orderPayments,
       balanceDue: 0,
       isPOSReceipt: true,
@@ -908,8 +1083,8 @@ export default function ModernPOSTerminal({ outlet, user, onOpenSettings }: Mode
                           <span className="font-bold capitalize">{String(liveOrder.status || '').replace('_', ' ')}</span>
                         </div>
                         <div className="flex justify-between text-xs opacity-75">
-                          <span>{new Date(liveOrder.fired_at || liveOrder.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                          <span>{(liveOrder.items || []).reduce((s: number, i: any) => s + (i.quantity || 1), 0)} items</span>
+                          <span>{fmtTime(liveOrder.fired_at || liveOrder.created_at)}</span>
+                          <span>{asArray(liveOrder.items).reduce((s: number, i: any) => s + (num(asObject(i).quantity) || 1), 0)} items</span>
                         </div>
                       </div>
                     ) : (
@@ -934,9 +1109,8 @@ export default function ModernPOSTerminal({ outlet, user, onOpenSettings }: Mode
                     </p>
                   </div>
                 ) : recentOrders.map(order => {
-                  const itemCount = Array.isArray(order.line_items)
-                    ? order.line_items.reduce((s: number, li: any) => s + (li.quantity || 1), 0)
-                    : 0;
+                  const itemCount = asArray(order.line_items)
+                    .reduce((s: number, li: any) => s + (num(asObject(li).quantity) || 1), 0);
                   return (
                     <div
                       key={order.id}
@@ -955,7 +1129,7 @@ export default function ModernPOSTerminal({ outlet, user, onOpenSettings }: Mode
                             {order.invoice_number}
                           </h4>
                           <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                            {new Date(order.transaction_date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            {fmtTime(order.transaction_date)}
                             {' • '}{itemCount} items
                             {order.room_number ? ` • Room ${order.room_number}` : ''}
                             {' • '}{String(order.payment_method || '').replace(/_/g, ' ')}

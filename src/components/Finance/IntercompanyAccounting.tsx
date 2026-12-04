@@ -56,6 +56,104 @@ import {
   type IntercompanyEliminationFE,
 } from '../../services/financePortalService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'invoices', 'balances', 'eliminations', 'entries', 'accounts', 'transactions', 'journals']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s === '' ? null : s;
+};
+
+const fmtDate = (v: any): string => {
+  if (v == null || v === '') return '';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString();
+};
+
+const pickEnum = (v: any, allowed: readonly string[], fallback: string): string => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? s : fallback;
+};
+
+const IC_STATUSES = ['Pending', 'Approved', 'Posted', 'Rejected', 'Cancelled', 'Reversed'] as const;
+const BALANCE_TYPES_ARR = ['Due To', 'Due From'] as const;
+const AGING_BUCKETS_ARR = ['0-30', '31-60', '61-90', '90+'] as const;
+
+const baseRow = (o: Record<string, any>, i: number, prefix: string) => ({
+  ...o,
+  id: toText(o.id) || `${prefix}-${i}`,
+  property_id: nullableText(o.property_id),
+  property_name: nullableText(o.property_name),
+});
+
+const normalizeIntercompanyInvoice = (v: any, i: number): IntercompanyInvoiceFE => {
+  const o = baseRow(asObject(v), i, 'ic-inv');
+  return {
+    ...o,
+    invoice_number: nullableText(o.invoice_number),
+    invoice_date: toText(o.invoice_date),
+    from_entity: toText(o.from_entity) || 'Unknown Entity',
+    to_entity: toText(o.to_entity) || 'Unknown Entity',
+    transaction_type: toText(o.transaction_type) || 'Other',
+    description: nullableText(o.description),
+    amount: num(o.amount),
+    currency: toText(o.currency) || 'ETB',
+    status: pickEnum(o.status, IC_STATUSES, 'Pending'),
+    gl_ref: nullableText(o.gl_ref),
+    posted_at: nullableText(o.posted_at),
+    approved_by: nullableText(o.approved_by),
+    approved_at: nullableText(o.approved_at),
+  } as IntercompanyInvoiceFE;
+};
+
+const normalizeIntercompanyBalance = (v: any, i: number): IntercompanyBalanceFE => {
+  const o = baseRow(asObject(v), i, 'ic-bal');
+  return {
+    ...o,
+    entity: toText(o.entity) || 'Unknown Entity',
+    balance_type: pickEnum(o.balance_type, BALANCE_TYPES_ARR, 'Due To'),
+    amount: num(o.amount),
+    currency: toText(o.currency) || 'ETB',
+    aging_bucket: pickEnum(o.aging_bucket, AGING_BUCKETS_ARR, '0-30'),
+    reference_invoice: nullableText(o.reference_invoice),
+    last_activity: nullableText(o.last_activity),
+  } as IntercompanyBalanceFE;
+};
+
+const normalizeIntercompanyElimination = (v: any, i: number): IntercompanyEliminationFE => {
+  const o = baseRow(asObject(v), i, 'ic-elim');
+  return {
+    ...o,
+    entry_number: nullableText(o.entry_number),
+    period: toText(o.period),
+    account: toText(o.account) || 'Intercompany Revenue',
+    entity1: toText(o.entity1) || 'Unknown Entity',
+    entity2: toText(o.entity2) || 'Unknown Entity',
+    amount: num(o.amount),
+    currency: toText(o.currency) || 'ETB',
+    description: nullableText(o.description),
+    status: pickEnum(o.status, IC_STATUSES, 'Pending'),
+    posted_at: nullableText(o.posted_at),
+  } as IntercompanyEliminationFE;
+};
+
 // ── Types ──────────────────────────────────────────────────────────────────
 
 type TabKey = 'invoices' | 'balances' | 'eliminations' | 'consolidated';
@@ -122,9 +220,9 @@ const IntercompanyAccounting = () => {
         fetchIntercompanyBalances({ propertyId: pid }).catch(() => [] as IntercompanyBalanceFE[]),
         fetchIntercompanyEliminations({ propertyId: pid }).catch(() => [] as IntercompanyEliminationFE[]),
       ]);
-      setInvoices(inv);
-      setBalances(bal);
-      setEliminations(elim);
+      setInvoices(asArray(inv).map(normalizeIntercompanyInvoice));
+      setBalances(asArray(bal).map(normalizeIntercompanyBalance));
+      setEliminations(asArray(elim).map(normalizeIntercompanyElimination));
     } catch (e: any) {
       setError(e?.message || 'Failed to load intercompany data');
     } finally {
@@ -557,7 +655,7 @@ const IntercompanyAccounting = () => {
                     <td className={td}><span className="font-medium text-slate-900 dark:text-white">{inv.from_entity}</span></td>
                     <td className={td}><span className="font-medium text-slate-900 dark:text-white">{inv.to_entity}</span></td>
                     <td className={td}><Badge tone="neutral">{inv.transaction_type}</Badge></td>
-                    <td className={td}><span className="text-xs">{new Date(inv.invoice_date).toLocaleDateString()}</span></td>
+                    <td className={td}><span className="text-xs">{fmtDate(inv.invoice_date) || '—'}</span></td>
                     <td className={tdB}>{formatAmount(Number(inv.amount))}</td>
                     <td className={td}><Badge tone={STATUS_COLORS[inv.status] || 'neutral'}>{inv.status}</Badge></td>
                     <td className={td}><span className="font-mono text-xs text-slate-500">{inv.gl_ref || '—'}</span></td>
@@ -811,7 +909,7 @@ const IntercompanyAccounting = () => {
                 </div>
                 <div>
                   <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1">Date</span>
-                  <span className="text-sm font-bold text-slate-900 dark:text-white">{new Date(selectedInvoice.invoice_date).toLocaleDateString()}</span>
+                  <span className="text-sm font-bold text-slate-900 dark:text-white">{fmtDate(selectedInvoice.invoice_date) || '—'}</span>
                 </div>
               </div>
               {selectedInvoice.description && (

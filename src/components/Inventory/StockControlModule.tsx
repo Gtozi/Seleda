@@ -49,6 +49,97 @@ const emptyAdjForm = () => ({
 });
 const emptyAdjLine = () => ({ item_id: '', quantity_delta: 0, unit_cost: 0 });
 
+// ── API response hardening helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'adjustments', 'stores', 'stock', 'balances', 'created', 'lines']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+    for (const k of Object.keys(v)) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+const bool = (v: any, fallback = false): boolean =>
+  v == null ? fallback : (v === true || v === 'true' || v === 1 || v === '1');
+
+const normalizeItemLight = (it: any): any => {
+  const o = asObject(it);
+  return {
+    ...o,
+    id: toText(o.id),
+    item_name: toText(o.item_name),
+    item_code: toText(o.item_code),
+    unit_of_measure: toText(o.unit_of_measure) || 'pcs',
+    category: toText(o.category),
+    last_cost: num(o.last_cost),
+  };
+};
+
+const normalizeStoreLight = (s: any): any => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id),
+    store_name: toText(o.store_name),
+    store_code: toText(o.store_code),
+    store_type: toText(o.store_type),
+    is_active: bool(o.is_active, true),
+  };
+};
+
+const normalizeBalanceLight = (b: any): any => {
+  const o = asObject(b);
+  return {
+    ...o,
+    id: toText(o.id),
+    item_id: toText(o.item_id),
+    store_id: toText(o.store_id),
+    on_hand: num(o.on_hand),
+    unit_cost: num(o.unit_cost),
+    item: o.item ? normalizeItemLight(o.item) : undefined,
+    store: o.store ? normalizeStoreLight(o.store) : undefined,
+  };
+};
+
+const ADJ_STATUSES = ['Draft', 'Pending', 'Approved', 'Rejected', 'Posted', 'Cancelled'] as const;
+
+const normalizeAdjustment = (a: any, i: number): UinvAdjustment => {
+  const o = asObject(Array.isArray(a) ? a[0] : a);
+  const rawStatus = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `adj-${i}`,
+    adjustment_number: toText(o.adjustment_number),
+    item_id: toText(o.item_id),
+    store_id: nullableText(o.store_id),
+    adjustment_type: toText(o.adjustment_type) || 'Quantity Increase',
+    reason: toText(o.reason),
+    quantity_delta: num(o.quantity_delta),
+    unit_cost: num(o.unit_cost),
+    value_delta: num(o.value_delta),
+    status: (ADJ_STATUSES as readonly string[]).includes(rawStatus) ? rawStatus : (rawStatus || 'Draft'),
+    reference: nullableText(o.reference),
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at),
+    item: o.item ? normalizeItemLight(o.item) : undefined,
+    store: o.store ? normalizeStoreLight(o.store) : undefined,
+  } as UinvAdjustment;
+};
+
 const StockControlModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar }) => {
   const { currentPropertyId, addNotification } = useERP();
   const [adjustments, setAdjustments] = useState<UinvAdjustment[]>([]);
@@ -75,9 +166,9 @@ const StockControlModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabB
         fetchStores({ propertyId: currentPropertyId || undefined, active: 'true' }),
         fetchItems({ propertyId: currentPropertyId || undefined, active: 'true' }),
       ]);
-      setAdjustments(a);
-      setStores(s);
-      setItems(it);
+      setAdjustments(asArray(a).map(normalizeAdjustment));
+      setStores(asArray(s).map((x, i) => normalizeStoreLight(x) as UinvStore));
+      setItems(asArray(it).map((x, i) => normalizeItemLight(x) as UinvItem));
     } catch (e: any) {
       setError(e?.message || 'Failed to load stock control data');
     } finally {
@@ -123,7 +214,7 @@ const StockControlModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabB
     if (storeId) {
       try {
         const stock = await fetchStock({ propertyId: currentPropertyId || undefined, storeId });
-        setStockBalances(stock);
+        setStockBalances(asArray(stock).map(normalizeBalanceLight) as UinvStockBalance[]);
       } catch { setStockBalances([]); }
     } else {
       setStockBalances([]);
@@ -150,21 +241,24 @@ const StockControlModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabB
       if (validLines.length === 1) {
         // Single line — use regular endpoint
         const line = validLines[0];
-        const delta = Number(line.quantity_delta);
-        const valueDelta = delta * Number(line.unit_cost || 0);
-        const created = await createAdjustment({
+        const delta = num(line.quantity_delta);
+        const valueDelta = delta * num(line.unit_cost);
+        const createdRaw = await createAdjustment({
           ...adjForm,
           property_id: currentPropertyId,
           item_id: line.item_id,
           quantity_delta: delta,
-          unit_cost: Number(line.unit_cost || 0),
+          unit_cost: num(line.unit_cost),
           value_delta: valueDelta,
         });
-        setAdjustments(prev => [created, ...prev]);
-        addNotification(`Adjustment ${created.adjustment_number} created.`, 'success', 'Inventory');
+        const created = createdRaw ? normalizeAdjustment(createdRaw, 0) : null;
+        if (created) {
+          setAdjustments(prev => [created, ...prev]);
+          addNotification(`Adjustment ${created.adjustment_number || 'created'}.`, 'success', 'Inventory');
+        }
       } else {
         // Multiple lines — use bulk endpoint
-        const created = await createAdjustmentBulk({
+        const createdRaw = await createAdjustmentBulk({
           store_id: adjForm.store_id,
           reason: adjForm.reason,
           adjustment_type: adjForm.adjustment_type,
@@ -172,10 +266,11 @@ const StockControlModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabB
           property_id: currentPropertyId,
           lines: validLines.map(l => ({
             item_id: l.item_id,
-            quantity_delta: Number(l.quantity_delta),
-            unit_cost: Number(l.unit_cost || 0),
+            quantity_delta: num(l.quantity_delta),
+            unit_cost: num(l.unit_cost),
           })),
         });
+        const created = asArray(createdRaw).map(normalizeAdjustment);
         setAdjustments(prev => [...created, ...prev]);
         addNotification(`${created.length} adjustments created.`, 'success', 'Inventory');
       }
@@ -196,8 +291,11 @@ const StockControlModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabB
     const newStatus = transitions[action];
     if (!newStatus) return;
     try {
-      const updated = await updateAdjustment(x.id, { status: newStatus });
-      setAdjustments(prev => prev.map(a => (a.id === x.id ? updated : a)));
+      const updatedRaw = await updateAdjustment(x.id, { status: newStatus });
+      const updated = updatedRaw ? normalizeAdjustment(updatedRaw, 0) : null;
+      if (updated) {
+        setAdjustments(prev => prev.map(a => (a.id === x.id ? updated : a)));
+      }
       addNotification(`→ ${newStatus}.`, 'success', 'Inventory');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to update', 'error', 'Inventory');
@@ -435,8 +533,8 @@ const StockControlModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabB
               {adjLines.map((line, i) => {
                 const item = items.find(it => it.id === line.item_id);
                 const stock = stockBalances.find(s => s.item_id === line.item_id);
-                const delta = Number(line.quantity_delta || 0);
-                const valueImpact = delta * Number(line.unit_cost || 0);
+                const delta = num(line.quantity_delta);
+                const valueImpact = delta * num(line.unit_cost);
                 return (
                   <div key={i} className="p-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 space-y-2">
                     <div className="flex items-start gap-2">

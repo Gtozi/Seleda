@@ -21,6 +21,67 @@ const fmtMoney = (n: number) =>
 const METHODS = ['Weighted Average', 'FIFO', 'Standard Cost'] as const;
 type Method = typeof METHODS[number];
 
+// ── Response normalization helpers ─────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'valuation', 'lines', 'byCategory', 'categories']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const normalizeValuationLine = (raw: any, i: number): ValuationData['valuation'][number] => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    itemId: toText(o.itemId ?? o.item_id ?? o.id) || `item-${i}`,
+    itemName: toText(o.itemName ?? o.item_name ?? o.name) || `Item ${i + 1}`,
+    category: toText(o.category) || 'Uncategorized',
+    unitOfMeasure: toText(o.unitOfMeasure ?? o.unit_of_measure ?? o.unit) || 'pcs',
+    costingMethod: toText(o.costingMethod ?? o.costing_method ?? o.method) || 'Weighted Average',
+    totalQuantity: num(o.totalQuantity ?? o.total_quantity ?? o.quantity),
+    totalValue: num(o.totalValue ?? o.total_value ?? o.value),
+    avgUnitCost: num(o.avgUnitCost ?? o.avg_unit_cost ?? o.unit_cost),
+    byStore: asArray(o.byStore ?? o.by_store).map((s: any, j: number) => {
+      const so = asObject(s);
+      return {
+        ...so,
+        storeId: toText(so.storeId ?? so.store_id ?? so.id) || `store-${j}`,
+        storeName: toText(so.storeName ?? so.store_name ?? so.name) || `Store ${j + 1}`,
+        quantity: num(so.quantity),
+        unitCost: num(so.unitCost ?? so.unit_cost),
+        value: num(so.value),
+      };
+    }),
+  } as ValuationData['valuation'][number];
+};
+
+const normalizeValuation = (raw: any): ValuationData => {
+  const o = asObject(raw);
+  const byCategoryRaw = asObject(o.byCategory ?? o.by_category);
+  const byCategory: Record<string, number> = {};
+  for (const [k, v] of Object.entries(byCategoryRaw)) byCategory[toText(k) || 'Uncategorized'] = num(v);
+  return {
+    ...o,
+    grandTotal: num(o.grandTotal ?? o.grand_total ?? o.totalValue ?? o.total_value),
+    totalItems: num(o.totalItems ?? o.total_items ?? o.itemCount ?? o.item_count),
+    valuation: asArray(o.valuation ?? o.lines ?? o.items).map(normalizeValuationLine),
+    byCategory,
+  } as ValuationData;
+};
+
 const ValuationModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar }) => {
   const { currentPropertyId, formatAmount } = useERP();
   const [data, setData] = useState<ValuationData | null>(null);
@@ -39,7 +100,7 @@ const ValuationModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar 
         startDate: activeRange.from,
         endDate: activeRange.to,
       } as any);
-      setData(d);
+      setData(d ? normalizeValuation(d) : null);
     } catch (e: any) {
       setError(e?.message || 'Failed to load valuation');
     } finally {
@@ -52,6 +113,8 @@ const ValuationModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar 
   const money = (n: number) => (formatAmount ? formatAmount(n) : fmtMoney(n));
 
   const lines = data?.valuation || [];
+  const grandTotal = num(data?.grandTotal);
+  const totalItems = num(data?.totalItems);
 
   return (
     <div className={`${layout.sectionStack} animate-fade-in`}>
@@ -85,10 +148,10 @@ const ValuationModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar 
       </SectionCard>
 
       <div className={layout.kpiGrid}>
-        <StatCard title="Total Value" value={money(data?.grandTotal || 0)} icon={DollarSign} tone="success" />
-        <StatCard title="Total Items" value={data?.totalItems || 0} icon={TrendingUp} tone="accent" />
+        <StatCard title="Total Value" value={money(grandTotal)} icon={DollarSign} tone="success" />
+        <StatCard title="Total Items" value={totalItems} icon={TrendingUp} tone="accent" />
         <StatCard title="Categories" value={Object.keys(data?.byCategory || {}).length} icon={DollarSign} tone="info" />
-        <StatCard title="Avg Value / Item" value={money(data?.totalItems ? (data.grandTotal / data.totalItems) : 0)} icon={DollarSign} tone="neutral" />
+        <StatCard title="Avg Value / Item" value={money(totalItems ? (grandTotal / totalItems) : 0)} icon={DollarSign} tone="neutral" />
       </div>
 
       {subTabBar}
@@ -139,7 +202,7 @@ const ValuationModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar 
           footer={
             <tr>
               <td colSpan={5} className="px-4 py-3 text-right text-slate-600 dark:text-slate-400 font-medium">Total</td>
-              <td className="px-4 py-3 font-bold text-indigo-600 dark:text-indigo-400 text-right">{money(data?.grandTotal || 0)}</td>
+              <td className="px-4 py-3 font-bold text-indigo-600 dark:text-indigo-400 text-right">{money(grandTotal)}</td>
             </tr>
           }
         />

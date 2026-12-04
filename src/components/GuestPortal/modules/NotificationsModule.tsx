@@ -40,6 +40,59 @@ interface GuestNotification {
   created_at: string;
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reservations', 'notifications']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const normalizeNotification = (n: any, i: number): GuestNotification => {
+  const o = asObject(n);
+  const priority = toText(o.priority ?? o.priority_level).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `notification-${i}`,
+    category: toText(o.category ?? o.type ?? o.kind) || 'general',
+    title: toText(o.title ?? o.subject ?? o.name),
+    message: toText(o.message ?? o.body ?? o.description),
+    priority: priority === 'high' ? 'high' : 'normal',
+    read: o.read === true || o.read === 1 || o.is_read === true || o.isRead === true,
+    created_at: toText(o.created_at ?? o.createdAt ?? o.timestamp ?? o.created_at),
+  } as GuestNotification;
+};
+
+interface NotificationReservationRow {
+  id: string;
+  status: string;
+  checkInDate: string;
+  checkOutDate: string;
+}
+
+const normalizeReservationRow = (r: any): NotificationReservationRow => {
+  const o = asObject(r);
+  return {
+    id: toText(o.id),
+    status: toText(o.status),
+    checkInDate: toText(o.checkInDate ?? o.check_in_date ?? o.checkIn ?? o.check_in),
+    checkOutDate: toText(o.checkOutDate ?? o.check_out_date ?? o.checkOut ?? o.check_out),
+  };
+};
+
+function formatNotificationDate(value: string): string {
+  if (!value) return '';
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString();
+}
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -77,15 +130,15 @@ const NotificationsModule: React.FC<NotificationsModuleProps> = ({
         const res = await fetch(`/api/guest-portal/reservations/${encodeURIComponent(guestId)}`, {
           headers: authHeaders(), credentials: 'include',
         });
-        const payload = await res.json().catch(() => ({}));
+        const payload = asObject(await res.json().catch(() => ({})));
         if (res.ok) {
-          const rows: any[] = payload.reservations || [];
+          const rows: NotificationReservationRow[] = asArray(payload.reservations).map(normalizeReservationRow);
           const today = new Date().toISOString().slice(0, 10);
           resvId = rows.find(r => r.status === 'CheckedIn')?.id
             || rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(r.status)
                 && r.checkInDate <= today && r.checkOutDate >= today)[0]?.id
             || rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(r.status))
-                .sort((a, b) => a.checkInDate.localeCompare(b.checkInDate))[0]?.id;
+                .sort((a, b) => String(a.checkInDate).localeCompare(String(b.checkInDate)))[0]?.id;
         }
       }
       setResolvedReservationId(resvId);
@@ -95,9 +148,9 @@ const NotificationsModule: React.FC<NotificationsModuleProps> = ({
         headers: authHeaders(),
         credentials: 'include',
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Failed to load notifications (${res.status})`);
-      setNotifications(payload.notifications || []);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Failed to load notifications (${res.status})`);
+      setNotifications(asArray(payload.notifications).map((n, i) => normalizeNotification(n, i)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load notifications');
     } finally {
@@ -341,7 +394,7 @@ const NotificationsModule: React.FC<NotificationsModuleProps> = ({
                   <p className="text-sm text-slate-600 dark:text-slate-400 mb-2">{notification.message}</p>
                   <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                     <Clock size={12} />
-                    <span>{new Date(notification.created_at).toLocaleString()}</span>
+                    <span>{formatNotificationDate(notification.created_at)}</span>
                   </div>
                 </div>
               </div>

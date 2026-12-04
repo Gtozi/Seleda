@@ -78,6 +78,92 @@ const ACTIVITY_ICON: Record<SecFireActivityType, typeof ClipboardCheck> = {
   Maintenance: Wrench,
 };
 
+// ── Response hardening helpers ────────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'activities', 'equipment', 'staff', 'fire', 'incidents', 'alerts', 'visitors', 'patrols', 'cameras', 'keys', 'evidence', 'investigations', 'risks', 'reports', 'shifts', 'events', 'cases', 'messages', 'requests', 'timeline', 'logs']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null ? null : typeof v === 'object' ? null : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const normalizeFireEquipment = (row: any, i: number): SecFireEquipment => {
+  const o = asObject(row);
+  const equipmentType = toText(o.equipment_type ?? o.equipmentType);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `eq-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    name: toText(o.name),
+    equipment_type: (EQUIPMENT_TYPES as readonly string[]).includes(equipmentType) ? (equipmentType as SecFireEquipmentType) : 'Other',
+    location: toText(o.location),
+    zone: nullableText(o.zone),
+    status: (EQUIPMENT_STATUSES as readonly string[]).includes(status) ? (status as SecFireEquipmentStatus) : 'Operational',
+    serial_number: nullableText(o.serial_number ?? o.serialNumber),
+    model: nullableText(o.model),
+    installed_date: nullableText(o.installed_date ?? o.installedDate),
+    last_inspection: nullableText(o.last_inspection ?? o.lastInspection),
+    next_due: nullableText(o.next_due ?? o.nextDue),
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SecFireEquipment;
+};
+
+const normalizeFireActivity = (row: any, i: number): SecFireActivity => {
+  const o = asObject(row);
+  const activityType = toText(o.activity_type ?? o.activityType);
+  const status = toText(o.status);
+  const result = nullableText(o.result);
+  return {
+    ...o,
+    id: toText(o.id) || `act-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    equipment_id: nullableText(o.equipment_id ?? o.equipmentId),
+    activity_type: (ACTIVITY_TYPES as readonly string[]).includes(activityType) ? (activityType as SecFireActivityType) : 'Inspection',
+    title: toText(o.title),
+    scope: nullableText(o.scope),
+    status: (ACTIVITY_STATUSES as readonly string[]).includes(status) ? (status as SecFireActivityStatus) : 'Scheduled',
+    result: result && (RESULTS as readonly string[]).includes(result) ? (result as SecFireResult) : null,
+    inspector: nullableText(o.inspector),
+    scheduled_at: nullableText(o.scheduled_at ?? o.scheduledAt),
+    completed_at: nullableText(o.completed_at ?? o.completedAt),
+    participants: numOrNull(o.participants),
+    evacuation_time_sec: numOrNull(o.evacuation_time_sec ?? o.evacuationTimeSec),
+    findings: nullableText(o.findings),
+    created_by: nullableText(o.created_by ?? o.createdBy),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SecFireActivity;
+};
+
+const normalizeStaffRow = (row: any, i: number): SecStaff => {
+  const o = asObject(row);
+  return { ...o, id: toText(o.id) || `staff-${i}`, name: toText(o.name), role: toText(o.role) } as SecStaff;
+};
+
 type TabId = 'equipment' | 'activities';
 
 const SUB_TABS: { id: TabId; label: string; icon: typeof Flame }[] = [
@@ -129,7 +215,8 @@ function toLocalInput(iso: string | null | undefined): string {
 
 function isOverdue(nextDue: string | null | undefined): boolean {
   if (!nextDue) return false;
-  return new Date(nextDue) < new Date();
+  const t = new Date(nextDue).getTime();
+  return !isNaN(t) && t < Date.now();
 }
 
 function DataTable({ headers, rows, empty, emptyColSpan, emptyLabel }: {
@@ -232,9 +319,9 @@ const FireLifeSafety: React.FC = () => {
         fetchSecFireActivities(currentPropertyId),
         fetchSecStaff(currentPropertyId),
       ]);
-      setEquipment(eq);
-      setActivities(act);
-      setStaff(s);
+      setEquipment(asArray(eq).map((x, i) => normalizeFireEquipment(x, i)));
+      setActivities(asArray(act).map((x, i) => normalizeFireActivity(x, i)));
+      setStaff(asArray(s).map((x, i) => normalizeStaffRow(x, i)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load fire safety data');
     } finally {
@@ -265,10 +352,10 @@ const FireLifeSafety: React.FC = () => {
       const matchesStatus = eqStatusFilter === 'all' || e.status === eqStatusFilter;
       const matchesType = eqTypeFilter === 'all' || e.equipment_type === eqTypeFilter;
       const matchesSearch = !q ||
-        e.id.toLowerCase().includes(q) ||
-        e.name.toLowerCase().includes(q) ||
-        e.location.toLowerCase().includes(q) ||
-        (e.serial_number?.toLowerCase().includes(q) ?? false);
+        toText(e.id).toLowerCase().includes(q) ||
+        toText(e.name).toLowerCase().includes(q) ||
+        toText(e.location).toLowerCase().includes(q) ||
+        toText(e.serial_number).toLowerCase().includes(q);
       return matchesStatus && matchesType && matchesSearch;
     });
   }, [equipment, eqStatusFilter, eqTypeFilter, search]);
@@ -279,10 +366,10 @@ const FireLifeSafety: React.FC = () => {
       const matchesStatus = actStatusFilter === 'all' || a.status === actStatusFilter;
       const matchesType = actTypeFilter === 'all' || a.activity_type === actTypeFilter;
       const matchesSearch = !q ||
-        a.id.toLowerCase().includes(q) ||
-        a.title.toLowerCase().includes(q) ||
-        (a.inspector?.toLowerCase().includes(q) ?? false) ||
-        (a.scope?.toLowerCase().includes(q) ?? false);
+        toText(a.id).toLowerCase().includes(q) ||
+        toText(a.title).toLowerCase().includes(q) ||
+        toText(a.inspector).toLowerCase().includes(q) ||
+        toText(a.scope).toLowerCase().includes(q);
       return matchesStatus && matchesType && matchesSearch;
     });
   }, [activities, actStatusFilter, actTypeFilter, search]);
@@ -333,12 +420,18 @@ const FireLifeSafety: React.FC = () => {
       };
       if (editingEq) {
         const res = await updateSecFireEquipment(editingEq.id, payload);
-        setEquipment(prev => prev.map(e => (e.id === editingEq.id ? res.equipment : e)));
-        addNotification(`Equipment ${editingEq.id} updated`, 'task', 'Security');
+        const updated = res?.equipment ? normalizeFireEquipment(res.equipment, 0) : null;
+        if (updated) {
+          setEquipment(prev => (Array.isArray(prev) ? prev.map(e => (e.id === editingEq.id ? updated : e)) : prev));
+          addNotification(`Equipment ${toText(editingEq.id)} updated`, 'task', 'Security');
+        }
       } else {
-        const created = await createSecFireEquipment({ propertyId: currentPropertyId, ...payload });
-        setEquipment(prev => [created, ...prev]);
-        addNotification(`Equipment "${created.name}" registered (${created.id})`, 'task', 'Security');
+        const createdRaw = await createSecFireEquipment({ propertyId: currentPropertyId, ...payload });
+        const created = createdRaw ? normalizeFireEquipment(createdRaw, 0) : null;
+        if (created) {
+          setEquipment(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
+          addNotification(`Equipment "${toText(created.name)}" registered (${toText(created.id)})`, 'task', 'Security');
+        }
       }
       setShowEqForm(false);
       setEditingEq(null);
@@ -353,8 +446,11 @@ const FireLifeSafety: React.FC = () => {
     setActingOn(e.id);
     try {
       const res = await updateSecFireEquipment(e.id, patch);
-      setEquipment(prev => prev.map(x => (x.id === e.id ? res.equipment : x)));
-      addNotification(toast || `Equipment ${e.id} updated`, 'task', 'Security');
+      const updated = res?.equipment ? normalizeFireEquipment(res.equipment, 0) : null;
+      if (updated) {
+        setEquipment(prev => (Array.isArray(prev) ? prev.map(x => (x.id === e.id ? updated : x)) : prev));
+      }
+      addNotification(toast || `Equipment ${toText(e.id)} updated`, 'task', 'Security');
     } catch (err: any) {
       addNotification(err?.message || 'Update failed', 'warning', 'Security');
     } finally {
@@ -368,7 +464,7 @@ const FireLifeSafety: React.FC = () => {
     try {
       await deleteSecFireEquipment(deleteEqTarget.id);
       setEquipment(prev => prev.filter(e => e.id !== deleteEqTarget.id));
-      addNotification(`Equipment ${deleteEqTarget.id} removed`, 'task', 'Security');
+      addNotification(`Equipment ${toText(deleteEqTarget.id)} removed`, 'task', 'Security');
       setDeleteEqTarget(null);
     } catch (e: any) {
       addNotification(e?.message || 'Delete failed', 'warning', 'Security');
@@ -415,12 +511,18 @@ const FireLifeSafety: React.FC = () => {
       };
       if (editingAct) {
         const res = await updateSecFireActivity(editingAct.id, payload);
-        setActivities(prev => prev.map(a => (a.id === editingAct.id ? res.activity : a)));
-        addNotification(`Activity ${editingAct.id} updated`, 'task', 'Security');
+        const updated = res?.activity ? normalizeFireActivity(res.activity, 0) : null;
+        if (updated) {
+          setActivities(prev => (Array.isArray(prev) ? prev.map(a => (a.id === editingAct.id ? updated : a)) : prev));
+          addNotification(`Activity ${toText(editingAct.id)} updated`, 'task', 'Security');
+        }
       } else {
-        const created = await createSecFireActivity({ propertyId: currentPropertyId, ...payload });
-        setActivities(prev => [created, ...prev]);
-        addNotification(`${created.activity_type} scheduled — ${created.title} (${created.id})`, 'task', 'Security');
+        const createdRaw = await createSecFireActivity({ propertyId: currentPropertyId, ...payload });
+        const created = createdRaw ? normalizeFireActivity(createdRaw, 0) : null;
+        if (created) {
+          setActivities(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
+          addNotification(`${toText(created.activity_type)} scheduled — ${toText(created.title)} (${toText(created.id)})`, 'task', 'Security');
+        }
       }
       setShowActForm(false);
       setEditingAct(null);
@@ -435,8 +537,11 @@ const FireLifeSafety: React.FC = () => {
     setActingOn(a.id);
     try {
       const res = await updateSecFireActivity(a.id, patch);
-      setActivities(prev => prev.map(x => (x.id === a.id ? res.activity : x)));
-      addNotification(toast || `Activity ${a.id} updated`, 'task', 'Security');
+      const updated = res?.activity ? normalizeFireActivity(res.activity, 0) : null;
+      if (updated) {
+        setActivities(prev => (Array.isArray(prev) ? prev.map(x => (x.id === a.id ? updated : x)) : prev));
+      }
+      addNotification(toast || `Activity ${toText(a.id)} updated`, 'task', 'Security');
     } catch (err: any) {
       addNotification(err?.message || 'Update failed', 'warning', 'Security');
     } finally {
@@ -460,9 +565,12 @@ const FireLifeSafety: React.FC = () => {
         participants: completeForm.participants ? parseInt(completeForm.participants) : null,
         evacuationTimeSec: completeForm.evacuationTimeSec ? parseInt(completeForm.evacuationTimeSec) : null,
       });
-      setActivities(prev => prev.map(a => (a.id === completeTarget.id ? res.activity : a)));
-      if (res.activity.equipment_id) load(); // equipment status/dates may have changed
-      addNotification(`${completeTarget.activity_type} completed — ${completeForm.result}`, 'task', 'Security');
+      const updated = res?.activity ? normalizeFireActivity(res.activity, 0) : null;
+      if (updated) {
+        setActivities(prev => (Array.isArray(prev) ? prev.map(a => (a.id === completeTarget.id ? updated : a)) : prev));
+        if (updated.equipment_id) load(); // equipment status/dates may have changed
+      }
+      addNotification(`${toText(completeTarget.activity_type)} completed — ${toText(completeForm.result)}`, 'task', 'Security');
       setCompleteTarget(null);
       setViewingAct(null);
     } catch (e: any) {
@@ -478,7 +586,7 @@ const FireLifeSafety: React.FC = () => {
     try {
       await deleteSecFireActivity(deleteActTarget.id);
       setActivities(prev => prev.filter(a => a.id !== deleteActTarget.id));
-      addNotification(`Activity ${deleteActTarget.id} removed`, 'task', 'Security');
+      addNotification(`Activity ${toText(deleteActTarget.id)} removed`, 'task', 'Security');
       setDeleteActTarget(null);
     } catch (e: any) {
       addNotification(e?.message || 'Delete failed', 'warning', 'Security');
@@ -613,15 +721,15 @@ const FireLifeSafety: React.FC = () => {
                     <Flame className={`w-4 h-4 ${isOverdue(e.next_due) ? 'text-red-500' : 'text-[var(--color-accent-operations)]'}`} />
                   </div>
                   <div className="min-w-0">
-                    <button onClick={() => setViewingEq(e)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{e.name}</button>
-                    <div className="text-[10px] text-slate-400 font-mono">{e.id}{e.serial_number ? ` · ${e.serial_number}` : ''}</div>
+                    <button onClick={() => setViewingEq(e)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{toText(e.name)}</button>
+                    <div className="text-[10px] text-slate-400 font-mono">{toText(e.id)}{e.serial_number ? ` · ${toText(e.serial_number)}` : ''}</div>
                   </div>
                 </div>,
-                <Badge tone="neutral">{e.equipment_type}</Badge>,
-                <span className="flex items-center gap-1 text-xs"><MapPin size={11} className="text-slate-400" />{e.location}</span>,
+                <Badge tone="neutral">{toText(e.equipment_type)}</Badge>,
+                <span className="flex items-center gap-1 text-xs"><MapPin size={11} className="text-slate-400" />{toText(e.location)}</span>,
                 <select
                   value={e.status}
-                  onChange={ev => patchEq(e, { status: ev.target.value as SecFireEquipmentStatus }, `${e.name} → ${ev.target.value}`)}
+                  onChange={ev => patchEq(e, { status: ev.target.value as SecFireEquipmentStatus }, `${toText(e.name)} → ${ev.target.value}`)}
                   disabled={actingOn === e.id}
                   className={inlineStatusSelect}
                 >
@@ -661,21 +769,21 @@ const FireLifeSafety: React.FC = () => {
                       <Icon className={`w-4 h-4 ${a.status === 'Overdue' ? 'text-red-500' : 'text-[var(--color-accent-operations)]'}`} />
                     </div>
                     <div className="min-w-0">
-                      <button onClick={() => setViewingAct(a)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{a.title}</button>
-                      <div className="text-[10px] text-slate-400 font-mono">{a.id}{a.inspector ? ` · ${a.inspector}` : ''}</div>
+                      <button onClick={() => setViewingAct(a)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{toText(a.title)}</button>
+                      <div className="text-[10px] text-slate-400 font-mono">{toText(a.id)}{a.inspector ? ` · ${toText(a.inspector)}` : ''}</div>
                     </div>
                   </div>,
-                  <Badge tone={a.activity_type === 'Drill' ? 'info' : 'neutral'}>{a.activity_type}</Badge>,
-                  <span className="text-xs">{a.sec_fire_equipment?.name || a.scope || '—'}</span>,
+                  <Badge tone={a.activity_type === 'Drill' ? 'info' : 'neutral'}>{toText(a.activity_type)}</Badge>,
+                  <span className="text-xs">{toText(a.sec_fire_equipment?.name) || toText(a.scope) || '—'}</span>,
                   <select
                     value={a.status}
-                    onChange={ev => patchAct(a, { status: ev.target.value as SecFireActivityStatus }, `Activity ${a.id} → ${ev.target.value}`)}
+                    onChange={ev => patchAct(a, { status: ev.target.value as SecFireActivityStatus }, `Activity ${toText(a.id)} → ${ev.target.value}`)}
                     disabled={actingOn === a.id}
                     className={inlineStatusSelect}
                   >
                     {ACTIVITY_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
                   </select>,
-                  a.result ? <Badge tone={RESULT_TONE[a.result]}>{a.result}</Badge> : <span className="text-xs text-slate-400">—</span>,
+                  a.result ? <Badge tone={RESULT_TONE[a.result] || 'neutral'}>{toText(a.result)}</Badge> : <span className="text-xs text-slate-400">—</span>,
                   <span className="text-xs text-slate-500">{fmtDateTime(a.scheduled_at)}</span>,
                   <div className="inline-flex gap-2 items-center">
                     {(a.status === 'Scheduled' || a.status === 'In Progress' || a.status === 'Overdue') && (
@@ -707,8 +815,8 @@ const FireLifeSafety: React.FC = () => {
         isOpen={showEqForm}
         onClose={() => { setShowEqForm(false); setEditingEq(null); }}
         onConfirm={saveEq}
-        title={editingEq ? `Edit ${editingEq.name}` : 'Register Equipment'}
-        subtitle={editingEq ? `Equipment ${editingEq.id}` : 'Add fire/life-safety equipment to the register'}
+        title={editingEq ? `Edit ${toText(editingEq.name)}` : 'Register Equipment'}
+        subtitle={editingEq ? `Equipment ${toText(editingEq.id)}` : 'Add fire/life-safety equipment to the register'}
         variant="form"
         loading={submitting}
         confirmLabel={editingEq ? 'Save Changes' : 'Register'}
@@ -761,8 +869,8 @@ const FireLifeSafety: React.FC = () => {
       <ModalSystem
         isOpen={!!viewingEq}
         onClose={() => setViewingEq(null)}
-        title={viewingEq ? `Equipment ${viewingEq.id}` : 'Equipment Detail'}
-        subtitle={viewingEq ? `${viewingEq.name} · ${viewingEq.equipment_type}` : ''}
+        title={viewingEq ? `Equipment ${toText(viewingEq.id)}` : 'Equipment Detail'}
+        subtitle={viewingEq ? `${toText(viewingEq.name)} · ${toText(viewingEq.equipment_type)}` : ''}
         variant="info"
         size="lg"
         showFooter={false}
@@ -777,27 +885,27 @@ const FireLifeSafety: React.FC = () => {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Status</p>
-                <Badge tone={EQ_STATUS_TONE[viewingEq.status]}>{viewingEq.status}</Badge>
+                <Badge tone={EQ_STATUS_TONE[viewingEq.status] || 'neutral'}>{toText(viewingEq.status)}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Type</p>
-                <Badge tone="neutral">{viewingEq.equipment_type}</Badge>
+                <Badge tone="neutral">{toText(viewingEq.equipment_type)}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Serial</p>
-                <p className="font-mono text-xs text-slate-600 dark:text-slate-300">{viewingEq.serial_number || '—'}</p>
+                <p className="font-mono text-xs text-slate-600 dark:text-slate-300">{toText(viewingEq.serial_number) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Model</p>
-                <p className="text-slate-600 dark:text-slate-300">{viewingEq.model || '—'}</p>
+                <p className="text-slate-600 dark:text-slate-300">{toText(viewingEq.model) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Location</p>
-                <p className="text-slate-600 dark:text-slate-300 flex items-center gap-1"><MapPin size={11} />{viewingEq.location}</p>
+                <p className="text-slate-600 dark:text-slate-300 flex items-center gap-1"><MapPin size={11} />{toText(viewingEq.location)}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Zone</p>
-                <p className="text-slate-600 dark:text-slate-300">{viewingEq.zone || '—'}</p>
+                <p className="text-slate-600 dark:text-slate-300">{toText(viewingEq.zone) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Last Inspection</p>
@@ -807,16 +915,16 @@ const FireLifeSafety: React.FC = () => {
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Next Due</p>
                 <p className={`font-semibold ${isOverdue(viewingEq.next_due) ? 'text-red-600' : 'text-slate-900 dark:text-white'}`}>{fmtDate(viewingEq.next_due)}</p>
               </div>
-              {viewingEq.notes && (
+              {toText(viewingEq.notes) && (
                 <div className="col-span-2 sm:col-span-4">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Notes</p>
-                  <p className="text-sm text-slate-600 dark:text-slate-300">{viewingEq.notes}</p>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">{toText(viewingEq.notes)}</p>
                 </div>
               )}
             </div>
             <div className="flex flex-wrap gap-2">
               {viewingEq.status !== 'Operational' && (
-                <button onClick={() => { patchEq(viewingEq, { status: 'Operational' }, `${viewingEq.name} returned to service`); setViewingEq(null); }} className={button.primary}>
+                <button onClick={() => { patchEq(viewingEq, { status: 'Operational' }, `${toText(viewingEq.name)} returned to service`); setViewingEq(null); }} className={button.primary}>
                   <CheckCircle2 className="w-4 h-4" /> Return to Service
                 </button>
               )}
@@ -857,7 +965,7 @@ const FireLifeSafety: React.FC = () => {
             <Field label="Linked Equipment (optional)">
               <select className={inputClass} value={actForm.equipmentId} onChange={e => setActForm(f => ({ ...f, equipmentId: e.target.value }))}>
                 <option value="">— Area-wide / none —</option>
-                {equipment.map(e => <option key={e.id} value={e.id}>{e.id} — {e.name}</option>)}
+                {equipment.map(e => <option key={toText(e.id)} value={toText(e.id)}>{toText(e.id)} — {toText(e.name)}</option>)}
               </select>
             </Field>
             <Field label="Scope / Area">
@@ -874,7 +982,7 @@ const FireLifeSafety: React.FC = () => {
                 placeholder="Staff member or vendor"
               />
               <datalist id="sec-fire-inspectors">
-                {staff.map(s => <option key={s.id} value={s.name}>{s.role}</option>)}
+                {staff.map(s => <option key={toText(s.id)} value={toText(s.name)}>{toText(s.role)}</option>)}
               </datalist>
             </Field>
             <Field label="Scheduled At">
@@ -888,8 +996,8 @@ const FireLifeSafety: React.FC = () => {
       <ModalSystem
         isOpen={!!viewingAct}
         onClose={() => setViewingAct(null)}
-        title={viewingAct ? `Activity ${viewingAct.id}` : 'Activity Detail'}
-        subtitle={viewingAct ? `${viewingAct.title} · ${viewingAct.activity_type}` : ''}
+        title={viewingAct ? `Activity ${toText(viewingAct.id)}` : 'Activity Detail'}
+        subtitle={viewingAct ? `${toText(viewingAct.title)} · ${toText(viewingAct.activity_type)}` : ''}
         variant="info"
         size="lg"
         showFooter={false}
@@ -899,27 +1007,27 @@ const FireLifeSafety: React.FC = () => {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Status</p>
-                <Badge tone={ACT_STATUS_TONE[viewingAct.status]}>{viewingAct.status}</Badge>
+                <Badge tone={ACT_STATUS_TONE[viewingAct.status] || 'neutral'}>{toText(viewingAct.status)}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Type</p>
-                <Badge tone="neutral">{viewingAct.activity_type}</Badge>
+                <Badge tone="neutral">{toText(viewingAct.activity_type)}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Result</p>
-                {viewingAct.result ? <Badge tone={RESULT_TONE[viewingAct.result]}>{viewingAct.result}</Badge> : <span className="text-slate-400">—</span>}
+                {viewingAct.result ? <Badge tone={RESULT_TONE[viewingAct.result] || 'neutral'}>{toText(viewingAct.result)}</Badge> : <span className="text-slate-400">—</span>}
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Inspector</p>
-                <p className="font-medium text-slate-900 dark:text-white">{viewingAct.inspector || '—'}</p>
+                <p className="font-medium text-slate-900 dark:text-white">{toText(viewingAct.inspector) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Equipment</p>
-                <p className="text-slate-600 dark:text-slate-300">{viewingAct.sec_fire_equipment?.name || viewingAct.equipment_id || '—'}</p>
+                <p className="text-slate-600 dark:text-slate-300">{toText(viewingAct.sec_fire_equipment?.name) || toText(viewingAct.equipment_id) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Scope</p>
-                <p className="text-slate-600 dark:text-slate-300">{viewingAct.scope || '—'}</p>
+                <p className="text-slate-600 dark:text-slate-300">{toText(viewingAct.scope) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Scheduled</p>
@@ -941,16 +1049,16 @@ const FireLifeSafety: React.FC = () => {
                   </div>
                 </>
               )}
-              {viewingAct.findings && (
+              {toText(viewingAct.findings) && (
                 <div className="col-span-2 sm:col-span-4">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Findings</p>
-                  <p className="text-sm text-slate-600 dark:text-slate-300">{viewingAct.findings}</p>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">{toText(viewingAct.findings)}</p>
                 </div>
               )}
             </div>
             <div className="flex flex-wrap gap-2">
               {(viewingAct.status === 'Scheduled' || viewingAct.status === 'Overdue') && (
-                <button onClick={() => patchAct(viewingAct, { status: 'In Progress' }, `Activity ${viewingAct.id} started`)} disabled={actingOn === viewingAct.id} className={button.secondary + ' disabled:opacity-50'}>
+                <button onClick={() => patchAct(viewingAct, { status: 'In Progress' }, `Activity ${toText(viewingAct.id)} started`)} disabled={actingOn === viewingAct.id} className={button.secondary + ' disabled:opacity-50'}>
                   <Play className="w-4 h-4" /> Start
                 </button>
               )}
@@ -975,8 +1083,8 @@ const FireLifeSafety: React.FC = () => {
         isOpen={!!completeTarget}
         onClose={() => setCompleteTarget(null)}
         onConfirm={confirmComplete}
-        title={completeTarget ? `Complete ${completeTarget.id}` : 'Complete Activity'}
-        subtitle={completeTarget ? `${completeTarget.title} — record the result${completeTarget.equipment_id ? ' (updates equipment inspection dates)' : ''}` : ''}
+        title={completeTarget ? `Complete ${toText(completeTarget.id)}` : 'Complete Activity'}
+        subtitle={completeTarget ? `${toText(completeTarget.title)} — record the result${completeTarget.equipment_id ? ' (updates equipment inspection dates)' : ''}` : ''}
         variant="form"
         loading={actingOn === completeTarget?.id}
         confirmLabel="Complete"
@@ -1024,7 +1132,7 @@ const FireLifeSafety: React.FC = () => {
         onClose={() => setDeleteEqTarget(null)}
         onConfirm={removeEq}
         title="Remove Equipment"
-        subtitle={deleteEqTarget ? `Permanently remove ${deleteEqTarget.id} (${deleteEqTarget.name})? Linked activities are kept but unlinked.` : ''}
+        subtitle={deleteEqTarget ? `Permanently remove ${toText(deleteEqTarget.id)} (${toText(deleteEqTarget.name)})? Linked activities are kept but unlinked.` : ''}
         variant="confirm"
         loading={actingOn === deleteEqTarget?.id}
         confirmLabel="Remove"
@@ -1035,7 +1143,7 @@ const FireLifeSafety: React.FC = () => {
         onClose={() => setDeleteActTarget(null)}
         onConfirm={removeAct}
         title="Remove Activity"
-        subtitle={deleteActTarget ? `Permanently remove activity ${deleteActTarget.id} (${deleteActTarget.title})?` : ''}
+        subtitle={deleteActTarget ? `Permanently remove activity ${toText(deleteActTarget.id)} (${toText(deleteActTarget.title)})?` : ''}
         variant="confirm"
         loading={actingOn === deleteActTarget?.id}
         confirmLabel="Remove"

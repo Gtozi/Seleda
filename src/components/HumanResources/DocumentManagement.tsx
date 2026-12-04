@@ -75,6 +75,61 @@ const DOC_STATUS_TONE: Record<string, statusTone.StatusTone> = {
   'Expired': 'danger', 'Available': 'success', 'Archived': 'neutral',
 };
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'documents']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const nullableText = (v: any): string | null => { const t = toText(v); return t ? t : null; };
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+
+const DOC_TYPES: HRDocument['doc_type'][] = ['contract', 'personal', 'certification', 'payroll'];
+
+const normalizeDoc = (d: any, i: number): HRDocument => {
+  const o = asObject(d);
+  const rawType = toText(o.doc_type ?? o.docType ?? o.type).toLowerCase();
+  const emp = asObject(o.employee ?? o.employee_name);
+  return {
+    id: toText(o.id) || `doc-${i}`,
+    doc_type: (DOC_TYPES as string[]).includes(rawType) ? (rawType as HRDocument['doc_type']) : 'personal',
+    employee: nullableText(o.employee ?? o.employee_name ?? emp.name),
+    document_name: toText(o.document_name ?? o.documentName ?? o.name ?? o.title),
+    category: nullableText(o.category),
+    document_number: nullableText(o.document_number ?? o.documentNumber),
+    start_date: nullableText(o.start_date ?? o.startDate),
+    end_date: nullableText(o.end_date ?? o.endDate),
+    issued_date: nullableText(o.issued_date ?? o.issuedDate),
+    issue_date: nullableText(o.issue_date ?? o.issueDate),
+    expiry_date: nullableText(o.expiry_date ?? o.expiryDate),
+    generated_date: nullableText(o.generated_date ?? o.generatedDate),
+    version: nullableText(o.version),
+    status: toText(o.status) || 'Active',
+    last_updated: nullableText(o.last_updated ?? o.lastUpdated),
+    period: nullableText(o.period),
+    issuing_organization: nullableText(o.issuing_organization ?? o.issuingOrganization),
+    file_url: nullableText(o.file_url ?? o.fileUrl),
+  };
+};
+
+const normalizeDocStats = (s: any): Stats => {
+  const o = asObject(s);
+  return {
+    totalDocuments: num(o.totalDocuments ?? o.total ?? o.total_documents),
+    expiringSoon: num(o.expiringSoon ?? o.expiring_soon),
+    expired: num(o.expired),
+    thisMonth: num(o.thisMonth ?? o.this_month),
+  };
+};
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -117,7 +172,10 @@ const DocumentManagement = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/documents/statistics/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setStats(await res.json());
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        setStats(normalizeDocStats(asObject(body).stats ?? body));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -125,7 +183,11 @@ const DocumentManagement = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/documents/${activeTab}/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setDocuments(((await res.json()) as { documents: HRDocument[] }).documents || []);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setDocuments(asArray(raw.documents ?? body).map(normalizeDoc));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId, activeTab]);
 

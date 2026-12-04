@@ -5,12 +5,21 @@
 
 import { useEffect, useState } from 'react';
 import { X, ChevronLeft, ChevronRight } from 'lucide-react';
-import { EmptyState, ErrorState, ModuleHeader, Reveal, usePublicData, HERO } from '../shared';
+import { asArray, asObject, EmptyState, ErrorState, ModuleHeader, Reveal, toText, usePublicData, HERO } from '../shared';
 
 interface Photo { url: string; caption: string; category: string }
 
+const normPhoto = (p: any, i: number): Photo => {
+  const x = asObject(p);
+  return {
+    url: toText(x.url ?? x.imageUrl ?? x.image_url ?? x.src),
+    caption: toText(x.caption ?? x.title ?? x.name),
+    category: toText(x.category) || 'Gallery',
+  };
+};
+
 const GalleryModule: React.FC = () => {
-  const { data: photos, loading, error, retry } = usePublicData<Photo[]>('/api/public/gallery', j => j.images || [], []);
+  const { data: photos, loading, error, retry } = usePublicData<Photo[]>('/api/public/gallery', j => asArray(asObject(j).images ?? j).map(normPhoto).filter(p => p.url), []);
   const [filter, setFilter] = useState('All');
   const [open, setOpen] = useState<number | null>(null);
 

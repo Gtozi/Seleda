@@ -29,6 +29,96 @@ import { FO_STAT_GRADIENTS } from '../brandTheme';
 type RoomStatus = 'available' | 'occupied' | 'house-use' | 'out-of-order' | 'out-of-service' | 'blocked';
 type ViewType = 'daily' | 'weekly' | 'monthly' | 'occupancy' | 'forecast';
 
+const asArray = <T = any>(v: any): T[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'room_types', 'rooms', 'reservations', 'blocks']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const asText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const fmtDate = (v: any): string => {
+  const s = asText(v);
+  if (!s) return '';
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? s : d.toLocaleDateString();
+};
+
+const normalizeRoomTypeRow = (rt: any, i: number): RoomType => {
+  const o = asObject(rt);
+  return {
+    ...o,
+    id: asText(o.id) || `rt-${i}`,
+    name: asText(o.name) || 'Room Type',
+    totalRooms: num(o.totalRooms ?? o.total_rooms),
+    available: num(o.available),
+    occupied: num(o.occupied),
+    houseUse: num(o.houseUse ?? o.house_use),
+    outOfOrder: num(o.outOfOrder ?? o.out_of_order),
+    baseRate: num(o.baseRate ?? o.base_rate ?? o.base_price),
+    description: asText(o.description) || undefined,
+    maxOccupancy: o.maxOccupancy ?? o.max_occupancy ?? undefined,
+  } as RoomType;
+};
+
+const normalizePhysicalRoom = (r: any, i: number): PhysicalRoom => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: asText(o.id) || `room-${i}`,
+    number: asText(o.number ?? o.room_number) || `Room ${i + 1}`,
+    type: asText(o.type ?? o.room_type) || 'Standard',
+    floor: num(o.floor, 0),
+    status: asText(o.status) || 'available',
+    rate: o.rate != null ? num(o.rate) : undefined,
+    features: Array.isArray(o.features) ? o.features.map(asText).filter(Boolean) : [],
+    currentGuest: asText(o.currentGuest ?? o.current_guest ?? o.guest_name) || undefined,
+    checkIn: asText(o.checkIn ?? o.check_in_date ?? o.check_in) || undefined,
+    checkOut: asText(o.checkOut ?? o.check_out_date ?? o.check_out) || undefined,
+  } as PhysicalRoom;
+};
+
+const normalizeReservationRow = (r: any): any => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: asText(o.id),
+    room_number: asText(o.room_number ?? o.roomNumber),
+    guest_name: asText(o.guest_name ?? o.guestName),
+    check_in_date: asText(o.check_in_date ?? o.checkIn ?? o.check_in),
+    check_out_date: asText(o.check_out_date ?? o.checkOut ?? o.check_out),
+    status: asText(o.status),
+    room_type: asText(o.room_type ?? o.roomType),
+    room_type_id: asText(o.room_type_id ?? o.roomTypeId),
+  };
+};
+
+const normalizeRoomBlock = (b: any, i: number): any => {
+  const o = asObject(b);
+  return {
+    ...o,
+    id: asText(o.id) || `block-${i}`,
+    room_number: asText(o.room_number ?? o.roomNumber),
+    room_id: asText(o.room_id ?? o.roomId),
+    status: asText(o.status) || 'Blocked',
+    start_date: asText(o.start_date ?? o.startDate),
+    end_date: asText(o.end_date ?? o.endDate),
+    reason: asText(o.reason) || undefined,
+  };
+};
+
 interface RoomType {
   id: string;
   name: string;
@@ -173,11 +263,14 @@ const AvailabilityInventory = () => {
           .order('created_at', { ascending: false });
 
         if (roomBlocksError) throw roomBlocksError;
-        setRoomBlocks(roomBlocksData || []);
+        setRoomBlocks(asArray(roomBlocksData).map(normalizeRoomBlock));
+
+        const rtRows = asArray(roomTypesData);
+        const rmRows = asArray(roomsData);
 
         // Index current reservations by room_number for quick lookup
         const reservationByRoomNumber = new Map<string, any>();
-        for (const r of reservationsData || []) {
+        for (const r of asArray(reservationsData).map(normalizeReservationRow)) {
           if (r.room_number) reservationByRoomNumber.set(r.room_number, r);
         }
 
@@ -185,17 +278,17 @@ const AvailabilityInventory = () => {
         // Join via the canonical room_type_id foreign key (rooms.type is
         // deprecated per migration 106). Falls back to name matching only
         // for legacy rows that may still lack room_type_id.
-        const roomTypesWithAvailability = (roomTypesData || []).map((rt: any) => {
-          const typeRooms = roomsData?.filter((r: any) =>
-            r.room_type_id === rt.id || r.type === rt.name
-          ) || [];
+        const roomTypesWithAvailability = rtRows.map((rt: any, rtIdx: number) => {
+          const typeRooms = rmRows.filter((r: any) =>
+            asText(r?.room_type_id) === asText(rt?.id) || asText(r?.type) === asText(rt?.name)
+          );
           const totalRooms = typeRooms.length;
 
           // Count rooms that are physically occupied (DB status) OR have an
           // active reservation overlapping today (Confirmed/CheckedIn).
           const occupied = typeRooms.filter((r: any) => {
             if (r.status === 'Occupied Clean' || r.status === 'Occupied Dirty') return true;
-            const res = reservationByRoomNumber.get(r.number);
+            const res = reservationByRoomNumber.get(asText(r?.number));
             return !!res;
           }).length;
           const outOfOrder = typeRooms.filter((r: any) => r.status === 'Out of Order').length;
@@ -204,7 +297,7 @@ const AvailabilityInventory = () => {
           const blocked = typeRooms.filter((r: any) => r.status === 'Blocked').length || 0;
           const available = totalRooms - occupied - outOfOrder - outOfService - houseUse - blocked;
 
-          return {
+          return normalizeRoomTypeRow({
             id: rt.id,
             name: rt.name,
             totalRooms,
@@ -215,7 +308,7 @@ const AvailabilityInventory = () => {
             baseRate: rt.base_price || 0,
             description: rt.description,
             maxOccupancy: rt.max_occupancy,
-          };
+          }, rtIdx);
         });
 
         // Map rooms with current guest information from reservations.
@@ -224,9 +317,10 @@ const AvailabilityInventory = () => {
         //   (b) there is an active Confirmed/CheckedIn reservation overlapping
         //       today for that room number — even if the DB status is still
         //       "Vacant Clean" (housekeeping may not have flipped it yet).
-        const roomsWithGuests = (roomsData || []).map((room: any) => {
-          const currentReservation = reservationByRoomNumber.get(room.number);
-          const dbStatus = mapRoomStatus(room.status);
+        const roomsWithGuests = rmRows.map((room: any, roomIdx: number) => {
+          const roomNumber = asText(room?.number);
+          const currentReservation = reservationByRoomNumber.get(roomNumber);
+          const dbStatus = mapRoomStatus(asText(room?.status));
           const hasActiveReservation = !!currentReservation;
 
           // Override to occupied if there's an active reservation, unless the
@@ -238,23 +332,23 @@ const AvailabilityInventory = () => {
             ? 'occupied' as RoomStatus
             : dbStatus;
 
-          return {
+          return normalizePhysicalRoom({
             id: room.id,
-            number: room.number,
+            number: roomNumber,
             type: room.type,
             floor: room.floor,
             status: effectiveStatus,
             rate: room.rate,
-            features: room.features || [],
+            features: room.features,
             currentGuest: currentReservation?.guest_name,
             checkIn: currentReservation?.check_in_date,
             checkOut: currentReservation?.check_out_date,
-          };
+          }, roomIdx);
         });
 
         setRoomTypes(roomTypesWithAvailability);
         setRooms(roomsWithGuests);
-        setAllReservations(allReservationsData || []);
+        setAllReservations(asArray(allReservationsData).map(normalizeReservationRow));
       } catch (err) {
         console.error('Error fetching room data:', err);
         setError(err instanceof Error ? err.message : 'Failed to load room data');
@@ -279,7 +373,7 @@ const AvailabilityInventory = () => {
       'House Use': 'house-use',
       'Blocked': 'blocked',
     };
-    return statusMap[dbStatus] || 'available';
+    return statusMap[asText(dbStatus)] || 'available';
   };
 
   // Map UI status back to database room status for persistence
@@ -302,7 +396,7 @@ const AvailabilityInventory = () => {
         const res = await fetch('/api/settings', { credentials: 'include' });
         if (res.ok) {
           const data = await res.json();
-          const s = data.settings;
+          const s = asObject(data).settings ?? asObject(data);
           if (s) {
             // GET /api/settings returns snake_case keys (raw DB row);
             // PATCH /api/admin/settings returns camelCase. Handle both.
@@ -424,7 +518,7 @@ const AvailabilityInventory = () => {
           const blocksRes = await fetch('/api/front-office/room-blocks', { credentials: 'include' });
           if (blocksRes.ok) {
             const blocksData = await blocksRes.json();
-            setRoomBlocks(blocksData.blocks || []);
+            setRoomBlocks(asArray(asObject(blocksData).blocks ?? blocksData).map(normalizeRoomBlock));
           }
         } catch (e) {
           console.error('Failed to refresh room blocks:', e);
@@ -497,24 +591,27 @@ const AvailabilityInventory = () => {
 
   // Filter rooms based on current filter criteria
   const filteredRooms = rooms.filter(room => {
-    const matchesRoomType = filterRoomType === 'all' || room.type === filterRoomType;
-    const matchesStatus = filterStatus === 'all' || room.status === filterStatus;
-    const matchesFloor = filterFloor === 'all' || room.floor.toString() === filterFloor;
+    const matchesRoomType = filterRoomType === 'all' || asText(room?.type) === filterRoomType;
+    const matchesStatus = filterStatus === 'all' || asText(room?.status) === filterStatus;
+    const matchesFloor = filterFloor === 'all' || String(room?.floor ?? '') === filterFloor;
     return matchesRoomType && matchesStatus && matchesFloor;
   }).sort((a, b) => {
     // Sort by floor ascending, then by room number numerically so that
     // "01" < "02" < "10" < "100" instead of lexicographic "01" < "100" < "10".
-    if (a.floor !== b.floor) return a.floor - b.floor;
-    const aIsNum = /^\d+$/.test(a.number.trim());
-    const bIsNum = /^\d+$/.test(b.number.trim());
-    if (aIsNum && bIsNum) return parseInt(a.number, 10) - parseInt(b.number, 10);
+    const floorDiff = num(a?.floor) - num(b?.floor);
+    if (floorDiff !== 0) return floorDiff;
+    const aNumStr = asText(a?.number);
+    const bNumStr = asText(b?.number);
+    const aIsNum = /^\d+$/.test(aNumStr.trim());
+    const bIsNum = /^\d+$/.test(bNumStr.trim());
+    if (aIsNum && bIsNum) return parseInt(aNumStr, 10) - parseInt(bNumStr, 10);
     if (aIsNum) return -1;
     if (bIsNum) return 1;
-    return a.number.localeCompare(b.number, undefined, { numeric: true });
+    return aNumStr.localeCompare(bNumStr, undefined, { numeric: true });
   });
 
   // Get unique floors from rooms
-  const availableFloors = Array.from(new Set(rooms.map(r => r.floor.toString()))).sort();
+  const availableFloors = Array.from(new Set(rooms.map(r => String(r?.floor ?? '')))).filter(f => f !== '').sort();
 
   // Calculate week dates
   const getWeekDates = (startDate: Date) => {
@@ -820,17 +917,21 @@ const AvailabilityInventory = () => {
 
       if (allReservationsError) throw allReservationsError;
 
-      const roomTypesWithAvailability = (roomTypesData || []).map((rt: any) => {
-        const typeRooms = roomsData?.filter((r: any) =>
-          r.room_type_id === rt.id || r.type === rt.name
-        ) || [];
+      const rtRows = asArray(roomTypesData);
+      const rmRows = asArray(roomsData);
+      const resRows = asArray(reservationsData).map(normalizeReservationRow);
+
+      const roomTypesWithAvailability = rtRows.map((rt: any, rtIdx: number) => {
+        const typeRooms = rmRows.filter((r: any) =>
+          asText(r?.room_type_id) === asText(rt?.id) || asText(r?.type) === asText(rt?.name)
+        );
         const totalRooms = typeRooms.length;
         const occupied = typeRooms.filter((r: any) => r.status === 'Occupied Clean' || r.status === 'Occupied Dirty').length;
         const outOfOrder = typeRooms.filter((r: any) => r.status === 'Out of Order').length;
         const houseUse = typeRooms.filter((r: any) => r.status === 'House Use').length || 0;
         const available = totalRooms - occupied - outOfOrder - houseUse;
 
-        return {
+        return normalizeRoomTypeRow({
           id: rt.id,
           name: rt.name,
           totalRooms,
@@ -841,31 +942,31 @@ const AvailabilityInventory = () => {
           baseRate: rt.base_price || 0,
           description: rt.description,
           maxOccupancy: rt.max_occupancy,
-        };
+        }, rtIdx);
       });
 
-      const roomsWithGuests = (roomsData || []).map((room: any) => {
-        const currentReservation = reservationsData?.find(
-          (r: any) => r.room_number === room.number && r.status === 'CheckedIn'
+      const roomsWithGuests = rmRows.map((room: any, roomIdx: number) => {
+        const currentReservation = resRows.find(
+          (r: any) => r.room_number === asText(room?.number) && r.status === 'CheckedIn'
         );
 
-        return {
+        return normalizePhysicalRoom({
           id: room.id,
           number: room.number,
           type: room.type,
           floor: room.floor,
-          status: mapRoomStatus(room.status),
+          status: mapRoomStatus(asText(room?.status)),
           rate: room.rate,
-          features: room.features || [],
+          features: room.features,
           currentGuest: currentReservation?.guest_name,
           checkIn: currentReservation?.check_in_date,
           checkOut: currentReservation?.check_out_date,
-        };
+        }, roomIdx);
       });
 
       setRoomTypes(roomTypesWithAvailability);
       setRooms(roomsWithGuests);
-      setAllReservations(allReservationsData || []);
+      setAllReservations(asArray(allReservationsData).map(normalizeReservationRow));
     } catch (err) {
       console.error('Error refreshing room data:', err);
       setError(err instanceof Error ? err.message : 'Failed to refresh room data');
@@ -1295,15 +1396,15 @@ const AvailabilityInventory = () => {
                 <tbody>
                   {roomBlocks.map((block) => (
                     <tr key={block.id} className="border-t border-gray-100 dark:border-slate-700">
-                      <td className="p-2 font-medium text-gray-900 dark:text-white">{block.room_number}</td>
+                      <td className="p-2 font-medium text-gray-900 dark:text-white">{asText(block?.room_number) || '—'}</td>
                       <td className="p-2">
-                        <span className={`inline-block px-2 py-0.5 rounded text-xs font-medium ${statusColors[mapRoomStatus(block.status) as keyof typeof statusColors] || ''}`}>
-                          {block.status}
+                        <span className={`inline-block px-2 py-0.5 rounded text-xs font-medium ${statusColors[mapRoomStatus(block?.status) as keyof typeof statusColors] || ''}`}>
+                          {asText(block?.status) || '—'}
                         </span>
                       </td>
-                      <td className="p-2 text-gray-600 dark:text-gray-400">{block.start_date}</td>
-                      <td className="p-2 text-gray-600 dark:text-gray-400">{block.end_date}</td>
-                      <td className="p-2 text-gray-600 dark:text-gray-400">{block.reason || '-'}</td>
+                      <td className="p-2 text-gray-600 dark:text-gray-400">{asText(block?.start_date) || '—'}</td>
+                      <td className="p-2 text-gray-600 dark:text-gray-400">{asText(block?.end_date) || '—'}</td>
+                      <td className="p-2 text-gray-600 dark:text-gray-400">{asText(block?.reason) || '-'}</td>
                       <td className="p-2">
                         <button
                           onClick={() => handleDeleteBlock(block.id)}
@@ -1361,21 +1462,21 @@ const AvailabilityInventory = () => {
                 <div
                   key={room.id}
                   onClick={() => handleRoomClick(room.id)}
-                  className={`p-4 rounded-lg border-2 cursor-pointer hover:shadow-md transition-all ${statusColors[room.status]} ${
+                  className={`p-4 rounded-lg border-2 cursor-pointer hover:shadow-md transition-all ${statusColors[room.status as keyof typeof statusColors] || statusColors.available} ${
                     isSelected ? 'ring-2 ring-blue-500 ring-offset-1' : ''
                   }`}
                 >
                   <div className="flex items-center justify-between mb-2">
-                    <span className="font-bold text-gray-900 dark:text-white">{room.number}</span>
-                    <span className="text-xs text-gray-600 dark:text-gray-400">{room.floor}F</span>
+                    <span className="font-bold text-gray-900 dark:text-white">{asText(room?.number) || '—'}</span>
+                    <span className="text-xs text-gray-600 dark:text-gray-400">{asText(room?.floor) || '—'}F</span>
                   </div>
-                  <div className="text-xs text-gray-600 dark:text-gray-400 mb-2">{room.type}</div>
-                  {room.status === 'occupied' && room.currentGuest && (
-                    <div className="text-xs text-gray-900 dark:text-white truncate">{room.currentGuest}</div>
+                  <div className="text-xs text-gray-600 dark:text-gray-400 mb-2">{asText(room?.type) || '—'}</div>
+                  {room.status === 'occupied' && asText(room?.currentGuest) && (
+                    <div className="text-xs text-gray-900 dark:text-white truncate">{asText(room.currentGuest)}</div>
                   )}
                   {room.status === 'occupied' && room.checkOut && (
                     <div className="text-xs text-gray-500 dark:text-gray-400">
-                      Until {new Date(room.checkOut).toLocaleDateString()}
+                      Until {fmtDate(room.checkOut)}
                     </div>
                   )}
                 </div>
@@ -1438,8 +1539,8 @@ const AvailabilityInventory = () => {
               {filteredRooms.map((room) => (
                 <div key={room.id} className="grid grid-cols-8 gap-2 items-center">
                   <div className="p-2 bg-gray-50 dark:bg-slate-700 rounded-lg">
-                    <div className="font-medium text-gray-900 dark:text-white text-sm">{room.number}</div>
-                    <div className="text-xs text-gray-500 dark:text-gray-400">{room.type}</div>
+                    <div className="font-medium text-gray-900 dark:text-white text-sm">{asText(room?.number) || '—'}</div>
+                    <div className="text-xs text-gray-500 dark:text-gray-400">{asText(room?.type) || '—'}</div>
                   </div>
                   {weekDates.map((date, index) => {
                     const availability = getRoomAvailabilityForDate(room, date, allReservations);
@@ -1546,8 +1647,8 @@ const AvailabilityInventory = () => {
                 {filteredRooms.map((room) => (
                   <div key={room.id} className="grid gap-2 items-center min-w-max" style={{ gridTemplateColumns: `100px repeat(${monthDates.length}, minmax(40px, 1fr))` }}>
                     <div className="p-2 bg-gray-50 dark:bg-slate-700 rounded-lg sticky left-0">
-                      <div className="font-medium text-gray-900 dark:text-white text-sm">{room.number}</div>
-                      <div className="text-xs text-gray-500 dark:text-gray-400">{room.type}</div>
+                      <div className="font-medium text-gray-900 dark:text-white text-sm">{asText(room?.number) || '—'}</div>
+                      <div className="text-xs text-gray-500 dark:text-gray-400">{asText(room?.type) || '—'}</div>
                     </div>
                     {monthDates.map((date, index) => {
                       const availability = getRoomAvailabilityForDate(room, date, allReservations);

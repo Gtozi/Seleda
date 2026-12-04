@@ -127,11 +127,28 @@ const actionBtn = 'px-3 py-1 rounded-lg text-xs font-semibold transition disable
 const asArray = (v: any): any[] => {
   if (Array.isArray(v)) return v;
   if (v && typeof v === 'object') {
-    for (const k of ['data', 'items', 'records', 'rows', 'results', 'visitors', 'staff']) {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'visitors', 'staff', 'incidents', 'alerts', 'patrols', 'cameras', 'keys', 'evidence', 'investigations', 'risks', 'reports', 'shifts', 'events', 'cases', 'messages', 'requests', 'audit', 'logs', 'timeline']) {
       if (Array.isArray(v[k])) return v[k];
     }
   }
   return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+// Pinned-id row normalizer: guarantees a stable React key + object shape even
+// when the API returns nulls, scalars, or arrays inside row slots.
+const normalizeRow = (row: any, i: number, idPrefix = 'row'): any => {
+  const o = asObject(row);
+  return { ...o, id: toText(o.id) || `${idPrefix}-${i}` };
 };
 
 // ── Component ────────────────────────────────────────────────────────────
@@ -170,7 +187,7 @@ const VisitorManagement: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setVisitors(asArray(await fetchSecVisitors(currentPropertyId)));
+      setVisitors(asArray(await fetchSecVisitors(currentPropertyId)).map((r, i) => normalizeRow(r, i, 'visitor')));
     } catch (e: any) {
       setError(e?.message || 'Failed to load visitors');
     } finally {
@@ -180,7 +197,7 @@ const VisitorManagement: React.FC = () => {
 
   const loadStaff = useCallback(async () => {
     try {
-      setStaff(asArray(await fetchSecStaff(currentPropertyId)));
+      setStaff(asArray(await fetchSecStaff(currentPropertyId)).map((r, i) => normalizeRow(r, i, 'staff')));
     } catch { /* non-fatal — host datalist stays empty */ }
   }, [currentPropertyId]);
 
@@ -208,11 +225,11 @@ const VisitorManagement: React.FC = () => {
       const matchesStatus = filterStatus === 'all' || v.status === filterStatus;
       const matchesType = filterType === 'all' || v.visitor_type === filterType;
       const matchesSearch = !q ||
-        (v.id || '').toLowerCase().includes(q) ||
-        (v.name || '').toLowerCase().includes(q) ||
-        (v.company?.toLowerCase().includes(q) ?? false) ||
-        (v.host?.toLowerCase().includes(q) ?? false) ||
-        (v.badge_number?.toLowerCase().includes(q) ?? false);
+        toText(v.id).toLowerCase().includes(q) ||
+        toText(v.name).toLowerCase().includes(q) ||
+        toText(v.company).toLowerCase().includes(q) ||
+        toText(v.host).toLowerCase().includes(q) ||
+        toText(v.badge_number).toLowerCase().includes(q);
       return matchesStatus && matchesType && matchesSearch;
     });
   }, [visitors, filterStatus, filterType, search]);
@@ -228,46 +245,53 @@ const VisitorManagement: React.FC = () => {
   const openEdit = (v: SecVisitor) => {
     setEditing(v);
     setForm({
-      name: v.name,
-      company: v.company || '',
-      visitorType: v.visitor_type,
-      host: v.host || '',
-      purpose: v.purpose || '',
-      phone: v.phone || '',
-      email: v.email || '',
-      expectedArrivalAt: v.expected_arrival_at ? v.expected_arrival_at.slice(0, 16) : '',
-      expectedDepartureAt: v.expected_departure_at ? v.expected_departure_at.slice(0, 16) : '',
+      name: toText(v.name),
+      company: toText(v.company),
+      visitorType: VISITOR_TYPES.includes(v.visitor_type) ? v.visitor_type : 'General Visitor',
+      host: toText(v.host),
+      purpose: toText(v.purpose),
+      phone: toText(v.phone),
+      email: toText(v.email),
+      expectedArrivalAt: typeof v.expected_arrival_at === 'string' ? v.expected_arrival_at.slice(0, 16) : '',
+      expectedDepartureAt: typeof v.expected_departure_at === 'string' ? v.expected_departure_at.slice(0, 16) : '',
     });
     setShowForm(true);
   };
 
   const saveVisitor = async () => {
-    if (!form.name.trim()) {
+    if (!toText(form.name).trim()) {
       addNotification('Visitor name is required', 'warning', 'Security');
       return;
     }
     setSubmitting(true);
     try {
+      const dt = (s: string | null) => {
+        if (!s) return null;
+        const d = new Date(s);
+        return isNaN(d.getTime()) ? null : d.toISOString();
+      };
       const payload = {
-        name: form.name.trim(),
+        name: toText(form.name).trim(),
         company: form.company || null,
         visitorType: form.visitorType,
         host: form.host || null,
         purpose: form.purpose || null,
         phone: form.phone || null,
         email: form.email || null,
-        expectedArrivalAt: form.expectedArrivalAt ? new Date(form.expectedArrivalAt).toISOString() : null,
-        expectedDepartureAt: form.expectedDepartureAt ? new Date(form.expectedDepartureAt).toISOString() : null,
+        expectedArrivalAt: dt(form.expectedArrivalAt),
+        expectedDepartureAt: dt(form.expectedDepartureAt),
       };
       if (editing) {
         const res = await updateSecVisitor(editing.id, payload);
-        if (res?.visitor) {
-          setVisitors(prev => (Array.isArray(prev) ? prev.map(v => (v.id === editing.id ? res.visitor : v)) : prev));
-          if (detail?.id === editing.id) setDetail(res.visitor);
+        const updated = res?.visitor ? normalizeRow(res.visitor, 0, 'visitor') : null;
+        if (updated) {
+          setVisitors(prev => (Array.isArray(prev) ? prev.map(v => (v.id === editing.id ? updated : v)) : prev));
+          if (detail?.id === editing.id) setDetail(updated);
         }
         addNotification(`Visitor ${editing.id} updated`, 'task', 'Security');
       } else {
-        const created = await createSecVisitor({ propertyId: currentPropertyId, ...payload });
+        const createdRaw = await createSecVisitor({ propertyId: currentPropertyId, ...payload });
+        const created = createdRaw ? normalizeRow(createdRaw, 0, 'visitor') : null;
         if (created) {
           setVisitors(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
           addNotification(`Visitor ${created.name} registered — badge ${created.badge_number}`, 'task', 'Security');
@@ -287,9 +311,10 @@ const VisitorManagement: React.FC = () => {
     setActingOn(v.id);
     try {
       const res = await updateSecVisitor(v.id, { status, ...(blacklistStatus !== undefined ? { blacklistStatus } : {}) });
-      if (res?.visitor) {
-        setVisitors(prev => (Array.isArray(prev) ? prev.map(x => (x.id === v.id ? res.visitor : x)) : prev));
-        if (detail?.id === v.id) setDetail(res.visitor);
+      const updated = res?.visitor ? normalizeRow(res.visitor, 0, 'visitor') : null;
+      if (updated) {
+        setVisitors(prev => (Array.isArray(prev) ? prev.map(x => (x.id === v.id ? updated : x)) : prev));
+        if (detail?.id === v.id) setDetail(updated);
       }
       const verb = status === 'Checked In' ? 'checked in' : status === 'Checked Out' ? 'checked out' : `marked ${status}`;
       addNotification(`${v.name} ${verb}`, 'task', 'Security');
@@ -390,21 +415,21 @@ const VisitorManagement: React.FC = () => {
               <div className="flex items-center gap-3">
                 <div className="w-8 h-8 rounded-lg bg-[var(--color-accent-operations)]/10 flex items-center justify-center shrink-0">
                   <span className="text-[10px] font-black text-[var(--color-accent-operations)]">
-                    {(v.name || '').split(' ').map(p => p[0] || '').join('').slice(0, 2).toUpperCase()}
+                    {toText(v.name).split(' ').map(p => p[0] || '').join('').slice(0, 2).toUpperCase()}
                   </span>
                 </div>
                 <div className="min-w-0">
-                  <button onClick={() => setDetail(v)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{v.name}</button>
+                  <button onClick={() => setDetail(v)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{toText(v.name) || '—'}</button>
                   <div className="text-[10px] text-slate-400 flex items-center gap-1">
-                    {v.company && <><Building2 size={9} />{v.company} · </>}<span className="font-mono">{v.id}</span>
+                    {v.company && <><Building2 size={9} />{toText(v.company)} · </>}<span className="font-mono">{toText(v.id)}</span>
                   </div>
                 </div>
               </div>,
-              <Badge tone={TYPE_TONE[v.visitor_type]}>{v.visitor_type}</Badge>,
-              v.host || <span className="text-slate-400">—</span>,
-              <span className="max-w-[180px] truncate inline-block align-middle">{v.purpose || '—'}</span>,
-              <span className="font-mono text-xs">{v.badge_number || '—'}</span>,
-              <Badge tone={STATUS_TONE[v.status]}>{v.status}</Badge>,
+              <Badge tone={TYPE_TONE[v.visitor_type] || 'neutral'}>{toText(v.visitor_type) || '—'}</Badge>,
+              toText(v.host) || <span className="text-slate-400">—</span>,
+              <span className="max-w-[180px] truncate inline-block align-middle">{toText(v.purpose) || '—'}</span>,
+              <span className="font-mono text-xs">{toText(v.badge_number) || '—'}</span>,
+              <Badge tone={STATUS_TONE[v.status] || 'neutral'}>{toText(v.status) || '—'}</Badge>,
               <span className="text-xs text-slate-500 flex items-center gap-1"><Clock size={11} />{fmtDateTime(v.check_in_at)}</span>,
               <div className="inline-flex items-center gap-2">
                 {v.status === 'Pre-registered' && (
@@ -467,7 +492,7 @@ const VisitorManagement: React.FC = () => {
             <Field label="Host">
               <input className={inputClass} list="sec-host-list" value={form.host} onChange={e => setForm(f => ({ ...f, host: e.target.value }))} placeholder="Host or department" />
               <datalist id="sec-host-list">
-                {staff.map(s => <option key={s.id} value={s.name}>{s.role}</option>)}
+                {staff.map(s => <option key={toText(s.id)} value={toText(s.name)}>{toText(s.role)}</option>)}
               </datalist>
             </Field>
           </div>
@@ -497,18 +522,18 @@ const VisitorManagement: React.FC = () => {
       <ModalSystem
         isOpen={!!detail}
         onClose={() => setDetail(null)}
-        title={detail ? `Visitor ${detail.id}` : ''}
-        subtitle={detail ? `${detail.name} · ${detail.visitor_type}` : ''}
+        title={detail ? `Visitor ${toText(detail.id)}` : ''}
+        subtitle={detail ? `${toText(detail.name)} · ${toText(detail.visitor_type)}` : ''}
         variant="info"
         showFooter={false}
       >
         {detail && (
           <div className="space-y-4">
             <div className="flex items-center gap-2 flex-wrap">
-              <Badge tone={TYPE_TONE[detail.visitor_type]}>{detail.visitor_type}</Badge>
-              <Badge tone={STATUS_TONE[detail.status]}>{detail.status}</Badge>
+              <Badge tone={TYPE_TONE[detail.visitor_type] || 'neutral'}>{toText(detail.visitor_type) || '—'}</Badge>
+              <Badge tone={STATUS_TONE[detail.status] || 'neutral'}>{toText(detail.status) || '—'}</Badge>
               <Badge tone={detail.blacklist_status === 'Clear' ? 'success' : 'danger'}>
-                {detail.blacklist_status === 'Clear' ? 'Clear' : detail.blacklist_status}
+                {detail.blacklist_status !== 'Clear' && toText(detail.blacklist_status) ? toText(detail.blacklist_status) : 'Clear'}
               </Badge>
             </div>
 
@@ -518,17 +543,17 @@ const VisitorManagement: React.FC = () => {
                 <IdCard className="w-6 h-6 text-[var(--color-accent-operations)]" />
               </div>
               <div>
-                <p className="font-mono text-lg font-bold text-slate-900 dark:text-white">{detail.badge_number || 'NO BADGE'}</p>
-                <p className="text-xs text-slate-500">{detail.name} · {detail.company || 'Visitor'}</p>
+                <p className="font-mono text-lg font-bold text-slate-900 dark:text-white">{toText(detail.badge_number) || 'NO BADGE'}</p>
+                <p className="text-xs text-slate-500">{toText(detail.name)} · {toText(detail.company) || 'Visitor'}</p>
               </div>
             </div>
 
-            {detail.purpose && <p className="text-sm text-slate-700 dark:text-slate-300">{detail.purpose}</p>}
+            {toText(detail.purpose) && <p className="text-sm text-slate-700 dark:text-slate-300">{toText(detail.purpose)}</p>}
 
             <div className="grid grid-cols-2 gap-4 text-sm">
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Host</p>
-                <p className="font-medium text-slate-900 dark:text-white">{detail.host || '—'}</p>
+                <p className="font-medium text-slate-900 dark:text-white">{toText(detail.host) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Expected Departure</p>
@@ -542,12 +567,12 @@ const VisitorManagement: React.FC = () => {
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Check-out</p>
                 <p className="font-medium text-slate-900 dark:text-white">{fmtDateTime(detail.check_out_at)}</p>
               </div>
-              {(detail.phone || detail.email) && (
+              {(toText(detail.phone) || toText(detail.email)) && (
                 <div className="col-span-2">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Contact</p>
                   <p className="font-medium text-slate-900 dark:text-white flex items-center gap-3">
-                    {detail.phone && <span className="flex items-center gap-1"><Phone size={11} />{detail.phone}</span>}
-                    {detail.email && <span className="flex items-center gap-1"><Mail size={11} />{detail.email}</span>}
+                    {toText(detail.phone) && <span className="flex items-center gap-1"><Phone size={11} />{toText(detail.phone)}</span>}
+                    {toText(detail.email) && <span className="flex items-center gap-1"><Mail size={11} />{toText(detail.email)}</span>}
                   </p>
                 </div>
               )}
@@ -591,7 +616,7 @@ const VisitorManagement: React.FC = () => {
         onClose={() => setDeleteTarget(null)}
         onConfirm={removeVisitor}
         title="Delete Visitor"
-        subtitle={deleteTarget ? `Permanently delete visitor ${deleteTarget.id} (${deleteTarget.name})?` : ''}
+        subtitle={deleteTarget ? `Permanently delete visitor ${toText(deleteTarget.id)} (${toText(deleteTarget.name)})?` : ''}
         variant="confirm"
         loading={actingOn === deleteTarget?.id}
         confirmLabel="Delete"

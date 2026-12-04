@@ -73,6 +73,213 @@ function expiryBucketTone(bucket: string): 'success' | 'warning' | 'danger' | 'i
   return 'success';
 }
 
+// ── Response normalization helpers ─────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'tasks', 'putaway', 'putaway_tasks', 'picking', 'picking_tasks', 'returns', 'quarantine', 'serials', 'lots', 'alerts', 'expiry', 'expiry_alerts', 'stock', 'balances', 'ledger', 'transactions', 'stores', 'locations']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? (s as T) : fallback;
+};
+
+const normalizeItem = (raw: any, i: number): UinvItem => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.item_id) || `item-${i}`,
+    item_name: toText(o.item_name ?? o.name) || `Item ${i + 1}`,
+    item_code: toText(o.item_code ?? o.code),
+    unit_of_measure: toText(o.unit_of_measure ?? o.unit) || 'PCS',
+  } as UinvItem;
+};
+
+const normalizeStore = (raw: any, i: number): UinvStore => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.store_id) || `store-${i}`,
+    store_name: toText(o.store_name ?? o.name),
+    store_code: toText(o.store_code ?? o.code),
+    store_type: toText(o.store_type),
+  } as UinvStore;
+};
+
+const PUTAWAY_STATUSES = ['Pending', 'In Progress', 'Put Away', 'Cancelled'] as const;
+const normalizePutAway = (raw: any, i: number): UinvPutAwayTask => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id) || `putaway-${i}`,
+    putaway_number: toText(o.putaway_number ?? o.number) || `PA-${i + 1}`,
+    item_id: toText(o.item_id),
+    store_id: nullableText(o.store_id),
+    quantity: num(o.quantity),
+    unit: toText(o.unit) || 'PCS',
+    status: pickEnum(o.status, PUTAWAY_STATUSES, 'Pending'),
+    recommended_location: nullableText(o.recommended_location),
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as UinvPutAwayTask;
+};
+
+const PICKING_SOURCES = ['Issue', 'Transfer', 'Reservation', 'Production'] as const;
+const PICK_STRATEGIES = ['FIFO', 'FEFO', 'LIFO', 'Manual'] as const;
+const PICKING_STATUSES = ['Pending', 'Picked', 'Short', 'Cancelled'] as const;
+const normalizePicking = (raw: any, i: number): UinvPickingTask => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id) || `picking-${i}`,
+    picking_number: toText(o.picking_number ?? o.number) || `PK-${i + 1}`,
+    source_type: pickEnum(o.source_type, PICKING_SOURCES, 'Issue'),
+    item_id: toText(o.item_id),
+    store_id: nullableText(o.store_id),
+    quantity: num(o.quantity),
+    unit: toText(o.unit) || 'PCS',
+    pick_strategy: pickEnum(o.pick_strategy, PICK_STRATEGIES, 'FIFO'),
+    status: pickEnum(o.status, PICKING_STATUSES, 'Pending'),
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as UinvPickingTask;
+};
+
+const RETURN_STATUSES = ['Pending', 'Received', 'Inspected', 'Restocked', 'Quarantined', 'Rejected'] as const;
+const RETURN_CONDITIONS = ['Good', 'Damaged', 'Expired'] as const;
+const normalizeReturnLine = (raw: any, i: number): UinvReturn['lines'][number] => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    itemId: toText(o.itemId ?? o.item_id) || `line-${i}`,
+    itemName: toText(o.itemName ?? o.item_name ?? o.name) || `Item ${i + 1}`,
+    quantity: num(o.quantity),
+    unit: toText(o.unit) || 'PCS',
+    condition: pickEnum(o.condition, RETURN_CONDITIONS, 'Good'),
+    reason: toText(o.reason),
+    unitCost: num(o.unitCost ?? o.unit_cost ?? o.cost),
+    value: num(o.value),
+  } as UinvReturn['lines'][number];
+};
+const normalizeReturn = (raw: any, i: number): UinvReturn => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id) || `return-${i}`,
+    return_number: toText(o.return_number ?? o.number) || `RET-${i + 1}`,
+    department: nullableText(o.department),
+    store_id: nullableText(o.store_id),
+    return_date: toText(o.return_date ?? o.created_at),
+    received_by: nullableText(o.received_by),
+    lines: asArray(o.lines).map(normalizeReturnLine),
+    total_value: num(o.total_value),
+    status: pickEnum(o.status, RETURN_STATUSES, 'Pending'),
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as UinvReturn;
+};
+
+const QUARANTINE_SOURCES = ['Receiving', 'Return', 'Damage', 'Inspection', 'Expiry', 'Other'] as const;
+const QUARANTINE_STATUSES = ['Held', 'Released', 'Rejected', 'Disposed', 'Returned to Supplier'] as const;
+const normalizeQuarantine = (raw: any, i: number): UinvQuarantine => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id) || `quarantine-${i}`,
+    quarantine_number: toText(o.quarantine_number ?? o.number) || `QUA-${i + 1}`,
+    item_id: toText(o.item_id),
+    store_id: nullableText(o.store_id),
+    quantity: num(o.quantity),
+    unit: toText(o.unit) || 'PCS',
+    reason: toText(o.reason),
+    source: pickEnum(o.source, QUARANTINE_SOURCES, 'Receiving'),
+    status: pickEnum(o.status, QUARANTINE_STATUSES, 'Held'),
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as UinvQuarantine;
+};
+
+const SERIAL_STATUSES = ['In Stock', 'Issued', 'In Transit', 'Quarantined', 'Damaged', 'Lost', 'Retired'] as const;
+const CONDITIONS = ['New', 'Excellent', 'Good', 'Fair', 'Poor', 'Damaged', 'Unusable'] as const;
+const normalizeSerial = (raw: any, i: number): UinvSerial => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id) || `serial-${i}`,
+    item_id: toText(o.item_id),
+    store_id: nullableText(o.store_id),
+    serial_number: toText(o.serial_number) || `SN-${i + 1}`,
+    status: pickEnum(o.status, SERIAL_STATUSES, 'In Stock'),
+    condition: pickEnum(o.condition, CONDITIONS, 'New'),
+    custodian: nullableText(o.custodian),
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as UinvSerial;
+};
+
+const STOCK_STATUSES = ['Available', 'Reserved', 'Allocated', 'Damaged', 'Quarantined', 'Expired', 'Blocked', 'Under Inspection'] as const;
+const normalizeLot = (raw: any, i: number): UinvLot => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id) || `lot-${i}`,
+    item_id: toText(o.item_id),
+    store_id: nullableText(o.store_id),
+    lot_number: toText(o.lot_number ?? o.number) || `LOT-${i + 1}`,
+    manufacturing_date: nullableText(o.manufacturing_date),
+    expiry_date: nullableText(o.expiry_date),
+    received_date: nullableText(o.received_date),
+    supplier: nullableText(o.supplier),
+    quantity: num(o.quantity),
+    unit_cost: num(o.unit_cost),
+    status: pickEnum(o.status, STOCK_STATUSES, 'Available'),
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as UinvLot;
+};
+
+const EXPIRY_BUCKETS = ['Expired', '7 Days', '14 Days', '30 Days', '60 Days', '90 Days', 'OK'] as const;
+const normalizeExpiryAlert = (raw: any, i: number): UinvExpiryAlert => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    batch_id: toText(o.batch_id ?? o.id) || `batch-${i}`,
+    source: o.source === 'lot' ? 'lot' : 'batch',
+    item_id: toText(o.item_id),
+    item_name: toText(o.item_name ?? o.name) || `Item ${i + 1}`,
+    store_id: nullableText(o.store_id),
+    batch_number: toText(o.batch_number ?? o.lot_number) || '—',
+    expiry_date: toText(o.expiry_date),
+    quantity: num(o.quantity),
+    unit_cost: num(o.unit_cost),
+    status: pickEnum(o.status, STOCK_STATUSES, 'Available'),
+    alert_bucket: pickEnum(o.alert_bucket, EXPIRY_BUCKETS, 'OK'),
+  } as UinvExpiryAlert;
+};
+
 interface StorekeepingModuleProps {
   /** Optional initial sub-tab (used when routed from /erp/inventory/:tab). */
   initialTab?: SubTab;
@@ -128,15 +335,15 @@ const StorekeepingModule: React.FC<StorekeepingModuleProps> = ({ initialTab = 'p
         fetchStores({ propertyId, active: 'true' }),
         fetchItems({ propertyId, active: 'true' }),
       ]);
-      setPutaways(pa);
-      setPicking(pk);
-      setReturns(rt);
-      setQuarantine(qu);
-      setSerials(se);
-      setLots(lo);
-      setExpiry(ex);
-      setStores(st);
-      setItems(it);
+      setPutaways(asArray(pa).map(normalizePutAway));
+      setPicking(asArray(pk).map(normalizePicking));
+      setReturns(asArray(rt).map(normalizeReturn));
+      setQuarantine(asArray(qu).map(normalizeQuarantine));
+      setSerials(asArray(se).map(normalizeSerial));
+      setLots(asArray(lo).map(normalizeLot));
+      setExpiry(asArray(ex).map(normalizeExpiryAlert));
+      setStores(asArray(st).map(normalizeStore));
+      setItems(asArray(it).map(normalizeItem));
     } catch (e: any) {
       setError(e?.message || 'Failed to load storekeeping data');
     } finally {

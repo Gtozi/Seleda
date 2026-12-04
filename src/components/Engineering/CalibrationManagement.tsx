@@ -103,6 +103,68 @@ const CALIBRATED_BY_OPTIONS = [
   'General Maintenance Team',
 ] as const;
 
+// ── API response hardening ───────────────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'calibrations', 'equipment', 'assets', 'requests', 'maintenance']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): any | null => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+const toText = (v: any): string => (v === null || v === undefined ? '' : String(v));
+const nullableText = (v: any): string | null => (v === null || v === undefined || v === '' ? null : toText(v));
+const oneOf = <T extends string>(v: any, options: readonly T[], fallback: T): T =>
+  options.includes(v as T) ? (v as T) : fallback;
+
+function normalizeCalibration(v: any, index = 0): Calibration {
+  const r = asObject(v) ?? {};
+  return {
+    ...r,
+    id: toText(r.id) || `calibration-${index}`,
+    property_id: nullableText(r.property_id),
+    cal_number: toText(r.cal_number),
+    equipment_id: nullableText(r.equipment_id),
+    equipment_name: toText(r.equipment_name),
+    instrument_type: oneOf(r.instrument_type, ALL_TYPES, 'Temperature Sensor'),
+    location: toText(r.location),
+    room_number: nullableText(r.room_number),
+    description: toText(r.description),
+    status: oneOf(r.status, STATUS_FLOW, 'Scheduled'),
+    priority: oneOf(r.priority, ALL_PRIORITIES, 'Normal'),
+    scheduled_date: toText(r.scheduled_date),
+    completed_date: nullableText(r.completed_date),
+    calibrated_by: nullableText(r.calibrated_by),
+    previous_reading: nullableText(r.previous_reading),
+    current_reading: nullableText(r.current_reading),
+    tolerance: nullableText(r.tolerance),
+    deviation: nullableText(r.deviation),
+    next_due_date: nullableText(r.next_due_date),
+    converted_work_order_id: nullableText(r.converted_work_order_id),
+    in_progress_at: nullableText(r.in_progress_at),
+    completed_at: nullableText(r.completed_at),
+    failed_at: nullableText(r.failed_at),
+    created_by: nullableText(r.created_by),
+    created_at: toText(r.created_at),
+    updated_at: toText(r.updated_at),
+  };
+}
+
+const hasCalibrationShape = (o: any): boolean =>
+  'cal_number' in o || ('equipment_name' in o && ('instrument_type' in o || 'location' in o || 'description' in o));
+
+const calibrationPayload = (v: any): any | null => {
+  const obj = asObject(v);
+  if (!obj) return null;
+  for (const key of ['calibration', 'data', 'record', 'result', 'item']) {
+    const nested = asObject(obj[key]);
+    if (nested && hasCalibrationShape(nested)) return nested;
+  }
+  return hasCalibrationShape(obj) ? obj : null;
+};
+
 // ── Field helper ─────────────────────────────────────────────────────────
 
 const inputClass =
@@ -118,16 +180,18 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function fmtDate(s: string | null): string {
-  if (!s) return '';
-  const d = new Date(s);
-  if (isNaN(d.getTime())) return s;
+  const text = toText(s);
+  if (!text) return '';
+  const d = new Date(text);
+  if (isNaN(d.getTime())) return text;
   return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 function fmtDay(s: string | null): string {
-  if (!s) return '';
-  const d = new Date(s);
-  if (isNaN(d.getTime())) return s;
+  const text = toText(s);
+  if (!text) return '';
+  const d = new Date(text);
+  if (isNaN(d.getTime())) return text;
   return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
@@ -202,7 +266,7 @@ const CalibrationManagement: React.FC = () => {
       const data = await fetchCalibrations({
         propertyId: currentPropertyId || undefined,
       });
-      setCalibrations(data);
+      setCalibrations(asArray(data).map(normalizeCalibration));
     } catch (e: any) {
       setError(e?.message || 'Failed to load calibrations');
     } finally {
@@ -246,7 +310,7 @@ const CalibrationManagement: React.FC = () => {
     if (!form.equipmentName.trim() || !form.instrumentType || !form.location.trim() || !form.description.trim() || !form.scheduledDate) return;
     setSubmitting(true);
     try {
-      const created = await createCalibration({
+      const createdResponse = await createCalibration({
         propertyId: currentPropertyId || undefined,
         equipmentId: form.equipmentId.trim() || undefined,
         equipmentName: form.equipmentName.trim(),
@@ -259,6 +323,7 @@ const CalibrationManagement: React.FC = () => {
         calibratedBy: form.calibratedBy.trim() || undefined,
         nextDueDate: form.nextDueDate || undefined,
       });
+      const created = normalizeCalibration(calibrationPayload(createdResponse) ?? createdResponse);
       setCalibrations(prev => [created, ...prev]);
       addNotification(`Calibration ${created.cal_number} scheduled for ${created.equipment_name}.`, 'task', 'Maintenance');
       setShowForm(false);
@@ -277,9 +342,11 @@ const CalibrationManagement: React.FC = () => {
     setActingOn(id);
     setMenuOpen(null);
     try {
-      const { calibration } = await updateCalibration(id, { status });
-      setCalibrations(prev => prev.map(c => (c.id === id ? calibration : c)));
-      addNotification(`Calibration ${calibration.cal_number} → ${status}.`, 'task', 'Maintenance');
+      const response = await updateCalibration(id, { status });
+      const payload = calibrationPayload(response);
+      setCalibrations(prev => prev.map((c, i) => (c.id === id ? normalizeCalibration({ ...c, ...(payload ?? { status }) }, i) : c)));
+      const saved = payload ? normalizeCalibration(payload) : null;
+      addNotification(`Calibration ${saved?.cal_number || id} → ${status}.`, 'task', 'Maintenance');
     } catch (e: any) {
       addNotification(e?.message || `Failed to update status to ${status}`, 'warning', 'Maintenance');
     } finally {
@@ -291,7 +358,7 @@ const CalibrationManagement: React.FC = () => {
     if (!detail) return;
     setSavingDetail(true);
     try {
-      const { calibration } = await updateCalibration(detail.id, {
+      const response = await updateCalibration(detail.id, {
         calibratedBy: detailForm.calibratedBy.trim() || null,
         previousReading: detailForm.previousReading.trim() || null,
         currentReading: detailForm.currentReading.trim() || null,
@@ -300,7 +367,20 @@ const CalibrationManagement: React.FC = () => {
         nextDueDate: detailForm.nextDueDate || null,
         completedDate: detailForm.completedDate || null,
       });
-      setCalibrations(prev => prev.map(c => (c.id === detail.id ? calibration : c)));
+      const payload = calibrationPayload(response);
+      const calibration = normalizeCalibration({
+        ...detail,
+        ...(payload ?? {
+          calibrated_by: detailForm.calibratedBy.trim() || null,
+          previous_reading: detailForm.previousReading.trim() || null,
+          current_reading: detailForm.currentReading.trim() || null,
+          tolerance: detailForm.tolerance.trim() || null,
+          deviation: detailForm.deviation.trim() || null,
+          next_due_date: detailForm.nextDueDate || null,
+          completed_date: detailForm.completedDate || null,
+        }),
+      });
+      setCalibrations(prev => prev.map((c, i) => (c.id === detail.id ? { ...normalizeCalibration({ ...c, ...calibration }, i) } : c)));
       setDetail(calibration);
       setDetailReadOnly(true);
       addNotification(`Calibration ${calibration.cal_number} details updated.`, 'task', 'Maintenance');
@@ -315,14 +395,18 @@ const CalibrationManagement: React.FC = () => {
     if (!convertId) return;
     setConverting(true);
     try {
-      const { calibration, workOrder } = await convertCalibrationToWO(convertId, {
+      const response = await convertCalibrationToWO(convertId, {
         assignedTo: convertForm.assignedTo.trim() || undefined,
         scheduledDate: convertForm.scheduledDate || undefined,
         notes: convertForm.notes.trim() || undefined,
       });
-      setCalibrations(prev => prev.map(c => (c.id === convertId ? calibration : c)));
+      const payload = calibrationPayload(response);
+      const workOrder = asObject(asObject(response)?.workOrder) ?? asObject(response)?.workOrder;
+      const workOrderNumber = toText(asObject(workOrder)?.wo_number || workOrder?.wo_number || 'created');
+      setCalibrations(prev => prev.map((c, i) => (c.id === convertId ? normalizeCalibration({ ...c, ...(payload ?? {}) }, i) : c)));
+      const saved = payload ? normalizeCalibration(payload) : null;
       addNotification(
-        `Calibration ${calibration.cal_number} converted to work order ${workOrder.wo_number}.`,
+        `Calibration ${saved?.cal_number || convertId} converted to work order ${workOrderNumber}.`,
         'task', 'Maintenance'
       );
       setConvertId(null);

@@ -8,9 +8,51 @@ import { rmsGet, rmsRequest } from '../../services/rmsService';
 
 const API = '/api/rms-portal/package-pricing';
 
+// ── Response normalization helpers (malformed/null API safety) ────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'packages', 'promotions', 'coupons', 'recommendations', 'ratePlans', 'seasonalRates', 'weekendRates', 'reports', 'restrictions', 'alerts', 'scenarios', 'optimizationTypes', 'yieldMetrics', 'opportunities', 'parity', 'competitors', 'forecast']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : 0;
+};
+const toTextArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(toText).filter(Boolean);
+  const t = toText(v);
+  return t ? t.split(',').map(s => s.trim()).filter(Boolean) : [];
+};
 
 type PackageType = 'room' | 'dining' | 'spa' | 'conference' | 'wedding' | 'seasonal';
 type Pkg = { id: string; name: string; package_type: PackageType; room_type: string; base_rate: number; package_rate: number; includes: string[]; validity: string; active: boolean; bookings: number; revenue: number };
+
+const PACKAGE_TYPES: PackageType[] = ['room', 'dining', 'spa', 'conference', 'wedding', 'seasonal'];
+const normalizePackage = (p: any, i: number): Pkg => {
+  const o = asObject(p);
+  const t = toText(o.package_type).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `pkg-${i}`,
+    name: toText(o.name),
+    package_type: (PACKAGE_TYPES as string[]).includes(t) ? (t as PackageType) : 'room',
+    room_type: toText(o.room_type),
+    base_rate: num(o.base_rate),
+    package_rate: num(o.package_rate),
+    includes: toTextArray(o.includes),
+    validity: toText(o.validity) || 'All year',
+    active: o.active !== false,
+    bookings: num(o.bookings),
+    revenue: num(o.revenue),
+  } as Pkg;
+};
 
 const packageTypes: { id: PackageType; name: string; icon: React.ElementType }[] = [
   { id: 'room', name: 'Room Packages', icon: Package },
@@ -35,7 +77,7 @@ export default function PackagePricing() {
     setLoading(true); setError(null);
     try {
       const json = await rmsGet(API, { propertyId: currentPropertyId });
-      setPackages(json.packages || []);
+      setPackages(asArray(json?.packages ?? json).map(normalizePackage));
     } catch (e: any) { setError(e.message || 'Failed to load packages'); }
     finally { setLoading(false); }
   }, [currentPropertyId]);
@@ -92,8 +134,8 @@ export default function PackagePricing() {
     <SectionCard title={packageTypes.find(t => t.id === packageType)?.name || 'Packages'} icon={Package} pad="md">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {filtered.map(pkg => {
-          const upsell = Number(pkg.package_rate) - Number(pkg.base_rate);
-          const upsellPercent = Number(pkg.base_rate) > 0 ? Math.round((upsell / Number(pkg.base_rate)) * 100) : 0;
+          const upsell = pkg.package_rate - pkg.base_rate;
+          const upsellPercent = pkg.base_rate > 0 ? Math.round((upsell / pkg.base_rate) * 100) : 0;
           return <div key={pkg.id} onClick={() => setSelectedPackage(pkg.id)} className={`p-4 rounded-lg border-2 cursor-pointer transition-all ${selectedPackage === pkg.id ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20' : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'}`}>
             <div className="flex items-start justify-between mb-3">
               <div className="flex-1"><div className="flex items-center gap-2 mb-1"><h4 className="font-semibold text-slate-900 dark:text-white">{pkg.name}</h4>{pkg.active ? <CheckCircle2 className="w-4 h-4 text-green-500"/> : <XCircle className="w-4 h-4 text-slate-400"/>}</div><p className="text-sm text-slate-600 dark:text-slate-400">{pkg.room_type}</p></div>
@@ -103,7 +145,7 @@ export default function PackagePricing() {
               <div className="flex justify-between text-sm"><span className="text-slate-600 dark:text-slate-400">Package Rate</span><span className="font-medium text-green-600 dark:text-green-400">${pkg.package_rate}</span></div>
               <div className="flex justify-between text-sm"><span className="text-slate-600 dark:text-slate-400">Upsell</span><span className={`font-medium ${upsell > 0 ? 'text-green-600 dark:text-green-400' : 'text-slate-600 dark:text-slate-400'}`}>{upsell >= 0 ? '+' : ''}${upsell} ({upsellPercent}%)</span></div>
             </div>
-            <div className="mb-3"><p className="text-xs text-slate-600 dark:text-slate-400 mb-1">Includes:</p><div className="flex flex-wrap gap-1">{(pkg.includes || []).slice(0, 3).map((item, i) => <span key={i} className="text-xs text-slate-700 dark:text-slate-300">• {item}</span>)}{(pkg.includes || []).length > 3 && <span className="text-xs text-slate-500 dark:text-slate-400">+{pkg.includes.length - 3} more</span>}</div></div>
+            <div className="mb-3"><p className="text-xs text-slate-600 dark:text-slate-400 mb-1">Includes:</p><div className="flex flex-wrap gap-1">{pkg.includes.slice(0, 3).map((item, i) => <span key={i} className="text-xs text-slate-700 dark:text-slate-300">• {item}</span>)}{pkg.includes.length > 3 && <span className="text-xs text-slate-500 dark:text-slate-400">+{pkg.includes.length - 3} more</span>}</div></div>
             <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-slate-700">
               <div className="text-xs text-slate-600 dark:text-slate-400">{pkg.validity}</div>
               <div className="flex items-center gap-1">

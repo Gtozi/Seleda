@@ -75,6 +75,204 @@ function chemTone(ch: UinvChemical): 'success' | 'warning' | 'danger' | 'neutral
   return 'success';
 }
 
+// ── API response hardening helpers ──────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'critical_spares', 'spares', 'compatibility', 'custody', 'sessions', 'logs', 'chemicals', 'temperature', 'assets', 'stores', 'balances', 'ledger', 'transactions']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null || typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const truthy = (v: any): boolean => v === true || v === 'true' || v === 1;
+
+const joinObj = (v: any, keys: string[]): Record<string, any> | undefined => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const out: Record<string, any> = {};
+  for (const k of keys) out[k] = toText(v[k]);
+  return out;
+};
+
+const textArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(toText).filter(Boolean);
+  if (typeof v === 'string') return v.split(',').map(s => s.trim()).filter(Boolean);
+  return [];
+};
+
+const fmtDT = (v: any): string => {
+  const t = toText(v);
+  if (!t) return '—';
+  const d = new Date(t);
+  return isNaN(d.getTime()) ? '—' : d.toLocaleString();
+};
+
+const enumOr = (v: any, allowed: readonly string[], fallback: string): string => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? s : fallback;
+};
+
+const normalizeItem = (x: any, i: number) => {
+  const o = asObject(x);
+  return {
+    ...o,
+    id: toText(o.id) || `item-${i}`,
+    item_code: toText(o.item_code),
+    item_name: toText(o.item_name),
+    unit_of_measure: toText(o.unit_of_measure) || 'PCS',
+    current_stock: o.current_stock == null || o.current_stock === '' ? null : num(o.current_stock),
+  } as UinvItem;
+};
+
+const normalizeAsset = (x: any, i: number) => {
+  const o = asObject(x);
+  return {
+    ...o,
+    id: toText(o.id) || `asset-${i}`,
+    asset_number: toText(o.asset_number),
+    asset_name: toText(o.asset_name),
+    asset_tag: toText(o.asset_tag),
+  } as UinvAsset;
+};
+
+const normalizeStore = (x: any, i: number) => {
+  const o = asObject(x);
+  return {
+    ...o,
+    id: toText(o.id) || `store-${i}`,
+    store_code: toText(o.store_code),
+    store_name: toText(o.store_name),
+    department: toText(o.department) || null,
+  } as UinvStore;
+};
+
+const normalizeCriticalSpare = (x: any, i: number) => {
+  const o = asObject(x);
+  return {
+    ...o,
+    id: toText(o.id) || `cs-${i}`,
+    item_id: toText(o.item_id),
+    criticality: enumOr(o.criticality, ['Critical', 'High', 'Medium', 'Normal'], 'Normal'),
+    min_stock: num(o.min_stock),
+    lead_time_days: num(o.lead_time_days),
+    emergency_availability: toText(o.emergency_availability) || null,
+    compatible_equipment: textArray(o.compatible_equipment),
+    notes: toText(o.notes) || null,
+    item: joinObj(o.item, ['item_name', 'item_code', 'current_stock']),
+  } as UinvCriticalSpare;
+};
+
+const normalizeCompatibility = (x: any, i: number) => {
+  const o = asObject(x);
+  return {
+    ...o,
+    id: toText(o.id) || `ec-${i}`,
+    item_id: toText(o.item_id),
+    asset_id: toText(o.asset_id),
+    compatibility_notes: toText(o.compatibility_notes) || null,
+    is_primary: truthy(o.is_primary),
+    item: joinObj(o.item, ['item_name', 'item_code']),
+    asset: joinObj(o.asset, ['asset_name', 'asset_number']),
+  } as UinvEquipmentCompatibility;
+};
+
+const GUEST_CONDITIONS = ['New', 'Excellent', 'Good', 'Fair', 'Poor', 'Damaged', 'Unusable'];
+const GUEST_STATUSES = ['In Custody', 'Released', 'Transferred', 'Disposed'];
+
+const normalizeGuestCustody = (x: any, i: number) => {
+  const o = asObject(x);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `gc-${i}`,
+    custody_number: toText(o.custody_number),
+    owner_name: toText(o.owner_name),
+    owner_type: toText(o.owner_type) || 'Guest',
+    item_description: toText(o.item_description),
+    quantity: num(o.quantity),
+    received_date: toText(o.received_date),
+    release_date: toText(o.release_date) || null,
+    location: toText(o.location) || null,
+    custodian: toText(o.custodian) || null,
+    condition: enumOr(o.condition, GUEST_CONDITIONS, 'Good'),
+    status: (GUEST_STATUSES as string[]).includes(status) ? status : 'In Custody',
+    release_authorization: toText(o.release_authorization) || null,
+    released_to: toText(o.released_to) || null,
+    notes: toText(o.notes) || null,
+  } as UinvGuestCustody;
+};
+
+const SESSION_FLAGS = ['temperature_checked','security_checked','cold_room_checked','pending_transactions_reviewed','stock_exceptions_reviewed','high_value_secured','receipts_completed','issues_completed','transfers_reviewed','returns_reviewed','expiry_reviewed'] as const;
+
+const normalizeStoreSession = (x: any, i: number) => {
+  const o = asObject(x);
+  const out: Record<string, any> = {
+    ...o,
+    id: toText(o.id) || `ss-${i}`,
+    store_id: toText(o.store_id),
+    session_type: enumOr(o.session_type, ['Opening', 'Closing'], 'Opening'),
+    session_date: toText(o.session_date),
+    performed_by: toText(o.performed_by),
+    temperature_reading: o.temperature_reading == null || o.temperature_reading === '' ? null : num(o.temperature_reading),
+    exceptions: toText(o.exceptions) || null,
+    notes: toText(o.notes) || null,
+    checklist: asArray(o.checklist).map(c => asObject(c)),
+    store: joinObj(o.store, ['store_name', 'store_code']),
+  };
+  for (const k of SESSION_FLAGS) out[k] = truthy(o[k]);
+  return out as UinvStoreSession;
+};
+
+const TEMP_STATUSES = ['OK', 'Exception', 'Critical'];
+
+const normalizeTempLog = (x: any, i: number) => {
+  const o = asObject(x);
+  return {
+    ...o,
+    id: toText(o.id) || `tl-${i}`,
+    store_id: toText(o.store_id),
+    reading_time: toText(o.reading_time ?? o.created_at),
+    actual_temp: o.actual_temp == null || o.actual_temp === '' ? null : num(o.actual_temp),
+    unit: toText(o.unit) || 'C',
+    required_min: o.required_min == null || o.required_min === '' ? null : num(o.required_min),
+    required_max: o.required_max == null || o.required_max === '' ? null : num(o.required_max),
+    status: enumOr(o.status, TEMP_STATUSES, 'OK'),
+    recorded_by: toText(o.recorded_by),
+    corrective_action: toText(o.corrective_action) || null,
+    notes: toText(o.notes) || null,
+    store: joinObj(o.store, ['store_name', 'store_code']),
+  } as UinvTemperatureLog;
+};
+
+const HAZARD_LEVELS = ['Low', 'Medium', 'High', 'Very High'];
+
+const normalizeChemical = (x: any, i: number) => {
+  const o = asObject(x);
+  return {
+    ...o,
+    id: toText(o.id) || `ch-${i}`,
+    item_id: toText(o.item_id),
+    classification: toText(o.classification),
+    hazard_level: enumOr(o.hazard_level, HAZARD_LEVELS, 'Medium') as UinvChemical['hazard_level'],
+    storage_requirement: toText(o.storage_requirement) || null,
+    sds_reference: toText(o.sds_reference) || null,
+    authorized_handlers: textArray(o.authorized_handlers),
+    notes: toText(o.notes) || null,
+    item: joinObj(o.item, ['item_name', 'item_code']),
+  } as UinvChemical;
+};
+
 const AdvancedOperationsModule: React.FC<{ initialTab?: SubTab }> = ({ initialTab = 'critical-spares' }) => {
   const { currentPropertyId, addNotification } = useERP();
   const [activeTab, setActiveTab] = useState<SubTab>(initialTab);
@@ -128,15 +326,15 @@ const AdvancedOperationsModule: React.FC<{ initialTab?: SubTab }> = ({ initialTa
         fetchTemperatureLogs().catch(() => [] as UinvTemperatureLog[]),
         fetchChemicals({ propertyId: p }).catch(() => [] as UinvChemical[]),
       ]);
-      setCriticalSpares(cs);
-      setCompatibility(ec);
-      setGuestCustody(gc);
-      setStoreSessions(ss);
-      setItems(it);
-      setAssets(as);
-      setStores(st);
-      setTempLogs(tl);
-      setChemicals(ch);
+      setCriticalSpares(asArray(cs).map(normalizeCriticalSpare));
+      setCompatibility(asArray(ec).map(normalizeCompatibility));
+      setGuestCustody(asArray(gc).map(normalizeGuestCustody));
+      setStoreSessions(asArray(ss).map(normalizeStoreSession));
+      setItems(asArray(it).map(normalizeItem));
+      setAssets(asArray(as).map(normalizeAsset));
+      setStores(asArray(st).map(normalizeStore));
+      setTempLogs(asArray(tl).map(normalizeTempLog));
+      setChemicals(asArray(ch).map(normalizeChemical));
     } catch (e: any) {
       setError(e?.message || 'Failed to load data');
     } finally {
@@ -146,7 +344,7 @@ const AdvancedOperationsModule: React.FC<{ initialTab?: SubTab }> = ({ initialTa
 
   useEffect(() => { load(); }, [load]);
 
-  const matchSearch = (s: string) => s.toLowerCase().includes(search.toLowerCase());
+  const matchSearch = (s: any) => toText(s).toLowerCase().includes(search.toLowerCase());
 
   const filteredCS = useMemo(() => criticalSpares.filter(cs => {
     const matchesFilter = csFilter === 'All' || cs.criticality === csFilter;
@@ -227,11 +425,11 @@ const AdvancedOperationsModule: React.FC<{ initialTab?: SubTab }> = ({ initialTa
     setSubmitting(true);
     try {
       if (csOpen?.id) {
-        const u = await updateCriticalSpare(csOpen.id, payload);
+        const u = normalizeCriticalSpare(await updateCriticalSpare(csOpen.id, payload), Date.now());
         setCriticalSpares(prev => prev.map(x => x.id === u.id ? u : x));
         addNotification('Critical spare updated', 'success', 'inventory');
       } else {
-        const c = await createCriticalSpare(payload);
+        const c = normalizeCriticalSpare(await createCriticalSpare(payload), Date.now());
         setCriticalSpares(prev => [c, ...prev]);
         addNotification('Critical spare created', 'success', 'inventory');
       }
@@ -256,7 +454,7 @@ const AdvancedOperationsModule: React.FC<{ initialTab?: SubTab }> = ({ initialTa
     if (!payload.item_id || !payload.asset_id) return addNotification('Item and asset are required', 'warning', 'inventory');
     setSubmitting(true);
     try {
-      const c = await createEquipmentCompatibility(payload);
+      const c = normalizeCompatibility(await createEquipmentCompatibility(payload), Date.now());
       setCompatibility(prev => [c, ...prev]);
       addNotification('Compatibility mapping created', 'success', 'inventory');
       setEcOpen(false);
@@ -286,11 +484,11 @@ const AdvancedOperationsModule: React.FC<{ initialTab?: SubTab }> = ({ initialTa
     setSubmitting(true);
     try {
       if (gcOpen?.id) {
-        const u = await updateGuestCustody(gcOpen.id, payload);
+        const u = normalizeGuestCustody(await updateGuestCustody(gcOpen.id, payload), Date.now());
         setGuestCustody(prev => prev.map(x => x.id === u.id ? u : x));
         addNotification('Guest custody updated', 'success', 'inventory');
       } else {
-        const c = await createGuestCustody(payload);
+        const c = normalizeGuestCustody(await createGuestCustody(payload), Date.now());
         setGuestCustody(prev => [c, ...prev]);
         addNotification('Guest custody recorded', 'success', 'inventory');
       }
@@ -308,12 +506,12 @@ const AdvancedOperationsModule: React.FC<{ initialTab?: SubTab }> = ({ initialTa
     const fd = new FormData(e.currentTarget as HTMLFormElement);
     setSubmitting(true);
     try {
-      const u = await updateGuestCustody(gcRelease.id, {
+      const u = normalizeGuestCustody(await updateGuestCustody(gcRelease.id, {
         status: 'Released',
         release_authorization: (fd.get('release_authorization') as string) || null,
         release_date: (fd.get('release_date') as string) || new Date().toISOString().split('T')[0],
         released_to: (fd.get('released_to') as string) || null,
-      });
+      }), Date.now());
       setGuestCustody(prev => prev.map(x => x.id === u.id ? u : x));
       addNotification('Item released to owner', 'success', 'inventory');
       setGcRelease(null);
@@ -360,11 +558,11 @@ const AdvancedOperationsModule: React.FC<{ initialTab?: SubTab }> = ({ initialTa
     setSubmitting(true);
     try {
       if (ssOpen?.id) {
-        const u = await updateStoreSession(ssOpen.id, payload);
+        const u = normalizeStoreSession(await updateStoreSession(ssOpen.id, payload), Date.now());
         setStoreSessions(prev => prev.map(x => x.id === u.id ? u : x));
         addNotification('Store session updated', 'success', 'inventory');
       } else {
-        const c = await createStoreSession(payload);
+        const c = normalizeStoreSession(await createStoreSession(payload), Date.now());
         setStoreSessions(prev => [c, ...prev]);
         addNotification('Store session recorded', 'success', 'inventory');
       }
@@ -657,7 +855,7 @@ const AdvancedOperationsModule: React.FC<{ initialTab?: SubTab }> = ({ initialTa
                 {filteredTemp.map(tl => (
                   <tr key={tl.id} className="hover:bg-gray-50 dark:hover:bg-slate-800/50">
                     <IdentityCell icon={<Building2 size={16} />} soft={statusTone.info.soft} text={statusTone.info.text} name={tl.store?.store_name || tl.store_id || '—'} code={tl.store?.store_code || ''} />
-                    <td className="text-sm text-gray-700 dark:text-slate-300">{tl.reading_time ? new Date(tl.reading_time).toLocaleString() : '—'}</td>
+                    <td className="text-sm text-gray-700 dark:text-slate-300">{fmtDT(tl.reading_time)}</td>
                     <td className="text-sm font-bold text-gray-900 dark:text-white">{tl.actual_temp != null ? `${tl.actual_temp}°${tl.unit || 'C'}` : '—'}</td>
                     <td className="text-sm text-gray-700 dark:text-slate-300">{tl.required_min != null && tl.required_max != null ? `${tl.required_min}–${tl.required_max}` : '—'}</td>
                     <td><Badge tone={tl.status === 'Critical' ? 'danger' : tl.status === 'Exception' ? 'warning' : 'success'}>{tl.status || 'OK'}</Badge></td>

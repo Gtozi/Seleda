@@ -122,6 +122,110 @@ const STAGES: Candidate['stage'][] = [
 
 const DEPARTMENTS_FALLBACK = ['Front Office', 'Housekeeping', 'Food & Beverage', 'Engineering'];
 
+const OPENING_PRIORITIES = ['Low', 'Medium', 'High', 'Emergency'] as const;
+const OPENING_STATUSES = ['Open', 'On Hold', 'Closed', 'Filled'] as const;
+const CANDIDATE_STAGES = ['Application Received', 'Screening', 'Interview', 'Assessment', 'Background Check', 'Offer', 'Hired', 'Rejected'] as const;
+const CANDIDATE_STATUSES = ['Active', 'Hired', 'Rejected', 'Withdrew'] as const;
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const key of ['data', 'items', 'records', 'rows', 'results', 'openings', 'candidates', 'applicants']) {
+      if (Array.isArray(v[key])) return v[key];
+    }
+    for (const key of Object.keys(v)) {
+      if (Array.isArray(v[key])) return v[key];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s === '' ? null : s;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const pickEnum = (v: any, allowed: readonly string[], fallback: string): string => {
+  const s = toText(v).toLowerCase();
+  const match = allowed.find((a) => a.toLowerCase() === s);
+  return match || fallback;
+};
+
+const nestedText = (v: any, ...keys: string[]): string => {
+  const o = asObject(v);
+  for (const key of keys) {
+    const value = o[key];
+    const direct = toText(value);
+    if (direct) return direct;
+    const nested = asObject(value);
+    const name = toText(nested.name ?? nested.label ?? nested.title);
+    if (name) return name;
+  }
+  return '';
+};
+
+const normalizeOpening = (v: any, i = 0): JobOpening => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `opening-${i}`,
+    property_id: toText(o.property_id ?? o.propertyId),
+    title: toText(o.title ?? o.position ?? o.name) || 'Untitled Opening',
+    department: nestedText(o, 'department') || null,
+    position_id: nullableText(o.position_id ?? o.positionId),
+    priority: pickEnum(o.priority, OPENING_PRIORITIES, 'Medium') as JobOpening['priority'],
+    status: pickEnum(o.status, OPENING_STATUSES, 'Open') as JobOpening['status'],
+    description: nullableText(o.description),
+    posted_at: toText(o.posted_at ?? o.postedAt ?? o.created_at ?? o.createdAt),
+    created_at: toText(o.created_at ?? o.createdAt),
+    updated_at: toText(o.updated_at ?? o.updatedAt),
+    applicants: num(o.applicants ?? o.applicant_count ?? o.applications),
+    interviews: num(o.interviews ?? o.interview_count ?? o.interviews_today),
+  } as JobOpening;
+};
+
+const normalizeCandidate = (v: any, i = 0): Candidate => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `candidate-${i}`,
+    property_id: toText(o.property_id ?? o.propertyId),
+    job_opening_id: nullableText(o.job_opening_id ?? o.jobOpeningId),
+    name: toText(o.name ?? o.full_name ?? o.fullName) || 'Unknown Candidate',
+    email: nullableText(o.email),
+    phone: nullableText(o.phone),
+    location: nullableText(o.location),
+    position: nestedText(o, 'position') || nestedText(o.job_opening, 'title', 'name') || null,
+    department: nestedText(o, 'department') || nestedText(o.job_opening, 'department') || null,
+    stage: pickEnum(o.stage, CANDIDATE_STAGES, 'Application Received') as Candidate['stage'],
+    rating: num(o.rating),
+    status: pickEnum(o.status, CANDIDATE_STATUSES, 'Active') as Candidate['status'],
+    applied_date: toText(o.applied_date ?? o.appliedDate ?? o.created_at ?? o.createdAt),
+    created_at: toText(o.created_at ?? o.createdAt),
+    updated_at: toText(o.updated_at ?? o.updatedAt),
+  } as Candidate;
+};
+
+const normalizeStats = (v: any): Stats => {
+  const o = asObject(v);
+  return {
+    activeOpenings: num(o.activeOpenings ?? o.active_openings),
+    totalApplications: num(o.totalApplications ?? o.total_applications),
+    interviewsToday: num(o.interviewsToday ?? o.interviews_today),
+    avgHireCycleDays: num(o.avgHireCycleDays ?? o.avg_hire_cycle_days),
+  };
+};
+
 // ── Auth headers ─────────────────────────────────────────────────────────
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
@@ -155,7 +259,9 @@ function initials(name: string): string {
 }
 
 function timeAgo(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime();
+  const time = new Date(iso).getTime();
+  if (!Number.isFinite(time)) return 'recently';
+  const diff = Date.now() - time;
   const days = Math.floor(diff / (1000 * 60 * 60 * 24));
   if (days <= 0) return 'today';
   if (days === 1) return '1 day ago';
@@ -211,8 +317,8 @@ const RecruitmentFlow = () => {
       const qs = params.toString() ? `?${params.toString()}` : '';
       const res = await fetch(`/api/hr-portal/recruitment/openings/${currentPropertyId}${qs}`, { headers: authHeaders() });
       if (!res.ok) throw new Error(`Failed to load openings (${res.status})`);
-      const data = (await res.json()) as { openings: JobOpening[] };
-      setOpenings(data.openings || []);
+      const data = await res.json();
+      setOpenings(asArray(data).map((o, i) => normalizeOpening(o, i)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load openings');
       addNotification('Failed to load job openings', 'warning', 'HR');
@@ -225,7 +331,7 @@ const RecruitmentFlow = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/recruitment/statistics/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setStats(await res.json());
+      if (res.ok) setStats(normalizeStats(await res.json()));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -234,8 +340,8 @@ const RecruitmentFlow = () => {
     try {
       const res = await fetch(`/api/hr-portal/recruitment/shortlisted/${currentPropertyId}`, { headers: authHeaders() });
       if (res.ok) {
-        const data = (await res.json()) as { candidates: Candidate[] };
-        setShortlisted(data.candidates || []);
+        const data = await res.json();
+        setShortlisted(asArray(data).map((c, i) => normalizeCandidate(c, i)));
       }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
@@ -245,8 +351,8 @@ const RecruitmentFlow = () => {
     try {
       const res = await fetch(`/api/hr-portal/recruitment/candidates/${currentPropertyId}?jobOpeningId=${openingId}`, { headers: authHeaders() });
       if (res.ok) {
-        const data = (await res.json()) as { candidates: Candidate[] };
-        setOpeningCandidates(data.candidates || []);
+        const data = await res.json();
+        setOpeningCandidates(asArray(data).map((c, i) => normalizeCandidate(c, i)));
       }
     } catch (e: any) {
       addNotification('Failed to load applicants', 'warning', 'HR');

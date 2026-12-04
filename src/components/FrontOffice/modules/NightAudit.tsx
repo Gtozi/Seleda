@@ -29,6 +29,58 @@ import {
 import { fetchNightAudit, runNightAudit, type AuditSummary } from '../../../services/nightAuditService';
 import StatCard from '../StatCard';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'history']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const VALID_AUDIT_STATUSES = ['not_started', 'in_progress', 'completed', 'failed'] as const;
+
+const normalizeSummary = (raw: any): AuditSummary | null => {
+  const o = asObject(raw);
+  if (Object.keys(o).length === 0) return null;
+  const status = toText(o.status || o.statusCode).toLowerCase().replace(/\s+/g, '_');
+  return {
+    ...o,
+    date: toText(o.date) || toText(o.audit_date) || new Date().toISOString().slice(0, 10),
+    status: (VALID_AUDIT_STATUSES as readonly string[]).includes(status)
+      ? (status as AuditSummary['status'])
+      : 'not_started',
+    startedAt: o.startedAt ?? o.started_at ?? undefined,
+    completedAt: o.completedAt ?? o.completed_at ?? undefined,
+    totalRooms: num(o.totalRooms ?? o.total_rooms, 0),
+    occupiedRooms: num(o.occupiedRooms ?? o.occupied_rooms, 0),
+    expectedRevenue: num(o.expectedRevenue ?? o.expected_revenue, 0),
+    postedRevenue: num(o.postedRevenue ?? o.posted_revenue, 0),
+    variance: num(o.variance, 0),
+    transactions: num(o.transactions, 0),
+    checkedIn: num(o.checkedIn ?? o.checked_in, 0),
+    checkedOut: num(o.checkedOut ?? o.checked_out, 0),
+    noShows: num(o.noShows ?? o.no_shows, 0),
+    walkIns: num(o.walkIns ?? o.walk_ins, 0),
+  } as AuditSummary;
+};
+
+const safeTime = (v: any): string => {
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString();
+};
+
 type AuditTaskStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped';
 
 interface AuditTask {
@@ -121,9 +173,12 @@ const NightAudit = () => {
     try {
       setLoading(true);
       setError(null);
-      const { summary: newSummary, history } = await fetchNightAudit();
+      const res = await fetchNightAudit() as any;
+      const resObj = asObject(res);
+      const newSummary = normalizeSummary(resObj.summary ?? resObj.audit ?? res);
+      const historyRaw = asArray(resObj.history ?? resObj.audits ?? resObj.records);
       setSummary(newSummary);
-      setAuditHistory(history);
+      setAuditHistory(historyRaw.map((r: any) => normalizeSummary(r)).filter(Boolean) as AuditSummary[]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load night audit');
       console.error(err);
@@ -141,8 +196,9 @@ const NightAudit = () => {
     setAuditRunning(true);
     setError(null);
     try {
-      const data = await runNightAudit();
-      setSummary(data);
+      const res = await runNightAudit() as any;
+      const data = normalizeSummary(asObject(res).summary ?? res) ?? normalizeSummary(res);
+      if (data) setSummary(data);
       setTasks(prev => prev.map(t => ({
         ...t,
         status: 'completed' as const,
@@ -344,10 +400,10 @@ const NightAudit = () => {
                         task.status === 'failed' ? 'bg-rose-100 text-rose-700' :
                         'bg-slate-100 text-slate-600'
                       }`}>
-                        {task.status.replace('_', ' ').toUpperCase()}
+                        {String(task.status || 'pending').replace(/_/g, ' ').toUpperCase()}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-slate-500 text-xs">{task.lastRun ? new Date(task.lastRun).toLocaleTimeString() : '-'}</td>
+                    <td className="px-4 py-3 text-slate-500 text-xs">{task.lastRun ? safeTime(task.lastRun) : '-'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -424,7 +480,7 @@ const NightAudit = () => {
                         record.status === 'failed' ? 'bg-rose-100 text-rose-700' :
                         'bg-amber-100 text-amber-700'
                       }`}>
-                        {record.status.replace('_', ' ').toUpperCase()}
+                        {String(record.status || 'pending').replace(/_/g, ' ').toUpperCase()}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-slate-600">{record.startedAt || '-'}</td>

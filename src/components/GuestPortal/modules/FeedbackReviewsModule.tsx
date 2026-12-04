@@ -46,6 +46,45 @@ const FEEDBACK_TYPES = [
   { id: 'Complaint', name: 'Complaint', icon: <AlertCircle size={20} /> },
 ];
 
+// ── Response-safety helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reservations', 'feedback', 'reviews']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : 0;
+};
+const fmtDate = (v: any): string => {
+  const t = toText(v);
+  const d = new Date(t);
+  return isNaN(d.getTime()) || !t ? '—' : d.toLocaleDateString();
+};
+
+const FEEDBACK_CATEGORIES = FEEDBACK_TYPES.map(t => t.id);
+
+const normalizeReview = (r: any, i: number): Review => {
+  const o = asObject(r);
+  const category = toText(o.category ?? o.feedback_type ?? o.type);
+  const rating = Math.min(5, Math.max(0, Math.round(num(o.rating))));
+  return {
+    ...o,
+    id: toText(o.id) || `review-${i}`,
+    category: FEEDBACK_CATEGORIES.includes(category) ? category : 'Stay',
+    rating,
+    comments: toText(o.comments ?? o.comment ?? o.message),
+    submitted_at: toText(o.submitted_at ?? o.submittedAt ?? o.created_at ?? o.createdAt),
+  } as Review;
+};
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -87,15 +126,16 @@ const FeedbackReviewsModule: React.FC<FeedbackReviewsModuleProps> = ({
         const res = await fetch(`/api/guest-portal/reservations/${encodeURIComponent(guestId)}`, {
           headers: authHeaders(), credentials: 'include',
         });
-        const payload = await res.json().catch(() => ({}));
+        const payload = asObject(await res.json().catch(() => ({})));
         if (res.ok) {
-          const rows: any[] = payload.reservations || [];
+          const rows = asArray(payload.reservations ?? payload.data).map(asObject);
           const today = new Date().toISOString().slice(0, 10);
-          resvId = rows.find(r => r.status === 'CheckedIn')?.id
-            || rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(r.status)
-                && r.checkInDate <= today && r.checkOutDate >= today)[0]?.id
-            || rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(r.status))
-                .sort((a, b) => a.checkInDate.localeCompare(b.checkInDate))[0]?.id;
+          resvId = toText(rows.find(r => r.status === 'CheckedIn')?.id)
+            || toText(rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(toText(r.status))
+                && toText(r.checkInDate ?? r.check_in_date) <= today && toText(r.checkOutDate ?? r.check_out_date) >= today)[0]?.id)
+            || toText(rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(toText(r.status)))
+                .sort((a, b) => toText(a.checkInDate ?? a.check_in_date).localeCompare(toText(b.checkInDate ?? b.check_in_date)))[0]?.id);
+          resvId = resvId || undefined;
         }
       }
       setResolvedReservationId(resvId);
@@ -105,9 +145,9 @@ const FeedbackReviewsModule: React.FC<FeedbackReviewsModuleProps> = ({
         headers: authHeaders(),
         credentials: 'include',
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Failed to load reviews (${res.status})`);
-      setReviews(payload.feedback || []);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Failed to load reviews (${res.status})`);
+      setReviews(asArray(payload.feedback ?? payload.reviews ?? payload.data).map(normalizeReview));
     } catch (e: any) {
       setError(e?.message || 'Failed to load reviews');
     } finally {
@@ -140,8 +180,8 @@ const FeedbackReviewsModule: React.FC<FeedbackReviewsModuleProps> = ({
           comments: comment.trim(),
         }),
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Failed to submit (${res.status})`);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Failed to submit (${res.status})`);
       setShowNewFeedbackModal(false);
       setRating(0);
       setComment('');
@@ -276,7 +316,7 @@ const FeedbackReviewsModule: React.FC<FeedbackReviewsModuleProps> = ({
                       <h4 className="font-medium text-slate-900 dark:text-white">{nameFor(review.category)}</h4>
                       <div className="flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
                         <CheckCircle2 size={12} />
-                        <span>Submitted: {new Date(review.submitted_at || (review as any).created_at).toLocaleDateString()}</span>
+                        <span>Submitted: {fmtDate(review.submitted_at || (review as any).created_at)}</span>
                       </div>
                     </div>
                   </div>

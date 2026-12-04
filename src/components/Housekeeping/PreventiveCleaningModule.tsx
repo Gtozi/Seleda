@@ -86,6 +86,42 @@ const STATUS_TONE: Record<UiStatus, StatusTone> = {
 
 const TYPES: PreventiveType[] = ['Air Filters', 'Furniture Polish', 'Tile Grout', 'Window Cleaning', 'Balcony Cleaning', 'Ceiling Cleaning'];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'tasks']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const normalizeTaskRow = (r: any, i: number): TaskRow => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `task-${i}`,
+    type: toText(o.type),
+    location: toText(o.location ?? o.room ?? o.area),
+    assignedTo: toText(o.assignedTo ?? o.assigned_to ?? o.assignee) || undefined,
+    attendantId: o.attendantId ?? o.attendant_id ?? null,
+    priority: toText(o.priority) || 'Low',
+    dueDate: toText(o.dueDate ?? o.due_date ?? o.scheduled_date),
+    status: toText(o.status),
+    progress: typeof o.progress === 'number' ? o.progress : Number(o.progress) || 0,
+    frequency: toText(o.frequency) || undefined,
+    subtype: toText(o.subtype) || undefined,
+    notes: toText(o.notes ?? o.description) || undefined,
+    lastCleaned: toText(o.lastCleaned ?? o.last_cleaned ?? o.last_done) || undefined,
+    completedAt: toText(o.completedAt ?? o.completed_at) || undefined,
+  } as TaskRow;
+};
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -159,8 +195,8 @@ export default function PreventiveCleaningModule() {
         { headers: authHeaders() }
       );
       if (!res.ok) throw new Error(`Failed to load (${res.status})`);
-      const json = await res.json();
-      setTasks((json.tasks || []).map(toPreventiveTask));
+      const json = await res.json().catch(() => ({}));
+      setTasks(asArray(asObject(json).tasks ?? json).map((r, i) => toPreventiveTask(normalizeTaskRow(r, i))));
     } catch (err) {
       console.error('Error loading preventive tasks:', err);
       addNotification('Failed to load preventive tasks', 'warning', 'Housekeeping');
@@ -192,11 +228,11 @@ export default function PreventiveCleaningModule() {
         headers: authHeaders(true),
       });
       if (!res.ok) throw new Error(`Failed (${res.status})`);
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       addNotification(`Preventive task ${id} advanced.`, 'task', 'Housekeeping');
       // Surface consumption warnings so stock drift is never silent.
-      if (data.consumptionWarnings) {
-        for (const w of data.consumptionWarnings) addNotification(w, 'warning', 'Housekeeping');
+      if (data && data.consumptionWarnings) {
+        for (const w of asArray(data.consumptionWarnings)) addNotification(toText(w), 'warning', 'Housekeeping');
       }
       loadTasks();
     } catch (err) {

@@ -68,6 +68,84 @@ const LOG_DOT: Record<SecAssetLogAction, string> = {
   Note: 'bg-slate-400',
 };
 
+// ── Response hardening helpers ────────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'assets', 'logs', 'staff', 'risks', 'actions', 'incidents', 'alerts', 'visitors', 'patrols', 'cameras', 'keys', 'evidence', 'investigations', 'reports', 'shifts', 'events', 'cases', 'messages', 'requests', 'timeline']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null ? null : typeof v === 'object' ? null : String(v));
+
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const normalizeAsset = (row: any, i: number): SecAsset => {
+  const o = asObject(row);
+  const status = toText(o.status);
+  const assetType = toText(o.asset_type ?? o.assetType);
+  const level = toText(o.security_level ?? o.securityLevel);
+  return {
+    ...o,
+    id: toText(o.id) || `asset-${i}`,
+    name: toText(o.name),
+    asset_type: (ASSET_TYPES as readonly string[]).includes(assetType) ? (assetType as SecAssetType) : 'Other',
+    status: (STATUSES as readonly string[]).includes(status) ? (status as SecAssetStatus) : 'Secured',
+    security_level: (LEVELS as readonly string[]).includes(level) ? (level as SecAssetLevel) : 'Standard',
+    location: nullableText(o.location),
+    estimated_value: numOrNull(o.estimated_value ?? o.estimatedValue),
+    serial_no: nullableText(o.serial_no ?? o.serialNo),
+    custodian: nullableText(o.custodian),
+    protection_measures: nullableText(o.protection_measures ?? o.protectionMeasures),
+    next_check_due: nullableText(o.next_check_due ?? o.nextCheckDue),
+    last_check: nullableText(o.last_check ?? o.lastCheck),
+    notes: nullableText(o.notes),
+  } as SecAsset;
+};
+
+const normalizeAssetDetail = (raw: any): SecAssetDetail | null => {
+  const o = asObject(raw);
+  const a = o.asset ?? o;
+  if (!a || typeof a !== 'object') return null;
+  return {
+    ...o,
+    asset: normalizeAsset(a, 0),
+    logs: asArray(o.logs).map((l: any, i: number) => {
+      const x = asObject(l);
+      const action = toText(x.action ?? x.action_type ?? x.actionType);
+      return {
+        ...x,
+        id: toText(x.id) || `log-${i}`,
+        action: action === 'Registered' || (LOG_ACTIONS as readonly string[]).includes(action)
+          ? action as SecAssetLogAction
+          : 'Note',
+        detail: toText(x.detail),
+        location: nullableText(x.location),
+        actor: nullableText(x.actor),
+        created_at: toText(x.created_at),
+      };
+    }),
+  } as SecAssetDetail;
+};
+
+const normalizeStaffRow = (row: any, i: number): SecStaff => {
+  const o = asObject(row);
+  return { ...o, id: toText(o.id) || `staff-${i}`, name: toText(o.name), role: toText(o.role) } as SecStaff;
+};
+
 // ── UI helpers ───────────────────────────────────────────────────────────
 
 const inputClass =
@@ -109,7 +187,8 @@ function fmtMoney(v: number | null | undefined): string {
 
 function checkOverdue(due: string | null | undefined): boolean {
   if (!due) return false;
-  return new Date(due) < new Date();
+  const t = new Date(due).getTime();
+  return !isNaN(t) && t < Date.now();
 }
 
 function DataTable({ headers, rows, empty, emptyColSpan }: {
@@ -194,8 +273,8 @@ const AssetProtection: React.FC = () => {
         fetchSecAssets(currentPropertyId),
         fetchSecStaff(currentPropertyId),
       ]);
-      setAssets(a);
-      setStaff(s);
+      setAssets(asArray(a).map((x, i) => normalizeAsset(x, i)));
+      setStaff(asArray(s).map((x, i) => normalizeStaffRow(x, i)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load assets');
     } finally {
@@ -206,7 +285,8 @@ const AssetProtection: React.FC = () => {
   const loadDetail = useCallback(async (id: string) => {
     setDetailLoading(true);
     try {
-      setDetail(await fetchSecAsset(id));
+      const detail = normalizeAssetDetail(await fetchSecAsset(id));
+      if (detail) setDetail(detail);
     } catch (e: any) {
       addNotification(e?.message || 'Failed to load asset detail', 'warning', 'Security');
     } finally {
@@ -245,11 +325,11 @@ const AssetProtection: React.FC = () => {
       const matchesType = filterType === 'all' || a.asset_type === filterType;
       const matchesLevel = filterLevel === 'all' || a.security_level === filterLevel;
       const matchesSearch = !q ||
-        a.id.toLowerCase().includes(q) ||
-        a.name.toLowerCase().includes(q) ||
-        (a.location?.toLowerCase().includes(q) ?? false) ||
-        (a.serial_no?.toLowerCase().includes(q) ?? false) ||
-        (a.custodian?.toLowerCase().includes(q) ?? false);
+        toText(a.id).toLowerCase().includes(q) ||
+        toText(a.name).toLowerCase().includes(q) ||
+        toText(a.location).toLowerCase().includes(q) ||
+        toText(a.serial_no).toLowerCase().includes(q) ||
+        toText(a.custodian).toLowerCase().includes(q);
       return matchesStatus && matchesType && matchesLevel && matchesSearch;
     });
   }, [assets, filterStatus, filterType, filterLevel, search]);
@@ -300,13 +380,19 @@ const AssetProtection: React.FC = () => {
       };
       if (editing) {
         const res = await updateSecAsset(editing.id, payload);
-        setAssets(prev => prev.map(a => (a.id === editing.id ? res.asset : a)));
-        if (detail?.asset.id === editing.id) loadDetail(editing.id);
-        addNotification(`Asset ${editing.id} updated`, 'task', 'Security');
+        const updated = res?.asset ? normalizeAsset(res.asset, 0) : null;
+        if (updated) {
+          setAssets(prev => (Array.isArray(prev) ? prev.map(a => (a.id === editing.id ? updated : a)) : prev));
+          if (detail?.asset.id === editing.id) loadDetail(editing.id);
+          addNotification(`Asset ${toText(editing.id)} updated`, 'task', 'Security');
+        }
       } else {
-        const created = await createSecAsset({ propertyId: currentPropertyId, ...payload });
-        setAssets(prev => [created, ...prev]);
-        addNotification(`Asset registered — ${created.id}`, 'task', 'Security');
+        const createdRaw = await createSecAsset({ propertyId: currentPropertyId, ...payload });
+        const created = createdRaw ? normalizeAsset(createdRaw, 0) : null;
+        if (created) {
+          setAssets(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
+          addNotification(`Asset registered — ${toText(created.id)}`, 'task', 'Security');
+        }
       }
       setShowForm(false);
       setEditing(null);
@@ -321,7 +407,8 @@ const AssetProtection: React.FC = () => {
     setActingOn(a.id);
     try {
       const res = await updateSecAsset(a.id, patch);
-      setAssets(prev => prev.map(x => (x.id === a.id ? res.asset : x)));
+      const updated = res?.asset ? normalizeAsset(res.asset, 0) : null;
+      if (updated) setAssets(prev => (Array.isArray(prev) ? prev.map(x => (x.id === a.id ? updated : x)) : prev));
       if (detail?.asset.id === a.id) loadDetail(a.id);
       addNotification(toast || `Asset ${a.id} updated`, 'task', 'Security');
     } catch (e: any) {
@@ -335,9 +422,12 @@ const AssetProtection: React.FC = () => {
     setActingOn(a.id);
     try {
       const res = await checkSecAsset(a.id);
-      setAssets(prev => prev.map(x => (x.id === a.id ? res.asset : x)));
-      if (detail?.asset.id === a.id) loadDetail(a.id);
-      addNotification(`Check logged — ${a.id}, next due ${fmtDate(res.asset.next_check_due)}`, 'task', 'Security');
+      const updated = res?.asset ? normalizeAsset(res.asset, 0) : null;
+      if (updated) {
+        setAssets(prev => (Array.isArray(prev) ? prev.map(x => (x.id === a.id ? updated : x)) : prev));
+        if (detail?.asset.id === a.id) loadDetail(a.id);
+        addNotification(`Check logged — ${toText(a.id)}, next due ${fmtDate(updated.next_check_due)}`, 'task', 'Security');
+      }
     } catch (e: any) {
       addNotification(e?.message || 'Check failed', 'warning', 'Security');
     } finally {
@@ -373,7 +463,7 @@ const AssetProtection: React.FC = () => {
     setActingOn(deleteTarget.id);
     try {
       await deleteSecAsset(deleteTarget.id);
-      setAssets(prev => prev.filter(a => a.id !== deleteTarget.id));
+      setAssets(prev => (Array.isArray(prev) ? prev.filter(a => a.id !== deleteTarget.id) : prev));
       if (detail?.asset.id === deleteTarget.id) setDetail(null);
       addNotification(`Asset ${deleteTarget.id} removed`, 'task', 'Security');
       setDeleteTarget(null);
@@ -467,24 +557,24 @@ const AssetProtection: React.FC = () => {
                   <Gem className={`w-4 h-4 ${['Missing', 'Compromised'].includes(a.status) ? 'text-red-500' : 'text-[var(--color-accent-operations)]'}`} />
                 </div>
                 <div className="min-w-0">
-                  <button onClick={() => openDetail(a)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{a.name}</button>
+                  <button onClick={() => openDetail(a)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{toText(a.name)}</button>
                   <div className="text-[10px] text-slate-400 font-mono">
                     {a.id}{a.location ? ` · ${a.location}` : ''}
                   </div>
                 </div>
               </div>,
-              <Badge tone="neutral">{a.asset_type}</Badge>,
-              <Badge tone={LEVEL_TONE[a.security_level]}>{a.security_level}</Badge>,
+              <Badge tone="neutral">{toText(a.asset_type)}</Badge>,
+              <Badge tone={LEVEL_TONE[a.security_level] || 'neutral'}>{a.security_level}</Badge>,
               <span className="font-mono text-xs font-semibold text-slate-900 dark:text-white">{fmtMoney(a.estimated_value)}</span>,
               <select
                 value={a.status}
-                onChange={e => patchAsset(a, { status: e.target.value as SecAssetStatus }, `Asset ${a.id} → ${e.target.value}`)}
+                onChange={e => patchAsset(a, { status: e.target.value as SecAssetStatus }, `Asset ${toText(a.id)} → ${e.target.value}`)}
                 disabled={actingOn === a.id}
                 className={inlineStatusSelect}
               >
                 {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
               </select>,
-              <span className="text-xs flex items-center gap-1"><User size={11} className="text-slate-400" />{a.custodian || '—'}</span>,
+              <span className="text-xs flex items-center gap-1"><User size={11} className="text-slate-400" />{toText(a.custodian) || '—'}</span>,
               <span className={`text-xs ${checkOverdue(a.next_check_due) ? 'text-red-600 font-semibold' : 'text-slate-500'}`}>
                 {a.next_check_due ? fmtDate(a.next_check_due) : '—'}{checkOverdue(a.next_check_due) ? ' · overdue' : ''}
               </span>,
@@ -508,8 +598,8 @@ const AssetProtection: React.FC = () => {
         isOpen={showForm}
         onClose={() => { setShowForm(false); setEditing(null); }}
         onConfirm={saveAsset}
-        title={editing ? `Edit ${editing.id}` : 'Register Asset'}
-        subtitle={editing ? editing.name : 'Add a high-value asset to the protection register'}
+        title={editing ? `Edit ${toText(editing.id)}` : 'Register Asset'}
+        subtitle={editing ? toText(editing.name) : 'Add a high-value asset to the protection register'}
         variant="form"
         size="lg"
         loading={submitting}
@@ -547,7 +637,7 @@ const AssetProtection: React.FC = () => {
                 placeholder="Select or type custodian"
               />
               <datalist id="sec-asset-custodians">
-                {staff.map(s => <option key={s.id} value={s.name}>{s.role}</option>)}
+                {staff.map(s => <option key={toText(s.id)} value={toText(s.name)}>{toText(s.role)}</option>)}
               </datalist>
             </Field>
             <Field label="Security Level">
@@ -572,8 +662,8 @@ const AssetProtection: React.FC = () => {
       <ModalSystem
         isOpen={!!detail || detailLoading}
         onClose={() => setDetail(null)}
-        title={detail ? `Asset ${detail.asset.id}` : 'Asset Detail'}
-        subtitle={detail ? `${detail.asset.name} · ${detail.asset.asset_type}` : ''}
+        title={detail ? `Asset ${toText(detail.asset.id)}` : 'Asset Detail'}
+        subtitle={detail ? `${toText(detail.asset.name)} · ${toText(detail.asset.asset_type)}` : ''}
         variant="info"
         size="lg"
         showFooter={false}
@@ -583,11 +673,11 @@ const AssetProtection: React.FC = () => {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Status</p>
-                <Badge tone={STATUS_TONE[detail.asset.status]}>{detail.asset.status}</Badge>
+                <Badge tone={STATUS_TONE[detail.asset.status] || 'neutral'}>{detail.asset.status}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Security Level</p>
-                <Badge tone={LEVEL_TONE[detail.asset.security_level]}>{detail.asset.security_level}</Badge>
+                <Badge tone={LEVEL_TONE[detail.asset.security_level] || 'neutral'}>{detail.asset.security_level}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Value</p>
@@ -595,15 +685,15 @@ const AssetProtection: React.FC = () => {
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Serial / Ref</p>
-                <p className="font-mono text-xs text-slate-600 dark:text-slate-300">{detail.asset.serial_no || '—'}</p>
+                <p className="font-mono text-xs text-slate-600 dark:text-slate-300">{toText(detail.asset.serial_no) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Location</p>
-                <p className="text-slate-600 dark:text-slate-300 flex items-center gap-1"><MapPin size={11} />{detail.asset.location || '—'}</p>
+                <p className="text-slate-600 dark:text-slate-300 flex items-center gap-1"><MapPin size={11} />{toText(detail.asset.location) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Custodian</p>
-                <p className="font-medium text-slate-900 dark:text-white flex items-center gap-1"><User size={11} />{detail.asset.custodian || '—'}</p>
+                <p className="font-medium text-slate-900 dark:text-white flex items-center gap-1"><User size={11} />{toText(detail.asset.custodian) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Last Check</p>
@@ -615,13 +705,13 @@ const AssetProtection: React.FC = () => {
                   <CalendarClock size={11} />{fmtDate(detail.asset.next_check_due)}
                 </p>
               </div>
-              {detail.asset.protection_measures && (
+              {toText(detail.asset.protection_measures) && (
                 <div className="col-span-2 sm:col-span-4">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Protection Measures</p>
                   <p className="text-sm text-slate-600 dark:text-slate-300">{detail.asset.protection_measures}</p>
                 </div>
               )}
-              {detail.asset.notes && (
+              {toText(detail.asset.notes) && (
                 <div className="col-span-2 sm:col-span-4">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Notes</p>
                   <p className="text-sm text-slate-600 dark:text-slate-300">{detail.asset.notes}</p>
@@ -689,19 +779,19 @@ const AssetProtection: React.FC = () => {
                 <History className="w-4 h-4 text-[var(--color-accent-operations)]" /> Tracking & Review Trail
               </h4>
               <div className="space-y-0 max-h-64 overflow-y-auto">
-                {detail.logs.map((l, idx) => (
-                  <div key={l.id} className="flex gap-3">
+                {asArray(detail.logs).map((l, idx) => (
+                  <div key={toText(l.id) || idx} className="flex gap-3">
                     <div className="flex flex-col items-center">
-                      <span className={`mt-1.5 inline-block w-2.5 h-2.5 rounded-full shrink-0 ${LOG_DOT[l.action]}`} />
+                      <span className={`mt-1.5 inline-block w-2.5 h-2.5 rounded-full shrink-0 ${LOG_DOT[l.action] || 'bg-slate-400'}`} />
                       {idx < detail.logs.length - 1 && <div className="w-0.5 flex-1 bg-slate-200 dark:bg-slate-700" />}
                     </div>
                     <div className="pb-3 min-w-0 flex-1">
-                      <p className="text-sm text-slate-900 dark:text-white">{l.detail || l.action}</p>
+                      <p className="text-sm text-slate-900 dark:text-white">{toText(l.detail) || toText(l.action)}</p>
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-slate-400 mt-0.5">
-                        <span className="font-bold uppercase">{l.action}</span>
-                        {l.location && <span>· {l.location}</span>}
+                        <span className="font-bold uppercase">{toText(l.action)}</span>
+                        {toText(l.location) && <span>· {toText(l.location)}</span>}
                         <span>· {fmtDateTime(l.created_at)}</span>
-                        {l.actor && <span>· {l.actor}</span>}
+                        {toText(l.actor) && <span>· {toText(l.actor)}</span>}
                       </div>
                     </div>
                   </div>
@@ -719,7 +809,7 @@ const AssetProtection: React.FC = () => {
         onClose={() => setDeleteTarget(null)}
         onConfirm={removeAsset}
         title="Remove Asset"
-        subtitle={deleteTarget ? `Permanently remove asset ${deleteTarget.id} (${deleteTarget.name}) and its tracking log?` : ''}
+        subtitle={deleteTarget ? `Permanently remove asset ${toText(deleteTarget.id)} (${toText(deleteTarget.name)}) and its tracking log?` : ''}
         variant="confirm"
         loading={actingOn === deleteTarget?.id}
         confirmLabel="Remove"

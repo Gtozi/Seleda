@@ -8,6 +8,27 @@ import { rmsGet, rmsRequest } from '../../services/rmsService';
 
 const API = '/api/rms-portal/yield-management';
 
+// ── Response normalization helpers (malformed/null API safety) ────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'optimizationTypes', 'yieldMetrics', 'opportunities', 'scenarios']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : 0;
+};
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t || null;
+};
 
 const ICONS: Record<string, React.ElementType> = { Bed, DollarSign, TrendingUp, BarChart3, Calendar, Zap, Target, Settings, ArrowUpRight, ArrowDownRight };
 
@@ -15,6 +36,56 @@ type OptimizationType = { id: string; code: string; name: string; description: s
 type YieldMetric = { id: string; metric_name: string; current_value: number; target_value: number; trend: 'up' | 'down' };
 type Opportunity = { id: string; opportunity_type: string; room_type: string; suggestion: string; potential_revenue: number; confidence: number; applied: boolean };
 type Scenario = { id: string; name: string; occupancy: number; adr: number; revpar: number; revenue: number; active: boolean };
+
+const normalizeOptimizationType = (o: any, i: number): OptimizationType => {
+  const r = asObject(o);
+  return {
+    ...r,
+    id: toText(r.id) || `opt-${i}`,
+    code: toText(r.code) || `opt-${i}`,
+    name: toText(r.name),
+    description: nullableText(r.description),
+    icon_name: nullableText(r.icon_name),
+    active: !!r.active,
+  } as OptimizationType;
+};
+const normalizeYieldMetric = (m: any, i: number): YieldMetric => {
+  const r = asObject(m);
+  return {
+    ...r,
+    id: toText(r.id) || `metric-${i}`,
+    metric_name: toText(r.metric_name),
+    current_value: num(r.current_value),
+    target_value: num(r.target_value),
+    trend: toText(r.trend).toLowerCase() === 'down' ? 'down' : 'up',
+  } as YieldMetric;
+};
+const normalizeOpportunity = (o: any, i: number): Opportunity => {
+  const r = asObject(o);
+  return {
+    ...r,
+    id: toText(r.id) || `opp-${i}`,
+    opportunity_type: toText(r.opportunity_type) || 'general',
+    room_type: toText(r.room_type),
+    suggestion: toText(r.suggestion),
+    potential_revenue: num(r.potential_revenue),
+    confidence: Math.max(0, Math.min(100, num(r.confidence))),
+    applied: !!r.applied,
+  } as Opportunity;
+};
+const normalizeYieldScenario = (s: any, i: number): Scenario => {
+  const r = asObject(s);
+  return {
+    ...r,
+    id: toText(r.id) || `yscenario-${i}`,
+    name: toText(r.name),
+    occupancy: num(r.occupancy),
+    adr: num(r.adr),
+    revpar: num(r.revpar),
+    revenue: num(r.revenue),
+    active: !!r.active,
+  } as Scenario;
+};
 
 export default function YieldManagement() {
   const { currentPropertyId } = useERP();
@@ -32,7 +103,11 @@ export default function YieldManagement() {
     setLoading(true); setError(null);
     try {
       const json = await rmsGet(API, { propertyId: currentPropertyId });
-      setOptimizationTypes(json.optimizationTypes || []); setYieldMetrics(json.yieldMetrics || []); setOpportunities(json.opportunities || []); setScenarios(json.scenarios || []);
+      const o = asObject(json);
+      setOptimizationTypes(asArray(o.optimizationTypes).map(normalizeOptimizationType));
+      setYieldMetrics(asArray(o.yieldMetrics).map(normalizeYieldMetric));
+      setOpportunities(asArray(o.opportunities).map(normalizeOpportunity));
+      setScenarios(asArray(o.scenarios).map(normalizeYieldScenario));
     } catch (e: any) { setError(e.message || 'Failed to load yield management'); }
     finally { setLoading(false); }
   }, [currentPropertyId]);
@@ -58,7 +133,7 @@ export default function YieldManagement() {
     finally { setBusy(false); }
   };
 
-  const avgGap = useMemo(() => yieldMetrics.length ? Math.round(yieldMetrics.reduce((s, m) => s + ((m.target_value - m.current_value) / m.target_value * 100), 0) / yieldMetrics.length) : 0, [yieldMetrics]);
+  const avgGap = useMemo(() => yieldMetrics.length ? Math.round(yieldMetrics.reduce((s, m) => s + (m.target_value !== 0 ? ((m.target_value - m.current_value) / m.target_value * 100) : 0), 0) / yieldMetrics.length) : 0, [yieldMetrics]);
   const totalPotential = useMemo(() => opportunities.filter(o => !o.applied).reduce((s, o) => s + Number(o.potential_revenue), 0), [opportunities]);
   const activeScenarios = useMemo(() => scenarios.filter(s => s.active).length, [scenarios]);
 
@@ -86,7 +161,7 @@ export default function YieldManagement() {
 
     <SectionCard title="Yield Metrics vs Targets" icon={TrendingUp} pad="md">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        {yieldMetrics.map(m => { const pct = Math.min(100, Math.round((m.current_value / m.target_value) * 100)); const gapPct = Math.round(((m.target_value - m.current_value) / m.target_value) * 100); return <div key={m.id} className="p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50">
+        {yieldMetrics.map(m => { const pct = m.target_value !== 0 ? Math.min(100, Math.max(0, Math.round((m.current_value / m.target_value) * 100))) : 0; const gapPct = m.target_value !== 0 ? Math.round(((m.target_value - m.current_value) / m.target_value) * 100) : 0; return <div key={m.id} className="p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50">
           <div className="flex justify-between mb-2"><h4 className="font-medium text-slate-900 dark:text-white">{m.metric_name}</h4>{m.trend === 'up' ? <ArrowUpRight className="w-4 h-4 text-green-500"/> : <ArrowDownRight className="w-4 h-4 text-red-500"/>}</div>
           <div className="space-y-1"><div className="flex justify-between text-sm"><span className="text-slate-600 dark:text-slate-400">Current</span><span className="font-medium text-slate-900 dark:text-white">{m.current_value}</span></div><div className="flex justify-between text-sm"><span className="text-slate-600 dark:text-slate-400">Target</span><span className="font-medium text-slate-900 dark:text-white">{m.target_value}</span></div><div className="h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden mt-2"><div className="h-full bg-blue-600 rounded-full" style={{ width: `${pct}%` }}/></div><p className="text-xs text-slate-600 dark:text-slate-400 mt-1">{gapPct}% gap to target</p></div>
         </div>; })}

@@ -33,15 +33,119 @@ const api = async (path: string, opts: RequestInit = {}) => {
   return data;
 };
 
+// ── API response hardening helpers ──────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'backups', 'schedules', 'restorations', 'policies', 'datasets', 'jobs', 'exports']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const pickArray = (o: any, ...keys: string[]): any[] => {
+  for (const k of keys) {
+    const v = asArray(o?.[k]);
+    if (v.length) return v;
+  }
+  return asArray(o);
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, d = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : d;
+};
+
+const toTextArray = (v: any): string[] =>
+  asArray(v).map(toText).filter(s => s.length > 0);
+
+const JOB_STATUSES = ['pending', 'queued', 'running', 'in_progress', 'completed', 'success', 'failed', 'error', 'cancelled'] as const;
+const BACKUP_TYPES = ['full', 'incremental', 'schema_only', 'differential'] as const;
+const POLICY_ACTIONS = ['archive', 'delete', 'anonymize'] as const;
+
+const normalizeJob = (j: any, i: number) => {
+  const o = asObject(j);
+  const btype = toText(o.backup_type ?? o.backupType ?? o.type).toLowerCase();
+  const status = toText(o.status).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `job-${i}`,
+    backup_type: (BACKUP_TYPES as readonly string[]).includes(btype) ? btype : (toText(o.backup_type ?? o.backupType) || 'full'),
+    status: (JOB_STATUSES as readonly string[]).includes(status) ? status : 'pending',
+    backup_size_bytes: num(o.backup_size_bytes ?? o.backupSizeBytes ?? o.size_bytes, 0),
+    storage_location: toText(o.storage_location ?? o.storageLocation),
+    storage_path: toText(o.storage_path ?? o.storagePath) || null,
+    initiated_at: toText(o.initiated_at ?? o.initiatedAt ?? o.created_at ?? o.createdAt),
+    completed_at: toText(o.completed_at ?? o.completedAt) || null,
+    error_message: toText(o.error_message ?? o.errorMessage) || null,
+  };
+};
+
+const normalizeSchedule = (s: any, i: number) => {
+  const o = asObject(s);
+  const btype = toText(o.backup_type ?? o.backupType ?? o.type).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `sched-${i}`,
+    schedule_name: toText(o.schedule_name ?? o.scheduleName ?? o.name),
+    backup_type: (BACKUP_TYPES as readonly string[]).includes(btype) ? btype : (toText(o.backup_type ?? o.backupType) || 'full'),
+    cron_schedule: toText(o.cron_schedule ?? o.cronSchedule),
+    retention_days: num(o.retention_days ?? o.retentionDays, 0),
+    storage_location: toText(o.storage_location ?? o.storageLocation),
+    is_active: o.is_active === true || o.is_active === 'true' || o.isActive === true || o.isActive === 'true',
+    next_run_at: toText(o.next_run_at ?? o.nextRunAt) || null,
+  };
+};
+
+const normalizeRestoration = (r: any, i: number) => {
+  const o = asObject(r);
+  const status = toText(o.status).toLowerCase();
+  const job = asObject(o.backup_jobs ?? o.backupJob ?? o.job);
+  return {
+    ...o,
+    id: toText(o.id) || `restore-${i}`,
+    status: (JOB_STATUSES as readonly string[]).includes(status) ? status : 'pending',
+    initiated_at: toText(o.initiated_at ?? o.initiatedAt ?? o.created_at ?? o.createdAt),
+    rows_restored: o.rows_restored ?? o.rowsRestored ?? null,
+    error_message: toText(o.error_message ?? o.errorMessage) || null,
+    backup_jobs: job && Object.keys(job).length ? { ...job, backup_type: toText(job.backup_type ?? job.backupType) || 'backup' } : null,
+  };
+};
+
+const normalizePolicy = (p: any, i: number): RetentionPolicy => {
+  const o = asObject(p);
+  const action = toText(o.action).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `policy-${i}`,
+    table_name: toText(o.table_name ?? o.tableName),
+    retention_days: num(o.retention_days ?? o.retentionDays, 0),
+    action: (POLICY_ACTIONS as readonly string[]).includes(action) ? action : 'archive',
+    enabled: o.enabled === true || o.enabled === 'true',
+    property_id: toText(o.property_id ?? o.propertyId) || null,
+  } as RetentionPolicy;
+};
+
 const fmtBytes = (bytes?: number | null) => {
-  if (bytes == null) return '—';
+  const b = num(bytes, NaN);
+  if (!Number.isFinite(b) || bytes == null) return '—';
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 };
 
-const fmtDate = (v?: string | null) => (v ? new Date(v).toLocaleString() : '—');
+const fmtDate = (v?: string | null) => {
+  if (!v) return '—';
+  const t = new Date(v).getTime();
+  return Number.isFinite(t) ? new Date(t).toLocaleString() : '—';
+};
 
 const statusTone = (s?: string) =>
   s === 'completed' || s === 'success' ? 'success' as const
@@ -113,10 +217,10 @@ function BackupsModule() {
         api('/backup-schedules').catch(() => ({ schedules: [] })),
         api('/backups/restorations').catch(() => ({ restorations: [] })),
       ]);
-      setStats(st.statistics);
-      setJobs(jb.backups || []);
-      setSchedules(sc.schedules || []);
-      setRestorations(rs.restorations || []);
+      setStats(asObject(st?.statistics ?? st));
+      setJobs(pickArray(jb, 'backups', 'jobs', 'data', 'items').map(normalizeJob));
+      setSchedules(pickArray(sc, 'schedules', 'backup_schedules', 'data', 'items').map(normalizeSchedule));
+      setRestorations(pickArray(rs, 'restorations', 'restores', 'data', 'items').map(normalizeRestoration));
     } finally {
       setLoading(false);
     }
@@ -136,7 +240,7 @@ function BackupsModule() {
     { title: 'Successful', value: stats?.successful_backups ?? '—', icon: CheckCircle2, tone: 'success' as const },
     { title: 'Failed', value: stats?.failed_backups ?? '—', icon: XCircle, tone: 'danger' as const },
     { title: 'Storage Used', value: fmtBytes(stats?.total_size_bytes), icon: HardDrive, tone: 'info' as const },
-    { title: 'Last Backup', value: stats?.last_backup_time ? new Date(stats.last_backup_time).toLocaleDateString() : 'Never', icon: Clock, tone: 'warning' as const },
+    { title: 'Last Backup', value: stats?.last_backup_time ? fmtDate(toText(stats.last_backup_time)) : 'Never', icon: Clock, tone: 'warning' as const },
     { title: 'Active Schedules', value: schedules.filter(s => s.is_active).length, icon: Calendar, tone: 'neutral' as const },
   ];
 
@@ -280,7 +384,8 @@ function BackupsModule() {
                     disabled={busy === `dl-${job.id}`}
                     onClick={() => run(`dl-${job.id}`, async () => {
                       const res = await api(`/backups/${job.id}/download`);
-                      window.open(res.url, '_blank');
+                      const url = toText(asObject(res).url ?? asObject(res).downloadUrl);
+                      if (url) window.open(url, '_blank');
                     }, 'Download ready')}
                     className={button.ghost}>
                     {busy === `dl-${job.id}` ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
@@ -315,7 +420,7 @@ function BackupsModule() {
                 </div>
                 <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
                   requested {fmtDate(r.initiated_at)}
-                  {r.rows_restored != null && <> · {r.rows_restored.toLocaleString()} rows restored</>}
+                  {r.rows_restored != null && <> · {num(r.rows_restored).toLocaleString()} rows restored</>}
                 </div>
                 {r.error_message && <div className="text-xs text-rose-500 mt-0.5 truncate">{r.error_message}</div>}
               </div>
@@ -332,7 +437,7 @@ function BackupsModule() {
             const days = prompt('Delete completed backups older than how many days?', '30');
             if (!days) return;
             const res = await api('/backups/cleanup', { method: 'POST', body: JSON.stringify({ retentionDays: Number(days) }) });
-            notify(`Cleanup complete — ${res.deletedCount ?? 0} backup records removed`);
+            notify(`Cleanup complete — ${num(asObject(res).deletedCount ?? asObject(res).deleted, 0)} backup records removed`);
           }, 'Cleanup done')}>
           {busy === 'cleanup' ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />} Cleanup Old Backups
         </button>
@@ -371,7 +476,7 @@ function RetentionModule() {
     setLoading(true);
     try {
       const res = await api('/compliance/retention-policies').catch(() => ({ policies: [] }));
-      setPolicies(res.policies || []);
+      setPolicies(pickArray(res, 'policies', 'data', 'items').map(normalizePolicy));
     } finally { setLoading(false); }
   }, []);
 
@@ -496,7 +601,13 @@ function ExportsModule() {
       setLoading(true);
       try {
         const res = await api('/exports/summary').catch(() => ({ datasets: {} }));
-        setDatasets(res.datasets || {});
+        const raw = asObject(res?.datasets ?? res);
+        const norm: Record<string, ExportDataset> = {};
+        for (const [k, v] of Object.entries(raw)) {
+          const d = asObject(v);
+          norm[k] = { label: toText(d.label) || k, table: toText(d.table), count: num(d.count, 0) };
+        }
+        setDatasets(norm);
       } finally { setLoading(false); }
     })();
   }, []);
@@ -505,18 +616,21 @@ function ExportsModule() {
     setExporting(`${key}-${format}`);
     try {
       const res = await api(`/exports/${key}?limit=20000`);
-      const rows: any[] = res.rows || [];
-      const label = datasets[key]?.label || key;
+      const rows: any[] = pickArray(res, 'rows', 'data', 'records', 'items');
+      const label = toText(datasets[key]?.label) || key;
+      const safeSlug = label.toLowerCase().replace(/[^a-z0-9]+/g, '_') || 'export';
       if (format === 'json') {
-        const blob = new Blob([JSON.stringify({ dataset: label, table: res.table, exportedAt: res.exportedAt, rows }, null, 2)], { type: 'application/json' });
-        triggerDownload(blob, `${label.toLowerCase().replace(/\s+/g, '_')}_export.json`);
+        const blob = new Blob([JSON.stringify({ dataset: label, table: toText(asObject(res).table), exportedAt: toText(asObject(res).exportedAt), rows }, null, 2)], { type: 'application/json' });
+        triggerDownload(blob, `${safeSlug}_export.json`);
       } else {
-        const headers = rows.length ? Object.keys(rows[0]) : [];
-        const csvRows = rows.map(r => headers.map(h => `"${String(r[h] ?? '').replace(/"/g, '""')}"`).join(','));
+        const objRows = rows.map(r => asObject(r));
+        const headers = objRows.length ? Object.keys(objRows[0]) : [];
+        const csvRows = objRows.map(r => headers.map(h => `"${String(r[h] ?? '').replace(/"/g, '""')}"`).join(','));
         const blob = new Blob([[headers.join(','), ...csvRows].join('\n')], { type: 'text/csv' });
-        triggerDownload(blob, `${label.toLowerCase().replace(/\s+/g, '_')}_export.csv`);
+        triggerDownload(blob, `${safeSlug}_export.csv`);
       }
-      notify(res.truncated ? `Exported ${rows.length.toLocaleString()} of ${res.count.toLocaleString()} rows (truncated)` : `Exported ${rows.length.toLocaleString()} rows`, res.truncated ? 'error' : 'success');
+      const totalCount = num(asObject(res).count, rows.length);
+      notify(asObject(res).truncated ? `Exported ${rows.length.toLocaleString()} of ${totalCount.toLocaleString()} rows (truncated)` : `Exported ${rows.length.toLocaleString()} rows`, asObject(res).truncated ? 'error' : 'success');
     } catch (e: any) { notify(e?.message || 'Export failed', 'error'); }
     finally { setExporting(null); }
   };
@@ -534,7 +648,7 @@ function ExportsModule() {
     <div className="space-y-6 animate-fade-in">
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
         {entries.map(([key, ds]) => (
-          <StatCard key={key} title={ds.label} value={ds.count.toLocaleString()} icon={Table2} tone="info" />
+          <StatCard key={key} title={ds.label} value={num(ds.count).toLocaleString()} icon={Table2} tone="info" />
         ))}
         {loading && entries.length === 0 && (
           <div className="col-span-full py-8 text-center text-sm text-gray-400">Loading datasets…</div>
@@ -557,7 +671,7 @@ function ExportsModule() {
             <div key={key} className="p-4 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <span className="text-xs font-bold text-gray-900 dark:text-white">{ds.label}</span>
-                <span className="text-[10px] font-mono text-gray-400 block">{ds.table} · {ds.count.toLocaleString()} records</span>
+                <span className="text-[10px] font-mono text-gray-400 block">{ds.table} · {num(ds.count).toLocaleString()} records</span>
               </div>
               <div className="flex gap-2 shrink-0">
                 <button onClick={() => download(key, 'csv')} disabled={exporting !== null}

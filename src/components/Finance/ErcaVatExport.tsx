@@ -11,6 +11,57 @@ import {
 import { exportErcaVat, type ErcaVatExportResponse, type VatAccount } from '../../services/ercaVatService';
 import { DataTable, Column } from '../Shared/DataTable';
 
+// ── Null-safety helpers (malformed API responses must not crash render) ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'vat_accounts', 'accounts', 'invoices', 'payments', 'transactions']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeVatAccount = (a: any, i: number): VatAccount => {
+  const o = asObject(a);
+  const vatOutput = num(o.vat_output ?? o.vatOutput);
+  const vatInput = num(o.vat_input ?? o.vatInput);
+  return {
+    account_code: toText(o.account_code ?? o.accountCode),
+    account_name: toText(o.account_name ?? o.accountName),
+    vat_output: vatOutput,
+    vat_input: vatInput,
+    net_vat: o.net_vat != null || o.netVat != null ? num(o.net_vat ?? o.netVat) : vatOutput - vatInput,
+  };
+};
+
+const normalizeErcaVatResponse = (data: any): ErcaVatExportResponse => {
+  const o = asObject(data);
+  const summary = asObject(o.summary);
+  return {
+    period: {
+      period_start: toText(asObject(o.period).period_start),
+      period_end: toText(asObject(o.period).period_end),
+    },
+    vat_accounts: asArray(o.vat_accounts ?? o.vatAccounts ?? o.accounts).map(normalizeVatAccount),
+    summary: {
+      total_vat_output: num(summary.total_vat_output ?? summary.totalVatOutput),
+      total_vat_input: num(summary.total_vat_input ?? summary.totalVatInput),
+      total_net_vat: num(summary.total_net_vat ?? summary.totalNetVat),
+    },
+  };
+};
+
 const ErcaVatExport = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -24,7 +75,7 @@ const ErcaVatExport = () => {
     setError(null);
     try {
       const data = await exportErcaVat(periodStart, periodEnd);
-      setVatExport(data);
+      setVatExport(normalizeErcaVatResponse(data));
     } catch (err: any) {
       console.error('Error loading ERCA VAT export:', err);
       setError(err.message || 'Failed to load ERCA VAT export');
@@ -72,8 +123,8 @@ const ErcaVatExport = () => {
               const rows = [
                 ['Account Code', 'Account Name', 'VAT Output', 'VAT Input', 'Net VAT'],
                 ...vatExport.vat_accounts.map((a: VatAccount) => [
-                  a.account_code,
-                  a.account_name,
+                  a.account_code || '—',
+                  a.account_name || '—',
                   a.vat_output.toFixed(2),
                   a.vat_input.toFixed(2),
                   (a.vat_output - a.vat_input).toFixed(2),
@@ -175,7 +226,7 @@ const ErcaVatExport = () => {
                   },
                 ] as Column<VatAccount>[]}
                 data={vatExport.vat_accounts}
-                rowKey={(a) => a.account_code}
+                rowKey={(a, i) => a.account_code || `vat-row-${i}`}
                 sortable
                 filterable
                 filterPlaceholder="Search VAT accounts..."

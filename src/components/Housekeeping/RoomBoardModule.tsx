@@ -125,6 +125,63 @@ function isRoomCondition(value: string): value is RoomCondition {
   return Object.prototype.hasOwnProperty.call(CONDITION_CODE, value);
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'rooms', 'staff', 'priorityQueue', 'priority_queue']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const toTextArray = (v: any): string[] =>
+  asArray(v).map(toText).filter(s => s !== '');
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const normalizeBoardRoom = (r: any, i: number): BoardRoom => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || toText(o.room_id) || `room-${i}`,
+    number: toText(o.number ?? o.room_number ?? o.roomNumber ?? o.name),
+    type: toText(o.type ?? o.room_type ?? o.roomType),
+    floor: num(o.floor ?? o.floor_number ?? o.floorNumber, 0),
+    rate: o.rate ?? o.room_rate ?? o.price ?? '',
+    status: toText(o.status ?? o.canonicalStatus ?? o.canonical_status),
+    canonicalStatus: toText(o.canonicalStatus ?? o.canonical_status ?? o.status),
+    dnd: Boolean(o.dnd ?? o.do_not_disturb ?? o.doNotDisturb ?? (toText(o.status) === 'Do Not Disturb')),
+    lastCleaned: toText(o.lastCleaned ?? o.last_cleaned ?? o.last_cleaned_at) || null,
+    lastInspected: toText(o.lastInspected ?? o.last_inspected ?? o.inspected_at) || null,
+    housekeeperId: toText(o.housekeeperId ?? o.housekeeper_id ?? o.assigned_staff_id) || null,
+    arrival: toText(o.arrival ?? o.arrival_date ?? o.check_in) || null,
+    departure: toText(o.departure ?? o.departure_date ?? o.check_out) || null,
+  } as BoardRoom;
+};
+
+const normalizeBoardStaff = (s: any, i: number): BoardStaff => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `staff-${i}`,
+    name: toText(o.name ?? o.full_name ?? o.staff_name),
+    avatar: toText(o.avatar ?? o.photo ?? o.image) || '',
+    status: toText(o.status),
+    solvedToday: num(o.solvedToday ?? o.solved_today ?? o.tasks_completed, 0),
+    qualityScore: num(o.qualityScore ?? o.quality_score, 0),
+    assignedRooms: toTextArray(o.assignedRooms ?? o.assigned_rooms),
+  } as BoardStaff;
+};
+
 function nowTimeLabel(): string {
   return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
@@ -163,10 +220,12 @@ export default function RoomBoardModule() {
         headers: authHeaders(),
       });
       if (!res.ok) throw new Error(`Failed to load room board (${res.status})`);
-      const data = (await res.json()) as RoomsBoardResponse;
-      setRooms(data.rooms || []);
-      setStaff(data.staff || []);
-      setPriorityQueue(data.priorityQueue || []);
+      const data = await res.json().catch(() => ({}));
+      const obj = asObject(data);
+      const roomsRaw = obj.rooms !== undefined ? obj.rooms : (Array.isArray(data) ? data : null);
+      setRooms(asArray(roomsRaw).map(normalizeBoardRoom));
+      setStaff(asArray(obj.staff).map(normalizeBoardStaff));
+      setPriorityQueue(toTextArray(obj.priorityQueue ?? obj.priority_queue));
     } catch (e: any) {
       setError(e?.message || 'Failed to load room board');
     } finally {

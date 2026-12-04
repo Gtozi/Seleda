@@ -85,6 +85,60 @@ const CATEGORY_ORDER: SecReportCategory[] = ['operational', 'staff', 'compliance
 
 const PERIODS: Period[] = ['Today', 'WTD', 'MTD', 'YTD', 'Custom'];
 
+// ── Response hardening helpers ────────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'inspections', 'hazards', 'staff', 'incidents', 'alerts', 'visitors', 'patrols', 'cameras', 'keys', 'evidence', 'investigations', 'risks', 'reports', 'shifts', 'events', 'cases', 'messages', 'requests', 'timeline', 'logs']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null ? null : typeof v === 'object' ? null : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeSecReport = (row: any, i: number): SecReport => {
+  const o = asObject(row);
+  const category = toText(o.category);
+  const status = toText(o.status);
+  const format = toText(o.format);
+  return {
+    ...o,
+    id: toText(o.id) || `report-${i}`,
+    category: (CATEGORY_ORDER as readonly string[]).includes(category) ? (category as SecReportCategory) : 'operational',
+    name: toText(o.name),
+    description: toText(o.description),
+    last_run: nullableText(o.last_run),
+    status: (ALL_STATUSES as readonly string[]).includes(status) ? (status as SecReportStatus) : 'Ready',
+    format: (ALL_FORMATS as readonly string[]).includes(format) ? (format as SecReportFormat) : 'PDF',
+    frequency: toText(o.frequency) || 'Manual',
+    updated_at: toText(o.updated_at) || undefined,
+  } as SecReport;
+};
+
+const normalizeSecReportStats = (v: any): SecReportStats => {
+  const o = asObject(v);
+  return {
+    total: num(o.total),
+    ready: num(o.ready),
+    scheduled: num(o.scheduled),
+    failed: num(o.failed),
+    byCategory: asObject(o.byCategory) as Record<string, number>,
+  };
+};
+
 function formatLastRun(iso: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -171,8 +225,8 @@ export default function SecurityReports() {
         fetchSecReports(currentPropertyId),
         fetchSecReportStats(currentPropertyId),
       ]);
-      setAllReports(reports);
-      setStats(s);
+      setAllReports(asArray(reports).map((x, idx) => normalizeSecReport(x, idx)));
+      setStats(normalizeSecReportStats(s));
     } catch (e: any) {
       addNotification(e.message || 'Failed to load security reports', 'warning', 'Security');
     } finally {
@@ -189,11 +243,11 @@ export default function SecurityReports() {
     () =>
       allReports
         .slice()
-        .sort((a, b) => a.id.localeCompare(b.id))
+        .sort((a, b) => toText(a.id).localeCompare(toText(b.id)))
         .filter(
           r =>
-            r.name.toLowerCase().includes(search.toLowerCase()) ||
-            r.description.toLowerCase().includes(search.toLowerCase()),
+            toText(r.name).toLowerCase().includes(search.toLowerCase()) ||
+            toText(r.description).toLowerCase().includes(search.toLowerCase()),
         ),
     [allReports, search],
   );
@@ -214,10 +268,10 @@ export default function SecurityReports() {
   // ── Actions ───────────────────────────────────────────────────────
   const runReport = async (r: SecReport) => {
     setRunningId(r.id);
-    setAllReports(prev => prev.map(x => (x.id === r.id ? { ...x, status: 'Generating' } : x)));
+    setAllReports(prev => (Array.isArray(prev) ? prev.map(x => (x.id === r.id ? { ...x, status: 'Generating' as SecReportStatus } : x)) : prev));
     try {
-      const updated = await runSecReport(r.id);
-      setAllReports(prev => prev.map(x => (x.id === r.id ? updated : x)));
+      const updated = normalizeSecReport(await runSecReport(r.id), 0);
+      setAllReports(prev => (Array.isArray(prev) ? prev.map(x => (x.id === r.id ? updated : x)) : [updated]));
       setStats(prev =>
         prev
           ? {
@@ -230,7 +284,7 @@ export default function SecurityReports() {
       );
       addNotification(`${r.name} refreshed`, 'success', 'Security');
     } catch (e: any) {
-      setAllReports(prev => prev.map(x => (x.id === r.id ? { ...x, status: r.status } : x)));
+      setAllReports(prev => (Array.isArray(prev) ? prev.map(x => (x.id === r.id ? { ...x, status: r.status } : x)) : prev));
       addNotification(e.message || `Failed to run ${r.name}`, 'warning', 'Security');
     } finally {
       setRunningId(null);
@@ -240,9 +294,9 @@ export default function SecurityReports() {
   const runAll = async () => {
     setRunningAll(true);
     try {
-      const result = await runAllSecReports(currentPropertyId);
+      const result = asObject(await runAllSecReports(currentPropertyId));
       await fetchAll();
-      addNotification(`${result.refreshed || 0} report(s) queued for refresh`, 'info', 'Security');
+      addNotification(`${num(result.refreshed) || 0} report(s) queued for refresh`, 'info', 'Security');
     } catch (e: any) {
       addNotification(e.message || 'Failed to run all reports', 'warning', 'Security');
     } finally {
@@ -253,11 +307,11 @@ export default function SecurityReports() {
   // ── Download: generate a real file (PDF / Excel / CSV) ────────────
   const buildReportDoc = (r: SecReport): ReportDocument => {
     const section: ReportSection = {
-      title: `${r.name} — ${CATEGORY_LABELS[r.category]} — ${activeLabel}`,
+      title: `${r.name} — ${CATEGORY_LABELS[r.category] || 'Reports'} — ${activeLabel}`,
       columns: ['Field', 'Value'],
       rows: [
         { Field: 'Report ID', Value: taggedId(r.id) },
-        { Field: 'Category', Value: CATEGORY_LABELS[r.category] },
+        { Field: 'Category', Value: CATEGORY_LABELS[r.category] || r.category },
         { Field: 'Description', Value: r.description },
         { Field: 'Status', Value: r.status },
         { Field: 'Format', Value: r.format },
@@ -484,15 +538,15 @@ export default function SecurityReports() {
                               <span className="text-xs font-mono font-semibold px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
                                 {DEPT_TAG}
                               </span>
-                              <span className="text-sm font-mono text-slate-600 dark:text-slate-400">{r.id.replace(/^sec-/, '')}</span>
+                              <span className="text-sm font-mono text-slate-600 dark:text-slate-400">{toText(r.id).replace(/^sec-/, '')}</span>
                             </span>
                           </td>
-                          <td className="px-6 py-3 font-medium text-gray-900 dark:text-white">{r.name}</td>
-                          <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{r.description}</td>
+                          <td className="px-6 py-3 font-medium text-gray-900 dark:text-white">{toText(r.name)}</td>
+                          <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{toText(r.description)}</td>
                           <td className="px-6 py-3 text-slate-600 dark:text-slate-400 whitespace-nowrap">{formatLastRun(r.last_run)}</td>
-                          <td className="px-6 py-3"><Badge tone={FORMAT_TONE[r.format]}>{r.format}</Badge></td>
-                          <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{r.frequency}</td>
-                          <td className="px-6 py-3"><Badge tone={STATUS_TONE[r.status]}>{r.status}</Badge></td>
+                          <td className="px-6 py-3"><Badge tone={FORMAT_TONE[r.format] || 'info'}>{toText(r.format)}</Badge></td>
+                          <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{toText(r.frequency)}</td>
+                          <td className="px-6 py-3"><Badge tone={STATUS_TONE[r.status] || 'neutral'}>{toText(r.status)}</Badge></td>
                           <td className="px-6 py-3 whitespace-nowrap">
                             {period === 'Custom' ? (
                               <span className="text-xs text-slate-500 dark:text-slate-400 font-mono">
@@ -551,8 +605,8 @@ export default function SecurityReports() {
       <ModalSystem
         isOpen={!!viewReport}
         onClose={() => setViewReport(null)}
-        title={viewReport?.name || 'Report'}
-        subtitle={viewReport ? `${taggedId(viewReport.id)} · ${CATEGORY_LABELS[viewReport.category]}` : ''}
+        title={toText(viewReport?.name) || 'Report'}
+        subtitle={viewReport ? `${taggedId(viewReport.id)} · ${CATEGORY_LABELS[viewReport.category] || 'Reports'}` : ''}
         variant="info"
         size="lg"
         showFooter={true}
@@ -594,19 +648,19 @@ export default function SecurityReports() {
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
               <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
                 <div className="text-xs text-slate-500 mb-1">Status</div>
-                <Badge tone={STATUS_TONE[viewReport.status]}>{viewReport.status}</Badge>
+                <Badge tone={STATUS_TONE[viewReport.status] || 'neutral'}>{toText(viewReport.status)}</Badge>
               </div>
               <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
                 <div className="text-xs text-slate-500 mb-1">Format</div>
-                <Badge tone={FORMAT_TONE[viewReport.format]}>{viewReport.format}</Badge>
+                <Badge tone={FORMAT_TONE[viewReport.format] || 'info'}>{toText(viewReport.format)}</Badge>
               </div>
               <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
                 <div className="text-xs text-slate-500 mb-1">Frequency</div>
-                <div className="text-sm font-medium text-slate-700 dark:text-slate-200">{viewReport.frequency}</div>
+                <div className="text-sm font-medium text-slate-700 dark:text-slate-200">{toText(viewReport.frequency)}</div>
               </div>
               <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
                 <div className="text-xs text-slate-500 mb-1">Category</div>
-                <div className="text-sm font-medium text-slate-700 dark:text-slate-200">{CATEGORY_LABELS[viewReport.category]}</div>
+                <div className="text-sm font-medium text-slate-700 dark:text-slate-200">{CATEGORY_LABELS[viewReport.category] || 'Reports'}</div>
               </div>
               <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
                 <div className="text-xs text-slate-500 mb-1">Period</div>
@@ -616,7 +670,7 @@ export default function SecurityReports() {
 
             <div>
               <div className="text-xs text-slate-500 mb-1">Description</div>
-              <p className="text-sm text-slate-700 dark:text-slate-300">{viewReport.description}</p>
+              <p className="text-sm text-slate-700 dark:text-slate-300">{toText(viewReport.description)}</p>
             </div>
 
             {viewReport.updated_at && (
@@ -638,19 +692,19 @@ export default function SecurityReports() {
                     </tr>
                     <tr>
                       <td className="py-2 text-slate-500 font-medium">Category</td>
-                      <td className="py-2 text-slate-700 dark:text-slate-200">{CATEGORY_LABELS[viewReport.category]}</td>
+                      <td className="py-2 text-slate-700 dark:text-slate-200">{CATEGORY_LABELS[viewReport.category] || 'Reports'}</td>
                     </tr>
                     <tr>
                       <td className="py-2 text-slate-500 font-medium">Status</td>
-                      <td className="py-2"><Badge tone={STATUS_TONE[viewReport.status]}>{viewReport.status}</Badge></td>
+                      <td className="py-2"><Badge tone={STATUS_TONE[viewReport.status] || 'neutral'}>{toText(viewReport.status)}</Badge></td>
                     </tr>
                     <tr>
                       <td className="py-2 text-slate-500 font-medium">Format</td>
-                      <td className="py-2"><Badge tone={FORMAT_TONE[viewReport.format]}>{viewReport.format}</Badge></td>
+                      <td className="py-2"><Badge tone={FORMAT_TONE[viewReport.format] || 'info'}>{toText(viewReport.format)}</Badge></td>
                     </tr>
                     <tr>
                       <td className="py-2 text-slate-500 font-medium">Frequency</td>
-                      <td className="py-2 text-slate-700 dark:text-slate-200">{viewReport.frequency}</td>
+                      <td className="py-2 text-slate-700 dark:text-slate-200">{toText(viewReport.frequency)}</td>
                     </tr>
                     <tr>
                       <td className="py-2 text-slate-500 font-medium">Last Run</td>
@@ -721,10 +775,10 @@ export default function SecurityReports() {
                 return (
                   <tr key={r.id} className={changed ? 'bg-amber-50/50 dark:bg-amber-900/10' : ''}>
                     <td className="px-3 py-2">
-                      <div className="font-medium text-slate-700 dark:text-slate-200">{r.name}</div>
+                      <div className="font-medium text-slate-700 dark:text-slate-200">{toText(r.name)}</div>
                       <div className="text-xs text-slate-400 font-mono">{taggedId(r.id)}</div>
                     </td>
-                    <td className="px-3 py-2 text-slate-500">{CATEGORY_LABELS[r.category]}</td>
+                    <td className="px-3 py-2 text-slate-500">{CATEGORY_LABELS[r.category] || 'Reports'}</td>
                     <td className="px-3 py-2">
                       <input
                         type="text"

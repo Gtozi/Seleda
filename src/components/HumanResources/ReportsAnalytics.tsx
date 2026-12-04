@@ -84,6 +84,65 @@ const STATUS_TONE: Record<ReportStatus, 'success' | 'info' | 'warning' | 'danger
   Ready: 'success', Scheduled: 'info', Generating: 'warning', Failed: 'danger',
 };
 
+const REPORT_CATEGORIES = ['hr', 'attendance', 'payroll', 'performance', 'executive'] as const;
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const key of ['data', 'items', 'records', 'rows', 'results', 'reports']) {
+      if (Array.isArray(v[key])) return v[key];
+    }
+    for (const key of Object.keys(v)) {
+      if (Array.isArray(v[key])) return v[key];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s === '' ? null : s;
+};
+
+const bool = (v: any, fallback = false): boolean =>
+  v == null ? fallback : (v === true || v === 'true' || v === 1 || v === '1');
+
+const pickEnum = (v: any, allowed: readonly string[], fallback: string): string => {
+  const s = toText(v).toLowerCase();
+  const match = allowed.find((a) => a.toLowerCase() === s);
+  return match || fallback;
+};
+
+const normalizeReportFormat = (v: any): ReportFormat => {
+  const s = toText(v).toLowerCase();
+  if (s === 'excel' || s === 'xlsx' || s === 'xls') return 'Excel';
+  if (s === 'csv') return 'CSV';
+  return 'PDF';
+};
+
+const normalizeReport = (v: any, i = 0): HRReport => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `report-${i}`,
+    report_type: pickEnum((toText(o.report_type ?? o.reportType).toLowerCase()) || 'hr', REPORT_CATEGORIES, 'hr') as ReportCategory,
+    report_id: toText(o.report_id ?? o.reportId) || `HR-${i + 1}`,
+    name: toText(o.name ?? o.title) || 'Untitled Report',
+    description: nullableText(o.description),
+    category: nullableText(o.category),
+    last_generated: nullableText(o.last_generated ?? o.lastGenerated),
+    generated_by: nullableText(o.generated_by ?? o.generatedBy),
+    format: normalizeReportFormat(o.format),
+    file_url: nullableText(o.file_url ?? o.fileUrl),
+    is_scheduled: bool(o.is_scheduled ?? o.isScheduled),
+  } as HRReport;
+};
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -172,8 +231,11 @@ const ReportsAnalytics = () => {
     try {
       const res = await fetch(`/api/hr-portal/analytics/all/${currentPropertyId}`, { headers: authHeaders() });
       if (!res.ok) throw new Error(`Failed (${res.status})`);
-      const data = (await res.json()) as { reports: HRReport[] };
-      setAllReports((data.reports || []).map((r) => ({ ...r, status: resolveStatus(r) })));
+      const data = await res.json();
+      setAllReports(asArray(data).map((r, i) => {
+        const report = normalizeReport(r, i);
+        return { ...report, status: resolveStatus(report) };
+      }));
     } catch (e: any) {
       addNotification(e.message || 'Failed to load HR reports', 'warning', 'HR');
     } finally {

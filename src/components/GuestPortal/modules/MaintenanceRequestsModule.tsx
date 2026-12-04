@@ -58,6 +58,48 @@ const STATUS_LABEL: Record<string, MaintenanceRequest['status']> = {
   Cancelled: 'Cancelled',
 };
 
+// ── Response-safety helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reservations', 'requests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const fmtDateTime = (v: any): string => {
+  const t = toText(v);
+  const d = new Date(t);
+  return isNaN(d.getTime()) || !t ? '—' : d.toLocaleString();
+};
+
+const MAINT_STATUSES = ['Open', 'In Progress', 'Completed', 'Cancelled'] as const;
+
+const normalizeRequest = (r: any, i: number): MaintenanceRequest => {
+  const o = asObject(r);
+  const desc = toText(o.description ?? o.request_details ?? o.details);
+  const parts = desc.split(' · ');
+  const status = STATUS_LABEL[toText(o.status)] || 'Open';
+  const priority = toText(o.priority ?? o.priority_level);
+  return {
+    ...o,
+    id: toText(o.id ?? o.request_id) || `request-${i}`,
+    request_number: o.request_number == null && o.requestNumber == null ? null : toText(o.request_number ?? o.requestNumber),
+    // Server stores "IssueType · description" in description with
+    // request_type='Maintenance'; split the prefix back out for display.
+    type: parts[0] || toText(o.request_type ?? o.requestType ?? o.type ?? o.issue_type) || 'Maintenance',
+    description: parts.slice(1).join(' · ') || desc,
+    priority: priority || 'Normal',
+    status: (MAINT_STATUSES as readonly string[]).includes(status) ? status : 'Open',
+    submittedAt: toText(o.submitted_at ?? o.submittedAt ?? o.created_at ?? o.createdAt),
+    completedAt: toText(o.completed_at ?? o.completedAt) || undefined,
+  } as MaintenanceRequest;
+};
+
 const MaintenanceRequestsModule: React.FC<MaintenanceRequestsModuleProps> = ({
   reservationId,
   guestId
@@ -92,20 +134,9 @@ const MaintenanceRequestsModule: React.FC<MaintenanceRequestsModuleProps> = ({
       `/api/guest-portal/maintenance/requests/${encodeURIComponent(resvId)}?reservationId=${encodeURIComponent(resvId)}`,
       { headers: authHeaders(), credentials: 'include' }
     );
-    const payload = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(payload.error || `Failed to load requests (${res.status})`);
-    setRequests((payload.requests || []).map((r: any) => ({
-      id: r.id,
-      request_number: r.request_number,
-      // Server stores "IssueType · description" in description with
-      // request_type='Maintenance'; split the prefix back out for display.
-      type: (r.description || '').split(' · ')[0] || r.request_type || 'Maintenance',
-      description: (r.description || '').split(' · ').slice(1).join(' · ') || r.description || '',
-      priority: r.priority || 'Normal',
-      status: STATUS_LABEL[r.status] || 'Open',
-      submittedAt: r.submitted_at || r.created_at,
-      completedAt: r.completed_at || undefined,
-    })));
+    const payload = asObject(await res.json().catch(() => ({})));
+    if (!res.ok) throw new Error(toText(payload.error) || `Failed to load requests (${res.status})`);
+    setRequests(asArray(payload.requests ?? payload.data ?? payload.items).map(normalizeRequest));
   }, []);
 
   const loadData = useCallback(async () => {
@@ -123,16 +154,16 @@ const MaintenanceRequestsModule: React.FC<MaintenanceRequestsModuleProps> = ({
         const res = await fetch(`/api/guest-portal/reservations/${encodeURIComponent(guestId)}`, {
           headers: authHeaders(), credentials: 'include',
         });
-        const payload = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(payload.error || `Failed to resolve stay (${res.status})`);
-        const rows: any[] = payload.reservations || [];
+        const payload = asObject(await res.json().catch(() => ({})));
+        if (!res.ok) throw new Error(toText(payload.error) || `Failed to resolve stay (${res.status})`);
+        const rows = asArray(payload.reservations ?? payload.data).map(asObject);
         const today = new Date().toISOString().slice(0, 10);
         const inHouse = rows.find(r => r.status === 'CheckedIn')
-          || rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(r.status)
-              && r.checkInDate <= today && r.checkOutDate >= today)[0]
-          || rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(r.status))
-              .sort((a, b) => a.checkInDate.localeCompare(b.checkInDate))[0];
-        resvId = inHouse?.id;
+          || rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(toText(r.status))
+              && toText(r.checkInDate ?? r.check_in_date) <= today && toText(r.checkOutDate ?? r.check_out_date) >= today)[0]
+          || rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(toText(r.status)))
+              .sort((a, b) => toText(a.checkInDate ?? a.check_in_date).localeCompare(toText(b.checkInDate ?? b.check_in_date)))[0];
+        resvId = toText(inHouse?.id) || undefined;
       }
 
       if (!resvId) {
@@ -184,8 +215,8 @@ const MaintenanceRequestsModule: React.FC<MaintenanceRequestsModuleProps> = ({
           priority,
         }),
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Request failed (${res.status})`);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Request failed (${res.status})`);
 
       setShowNewRequestModal(false);
       setSelectedType('');
@@ -209,8 +240,8 @@ const MaintenanceRequestsModule: React.FC<MaintenanceRequestsModuleProps> = ({
         credentials: 'include',
         body: JSON.stringify({ reservationId: resolvedReservationId || undefined }),
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Cancel failed (${res.status})`);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Cancel failed (${res.status})`);
       setRequests(prev => prev.map(r =>
         r.id === requestId ? { ...r, status: 'Cancelled' as const } : r
       ));
@@ -328,12 +359,12 @@ const MaintenanceRequestsModule: React.FC<MaintenanceRequestsModuleProps> = ({
                   <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400 flex-wrap">
                     <div className="flex items-center gap-1">
                       <Clock size={12} />
-                      <span>Submitted: {new Date(request.submittedAt).toLocaleString()}</span>
+                      <span>Submitted: {fmtDateTime(request.submittedAt)}</span>
                     </div>
                     {request.completedAt && (
                       <div className="flex items-center gap-1">
                         <CheckCircle2 size={12} />
-                        <span>Completed: {new Date(request.completedAt).toLocaleString()}</span>
+                        <span>Completed: {fmtDateTime(request.completedAt)}</span>
                       </div>
                     )}
                   </div>

@@ -133,6 +133,122 @@ const REQ_STATUS_TONE: Record<GuestRequest['status'], 'warning' | 'info' | 'succ
   Resolved: 'success',
 };
 
+// ── API response normalization helpers ──────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'tables', 'reservations', 'waitlist', 'standards', 'requests', 'guest_requests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const coerceEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const t = toText(v);
+  return (allowed as readonly string[]).includes(t) ? (t as T) : fallback;
+};
+
+const TABLE_STATUSES = ['available', 'occupied', 'reserved', 'dirty', 'out_of_service'] as const;
+const RSV_STATUSES = ['confirmed', 'seated', 'no_show', 'cancelled'] as const;
+const WAIT_STATUSES = ['waiting', 'seated', 'left'] as const;
+const STANDARD_STATUSES = ['Meeting', 'Below', 'Exceeded'] as const;
+const PRIORITIES = ['Low', 'Medium', 'High'] as const;
+const REQ_STATUSES = ['Open', 'In Progress', 'Resolved'] as const;
+
+const normalizeTable = (t: any, i: number): TableInfo => {
+  const o = asObject(t);
+  return {
+    ...o,
+    id: toText(o.id) || `tbl-${i}`,
+    table_number: toText(o.table_number),
+    outlet_id: toText(o.outlet_id),
+    outlet_name: nullableText(o.outlet_name),
+    section: toText(o.section),
+    seats: num(o.seats),
+    shape: toText(o.shape),
+    status: coerceEnum(o.status, TABLE_STATUSES, 'available'),
+    current_order_id: nullableText(o.current_order_id),
+    turn_start_time: nullableText(o.turn_start_time),
+  } as TableInfo;
+};
+
+const normalizeReservation = (r: any, i: number): TableReservation => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `rsv-${i}`,
+    table_id: toText(o.table_id),
+    guest_name: toText(o.guest_name),
+    party_size: num(o.party_size, 1),
+    arrival_time: toText(o.arrival_time),
+    status: coerceEnum(o.status, RSV_STATUSES, 'confirmed'),
+    special_requests: nullableText(o.special_requests),
+  } as TableReservation;
+};
+
+const normalizeWaitlist = (w: any, i: number): WaitlistEntry => {
+  const o = asObject(w);
+  return {
+    ...o,
+    id: toText(o.id) || `wl-${i}`,
+    guest_name: toText(o.guest_name),
+    party_size: num(o.party_size, 1),
+    contact_phone: nullableText(o.contact_phone),
+    estimated_wait_time: num(o.estimated_wait_time),
+    queued_at: nullableText(o.queued_at),
+    seated: !!o.seated,
+    cancelled: !!o.cancelled,
+    status: coerceEnum(o.status, WAIT_STATUSES, 'waiting'),
+  } as WaitlistEntry;
+};
+
+const normalizeStandard = (s: any, i: number): ServiceStandard => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `std-${i}`,
+    name: toText(o.name),
+    target_value: toText(o.target_value),
+    actual_value: toText(o.actual_value),
+    unit: toText(o.unit),
+    status: coerceEnum(o.status, STANDARD_STATUSES, 'Meeting'),
+    outlet_id: nullableText(o.outlet_id),
+    measured_at: toText(o.measured_at),
+  } as ServiceStandard;
+};
+
+const normalizeGuestRequest = (g: any, i: number): GuestRequest => {
+  const o = asObject(g);
+  return {
+    ...o,
+    id: toText(o.id) || `gr-${i}`,
+    guest_name: nullableText(o.guest_name),
+    room_number: nullableText(o.room_number),
+    outlet_id: nullableText(o.outlet_id),
+    outlet_name: nullableText(o.outlet_name),
+    request: toText(o.request),
+    priority: coerceEnum(o.priority, PRIORITIES, 'Medium'),
+    status: coerceEnum(o.status, REQ_STATUSES, 'Open'),
+    logged_at: toText(o.logged_at),
+  } as GuestRequest;
+};
+
 export default function ServiceOperations() {
   const { addNotification } = useERP();
   const [subTab, setSubTab] = useState<SubTab>('outlet-ops');
@@ -164,17 +280,17 @@ export default function ServiceOperations() {
       ]);
       const toArray = async (res: Response) => {
         if (!res.ok || !res.headers.get('content-type')?.includes('json')) return [];
-        const data = await res.json();
-        return Array.isArray(data) ? data : [];
+        const data = await res.json().catch(() => null);
+        return asArray(data);
       };
       const [tablesData, resData, waitData, ssData, grData] = await Promise.all([
         toArray(tablesRes), toArray(resRes), toArray(waitRes), toArray(ssRes), toArray(grRes),
       ]);
-      setTables(tablesData);
-      setTableReservations(resData);
-      setWaitlist(waitData);
-      setServiceStandards(ssData);
-      setGuestRequests(grData);
+      setTables(tablesData.map(normalizeTable));
+      setTableReservations(resData.map(normalizeReservation));
+      setWaitlist(waitData.map(normalizeWaitlist));
+      setServiceStandards(ssData.map(normalizeStandard));
+      setGuestRequests(grData.map(normalizeGuestRequest));
     } catch (err) {
       console.error('Failed to fetch service ops data:', err);
       addNotification('Failed to load service operations data', 'warning', 'F&B');
@@ -191,7 +307,7 @@ export default function ServiceOperations() {
     const safeWait = Array.isArray(waitlist) ? waitlist : [];
     const safeReq = Array.isArray(guestRequests) ? guestRequests : [];
     const occupiedTables = safeTables.filter(t => t.status === 'occupied').length;
-    const occupiedSeats = safeTables.filter(t => t.status === 'occupied').reduce((s, t) => s + (t.seats || 0), 0);
+    const occupiedSeats = safeTables.filter(t => t.status === 'occupied').reduce((s, t) => s + num(t.seats), 0);
     return {
       openTables: occupiedTables,
       totalTables: safeTables.length,
@@ -210,9 +326,9 @@ export default function ServiceOperations() {
     safeTables.forEach(t => {
       if (!t || !t.outlet_id) return;
       if (!outletStats[t.outlet_id]) outletStats[t.outlet_id] = { covers: 0, orders: 0, capacity: 0, status: 'Closed', reservations: 0, name: t.outlet_name || String(t.outlet_id).substring(0, 8) };
-      if (t.status === 'occupied') outletStats[t.outlet_id].covers += t.seats || 0;
+      if (t.status === 'occupied') outletStats[t.outlet_id].covers += num(t.seats);
       if (t.current_order_id) outletStats[t.outlet_id].orders += 1;
-      outletStats[t.outlet_id].capacity += t.seats || 0;
+      outletStats[t.outlet_id].capacity += num(t.seats);
       outletStats[t.outlet_id].status = 'Open';
     });
     safeRes.forEach(r => {
@@ -476,7 +592,7 @@ export default function ServiceOperations() {
           ) : outletOps.length === 0 ? (
             <div className="col-span-full text-center text-slate-500 py-8">No outlet data available</div>
           ) : outletOps.map(o => {
-            const occPct = o.capacity === 999 ? null : Math.round((o.covers / o.capacity) * 100);
+            const occPct = o.capacity > 0 && o.capacity !== 999 ? Math.round((o.covers / o.capacity) * 100) : null;
             return (
               <div key={o.outletId} className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-200 dark:border-slate-700 p-5 card-shadow">
                 <div className="flex items-center justify-between mb-3">
@@ -530,7 +646,7 @@ export default function ServiceOperations() {
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{(t.outlet_name || String(t.outlet_id || '').substring(0, 8)) || '—'}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{t.section}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{t.seats}</td>
-                    <td className="px-6 py-3"><Badge tone={TABLE_STATUS_TONE[t.status]}>{t.status}</Badge></td>
+                    <td className="px-6 py-3"><Badge tone={TABLE_STATUS_TONE[t.status] || 'neutral'}>{t.status}</Badge></td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{t.current_order_id || '—'}</td>
                     <td className="px-6 py-3 text-right">
                       <div className="inline-flex gap-2">
@@ -580,7 +696,7 @@ export default function ServiceOperations() {
                       <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{(r.arrival_time || '').split('T')[0]}</td>
                       <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{(r.arrival_time || '').split('T')[1]?.substring(0, 5) || '—'}</td>
                       <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{r.party_size}</td>
-                      <td className="px-6 py-3"><Badge tone={RSV_STATUS_TONE[r.status]}>{r.status}</Badge></td>
+                      <td className="px-6 py-3"><Badge tone={RSV_STATUS_TONE[r.status] || 'neutral'}>{r.status}</Badge></td>
                       <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{r.special_requests || '—'}</td>
                       <td className="px-6 py-3 text-right">
                         <div className="inline-flex gap-2">
@@ -680,7 +796,7 @@ export default function ServiceOperations() {
                       {s.status === 'Below' && <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400" />}
                       {s.status === 'Exceeded' && <CheckCircle2 className="w-4 h-4 text-green-600 dark:text-green-400" />}
                     </td>
-                    <td className="px-6 py-3"><Badge tone={STANDARD_TONE[s.status]}>{s.status}</Badge></td>
+                    <td className="px-6 py-3"><Badge tone={STANDARD_TONE[s.status] || 'neutral'}>{s.status}</Badge></td>
                     <td className="px-6 py-3 text-right">
                       <div className="inline-flex gap-2">
                         <button onClick={() => setEditingStandard(s)} className="p-1 text-slate-400 hover:text-[var(--color-accent-operations)]" title="Edit standard"><Pencil className="w-4 h-4" /></button>
@@ -723,8 +839,8 @@ export default function ServiceOperations() {
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{g.room_number || '—'}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{g.outlet_name || '—'}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{g.request}</td>
-                    <td className="px-6 py-3"><Badge tone={PRIORITY_TONE[g.priority]}>{g.priority}</Badge></td>
-                    <td className="px-6 py-3"><Badge tone={REQ_STATUS_TONE[g.status]}>{g.status}</Badge></td>
+                    <td className="px-6 py-3"><Badge tone={PRIORITY_TONE[g.priority] || 'neutral'}>{g.priority}</Badge></td>
+                    <td className="px-6 py-3"><Badge tone={REQ_STATUS_TONE[g.status] || 'neutral'}>{g.status}</Badge></td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{g.logged_at ? g.logged_at.split('T')[1]?.substring(0, 5) : '—'}</td>
                     <td className="px-6 py-3 text-right">
                       {g.status !== 'Resolved' && (

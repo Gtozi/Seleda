@@ -78,6 +78,78 @@ const CUSTODY_ACTIONS: SecCustodyAction[] = [
   'Note', 'Transferred', 'Claim Verified', 'Item Found', 'Placed in Storage',
 ];
 
+// ── Response hardening helpers ────────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'cases', 'custody', 'incidents', 'alerts', 'visitors', 'patrols', 'cameras', 'keys', 'evidence', 'investigations', 'risks', 'reports', 'staff', 'shifts', 'events', 'messages', 'requests', 'timeline', 'logs']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null ? null : typeof v === 'object' ? null : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const normalizeCase = (row: any, i: number): SecLostFoundCase => {
+  const o = asObject(row);
+  const status = toText(o.status);
+  const category = toText(o.category);
+  return {
+    ...o,
+    id: toText(o.id) || `lf-${i}`,
+    item_name: toText(o.item_name ?? o.itemName),
+    description: nullableText(o.description),
+    category: (CATEGORIES as readonly string[]).includes(category) ? (category as SecLostFoundCategory) : 'Other',
+    status: (CASE_STATUSES as readonly string[]).includes(status) ? (status as SecLostFoundStatus) : 'Reported',
+    location_lost: nullableText(o.location_lost ?? o.locationLost),
+    location_found: nullableText(o.location_found ?? o.locationFound),
+    storage_location: nullableText(o.storage_location ?? o.storageLocation),
+    reported_by: nullableText(o.reported_by ?? o.reportedBy),
+    reporter_contact: nullableText(o.reporter_contact ?? o.reporterContact),
+    finder_name: nullableText(o.finder_name ?? o.finderName),
+    claimed_by: nullableText(o.claimed_by ?? o.claimedBy),
+    estimated_value: (() => { const n = num(o.estimated_value, NaN); return Number.isFinite(n) ? n : null; })(),
+    reported_at: nullableText(o.reported_at ?? o.reportedAt),
+    returned_at: nullableText(o.returned_at ?? o.returnedAt),
+  } as SecLostFoundCase;
+};
+
+const normalizeLostFoundDetail = (raw: any): SecLostFoundDetail | null => {
+  const o = asObject(raw);
+  const c = o.case ?? o;
+  if (!c || typeof c !== 'object') return null;
+  return {
+    ...o,
+    case: normalizeCase(c, 0),
+    custody: asArray(o.custody).map((e: any, i: number) => {
+      const ev = asObject(e);
+      return {
+        ...ev,
+        id: toText(ev.id) || `custody-${i}`,
+        action: toText(ev.action),
+        from_person: nullableText(ev.from_person ?? ev.fromPerson),
+        to_person: nullableText(ev.to_person ?? ev.toPerson),
+        location: nullableText(ev.location),
+        note: nullableText(ev.note),
+        actor: nullableText(ev.actor),
+        created_at: toText(ev.created_at),
+      };
+    }),
+  } as SecLostFoundDetail;
+};
+
 // ── UI helpers ───────────────────────────────────────────────────────────
 
 const inputClass =
@@ -106,7 +178,7 @@ function fmtDateTime(iso: string | null | undefined): string {
 }
 
 function fmtValue(v: number | null | undefined): string {
-  if (v == null) return '—';
+  if (v == null || !Number.isFinite(Number(v))) return '—';
   return `$${Number(v).toFixed(0)}`;
 }
 
@@ -187,7 +259,7 @@ const LostFoundOversight: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setCases(await fetchSecLostFound(currentPropertyId));
+      setCases(asArray(await fetchSecLostFound(currentPropertyId)).map((r, i) => normalizeCase(r, i)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load cases');
     } finally {
@@ -198,7 +270,8 @@ const LostFoundOversight: React.FC = () => {
   const loadDetail = useCallback(async (id: string) => {
     setDetailLoading(true);
     try {
-      setDetail(await fetchSecLostFoundCase(id));
+      const detail = normalizeLostFoundDetail(await fetchSecLostFoundCase(id));
+      if (detail) setDetail(detail);
     } catch (e: any) {
       addNotification(e?.message || 'Failed to load case detail', 'warning', 'Security');
     } finally {
@@ -240,11 +313,11 @@ const LostFoundOversight: React.FC = () => {
       const matchesStatus = filterStatus === 'all' || c.status === filterStatus;
       const matchesCategory = filterCategory === 'all' || c.category === filterCategory;
       const matchesSearch = !q ||
-        c.id.toLowerCase().includes(q) ||
-        c.item_name.toLowerCase().includes(q) ||
-        (c.description?.toLowerCase().includes(q) ?? false) ||
-        (c.reported_by?.toLowerCase().includes(q) ?? false) ||
-        (c.finder_name?.toLowerCase().includes(q) ?? false);
+        toText(c.id).toLowerCase().includes(q) ||
+        toText(c.item_name).toLowerCase().includes(q) ||
+        toText(c.description).toLowerCase().includes(q) ||
+        toText(c.reported_by).toLowerCase().includes(q) ||
+        toText(c.finder_name).toLowerCase().includes(q);
       return matchesStatus && matchesCategory && matchesSearch;
     });
   }, [cases, filterStatus, filterCategory, search]);
@@ -260,48 +333,54 @@ const LostFoundOversight: React.FC = () => {
   const openEdit = (c: SecLostFoundCase) => {
     setEditing(c);
     setForm({
-      itemName: c.item_name,
-      description: c.description || '',
-      category: c.category,
-      locationLost: c.location_lost || '',
-      locationFound: c.location_found || '',
-      storageLocation: c.storage_location || '',
-      reportedBy: c.reported_by || '',
-      reporterContact: c.reporter_contact || '',
-      finderName: c.finder_name || '',
-      estimatedValue: c.estimated_value != null ? String(c.estimated_value) : '',
+      itemName: toText(c.item_name),
+      description: toText(c.description),
+      category: (CATEGORIES as readonly string[]).includes(toText(c.category)) ? c.category : 'Other',
+      locationLost: toText(c.location_lost),
+      locationFound: toText(c.location_found),
+      storageLocation: toText(c.storage_location),
+      reportedBy: toText(c.reported_by),
+      reporterContact: toText(c.reporter_contact),
+      finderName: toText(c.finder_name),
+      estimatedValue: c.estimated_value != null && Number.isFinite(Number(c.estimated_value)) ? String(c.estimated_value) : '',
     });
     setShowForm(true);
   };
 
   const saveCase = async () => {
-    if (!form.itemName.trim()) {
+    if (!toText(form.itemName).trim()) {
       addNotification('Item name is required', 'warning', 'Security');
       return;
     }
     setSubmitting(true);
     try {
       const payload = {
-        itemName: form.itemName.trim(),
-        description: form.description || null,
+        itemName: toText(form.itemName).trim(),
+        description: toText(form.description) || null,
         category: form.category,
-        locationLost: form.locationLost || null,
-        locationFound: form.locationFound || null,
-        storageLocation: form.storageLocation || null,
-        reportedBy: form.reportedBy || null,
-        reporterContact: form.reporterContact || null,
-        finderName: form.finderName || null,
-        estimatedValue: form.estimatedValue ? parseFloat(form.estimatedValue) : null,
+        locationLost: toText(form.locationLost) || null,
+        locationFound: toText(form.locationFound) || null,
+        storageLocation: toText(form.storageLocation) || null,
+        reportedBy: toText(form.reportedBy) || null,
+        reporterContact: toText(form.reporterContact) || null,
+        finderName: toText(form.finderName) || null,
+        estimatedValue: form.estimatedValue && Number.isFinite(parseFloat(form.estimatedValue)) ? parseFloat(form.estimatedValue) : null,
       };
       if (editing) {
         const res = await updateSecLostFoundCase(editing.id, payload);
-        setCases(prev => prev.map(c => (c.id === editing.id ? res.case : c)));
-        if (detail?.case.id === editing.id) loadDetail(editing.id);
+        const updated = res?.case ? normalizeCase(res.case, 0) : null;
+        if (updated) {
+          setCases(prev => (Array.isArray(prev) ? prev.map(c => (c.id === editing.id ? updated : c)) : prev));
+          if (detail?.case.id === editing.id) loadDetail(editing.id);
+        }
         addNotification(`Case ${editing.id} updated`, 'task', 'Security');
       } else {
-        const created = await createSecLostFoundCase({ propertyId: currentPropertyId, ...payload });
-        setCases(prev => [created, ...prev]);
-        addNotification(`Case ${created.id} opened for "${created.item_name}"`, 'task', 'Security');
+        const createdRaw = await createSecLostFoundCase({ propertyId: currentPropertyId, ...payload });
+        const created = createdRaw ? normalizeCase(createdRaw, 0) : null;
+        if (created) {
+          setCases(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
+          addNotification(`Case ${created.id} opened for "${created.item_name}"`, 'task', 'Security');
+        }
       }
       setShowForm(false);
       setEditing(null);
@@ -317,7 +396,8 @@ const LostFoundOversight: React.FC = () => {
     setActingOn(c.id);
     try {
       const res = await updateSecLostFoundCase(c.id, patch);
-      setCases(prev => prev.map(x => (x.id === c.id ? res.case : x)));
+      const updated = res?.case ? normalizeCase(res.case, 0) : null;
+      if (updated) setCases(prev => (Array.isArray(prev) ? prev.map(x => (x.id === c.id ? updated : x)) : prev));
       if (detail?.case.id === c.id) loadDetail(c.id);
       addNotification(toast || `Case ${c.id} updated`, 'task', 'Security');
     } catch (e: any) {
@@ -329,7 +409,7 @@ const LostFoundOversight: React.FC = () => {
 
   const submitCustody = async () => {
     if (!detail) return;
-    if (!custodyNote.trim() && custodyAction === 'Note') {
+    if (!toText(custodyNote).trim() && custodyAction === 'Note') {
       addNotification('Enter a note for the custody log', 'warning', 'Security');
       return;
     }
@@ -337,8 +417,8 @@ const LostFoundOversight: React.FC = () => {
     try {
       await addSecCustodyEntry(detail.case.id, {
         action: custodyAction,
-        location: custodyLocation || null,
-        note: custodyNote || null,
+        location: toText(custodyLocation) || null,
+        note: toText(custodyNote) || null,
       });
       await loadDetail(detail.case.id);
       setCustodyNote('');
@@ -445,16 +525,16 @@ const LostFoundOversight: React.FC = () => {
                     <Icon className="w-4 h-4 text-[var(--color-accent-operations)]" />
                   </div>
                   <div className="min-w-0">
-                    <button onClick={() => openDetail(c)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{c.item_name}</button>
-                    <div className="text-[10px] text-slate-400 font-mono">{c.id}</div>
+                    <button onClick={() => openDetail(c)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{toText(c.item_name) || '—'}</button>
+                    <div className="text-[10px] text-slate-400 font-mono">{toText(c.id)}</div>
                   </div>
                 </div>,
-                <Badge tone="neutral">{c.category}</Badge>,
-                <span className="flex items-center gap-1 text-xs"><MapPin size={11} className="text-slate-400" />{c.location_found || c.location_lost || '—'}</span>,
-                <span className="text-xs">{c.reported_by || c.finder_name || '—'}</span>,
+                <Badge tone="neutral">{toText(c.category) || '—'}</Badge>,
+                <span className="flex items-center gap-1 text-xs"><MapPin size={11} className="text-slate-400" />{toText(c.location_found) || toText(c.location_lost) || '—'}</span>,
+                <span className="text-xs">{toText(c.reported_by) || toText(c.finder_name) || '—'}</span>,
                 <select
                   value={c.status}
-                  onChange={e => patchCase(c, { status: e.target.value as SecLostFoundStatus }, `Case ${c.id} → ${e.target.value}`)}
+                  onChange={e => patchCase(c, { status: e.target.value as SecLostFoundStatus }, `Case ${toText(c.id)} → ${e.target.value}`)}
                   disabled={actingOn === c.id}
                   className={inlineStatusSelect}
                 >
@@ -482,8 +562,8 @@ const LostFoundOversight: React.FC = () => {
         isOpen={showForm}
         onClose={() => { setShowForm(false); setEditing(null); }}
         onConfirm={saveCase}
-        title={editing ? `Edit Case ${editing.id}` : 'New Lost & Found Case'}
-        subtitle={editing ? editing.item_name : 'Register a lost report or found item'}
+        title={editing ? `Edit Case ${toText(editing.id)}` : 'New Lost & Found Case'}
+        subtitle={editing ? toText(editing.item_name) : 'Register a lost report or found item'}
         variant="form"
         loading={submitting}
         confirmLabel={editing ? 'Save Changes' : 'Open Case'}
@@ -534,8 +614,8 @@ const LostFoundOversight: React.FC = () => {
       <ModalSystem
         isOpen={!!detail || detailLoading}
         onClose={() => setDetail(null)}
-        title={detail ? `Case ${detail.case.id}` : 'Case Detail'}
-        subtitle={detail ? `${detail.case.item_name} · ${detail.case.category}` : ''}
+        title={detail ? `Case ${toText(detail.case?.id)}` : 'Case Detail'}
+        subtitle={detail ? `${toText(detail.case?.item_name)} · ${toText(detail.case?.category)}` : ''}
         variant="info"
         size="lg"
         showFooter={false}
@@ -545,11 +625,11 @@ const LostFoundOversight: React.FC = () => {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Status</p>
-                <Badge tone={STATUS_TONE[detail.case.status]}>{detail.case.status}</Badge>
+                <Badge tone={STATUS_TONE[detail.case.status] || 'neutral'}>{detail.case.status}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Category</p>
-                <Badge tone="neutral">{detail.case.category}</Badge>
+                <Badge tone="neutral">{toText(detail.case.category) || '—'}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Est. Value</p>
@@ -557,28 +637,28 @@ const LostFoundOversight: React.FC = () => {
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Storage</p>
-                <p className="font-medium text-slate-900 dark:text-white flex items-center gap-1"><Boxes size={11} />{detail.case.storage_location || '—'}</p>
+                <p className="font-medium text-slate-900 dark:text-white flex items-center gap-1"><Boxes size={11} />{toText(detail.case.storage_location) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Location Lost</p>
-                <p className="text-slate-600 dark:text-slate-300">{detail.case.location_lost || '—'}</p>
+                <p className="text-slate-600 dark:text-slate-300">{toText(detail.case.location_lost) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Location Found</p>
-                <p className="text-slate-600 dark:text-slate-300">{detail.case.location_found || '—'}</p>
+                <p className="text-slate-600 dark:text-slate-300">{toText(detail.case.location_found) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Reported By</p>
-                <p className="text-slate-600 dark:text-slate-300">{detail.case.reported_by || '—'}</p>
-                {detail.case.reporter_contact && <p className="text-[10px] text-slate-400 flex items-center gap-1"><Phone size={9} />{detail.case.reporter_contact}</p>}
+                <p className="text-slate-600 dark:text-slate-300">{toText(detail.case.reported_by) || '—'}</p>
+                {toText(detail.case.reporter_contact) && <p className="text-[10px] text-slate-400 flex items-center gap-1"><Phone size={9} />{toText(detail.case.reporter_contact)}</p>}
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Finder</p>
-                <p className="text-slate-600 dark:text-slate-300">{detail.case.finder_name || '—'}</p>
+                <p className="text-slate-600 dark:text-slate-300">{toText(detail.case.finder_name) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Claimed By</p>
-                <p className="text-slate-600 dark:text-slate-300">{detail.case.claimed_by || '—'}</p>
+                <p className="text-slate-600 dark:text-slate-300">{toText(detail.case.claimed_by) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Reported</p>
@@ -591,7 +671,7 @@ const LostFoundOversight: React.FC = () => {
               {detail.case.description && (
                 <div className="col-span-2 sm:col-span-4">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Description</p>
-                  <p className="text-sm text-slate-600 dark:text-slate-300">{detail.case.description}</p>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">{toText(detail.case.description)}</p>
                 </div>
               )}
             </div>
@@ -661,14 +741,14 @@ const LostFoundOversight: React.FC = () => {
                       {idx < detail.custody.length - 1 && <div className="w-0.5 flex-1 bg-slate-200 dark:bg-slate-700" />}
                     </div>
                     <div className="pb-3 min-w-0">
-                      <p className="text-sm font-medium text-slate-900 dark:text-white">{ev.action}</p>
-                      {(ev.from_person || ev.to_person) && (
-                        <p className="text-xs text-slate-500">{[ev.from_person, ev.to_person].filter(Boolean).join(' → ')}</p>
+                      <p className="text-sm font-medium text-slate-900 dark:text-white">{toText(ev.action)}</p>
+                      {(toText(ev.from_person) || toText(ev.to_person)) && (
+                        <p className="text-xs text-slate-500">{[ev.from_person, ev.to_person].map(toText).filter(Boolean).join(' → ')}</p>
                       )}
-                      {ev.location && <p className="text-xs text-slate-500 flex items-center gap-1"><MapPin size={10} />{ev.location}</p>}
-                      {ev.note && <p className="text-xs text-slate-500">{ev.note}</p>}
+                      {toText(ev.location) && <p className="text-xs text-slate-500 flex items-center gap-1"><MapPin size={10} />{toText(ev.location)}</p>}
+                      {toText(ev.note) && <p className="text-xs text-slate-500">{toText(ev.note)}</p>}
                       <p className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1">
-                        <Clock size={10} />{fmtDateTime(ev.created_at)}{ev.actor ? ` · ${ev.actor}` : ''}
+                        <Clock size={10} />{fmtDateTime(ev.created_at)}{ev.actor ? ` · ${toText(ev.actor)}` : ''}
                       </p>
                     </div>
                   </div>
@@ -686,7 +766,7 @@ const LostFoundOversight: React.FC = () => {
         onClose={() => setDeleteTarget(null)}
         onConfirm={removeCase}
         title="Remove Case"
-        subtitle={deleteTarget ? `Permanently remove case ${deleteTarget.id} (${deleteTarget.item_name}) and its custody log?` : ''}
+        subtitle={deleteTarget ? `Permanently remove case ${toText(deleteTarget.id)} (${toText(deleteTarget.item_name)}) and its custody log?` : ''}
         variant="confirm"
         loading={actingOn === deleteTarget?.id}
         confirmLabel="Remove"

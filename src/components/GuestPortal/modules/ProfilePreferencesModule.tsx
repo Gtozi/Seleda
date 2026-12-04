@@ -80,6 +80,62 @@ const EMPTY_STAY: StayPreferences = {
   accessibilityNeeds: []
 };
 
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const toTextArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(x => toText(x)).filter(Boolean);
+  if (typeof v === 'string' && v.trim()) return [v.trim()];
+  return [];
+};
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? (s as T) : fallback;
+};
+
+const LANGUAGES = ['en', 'am', 'ti'] as const;
+const CURRENCIES = ['USD', 'EUR', 'ETB'] as const;
+const BED_TYPES = ['King', 'Queen', 'Twin', 'Double'] as const;
+const PILLOW_TYPES = ['Soft', 'Medium', 'Firm'] as const;
+const FLOOR_PREFS = ['Lower', 'Middle', 'Higher', 'Any'] as const;
+const SMOKING_PREFS = ['Non-Smoking', 'Smoking'] as const;
+
+function normalizePersonalInfo(v: any): PersonalInfo {
+  const o = asObject(v);
+  return {
+    firstName: toText(o.firstName ?? o.first_name ?? o.first),
+    lastName: toText(o.lastName ?? o.last_name ?? o.last),
+    email: toText(o.email),
+    phone: toText(o.phone ?? o.phone_number ?? o.phoneNumber),
+    nationality: toText(o.nationality ?? o.country ?? o.countryOfResidence),
+    preferredLanguage: pickEnum(o.preferredLanguage ?? o.preferred_language ?? o.language, LANGUAGES, 'en'),
+    preferredCurrency: pickEnum(o.preferredCurrency ?? o.preferred_currency ?? o.currency, CURRENCIES, 'USD'),
+  };
+}
+
+function normalizeStayPreferences(v: any): StayPreferences {
+  const o = asObject(v);
+  const temp = num(o.roomTemperature ?? o.room_temperature ?? o.temperature);
+  return {
+    bedType: pickEnum(o.bedType ?? o.bed_type, BED_TYPES, 'King'),
+    pillowType: pickEnum(o.pillowType ?? o.pillow_type, PILLOW_TYPES, 'Medium'),
+    floorPreference: pickEnum(o.floorPreference ?? o.floor_preference, FLOOR_PREFS, 'Any'),
+    smokingPreference: pickEnum(o.smokingPreference ?? o.smoking_preference, SMOKING_PREFS, 'Non-Smoking'),
+    roomTemperature: temp >= 10 && temp <= 35 ? temp : 22,
+    dietaryPreferences: toTextArray(o.dietaryPreferences ?? o.dietary ?? o.dietary_preferences),
+    allergies: toTextArray(o.allergies),
+    accessibilityNeeds: toTextArray(o.accessibilityNeeds ?? o.accessibility_needs ?? o.accessibility),
+  };
+}
+
 const ProfilePreferencesModule: React.FC<ProfilePreferencesModuleProps> = ({
   reservationId,
   guestId
@@ -108,11 +164,11 @@ const ProfilePreferencesModule: React.FC<ProfilePreferencesModuleProps> = ({
       const res = await fetch(`/api/guest-portal/profile/${encodeURIComponent(guestId)}${cred}`, {
         headers: authHeaders(), credentials: 'include',
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Failed to load profile (${res.status})`);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Failed to load profile (${res.status})`);
 
-      const personal: PersonalInfo = { ...EMPTY_PERSONAL, ...(payload.profile || {}) };
-      const stay: StayPreferences = { ...EMPTY_STAY, ...(payload.stayPreferences || {}) };
+      const personal: PersonalInfo = normalizePersonalInfo(payload.profile ?? payload.guest ?? payload.personalInfo);
+      const stay: StayPreferences = normalizeStayPreferences(payload.stayPreferences ?? payload.stay_preferences ?? payload.preferences);
       setPersonalInfo(personal);
       setStayPreferences(stay);
       setPersisted({ personal, stay });
@@ -140,11 +196,11 @@ const ProfilePreferencesModule: React.FC<ProfilePreferencesModuleProps> = ({
           stayPreferences,
         }),
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Save failed (${res.status})`);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Save failed (${res.status})`);
 
-      const personal: PersonalInfo = { ...EMPTY_PERSONAL, ...(payload.profile || {}) };
-      const stay: StayPreferences = { ...EMPTY_STAY, ...(payload.stayPreferences || {}) };
+      const personal: PersonalInfo = normalizePersonalInfo(payload.profile ?? payload.guest ?? payload.personalInfo);
+      const stay: StayPreferences = normalizeStayPreferences(payload.stayPreferences ?? payload.stay_preferences ?? payload.preferences);
       setPersonalInfo(personal);
       setStayPreferences(stay);
       setPersisted({ personal, stay });

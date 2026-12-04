@@ -16,6 +16,74 @@ type Trend = { id: string; trend: string; impact: 'positive' | 'negative'; confi
 type Accuracy = { id: string; period: string; accuracy: number; variance: number };
 type HeatCell = { id: string; room_type: string; month: number; intensity: number };
 
+// ── API normalization helpers (malformed/null-safe) ──
+const ARR_KEYS = ['data', 'items', 'records', 'rows', 'results', 'list', 'payload', 'periods', 'yoy', 'trends', 'accuracy', 'heatMap', 'heatmap', 'channels', 'rates', 'forecasts', 'competitors', 'segments', 'restrictions', 'recommendations', 'scenarios', 'pickup', 'pace'];
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') for (const k of ARR_KEYS) if (Array.isArray(v[k])) return v[k];
+  return [];
+};
+const asObject = (v: any): Record<string, any> => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const enumVal = (v: any, allowed: readonly string[], dflt: string): string => { const t = toText(v); return (allowed as readonly string[]).includes(t) ? t : dflt; };
+
+const IMPACTS = ['positive', 'negative'] as const;
+
+const normalizePeriod = (p: any, i: number): Period => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `period-${i}`,
+    period: toText(o.period ?? o.label ?? o.date),
+    revenue: num(o.revenue),
+    occupancy: num(o.occupancy),
+    adr: num(o.adr),
+    revpar: num(o.revpar),
+  } as Period;
+};
+const normalizeYoy = (y: any, i: number): Yoy => {
+  const o = asObject(y);
+  return {
+    ...o,
+    id: toText(o.id) || `yoy-${i}`,
+    metric: toText(o.metric ?? o.name),
+    current_value: num(o.current_value),
+    previous_value: num(o.previous_value),
+    growth: num(o.growth),
+  } as Yoy;
+};
+const normalizeTrend = (t: any, i: number): Trend => {
+  const o = asObject(t);
+  return {
+    ...o,
+    id: toText(o.id) || `trend-${i}`,
+    trend: toText(o.trend ?? o.name ?? o.title),
+    impact: enumVal(o.impact, IMPACTS, 'positive') as Trend['impact'],
+    confidence: num(o.confidence),
+  } as Trend;
+};
+const normalizeAccuracy = (a: any, i: number): Accuracy => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `accuracy-${i}`,
+    period: toText(o.period ?? o.label),
+    accuracy: num(o.accuracy),
+    variance: num(o.variance),
+  } as Accuracy;
+};
+const normalizeHeatCell = (h: any, i: number): HeatCell => {
+  const o = asObject(h);
+  return {
+    ...o,
+    id: toText(o.id) || `heat-${i}`,
+    room_type: toText(o.room_type ?? o.roomType ?? o.type),
+    month: num(o.month),
+    intensity: num(o.intensity),
+  } as HeatCell;
+};
+
 const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const isCurrency = (m: string) => m.includes('Revenue') || m.includes('ADR') || m.includes('RevPAR');
 const heatColor = (v: number) => v > 75 ? 'bg-green-500' : v > 50 ? 'bg-green-400' : v > 25 ? 'bg-green-300' : 'bg-green-200';
@@ -37,7 +105,7 @@ export default function BusinessIntelligence() {
     setLoading(true); setError(null);
     try {
       const json = await rmsGet(API, { propertyId: currentPropertyId });
-      setPeriods(json.periods || []); setYoy(json.yoy || []); setTrends(json.trends || []); setAccuracy(json.accuracy || []); setHeatMap(json.heatMap || []);
+      setPeriods(asArray(json?.periods ?? json).map(normalizePeriod)); setYoy(asArray(json?.yoy ?? json?.yearOverYear ?? json).map(normalizeYoy)); setTrends(asArray(json?.trends ?? json).map(normalizeTrend)); setAccuracy(asArray(json?.accuracy ?? json).map(normalizeAccuracy)); setHeatMap(asArray(json?.heatMap ?? json?.heatmap ?? json).map(normalizeHeatCell));
     } catch (e: any) { setError(e.message || 'Failed to load analytics'); }
     finally { setLoading(false); }
   }, [currentPropertyId]);

@@ -24,6 +24,33 @@ import POSSettings from './POSSettings';
 import ModernPOSTerminal from './ModernPOSTerminal';
 import { usePublicSettings } from '../PublicPortal/shared';
 
+// ── API/user-payload normalization helpers ─────────────────────────
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const OUTLET_TYPES = ['restaurant', 'bar', 'gift_shop', 'spa', 'reception', 'cafe', 'pool_bar', 'room_service', 'other'] as const;
+const USER_ROLES = ['manager', 'supervisor', 'cashier', 'server', 'bartender', 'staff'] as const;
+
+const normalizeOutlet = (o: any, i: number): POSOutlet => {
+  const r = asObject(o);
+  const outletType = toText(r.outlet_type ?? r.type).toLowerCase();
+  const userRole = toText(r.user_role ?? r.role).toLowerCase();
+  return {
+    id: toText(r.outlet_id ?? r.id) || `outlet-${i}`,
+    name: toText(r.outlet_name ?? r.name) || `Outlet ${i + 1}`,
+    outlet_type: (OUTLET_TYPES as readonly string[]).includes(outletType)
+      ? (outletType as POSOutlet['outlet_type'])
+      : 'other',
+    code: toText(r.outlet_code ?? r.code),
+    user_role: (USER_ROLES as readonly string[]).includes(userRole)
+      ? (userRole as NonNullable<POSOutlet['user_role']>)
+      : undefined,
+    is_primary: !!(r.is_primary ?? r.isPrimary),
+  };
+};
+
 export interface POSOutlet {
   id: string;
   name: string;
@@ -52,15 +79,9 @@ export default function POSPortal({ user, onLogout }: POSPortalProps) {
 
   // Initialize user outlets from props
   useEffect(() => {
-    if (user && Array.isArray(user.outlets)) {
-      const formattedOutlets: POSOutlet[] = user.outlets.map((o: any) => ({
-        id: o.outlet_id,
-        name: o.outlet_name,
-        outlet_type: o.outlet_type,
-        code: o.outlet_code,
-        user_role: o.user_role,
-        is_primary: o.is_primary
-      }));
+    const rawOutlets = user && Array.isArray(user.outlets) ? user.outlets : [];
+    if (rawOutlets.length > 0) {
+      const formattedOutlets: POSOutlet[] = rawOutlets.map(normalizeOutlet);
       
       setUserOutlets(formattedOutlets);
       

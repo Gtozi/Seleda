@@ -69,6 +69,82 @@ function authHeaders(json = false): Record<string, string> {
   return headers;
 }
 
+// ── API response normalization helpers ──────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'cases', 'employees', 'loans', 'rules', 'departments', 'positions', 'teams', 'approvals', 'roster', 'reviews', 'recruitment', 'requests', 'balances', 'runs', 'payslips', 'incidents', 'training', 'plans', 'history', 'sessions', 'probation', 'checklists', 'documents']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, d = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v));
+  return Number.isFinite(n) ? n : d;
+};
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], d: T): T => {
+  const t = toText(v);
+  return (allowed as readonly string[]).includes(t) ? (t as T) : d;
+};
+
+const CLEARANCE_STATUSES = ['Pending', 'In Progress', 'Completed'] as const;
+const CASE_STATUSES = ['Open', 'Completed', 'Cancelled'] as const;
+const OFFBOARDING_REASONS = ['Resignation', 'Termination', 'Retirement', 'Contract End', 'Dismissal', 'Other'] as const;
+
+const normalizeChecklist = (v: any): Record<string, boolean> => {
+  const o = asObject(v);
+  const out: Record<string, boolean> = {};
+  for (const k of Object.keys(o)) out[k] = Boolean(o[k]);
+  return out;
+};
+
+const normalizeCase = (a: any, i: number): OffboardingCase => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `case-${i}`,
+    property_id: toText(o.property_id ?? o.propertyId),
+    employee_id: toText(o.employee_id ?? o.employeeId),
+    employee_name: toText(o.employee_name ?? o.employeeName ?? o.employee),
+    department: nullableText(o.department),
+    position: nullableText(o.position),
+    termination_date: toText(o.termination_date ?? o.terminationDate),
+    reason: pickEnum(o.reason, OFFBOARDING_REASONS, 'Other'),
+    clearance_status: pickEnum(o.clearance_status ?? o.clearanceStatus, CLEARANCE_STATUSES, 'Pending'),
+    final_settlement: num(o.final_settlement ?? o.finalSettlement),
+    settlement_paid: Boolean(o.settlement_paid ?? o.settlementPaid),
+    exit_interview: Boolean(o.exit_interview ?? o.exitInterview),
+    exit_interview_notes: nullableText(o.exit_interview_notes ?? o.exitInterviewNotes),
+    checklist: normalizeChecklist(o.checklist),
+    status: pickEnum(o.status, CASE_STATUSES, 'Open'),
+    created_at: toText(o.created_at ?? o.createdAt),
+  };
+};
+
+const normalizeEmployee = (a: any, i: number): Employee => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `emp-${i}`,
+    name: toText(o.name),
+    department: toText(o.department),
+    position: toText(o.position),
+  };
+};
+
 const inputCls = 'px-3 py-2 bg-slate-50 dark:bg-slate-850 border border-gray-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:ring-1 focus:ring-indigo-500 font-sans';
 
 const OffboardingManagement = () => {
@@ -95,7 +171,7 @@ const OffboardingManagement = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/lifecycle/offboarding/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setCases(((await res.json()) as { cases: OffboardingCase[] }).cases || []);
+      if (res.ok) setCases(asArray(await res.json()).map((c, i) => normalizeCase(c, i)));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -103,7 +179,7 @@ const OffboardingManagement = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/leave/employees/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setEmployees(((await res.json()) as { employees: Employee[] }).employees || []);
+      if (res.ok) setEmployees(asArray(await res.json()).map(normalizeEmployee));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -146,8 +222,8 @@ const OffboardingManagement = () => {
         setNewCase({ employeeId: '', terminationDate: new Date().toISOString().slice(0, 10), reason: 'Resignation', finalSettlement: 0, exitInterviewNotes: '' });
         refresh();
       } else {
-        const err = await res.json().catch(() => ({}));
-        notify(err.error || 'Failed to create case', 'warning');
+        const err = asObject(await res.json().catch(() => ({})));
+        notify(toText(err.error) || 'Failed to create case', 'warning');
       }
     } catch {
       notify('Network error', 'warning');
@@ -163,8 +239,8 @@ const OffboardingManagement = () => {
         body: JSON.stringify(patch),
       });
       if (res.ok) {
-        const updated = (await res.json()).case as OffboardingCase;
-        setSelectedCase(updated);
+        const updated = normalizeCase(asObject(await res.json()).case);
+        setSelectedCase(updated.id ? updated : null);
         notify('Case updated');
         refresh();
       } else {

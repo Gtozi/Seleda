@@ -29,10 +29,11 @@ import {
   formatPermissionCode,
 } from '../Shared/PermissionChecklist';
 import { useERP } from '../../context/ERPContext';
-import { User, SystemAuditLog } from '../../types/erp';
+import { SystemAuditLog } from '../../types/erp';
 import PasswordResetRequests from './PasswordResetRequests';
 import { AdminSubTabBar } from './shared/AdminSubTabBar';
 import { IdentityProvidersModule } from './modules/ControlModules';
+import { asArray, asObject, toText, nullableText } from './shared/apiSafety';
 
 type SecurityTab = 'rbac' | 'users' | 'audit' | 'security_settings' | 'password_resets' | 'identity';
 
@@ -45,8 +46,8 @@ const TAB_META: { id: SecurityTab; label: string; icon: React.ReactNode }[] = [
   { id: 'identity', label: 'Identity & SSO', icon: <Lock size={14} /> },
 ];
 
-function deriveSeverity(action: string): string {
-  const a = action.toLowerCase();
+function deriveSeverity(action: any): string {
+  const a = toText(action).toLowerCase();
   if (a.includes('fail') || a.includes('denied') || a.includes('lock') || a.includes('unauthorized')) return 'Critical';
   if (a.includes('delete') || a.includes('void') || a.includes('override')) return 'High';
   if (a.includes('update') || a.includes('config') || a.includes('role') || a.includes('change')) return 'Medium';
@@ -125,9 +126,72 @@ function getDeptInfo(deptId: string) {
   return DEPARTMENTS.find(d => d.id === deptId);
 }
 
+function normalizeAdminUser(u: any, i: number): any {
+  const o = asObject(u);
+  return {
+    ...o,
+    id: toText(o.id) || `user-${i}`,
+    name: toText(o.name ?? o.full_name ?? o.fullName) || 'Unknown User',
+    email: toText(o.email),
+    role: toText(o.role) || 'member',
+    roleDescription: nullableText(o.roleDescription ?? o.role_description),
+    department: nullableText(o.department),
+    status: toText(o.status) || 'Active',
+    avatarInitials: nullableText(o.avatarInitials ?? o.avatar_initials),
+    mobileNumber: nullableText(o.mobileNumber ?? o.mobile_number ?? o.phone),
+    lastLogin: nullableText(o.lastLogin ?? o.last_login),
+    customRoleId: nullableText(o.customRoleId ?? o.custom_role_id),
+  };
+}
+
+function normalizeRbacRole(r: any, i: number): any {
+  const o = asObject(r);
+  const perms = o.permissions;
+  return {
+    ...o,
+    id: toText(o.id) || `role-${i}`,
+    name: toText(o.name) || `role-${i}`,
+    displayName: nullableText(o.displayName ?? o.display_name),
+    roleLabel: nullableText(o.roleLabel ?? o.role_label),
+    description: toText(o.description),
+    department: nullableText(o.department),
+    source: toText(o.source) || (o.is_system_role || o.isSystem ? 'server' : 'custom'),
+    isSystem: Boolean(o.isSystem ?? o.is_system_role),
+    isSuperuser: Boolean(o.isSuperuser ?? o.is_superuser),
+    moduleAccess: asObject(o.moduleAccess ?? o.module_access),
+    rbacPermissionCodes: asArray(o.rbacPermissionCodes ?? o.rbacPermissions),
+    permissions: Array.isArray(perms) ? perms : asObject(perms),
+  };
+}
+
+function normalizePermission(p: any, i: number): any {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `perm-${i}`,
+    code: toText(o.code),
+    module: toText(o.module),
+    description: toText(o.description),
+  };
+}
+
+function normalizeAuditLog(l: any, i: number): any {
+  const o = asObject(l);
+  return {
+    id: toText(o.id) || `log-${i}`,
+    timestamp: toText(o.timestamp ?? o.created_at),
+    userId: toText(o.userId ?? o.user_id),
+    userName: toText(o.userName ?? o.user_name ?? o.actor_name ?? o.user_email) || 'Unknown',
+    action: toText(o.action),
+    module: toText(o.module) || 'System',
+    details: o.details ?? '',
+    ipAddress: toText(o.ipAddress ?? o.ip_address),
+  };
+}
+
 function UserProfilesModule() {
   const { systemUsers, deleteSystemUser } = useERP();
-  const [users, setUsers] = useState<any[]>(systemUsers);
+  const [users, setUsers] = useState<any[]>(() => asArray(systemUsers).map((u: any, i: number) => normalizeAdminUser(u, i)));
   const [searchTerm, setSearchTerm] = useState('');
   const [deptFilter, setDeptFilter] = useState<string>('all');
   const [showAddUserModal, setShowAddUserModal] = useState(false);
@@ -137,15 +201,15 @@ function UserProfilesModule() {
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   React.useEffect(() => {
-    setUsers(systemUsers);
+    setUsers(asArray(systemUsers).map((u: any, i: number) => normalizeAdminUser(u, i)));
   }, [systemUsers]);
 
   const refreshUsers = async () => {
     try {
       const res = await fetch('/api/admin/users', { credentials: 'include' });
       if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data.users)) setUsers(data.users);
+        const data = await res.json().catch(() => ({}));
+        setUsers(asArray(asObject(data).users).map((u: any, i: number) => normalizeAdminUser(u, i)));
       }
     } catch (e) {
       console.error('Failed to refresh users:', e);
@@ -188,7 +252,7 @@ function UserProfilesModule() {
           is_active: true,
         }),
       });
-      const result = await response.json();
+      const result = await response.json().catch(() => ({}));
       if (response.ok) {
         if (result.temporaryPassword) {
           alert(`User created. Temporary password: ${result.temporaryPassword}\nThey will be required to set a new password on first login.`);
@@ -197,7 +261,7 @@ function UserProfilesModule() {
         setShowAddUserModal(false);
         await refreshUsers();
       } else {
-        setNotification({ type: 'error', message: result.error || 'Failed to create user' });
+        setNotification({ type: 'error', message: toText(result.error) || 'Failed to create user' });
       }
     } catch (error) {
       setNotification({ type: 'error', message: 'Network error occurred' });
@@ -238,7 +302,7 @@ function UserProfilesModule() {
         credentials: 'include',
         body: JSON.stringify(payload),
       });
-      const result = await response.json();
+      const result = await response.json().catch(() => ({}));
       if (response.ok) {
         if (userData.customRoleId) {
           try {
@@ -255,7 +319,7 @@ function UserProfilesModule() {
         setEditingUser(null);
         await refreshUsers();
       } else {
-        setNotification({ type: 'error', message: result.error || 'Failed to update user' });
+        setNotification({ type: 'error', message: toText(result.error) || 'Failed to update user' });
       }
     } catch (error) {
       setNotification({ type: 'error', message: 'Network error occurred' });
@@ -498,9 +562,9 @@ function RBACModule() {
         return;
       }
       
-      const result = await response.json();
+      const result = await response.json().catch(() => ({}));
       if (response.ok) {
-        setAllRoles(result.roles || []);
+        setAllRoles(asArray(asObject(result).roles).map((r: any, i: number) => normalizeRbacRole(r, i)));
       } else {
         console.error('Failed to fetch roles:', result.error, 'Status:', response.status);
       }
@@ -515,8 +579,8 @@ function RBACModule() {
         credentials: 'include'
       });
       if (response.ok) {
-        const result = await response.json();
-        setAllPermissions(result.permissions || []);
+        const result = await response.json().catch(() => ({}));
+        setAllPermissions(asArray(asObject(result).permissions).map((p: any, i: number) => normalizePermission(p, i)));
       }
     } catch (error) {
       console.error('Failed to fetch permissions:', error);
@@ -537,14 +601,14 @@ function RBACModule() {
         credentials: 'include',
         body: JSON.stringify(roleData),
       });
-      const result = await response.json();
+      const result = await response.json().catch(() => ({}));
       if (response.ok) {
         setNotification({ type: 'success', message: 'Role updated successfully' });
         setEditingRole(null);
         fetchRoles();
         return null;
       } else {
-        const msg = result.error || 'Failed to update role';
+        const msg = toText(result.error) || 'Failed to update role';
         setNotification({ type: 'error', message: msg });
         return msg;
       }
@@ -566,7 +630,7 @@ function RBACModule() {
         credentials: 'include',
         body: JSON.stringify(roleData),
       });
-      const result = await response.json();
+      const result = await response.json().catch(() => ({}));
       if (response.ok) {
         setNotification({ type: 'success', message: 'Role created successfully' });
         setShowAddRoleModal(false);
@@ -574,7 +638,7 @@ function RBACModule() {
         fetchRoles();
         return null;
       } else {
-        const msg = result.error || 'Failed to create role';
+        const msg = toText(result.error) || 'Failed to create role';
         setNotification({ type: 'error', message: msg });
         return msg;
       }
@@ -599,8 +663,8 @@ function RBACModule() {
         setNotification({ type: 'success', message: 'Role deleted successfully' });
         fetchRoles();
       } else {
-        const result = await response.json();
-        setNotification({ type: 'error', message: result.error || 'Failed to delete role' });
+        const result = await response.json().catch(() => ({}));
+        setNotification({ type: 'error', message: toText(asObject(result).error) || 'Failed to delete role' });
       }
     } catch (error) {
       setNotification({ type: 'error', message: 'Network error occurred' });
@@ -937,9 +1001,9 @@ function RoleCard({ role, onDelete, onEdit, registry }: { role: any; onDelete: (
             <div key={cat} className="bg-slate-50 rounded-lg p-2.5 border border-slate-100">
               <p className="text-[10px] font-black text-slate-600 uppercase mb-1.5">{cat}</p>
               <div className="flex gap-1 flex-wrap">
-                {(actions as string[]).map((action) => (
-                  <span key={action} className="px-1.5 py-0.5 rounded bg-white text-slate-600 text-[9px] font-bold border border-slate-200">
-                    {action}
+                {asArray(actions).map((action: any) => (
+                  <span key={toText(action)} className="px-1.5 py-0.5 rounded bg-white text-slate-600 text-[9px] font-bold border border-slate-200">
+                    {toText(action)}
                   </span>
                 ))}
               </div>
@@ -954,14 +1018,14 @@ function RoleCard({ role, onDelete, onEdit, registry }: { role: any; onDelete: (
 // ---------- AUDIT LOGS ----------
 function AuditLogsModule() {
   const { structuredAuditLogs, systemUsers } = useERP();
-  const [liveLogs, setLiveLogs] = useState<SystemAuditLog[]>(structuredAuditLogs);
+  const [liveLogs, setLiveLogs] = useState<SystemAuditLog[]>(() => asArray(structuredAuditLogs).map((l: any, i: number) => normalizeAuditLog(l, i) as SystemAuditLog));
   const [refreshing, setRefreshing] = useState(false);
   const [activeFilter, setActiveFilter] = useState<'All' | 'Critical' | 'High' | 'Medium' | 'Low'>('All');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedEvent, setSelectedEvent] = useState<any | null>(null);
 
   React.useEffect(() => {
-    setLiveLogs(structuredAuditLogs);
+    setLiveLogs(asArray(structuredAuditLogs).map((l: any, i: number) => normalizeAuditLog(l, i) as SystemAuditLog));
   }, [structuredAuditLogs]);
 
   const handleRefresh = async () => {
@@ -969,19 +1033,8 @@ function AuditLogsModule() {
     try {
       const res = await fetch('/api/audit/events?limit=500', { credentials: 'include' });
       if (res.ok) {
-        const rows = await res.json();
-        if (Array.isArray(rows)) {
-          setLiveLogs(rows.map((r: any) => ({
-            id: r.id,
-            timestamp: r.created_at || r.timestamp || '',
-            userId: r.user_id || '',
-            userName: r.user_name || r.actor_name || r.user_email || 'Unknown',
-            action: r.action || '',
-            module: r.module || 'System',
-            details: r.details || '',
-            ipAddress: r.ip_address || '',
-          })));
-        }
+        const rows = await res.json().catch(() => []);
+        setLiveLogs(asArray(rows).map((r: any, i: number) => normalizeAuditLog(r, i) as SystemAuditLog));
       }
     } catch (e) {
       console.error('Failed to refresh audit logs:', e);
@@ -1060,7 +1113,7 @@ function AuditLogsModule() {
         <StatCard title="Total Events" value={auditEvents.length} icon={Activity} tone="accent" />
         <StatCard title="Critical" value={criticalCount} icon={ShieldAlert} tone="danger" />
         <StatCard title="High Risk" value={highCount} icon={AlertTriangle} tone="warning" />
-        <StatCard title="Active Users" value={systemUsers.filter((u: User) => u.status === 'Active').length} icon={Users} tone="success" />
+        <StatCard title="Active Users" value={asArray(systemUsers).filter((u: any) => asObject(u).status === 'Active').length} icon={Users} tone="success" />
       </div>
 
       <SectionCard title="Filter Events" pad="sm">
@@ -1203,16 +1256,17 @@ function AuditLogsModule() {
 // ---------- SECURITY SETTINGS ----------
 function SecuritySettingsModule() {
   const { globalHotelSettings, submitGlobalSettingsChange } = useERP();
-  const boundaries = globalHotelSettings.superAdminBoundaries;
+  const ghs = asObject(globalHotelSettings);
+  const boundaries = asObject(ghs.superAdminBoundaries);
   const complexityRank: Record<string, number> = { low: 1, medium: 2, high: 3 };
-  const minRank = boundaries?.minPasswordComplexity ? (complexityRank[boundaries.minPasswordComplexity] || 1) : 1;
+  const minRank = boundaries.minPasswordComplexity ? (complexityRank[toText(boundaries.minPasswordComplexity)] || 1) : 1;
   const [form, setForm] = useState({
-    passwordComplexity: globalHotelSettings.passwordComplexity || 'medium',
-    forceMfa: globalHotelSettings.forceMfa ?? false,
-    strictPasswordRotation: globalHotelSettings.strictPasswordRotation ?? false,
-    biometricReauth: globalHotelSettings.biometricReauth ?? false,
-    sessionTimeout: globalHotelSettings.sessionTimeout ?? 30,
-    allowedIps: (globalHotelSettings.allowedIps || []).join('\n'),
+    passwordComplexity: toText(ghs.passwordComplexity) || 'medium',
+    forceMfa: ghs.forceMfa ?? false,
+    strictPasswordRotation: ghs.strictPasswordRotation ?? false,
+    biometricReauth: ghs.biometricReauth ?? false,
+    sessionTimeout: ghs.sessionTimeout ?? 30,
+    allowedIps: asArray(ghs.allowedIps).map(toText).filter(Boolean).join('\n'),
   });
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'success'>('idle');
 
@@ -1395,9 +1449,9 @@ function AddUserModal({ onClose, onAddUser, loading }: { onClose: () => void; on
     const fetchRoles = async () => {
       try {
         const response = await fetch('/api/admin/roles', { credentials: 'include' });
-        const result = await response.json();
+        const result = await response.json().catch(() => ({}));
         if (response.ok) {
-          setAllRoles(result.roles || []);
+          setAllRoles(asArray(asObject(result).roles).map((r: any, i: number) => normalizeRbacRole(r, i)));
         }
       } catch (e) {
         console.error('Failed to fetch roles:', e);
@@ -1609,9 +1663,9 @@ function EditUserModal({ user, onClose, onUpdateUser, loading }: { user: any; on
     const fetchRoles = async () => {
       try {
         const response = await fetch('/api/admin/roles', { credentials: 'include' });
-        const result = await response.json();
+        const result = await response.json().catch(() => ({}));
         if (response.ok) {
-          setAllRoles(result.roles || []);
+          setAllRoles(asArray(asObject(result).roles).map((r: any, i: number) => normalizeRbacRole(r, i)));
         }
       } catch (e) {
         console.error('Failed to fetch roles:', e);

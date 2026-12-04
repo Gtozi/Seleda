@@ -6,6 +6,7 @@
 import { useState, useEffect } from 'react';
 import { Share2, Globe, AlertTriangle, Settings, Activity, RefreshCw, Loader2 } from 'lucide-react';
 import { adminAuthHeaders } from './shared/ResourceManager';
+import { asArray, asObject, toText, nullableText, bool, fmtDate } from './shared/apiSafety';
 import StatCard from '../FrontOffice/StatCard';
 import { PageHeader, SectionCard, Badge } from '../FrontOffice/ui';
 import { button } from '../FrontOffice/brandTheme';
@@ -34,6 +35,26 @@ const SYNC_TONE: Record<string, 'success' | 'info' | 'warning' | 'danger' | 'neu
   pending: 'neutral',
 };
 
+const normalizeChannel = (c: any, i: number): ChannelConnection => {
+  const o = asObject(c);
+  return {
+    ...o,
+    id: toText(o.id) || `channel-${i}`,
+    channel_name: toText(o.channel_name ?? o.name ?? o.channelName),
+    channel_code: toText(o.channel_code ?? o.code),
+    channel_type: toText(o.channel_type ?? o.type) || 'ota',
+    sync_interval_minutes: typeof o.sync_interval_minutes === 'number' ? o.sync_interval_minutes : undefined,
+    last_sync_at: nullableText(o.last_sync_at ?? o.lastSyncAt),
+    last_sync_status: nullableText(o.last_sync_status ?? o.lastSyncStatus),
+    last_sync_error: nullableText(o.last_sync_error ?? o.lastSyncError),
+    rate_parity_enabled: bool(o.rate_parity_enabled, false),
+    inventory_sync_enabled: bool(o.inventory_sync_enabled, false),
+    booking_sync_enabled: bool(o.booking_sync_enabled, false),
+    active: bool(o.active, true),
+    test_mode: bool(o.test_mode, false),
+  } as ChannelConnection;
+};
+
 export default function SystemIntegrationChannel({ embedded }: { embedded?: boolean } = {}) {
   const [channels, setChannels] = useState<ChannelConnection[]>([]);
   const [loading, setLoading] = useState(true);
@@ -46,8 +67,8 @@ export default function SystemIntegrationChannel({ embedded }: { embedded?: bool
     try {
       const res = await fetch('/api/channels', { headers: adminAuthHeaders() });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || `Request failed (${res.status})`);
-      setChannels(json.channels || []);
+      if (!res.ok) throw new Error(toText(asObject(json).error) || `Request failed (${res.status})`);
+      setChannels(asArray(asObject(json).channels ?? json).map(normalizeChannel));
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -67,7 +88,7 @@ export default function SystemIntegrationChannel({ embedded }: { embedded?: bool
         body: JSON.stringify({ [field]: value }),
       });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || `Update failed (${res.status})`);
+      if (!res.ok) throw new Error(toText(asObject(json).error) || `Update failed (${res.status})`);
     } catch (e: any) {
       setError(e.message);
       await load();
@@ -78,7 +99,7 @@ export default function SystemIntegrationChannel({ embedded }: { embedded?: bool
 
   const activeCount = channels.filter(c => c.active).length;
   const syncEnabled = channels.filter(c => c.active && (c.rate_parity_enabled || c.inventory_sync_enabled || c.booking_sync_enabled)).length;
-  const lastSync = channels.map(c => c.last_sync_at).filter(Boolean).sort().pop();
+  const lastSync = channels.map(c => c.last_sync_at).filter((t): t is string => !!t).sort().pop();
 
   const fmtTime = (iso?: string | null) => {
     if (!iso) return 'Never';
@@ -118,7 +139,7 @@ export default function SystemIntegrationChannel({ embedded }: { embedded?: bool
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <StatCard title="Active Channels" value={activeCount} icon={Globe} tone="accent" />
         <StatCard title="Sync Enabled" value={syncEnabled} icon={Share2} tone="warning" />
-        <StatCard title="Last Sync" value={lastSync ? new Date(lastSync).toLocaleDateString() : '—'} icon={Activity} tone="success" />
+        <StatCard title="Last Sync" value={lastSync ? fmtDate(lastSync, '—') : '—'} icon={Activity} tone="success" />
       </div>
 
       {error && (

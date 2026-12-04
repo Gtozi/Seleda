@@ -13,6 +13,65 @@ type Strategy = { id: string; code: string; name: string; description: string | 
 type Rule = { id: string; room_type: string; strategy_code: string; condition_type: string; threshold_value: number | null; threshold_label: string | null; adjustment: number; active: boolean };
 type Adjustment = { id: string; room_type: string; old_rate: number; new_rate: number; reason: string; created_at: string };
 
+// ── API normalization helpers (malformed/null-safe) ──
+const ARR_KEYS = ['data', 'items', 'records', 'rows', 'results', 'list', 'payload', 'strategies', 'rules', 'adjustments', 'channels', 'rates', 'forecasts', 'competitors', 'segments', 'restrictions', 'recommendations', 'scenarios', 'pickup', 'pace'];
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') for (const k of ARR_KEYS) if (Array.isArray(v[k])) return v[k];
+  return [];
+};
+const asObject = (v: any): Record<string, any> => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const nullableText = (v: any): string | null => { const t = toText(v).trim(); return t === '' ? null : t; };
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const nullableNum = (v: any): number | null => { if (v == null || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
+const boolVal = (v: any, dflt = false): boolean => (v == null ? dflt : typeof v === 'boolean' ? v : v === 'true' || v === 1 || v === '1');
+const fmtDateTime = (v: any): string => { if (v == null || v === '') return '—'; const d = new Date(v); if (Number.isNaN(d.getTime())) return toText(v) || '—'; return d.toLocaleString(); };
+
+const CONDITION_TYPES = ['occupancy', 'demand', 'los', 'event'] as const;
+
+const normalizeStrategy = (s: any, i: number): Strategy => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `strategy-${i}`,
+    code: toText(o.code ?? o.id ?? o.name),
+    name: toText(o.name ?? o.code),
+    description: nullableText(o.description),
+    active: boolVal(o.active, true),
+    auto_update: boolVal(o.auto_update),
+  } as Strategy;
+};
+
+const normalizeRule = (r: any, i: number): Rule => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `rule-${i}`,
+    room_type: toText(o.room_type ?? o.roomType),
+    strategy_code: toText(o.strategy_code ?? o.strategy ?? o.strategyCode),
+    condition_type: enumValLocal(o.condition_type, CONDITION_TYPES, 'occupancy'),
+    threshold_value: nullableNum(o.threshold_value ?? o.threshold),
+    threshold_label: nullableText(o.threshold_label),
+    adjustment: num(o.adjustment),
+    active: boolVal(o.active, true),
+  } as Rule;
+};
+const enumValLocal = (v: any, allowed: readonly string[], dflt: string): string => { const t = toText(v); return (allowed as readonly string[]).includes(t) ? t : dflt; };
+
+const normalizeAdjustment = (a: any, i: number): Adjustment => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `adjustment-${i}`,
+    room_type: toText(o.room_type ?? o.roomType),
+    old_rate: num(o.old_rate),
+    new_rate: num(o.new_rate),
+    reason: toText(o.reason ?? o.description),
+    created_at: toText(o.created_at ?? o.createdAt),
+  } as Adjustment;
+};
+
 export default function DynamicPricing() {
   const { currentPropertyId } = useERP();
   const [strategies, setStrategies] = useState<Strategy[]>([]);
@@ -28,7 +87,7 @@ export default function DynamicPricing() {
     setLoading(true); setError(null);
     try {
       const json = await rmsGet(API, { propertyId: currentPropertyId });
-      setStrategies(json.strategies || []); setRules(json.rules || []); setAdjustments(json.adjustments || []);
+      setStrategies(asArray(json?.strategies ?? json).map(normalizeStrategy)); setRules(asArray(json?.rules ?? json).map(normalizeRule)); setAdjustments(asArray(json?.adjustments ?? json).map(normalizeAdjustment));
     } catch (e: any) { setError(e.message || 'Failed to load dynamic pricing'); }
     finally { setLoading(false); }
   }, [currentPropertyId]);
@@ -67,7 +126,7 @@ export default function DynamicPricing() {
   const activeRules = useMemo(() => rules.filter(r => r.active).length, [rules]);
   const avgLift = useMemo(() => {
     if (!adjustments.length) return 0;
-    const total = adjustments.reduce((sum, a) => sum + ((a.new_rate - a.old_rate) / a.old_rate) * 100, 0);
+    const total = adjustments.reduce((sum, a) => sum + (a.old_rate ? ((a.new_rate - a.old_rate) / a.old_rate) * 100 : 0), 0);
     return Math.round(total / adjustments.length);
   }, [adjustments]);
   const selectedRules = useMemo(() => rules.filter(r => r.strategy_code === selectedStrategy), [rules, selectedStrategy]);
@@ -113,8 +172,8 @@ export default function DynamicPricing() {
 
     <SectionCard title="Recent Rate Adjustments" icon={Activity} pad="md">
       <div className="space-y-3">
-        {adjustments.slice(0,5).map(a => { const change = a.new_rate - a.old_rate; const pct = Math.round((change / a.old_rate) * 100); return <div key={a.id} className="p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50 flex justify-between items-center">
-          <div><div className="flex items-center gap-2 mb-1"><h4 className="font-medium text-slate-900 dark:text-white">{a.room_type}</h4><span className="text-xs text-slate-500">{new Date(a.created_at).toLocaleString()}</span></div><p className="text-sm text-slate-600 dark:text-slate-400">{a.reason}</p></div>
+        {adjustments.slice(0,5).map(a => { const change = a.new_rate - a.old_rate; const pct = a.old_rate ? Math.round((change / a.old_rate) * 100) : 0; return <div key={a.id} className="p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50 flex justify-between items-center">
+          <div><div className="flex items-center gap-2 mb-1"><h4 className="font-medium text-slate-900 dark:text-white">{a.room_type}</h4><span className="text-xs text-slate-500">{fmtDateTime(a.created_at)}</span></div><p className="text-sm text-slate-600 dark:text-slate-400">{a.reason}</p></div>
           <div className="text-right"><p className="text-sm text-slate-500 line-through">${a.old_rate}</p><p className="text-lg font-semibold text-slate-900 dark:text-white">${a.new_rate}</p><p className={`text-sm font-medium ${change >= 0 ? 'text-green-600' : 'text-red-600'}`}>{change >= 0 ? '+' : ''}{pct}%</p></div>
         </div>; })}
         {!adjustments.length && <p className="text-center py-8 text-slate-500">No recent adjustments</p>}

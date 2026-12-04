@@ -38,11 +38,81 @@ const STATUS_FILTERS = ['All', 'Active', 'Released', 'Cancelled', 'Fulfilled'] a
 type StatusFilter = typeof STATUS_FILTERS[number];
 
 function statusToneFor(status: string): 'success' | 'warning' | 'danger' | 'info' | 'neutral' {
-  if (['Released', 'Fulfilled'].includes(status)) return 'success';
-  if (['Active'].includes(status)) return 'warning';
-  if (['Cancelled'].includes(status)) return 'danger';
+  const s = toText(status);
+  if (['Released', 'Fulfilled'].includes(s)) return 'success';
+  if (['Active'].includes(s)) return 'warning';
+  if (['Cancelled'].includes(s)) return 'danger';
   return 'neutral';
 }
+
+// ── Response normalization helpers ─────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reservations', 'stores']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const RESERVATION_STATUSES = ['Active', 'Released', 'Cancelled', 'Fulfilled'] as const;
+const normalizeReservation = (raw: any, i: number): UinvReservation => {
+  const o = asObject(raw);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id ?? o.reservation_id) || `res-${i}`,
+    reservation_number: toText(o.reservation_number ?? o.number) || `RSV-${i + 1}`,
+    item_id: toText(o.item_id),
+    store_id: nullableText(o.store_id),
+    quantity: num(o.quantity),
+    department: nullableText(o.department),
+    reference: nullableText(o.reference),
+    required_date: nullableText(o.required_date),
+    expiry_date: nullableText(o.expiry_date),
+    status: (RESERVATION_STATUSES as readonly string[]).includes(status) ? status : (status || 'Active'),
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+    item: o.item ? normalizeResItem(o.item, 0) : o.item,
+    store: o.store ? normalizeResStore(o.store, 0) : o.store,
+  } as UinvReservation;
+};
+
+const normalizeResItem = (raw: any, i: number): UinvItem => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.item_id) || `item-${i}`,
+    item_name: toText(o.item_name ?? o.name) || `Item ${i + 1}`,
+    item_code: toText(o.item_code ?? o.code),
+    unit_of_measure: toText(o.unit_of_measure ?? o.unit) || 'PCS',
+  } as UinvItem;
+};
+
+const normalizeResStore = (raw: any, i: number): UinvStore => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.store_id) || `store-${i}`,
+    store_name: toText(o.store_name ?? o.name),
+    store_code: toText(o.store_code ?? o.code),
+    store_type: toText(o.store_type),
+  } as UinvStore;
+};
 
 const ReservationsModule: React.FC = () => {
   const { currentPropertyId, addNotification } = useERP();
@@ -73,9 +143,9 @@ const ReservationsModule: React.FC = () => {
         fetchStores({ propertyId, active: 'true' }),
         fetchItems({ propertyId, active: 'true' }),
       ]);
-      setReservations(res);
-      setStores(st);
-      setItems(it);
+      setReservations(asArray(res).map(normalizeReservation));
+      setStores(asArray(st).map(normalizeResStore));
+      setItems(asArray(it).map(normalizeResItem));
     } catch (e: any) {
       setError(e?.message || 'Failed to load reservations data');
     } finally {
@@ -99,15 +169,15 @@ const ReservationsModule: React.FC = () => {
     const periodStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
     return {
       active: reservations.filter(r => r.status === 'Active').length,
-      released: reservations.filter(r => r.status === 'Released' && r.updated_at && r.updated_at >= periodStart).length,
-      cancelled: reservations.filter(r => r.status === 'Cancelled').length,
+      released: reservations.filter(r => toText(r.status) === 'Released' && toText(r.updated_at) >= periodStart).length,
+      cancelled: reservations.filter(r => toText(r.status) === 'Cancelled').length,
       totalReservedQty: reservations
-        .filter(r => r.status === 'Active')
-        .reduce((sum, r) => sum + (Number(r.quantity) || 0), 0),
+        .filter(r => toText(r.status) === 'Active')
+        .reduce((sum, r) => sum + num(r.quantity), 0),
     };
   }, [reservations]);
 
-  const matchSearch = (s: string | null | undefined) => !search || (s || '').toLowerCase().includes(search.toLowerCase());
+  const matchSearch = (s: string | null | undefined) => !search || toText(s).toLowerCase().includes(search.toLowerCase());
 
   const filtered = useMemo(() => {
     return reservations.filter(r => {
@@ -302,8 +372,8 @@ const ReservationsModule: React.FC = () => {
           { key: 'qty', header: 'Qty', widthClass: 'md:w-24 shrink-0', align: 'right', render: r => <span className="text-sm font-medium">{r.quantity}</span> },
           { key: 'dept', header: 'Department', widthClass: 'md:w-36 shrink-0', render: r => <span className="text-sm text-slate-600">{r.department || '—'}</span> },
           { key: 'ref', header: 'Reference', widthClass: 'md:w-36 shrink-0', render: r => <span className="text-sm text-slate-600 dark:text-slate-400 truncate max-w-xs">{r.reference || '—'}</span> },
-          { key: 'required', header: 'Required Date', widthClass: 'md:w-32 shrink-0', render: r => <span className="text-xs text-slate-500">{r.required_date ? r.required_date.slice(0, 10) : '—'}</span> },
-          { key: 'expiry', header: 'Expiry Date', widthClass: 'md:w-32 shrink-0', render: r => <span className="text-xs text-slate-500">{r.expiry_date ? r.expiry_date.slice(0, 10) : '—'}</span> },
+          { key: 'required', header: 'Required Date', widthClass: 'md:w-32 shrink-0', render: r => <span className="text-xs text-slate-500">{r.required_date ? toText(r.required_date).slice(0, 10) : '—'}</span> },
+          { key: 'expiry', header: 'Expiry Date', widthClass: 'md:w-32 shrink-0', render: r => <span className="text-xs text-slate-500">{r.expiry_date ? toText(r.expiry_date).slice(0, 10) : '—'}</span> },
           { key: 'status', header: 'Status', widthClass: 'md:w-28 shrink-0', render: r => <Badge tone={statusToneFor(r.status)} variant="solid">{r.status}</Badge> },
           { key: 'ops', header: 'Ops', widthClass: 'md:w-40 shrink-0', align: 'right', render: r => (
             <OpsCell>
@@ -355,10 +425,10 @@ const ReservationsModule: React.FC = () => {
             <input className={inputClass} value={form.reference || ''} onChange={e => setForm({ ...form, reference: e.target.value || null })} placeholder="e.g. Event #, PO #" />
           </Field>
           <Field label="Required Date">
-            <input type="date" className={inputClass} value={form.required_date ? form.required_date.slice(0, 10) : ''} onChange={e => setForm({ ...form, required_date: e.target.value || null })} />
+            <input type="date" className={inputClass} value={form.required_date ? toText(form.required_date).slice(0, 10) : ''} onChange={e => setForm({ ...form, required_date: e.target.value || null })} />
           </Field>
           <Field label="Expiry Date">
-            <input type="date" className={inputClass} value={form.expiry_date ? form.expiry_date.slice(0, 10) : ''} onChange={e => setForm({ ...form, expiry_date: e.target.value || null })} />
+            <input type="date" className={inputClass} value={form.expiry_date ? toText(form.expiry_date).slice(0, 10) : ''} onChange={e => setForm({ ...form, expiry_date: e.target.value || null })} />
           </Field>
           <Field label="Notes">
             <textarea className={inputClass} rows={2} value={form.notes || ''} onChange={e => setForm({ ...form, notes: e.target.value || null })} />

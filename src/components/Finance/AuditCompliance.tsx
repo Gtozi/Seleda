@@ -115,6 +115,149 @@ const RATING_COLORS: Record<string, 'success' | 'warning' | 'danger' | 'info' | 
   Poor: 'danger',
 };
 
+// ── API response hardening helpers ──────────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'logs', 'audit_logs', 'issues', 'approvals', 'audits', 'rules', 'sod_rules']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s || null;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const toTextArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(toText).filter(Boolean);
+  if (typeof v === 'string' && v.trim()) return v.split(',').map((s) => s.trim()).filter(Boolean);
+  return [];
+};
+
+const fmtDate = (v: any): string => {
+  if (v == null || v === '') return '—';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? toText(v) || '—' : d.toLocaleDateString();
+};
+
+const fmtDateTime = (v: any): string => {
+  if (v == null || v === '') return '—';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? toText(v) || '—' : d.toLocaleString();
+};
+
+const normalizeAuditLog = (l: any, i: number): AuditLogFE => {
+  const o = asObject(l);
+  return {
+    ...o,
+    id: toText(o.id) || `log-${i}`,
+    created_at: toText(o.created_at),
+    user_id: nullableText(o.user_id),
+    user_name: nullableText(o.user_name),
+    device: nullableText(o.device),
+    ip_address: nullableText(o.ip_address),
+    module: nullableText(o.module),
+    record_id: nullableText(o.record_id),
+    action: nullableText(o.action),
+    details: nullableText(o.details),
+  } as AuditLogFE;
+};
+
+const normalizeIssue = (i: any, idx: number): ComplianceIssueFE => {
+  const o = asObject(i);
+  const type = toText(o.type);
+  const severity = toText(o.severity);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `issue-${idx}`,
+    issue_number: nullableText(o.issue_number),
+    type: (ISSUE_TYPES as string[]).includes(type) ? type : 'regulatory',
+    severity: (SEVERITIES as string[]).includes(severity) ? severity : 'medium',
+    title: toText(o.title),
+    description: nullableText(o.description),
+    remediation_url: nullableText(o.remediation_url),
+    status: (ISSUE_STATUSES as string[]).includes(status) ? status : 'open',
+    assigned_to: nullableText(o.assigned_to),
+    resolved_by: nullableText(o.resolved_by),
+    resolved_at: nullableText(o.resolved_at),
+  } as ComplianceIssueFE;
+};
+
+const normalizeApproval = (a: any, idx: number): JournalApprovalFE => {
+  const o = asObject(a);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `approval-${idx}`,
+    journal_number: toText(o.journal_number),
+    description: nullableText(o.description),
+    amount: num(o.amount, 0),
+    submitted_by: nullableText(o.submitted_by),
+    submitted_at: nullableText(o.submitted_at),
+    approved_by: nullableText(o.approved_by),
+    approved_at: nullableText(o.approved_at),
+    rejected_by: nullableText(o.rejected_by),
+    rejected_at: nullableText(o.rejected_at),
+    rejection_reason: nullableText(o.rejection_reason),
+    status: (JOURNAL_STATUSES as string[]).includes(status) ? status : 'Pending',
+    period: nullableText(o.period),
+    notes: nullableText(o.notes),
+  } as JournalApprovalFE;
+};
+
+const normalizeAudit = (a: any, idx: number): ExternalAuditFE => {
+  const o = asObject(a);
+  const status = toText(o.status);
+  const rating = toText(o.rating);
+  return {
+    ...o,
+    id: toText(o.id) || `audit-${idx}`,
+    audit_number: nullableText(o.audit_number),
+    firm: toText(o.firm),
+    audit_type: toText(o.audit_type),
+    start_date: nullableText(o.start_date),
+    end_date: nullableText(o.end_date),
+    status: (AUDIT_STATUSES as string[]).includes(status) ? status : 'Scheduled',
+    findings_count: num(o.findings_count, 0),
+    rating: rating ? ((AUDIT_RATINGS as string[]).includes(rating) ? rating : null) : null,
+    scope: nullableText(o.scope),
+    notes: nullableText(o.notes),
+  } as ExternalAuditFE;
+};
+
+const normalizeSodRule = (r: any, idx: number): SodRuleFE => {
+  const o = asObject(r);
+  const conflictLevel = toText(o.conflict_level);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `sod-${idx}`,
+    rule_name: toText(o.rule_name),
+    rule_code: nullableText(o.rule_code),
+    description: nullableText(o.description),
+    duty_a: toText(o.duty_a),
+    duty_b: toText(o.duty_b),
+    conflict_level: (SOD_LEVELS as string[]).includes(conflictLevel) ? conflictLevel : 'Medium',
+    status: (SOD_STATUSES as string[]).includes(status) ? status : 'Active',
+    assigned_role: nullableText(o.assigned_role),
+    notes: nullableText(o.notes),
+  } as SodRuleFE;
+};
+
 const AuditCompliance = () => {
   const { formatAmount, addNotification, currentPropertyId } = useERP();
 
@@ -159,11 +302,11 @@ const AuditCompliance = () => {
         fetchExternalAudits({ propertyId: pid }).catch(() => [] as ExternalAuditFE[]),
         fetchSodRules({ propertyId: pid }).catch(() => [] as SodRuleFE[]),
       ]);
-      setAuditLogs(logs);
-      setIssues(iss);
-      setApprovals(appr);
-      setAudits(aud);
-      setSodRules(sod);
+      setAuditLogs(asArray(logs).map(normalizeAuditLog));
+      setIssues(asArray(iss).map(normalizeIssue));
+      setApprovals(asArray(appr).map(normalizeApproval));
+      setAudits(asArray(aud).map(normalizeAudit));
+      setSodRules(asArray(sod).map(normalizeSodRule));
     } catch (e: any) {
       setError(e?.message || 'Failed to load audit & compliance data');
     } finally {
@@ -377,7 +520,7 @@ const AuditCompliance = () => {
   const handleExportAuditTrail = () => {
     const headers = ['Timestamp', 'User', 'Action', 'Module', 'Details', 'IP Address', 'Record ID', 'Device'];
     const rows = filteredLogs.map(l => [
-      l.created_at ? new Date(l.created_at).toLocaleString() : '',
+      l.created_at ? fmtDateTime(l.created_at) : '',
       l.user_name || '',
       l.action || '',
       l.module || '',
@@ -397,7 +540,7 @@ const AuditCompliance = () => {
       Number(a.amount),
       a.period || '',
       a.submitted_by || '',
-      a.submitted_at ? new Date(a.submitted_at).toLocaleDateString() : '',
+      a.submitted_at ? fmtDate(a.submitted_at) : '',
       a.approved_by || '',
       a.status,
     ]);
@@ -528,7 +671,7 @@ const AuditCompliance = () => {
         <>
           <StatCard title="Total Logs" value={stats.logCount} icon={FileText} tone="info" />
           <StatCard title="Active Users" value={stats.logUsers} icon={Users} tone="success" />
-          <StatCard title="Latest Entry" value={auditLogs[0]?.created_at ? new Date(auditLogs[0].created_at).toLocaleDateString() : '—'} icon={Clock} tone="neutral" />
+          <StatCard title="Latest Entry" value={fmtDateTime(auditLogs[0]?.created_at)} icon={Clock} tone="neutral" />
           <StatCard title="Modules" value={new Set(auditLogs.map(l => l.module).filter(Boolean)).size} icon={ShieldCheck} tone="warning" />
         </>
       )}
@@ -604,7 +747,7 @@ const AuditCompliance = () => {
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {filteredLogs.map(log => (
                 <tr key={log.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors">
-                  <td className={td}><span className="text-xs text-slate-500">{log.created_at ? new Date(log.created_at).toLocaleString() : '—'}</span></td>
+                  <td className={td}><span className="text-xs text-slate-500">{fmtDateTime(log.created_at)}</span></td>
                   <td className={td}><span className="font-medium text-slate-900 dark:text-white">{log.user_name || '—'}</span></td>
                   <td className={td}><span className="text-xs">{log.action || '—'}</span></td>
                   <td className={td}><Badge tone="info">{log.module || '—'}</Badge></td>
@@ -660,7 +803,7 @@ const AuditCompliance = () => {
                 const loginStatus = getLoginStatus(log);
                 return (
                   <tr key={log.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors">
-                    <td className={td}><span className="text-xs text-slate-500">{log.created_at ? new Date(log.created_at).toLocaleString() : '—'}</span></td>
+                    <td className={td}><span className="text-xs text-slate-500">{fmtDateTime(log.created_at)}</span></td>
                     <td className={td}><span className="font-medium text-slate-900 dark:text-white">{log.user_name || '—'}</span></td>
                     <td className={td}><Badge tone={log.action?.toLowerCase().includes('delete') ? 'danger' : log.action?.toLowerCase().includes('create') ? 'success' : 'info'}>{log.action || '—'}</Badge></td>
                     <td className={td}><span className="text-xs">{log.module || '—'}</span></td>
@@ -723,7 +866,7 @@ const AuditCompliance = () => {
                   <td className={td}><span className="font-medium text-slate-900 dark:text-white">{i.title}</span></td>
                   <td className={td}><span className="text-xs text-slate-500">{i.assigned_to || '—'}</span></td>
                   <td className={tdC}><Badge tone={STATUS_COLORS[i.status] || 'neutral'}>{i.status.replace('_', ' ')}</Badge></td>
-                  <td className={td}><span className="text-xs text-slate-500">{i.created_at ? new Date(i.created_at).toLocaleDateString() : '—'}</span></td>
+                  <td className={td}><span className="text-xs text-slate-500">{fmtDate(i.created_at)}</span></td>
                   <td className={tdR}>
                     <ActionMenu id={i.id} status={i.status} statusOptions={ISSUE_STATUSES}
                       onStatus={handleIssueStatus} onDelete={handleDeleteIssue} />
@@ -856,7 +999,7 @@ const AuditCompliance = () => {
                   <td className={td}><span className="text-xs font-medium text-slate-900 dark:text-white">{a.description || '—'}</span></td>
                   <td className={tdB}>{formatAmount(Number(a.amount))}</td>
                   <td className={td}><span className="text-xs">{a.submitted_by || '—'}</span></td>
-                  <td className={td}><span className="text-xs text-slate-500">{a.submitted_at ? new Date(a.submitted_at).toLocaleDateString() : '—'}</span></td>
+                  <td className={td}><span className="text-xs text-slate-500">{fmtDate(a.submitted_at)}</span></td>
                   <td className={td}><span className="text-xs">{a.approved_by || '—'}</span></td>
                   <td className={tdC}><Badge tone={STATUS_COLORS[a.status] || 'neutral'}>{a.status}</Badge></td>
                   <td className={tdR}>
@@ -1127,7 +1270,7 @@ const AuditCompliance = () => {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">Timestamp</label>
-                  <span className="text-sm text-slate-700 dark:text-slate-300">{selectedLog.created_at ? new Date(selectedLog.created_at).toLocaleString() : '—'}</span>
+                  <span className="text-sm text-slate-700 dark:text-slate-300">{fmtDateTime(selectedLog.created_at)}</span>
                 </div>
                 <div>
                   <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">User</label>

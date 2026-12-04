@@ -46,6 +46,61 @@ interface Booking {
   amount: number;
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'services', 'bookings', 'requests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeService = (s: any, i: number): TransportService => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `service-${i}`,
+    name: toText(o.name ?? o.service_name ?? o.title),
+    type: toText(o.type ?? o.category ?? o.vehicle_type) || 'Transport',
+    description: toText(o.description),
+    capacity: toText(o.capacity ?? o.passenger_capacity ?? o.passengers),
+    pricePerTrip: num(o.pricePerTrip ?? o.price_per_trip ?? o.price ?? o.fare),
+  } as TransportService;
+};
+
+const normalizeBooking = (b: any, i: number): Booking => {
+  const o = asObject(b);
+  return {
+    ...o,
+    id: toText(o.id) || `booking-${i}`,
+    request_number: toText(o.request_number ?? o.requestNumber ?? o.request_id ?? o.booking_number),
+    type: toText(o.type ?? o.service_name ?? o.serviceName ?? o.service?.name) || 'Transport',
+    scheduled_time: toText(o.scheduled_time ?? o.scheduledTime ?? o.date_time ?? o.datetime ?? o.pickup_time),
+    pickup_location: toText(o.pickup_location ?? o.pickupLocation ?? o.pickup ?? o.from_location),
+    destination: toText(o.destination ?? o.dropoff_location ?? o.dropoffLocation ?? o.dropoff ?? o.to_location),
+    passenger_count: num(o.passenger_count ?? o.passengerCount ?? o.passengers ?? o.passenger_count),
+    status: toText(o.status) || 'Requested',
+    amount: num(o.amount ?? o.fare ?? o.price ?? o.total_amount),
+  } as Booking;
+};
+
+function formatBookingTime(value: string): string {
+  if (!value) return '—';
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString();
+}
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -93,12 +148,12 @@ const TransportationModule: React.FC<TransportationModuleProps> = ({
           headers: authHeaders(), credentials: 'include',
         }),
       ]);
-      const catJson = await catRes.json().catch(() => ({}));
-      const bookJson = await bookRes.json().catch(() => ({}));
-      if (!catRes.ok) throw new Error(catJson.error || 'Failed to load transport services');
-      if (!bookRes.ok) throw new Error(bookJson.error || 'Failed to load bookings');
-      setServices(catJson.services || []);
-      setBookings(bookJson.bookings || []);
+      const catJson = asObject(await catRes.json().catch(() => ({})));
+      const bookJson = asObject(await bookRes.json().catch(() => ({})));
+      if (!catRes.ok) throw new Error(toText(catJson.error) || 'Failed to load transport services');
+      if (!bookRes.ok) throw new Error(toText(bookJson.error) || 'Failed to load bookings');
+      setServices(asArray(catJson.services ?? catJson.data).map((s, i) => normalizeService(s, i)));
+      setBookings(asArray(bookJson.bookings ?? bookJson.requests ?? bookJson.data).map((b, i) => normalizeBooking(b, i)));
     } catch (e: any) {
       setError(e.message || 'Failed to load transportation data');
     } finally {
@@ -165,8 +220,8 @@ const TransportationModule: React.FC<TransportationModuleProps> = ({
           notes: reservationId ? `Reservation ${reservationId}` : undefined,
         }),
       });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || 'Booking failed');
+      const json = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(json.error) || 'Booking failed');
       setShowBookingModal(false);
       setNewBooking({ date: '', time: '', pickupLocation: '', dropoffLocation: '', passengers: 1 });
       setSelectedService(null);
@@ -187,8 +242,8 @@ const TransportationModule: React.FC<TransportationModuleProps> = ({
         credentials: 'include',
         body: JSON.stringify({ reservationId: reservationId || undefined }),
       });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || 'Cancel failed');
+      const json = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(json.error) || 'Cancel failed');
       await loadData();
     } catch (e: any) {
       alert(e.message || 'Could not cancel booking');
@@ -324,7 +379,7 @@ const TransportationModule: React.FC<TransportationModuleProps> = ({
                     <div>
                       <div className="text-slate-500 dark:text-slate-400">Scheduled</div>
                       <div className="font-medium text-slate-900 dark:text-white">
-                        {new Date(booking.scheduled_time).toLocaleString()}
+                        {formatBookingTime(booking.scheduled_time)}
                       </div>
                     </div>
                     <div>

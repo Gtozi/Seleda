@@ -45,6 +45,111 @@ const STATUS_TONE: Record<CountStatus, keyof typeof statusTone> = {
   'Draft': 'neutral', 'In Progress': 'warning', 'Reconciled': 'info', 'Approved': 'success',
 };
 
+// ── Response normalization helpers ─────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'counts', 'lines', 'stock', 'balances', 'ledger', 'transactions', 'requisitions', 'transfers', 'receipts', 'issues', 'adjustments', 'waste', 'reservations', 'stores', 'locations', 'assets', 'par_levels', 'consumption', 'stats', 'reports', 'valuation', 'batches', 'suppliers', 'vendors']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const normalizeItem = (raw: any, i: number): UinvItem => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.item_id) || `item-${i}`,
+    item_name: toText(o.item_name ?? o.name) || `Item ${i + 1}`,
+    item_code: toText(o.item_code ?? o.code),
+    unit_of_measure: toText(o.unit_of_measure ?? o.unit) || 'PCS',
+    avg_cost: num(o.avg_cost ?? o.avgCost ?? o.unit_cost),
+  } as UinvItem;
+};
+
+const normalizeStore = (raw: any, i: number): UinvStore => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.store_id) || `store-${i}`,
+    store_name: toText(o.store_name ?? o.name),
+    store_code: toText(o.store_code ?? o.code),
+    store_type: toText(o.store_type),
+  } as UinvStore;
+};
+
+const normalizeStockBalance = (raw: any, i: number): UinvStockBalance => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.balance_id) || `stock-${i}`,
+    item_id: toText(o.item_id ?? o.itemId),
+    store_id: toText(o.store_id),
+    on_hand: num(o.on_hand ?? o.quantity),
+    unit_cost: num(o.unit_cost ?? o.unitCost ?? o.cost),
+    status: toText(o.status) || 'Available',
+    item: o.item ? normalizeItem(o.item, 0) : o.item,
+    store: o.store ? normalizeStore(o.store, 0) : o.store,
+  } as UinvStockBalance;
+};
+
+const normalizeCountLine = (raw: any, i: number): CountLine => {
+  const o = asObject(raw);
+  const systemQty = num(o.systemQty ?? o.system_qty ?? o.quantity);
+  const physicalQty = num(o.physicalQty ?? o.physical_qty);
+  const unitCost = num(o.unitCost ?? o.unit_cost);
+  const variance = num(o.variance, physicalQty - systemQty);
+  const varianceValue = num(o.varianceValue ?? o.variance_value, variance * unitCost);
+  return {
+    ...o,
+    itemId: toText(o.itemId ?? o.item_id) || `line-${i}`,
+    itemName: toText(o.itemName ?? o.item_name ?? o.name) || `Item ${i + 1}`,
+    systemQty,
+    physicalQty,
+    variance,
+    unitCost,
+    varianceValue,
+    unit: toText(o.unit ?? o.unit_of_measure),
+  } as CountLine;
+};
+
+const normalizeCount = (raw: any, i: number): UinvCount => {
+  const o = asObject(raw);
+  const status = toText(o.status);
+  const blind = o.is_blind === true || o.is_blind === 'true' || o.is_blind === 1 || o.isBlind === true;
+  return {
+    ...o,
+    id: toText(o.id ?? o.count_id) || `count-${i}`,
+    count_number: toText(o.count_number ?? o.number) || `COUNT-${i + 1}`,
+    count_type: toText(o.count_type ?? o.type) || 'Cycle Count',
+    store_id: nullableText(o.store_id),
+    is_blind: blind,
+    lines: asArray(o.lines).map(normalizeCountLine),
+    total_variance: num(o.total_variance),
+    status: (STATUS_FLOW as readonly string[]).includes(status) ? status : 'Draft',
+    started_at: nullableText(o.started_at),
+    completed_at: nullableText(o.completed_at),
+    approved_by: nullableText(o.approved_by),
+    approved_at: nullableText(o.approved_at),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+    store: o.store ? normalizeStore(o.store, 0) : o.store,
+  } as UinvCount;
+};
+
 const emptyForm = () => ({ count_type: 'Cycle Count', store_id: '', scheduled_date: new Date().toISOString().slice(0, 10), is_blind: false, notes: '' });
 
 interface StockCountsModuleProps {
@@ -99,14 +204,16 @@ const StockCountsModule: React.FC<StockCountsModuleProps> = ({ storeFilter, titl
         fetchCounts({ propertyId: currentPropertyId || undefined }),
         fetchStores({ propertyId: currentPropertyId || undefined, active: 'true' }),
       ]);
+      const normalizedCounts = asArray(data).map(normalizeCount);
+      const normalizedStores = asArray(s).map(normalizeStore);
       // Filter counts to only those whose store_id is in storeFilter (or counts with no store if no filter)
       const filteredCounts = storeFilter
-        ? data.filter(c => !c.store_id || storeFilter.includes(c.store_id))
-        : data;
+        ? normalizedCounts.filter(c => !c.store_id || storeFilter.includes(c.store_id))
+        : normalizedCounts;
       // Filter stores to only those in storeFilter
       const filteredStores = storeFilter
-        ? s.filter(st => storeFilter.includes(st.id))
-        : s;
+        ? normalizedStores.filter(st => storeFilter.includes(st.id))
+        : normalizedStores;
       setCounts(filteredCounts);
       setStores(filteredStores);
     } catch (e: any) {
@@ -146,7 +253,7 @@ const StockCountsModule: React.FC<StockCountsModuleProps> = ({ storeFilter, titl
     }
     setSubmitting(true);
     try {
-      const created = await createCount({ ...form, property_id: currentPropertyId });
+      const created = normalizeCount(await createCount({ ...form, property_id: currentPropertyId }), 0);
       setCounts(prev => [created, ...prev]);
       addNotification(`Count ${created.count_number} created.`, 'success', 'Inventory');
       setShowForm(false);
@@ -164,8 +271,8 @@ const StockCountsModule: React.FC<StockCountsModuleProps> = ({ storeFilter, titl
     const newStatus = transitions[action];
     if (!newStatus) return;
     try {
-      const updated = await updateCount(c.id, { status: newStatus });
-      setCounts(prev => prev.map(x => (x.id === c.id ? updated : x)));
+      const updated = normalizeCount(await updateCount(c.id, { status: newStatus }), 0);
+      setCounts(prev => prev.map(x => (x.id === c.id ? { ...x, ...updated, id: x.id } : x)));
       addNotification(`Count ${c.count_number} → ${newStatus}.`, 'success', 'Inventory');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to update count', 'error', 'Inventory');
@@ -191,7 +298,7 @@ const StockCountsModule: React.FC<StockCountsModuleProps> = ({ storeFilter, titl
 
   const startPerform = async (c: UinvCount) => {
     setPerforming(c);
-    setCountLines(c.lines || []);
+    setCountLines(asArray(c.lines).map(normalizeCountLine));
     setShowAddItem(false);
     setAddItemSearch('');
     setLoadingStock(true);
@@ -205,13 +312,15 @@ const StockCountsModule: React.FC<StockCountsModuleProps> = ({ storeFilter, titl
         stockPromise,
         fetchItems({ propertyId: currentPropertyId || undefined, active: 'true' }),
       ]);
-      setStockItems(stock);
+      const normalizedStock = asArray(stock).map(normalizeStockBalance);
+      const normalizedItems = asArray(items).map(normalizeItem);
+      setStockItems(normalizedStock);
       // When a storeFilter is provided, only show items that have stock in those stores
       if (storeFilter && storeFilter.length > 0) {
-        const itemIdsWithStock = new Set(stock.map(s => s.item_id));
-        setAllItems(items.filter(it => itemIdsWithStock.has(it.id)));
+        const itemIdsWithStock = new Set(normalizedStock.map(s => s.item_id));
+        setAllItems(normalizedItems.filter(it => itemIdsWithStock.has(it.id)));
       } else {
-        setAllItems(items);
+        setAllItems(normalizedItems);
       }
     } catch (e: any) {
       addNotification(e?.message || 'Failed to load stock data', 'error', 'Inventory');
@@ -279,13 +388,13 @@ const StockCountsModule: React.FC<StockCountsModuleProps> = ({ storeFilter, titl
   const saveCount = async () => {
     if (!performing) return;
     setSavingCount(true);
-    const totalVariance = countLines.reduce((s, l) => s + Number(l.varianceValue || 0), 0);
+    const totalVariance = countLines.reduce((s, l) => s + num(l.varianceValue), 0);
     try {
-      const updated = await updateCount(performing.id, {
+      const updated = normalizeCount(await updateCount(performing.id, {
         lines: countLines,
         total_variance: totalVariance,
-      });
-      setCounts(prev => prev.map(x => (x.id === performing.id ? updated : x)));
+      }), 0);
+      setCounts(prev => prev.map(x => (x.id === performing.id ? { ...x, ...updated, id: x.id } : x)));
       addNotification(`Count ${performing.count_number} saved with ${countLines.length} lines.`, 'success', 'Inventory');
       setPerforming(null);
     } catch (e: any) {
@@ -301,7 +410,7 @@ const StockCountsModule: React.FC<StockCountsModuleProps> = ({ storeFilter, titl
       .slice(0, 50);
   }, [allItems, countLines, addItemSearch]);
 
-  const totalVariance = countLines.reduce((s, l) => s + Number(l.varianceValue || 0), 0);
+  const totalVariance = countLines.reduce((s, l) => s + num(l.varianceValue), 0);
 
   return (
     <div className={`${layout.sectionStack} animate-fade-in`}>

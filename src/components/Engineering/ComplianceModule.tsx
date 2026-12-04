@@ -140,6 +140,73 @@ const AUTHORITY_OPTIONS = [
   'Equipment Manufacturer', 'External Contractor',
 ] as const;
 
+// ── API response hardening ───────────────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'compliance', 'compliance_items', 'requests', 'inspections', 'certificates']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): any | null => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+const toText = (v: any): string => (v === null || v === undefined ? '' : String(v));
+const nullableText = (v: any): string | null => (v === null || v === undefined || v === '' ? null : toText(v));
+const toAnyArray = (v: any): any[] => (Array.isArray(v) ? v : []);
+const oneOf = <T extends string>(v: any, options: readonly T[], fallback: T): T =>
+  options.includes(v as T) ? (v as T) : fallback;
+const timeOrNull = (v: any): number | null => {
+  const d = new Date(toText(v));
+  const t = d.getTime();
+  return Number.isNaN(t) ? null : t;
+};
+
+function normalizeComplianceItem(v: any, index = 0): ComplianceItem {
+  const r = asObject(v) ?? {};
+  return {
+    ...r,
+    id: toText(r.id) || `compliance-${index}`,
+    property_id: nullableText(r.property_id),
+    comp_number: toText(r.comp_number),
+    title: toText(r.title),
+    category: oneOf(r.category, ALL_CATEGORIES, 'General'),
+    type: oneOf(r.type, ALL_TYPES, 'Certification'),
+    authority: toText(r.authority),
+    status: oneOf(r.status, STATUS_FLOW, 'Scheduled'),
+    priority: oneOf(r.priority, ALL_PRIORITIES, 'Normal'),
+    certificate_number: nullableText(r.certificate_number),
+    issue_date: nullableText(r.issue_date),
+    expiry_date: nullableText(r.expiry_date),
+    last_inspected_date: nullableText(r.last_inspected_date),
+    next_inspection_date: nullableText(r.next_inspection_date),
+    responsible_person: nullableText(r.responsible_person),
+    result: nullableText(r.result),
+    notes: nullableText(r.notes),
+    attachments: toAnyArray(r.attachments),
+    converted_work_order_id: nullableText(r.converted_work_order_id),
+    in_progress_at: nullableText(r.in_progress_at),
+    verified_at: nullableText(r.verified_at),
+    failed_at: nullableText(r.failed_at),
+    created_by: nullableText(r.created_by),
+    created_at: toText(r.created_at),
+    updated_at: toText(r.updated_at),
+  };
+}
+
+const hasComplianceShape = (o: any): boolean =>
+  'comp_number' in o || ('title' in o && 'category' in o && ('type' in o || 'authority' in o));
+
+const compliancePayload = (v: any): any | null => {
+  const obj = asObject(v);
+  if (!obj) return null;
+  for (const key of ['item', 'compliance', 'data', 'record', 'result', 'compliance_item']) {
+    const nested = asObject(obj[key]);
+    if (nested && hasComplianceShape(nested)) return nested;
+  }
+  return hasComplianceShape(obj) ? obj : null;
+};
+
 // ── Field helper ─────────────────────────────────────────────────────────
 
 const inputClass =
@@ -155,18 +222,19 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function fmtDay(s: string | null): string {
-  if (!s) return '—';
-  const d = new Date(s);
-  if (isNaN(d.getTime())) return s;
-  return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+  const text = toText(s);
+  if (!text) return '—';
+  const t = timeOrNull(text);
+  if (t === null) return text;
+  return new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 function daysUntil(s: string | null): number | null {
-  if (!s) return null;
-  const d = new Date(s);
-  if (isNaN(d.getTime())) return null;
-  const diff = d.getTime() - Date.now();
-  return Math.ceil(diff / (1000 * 60 * 60 * 24));
+  const text = toText(s);
+  if (!text) return null;
+  const t = timeOrNull(text);
+  if (t === null) return null;
+  return Math.ceil((t - Date.now()) / (1000 * 60 * 60 * 24));
 }
 
 // ── Component ────────────────────────────────────────────────────────────
@@ -243,7 +311,7 @@ const ComplianceModule: React.FC = () => {
       const data = await fetchComplianceItems({
         propertyId: currentPropertyId || undefined,
       });
-      setItems(data);
+      setItems(asArray(data).map(normalizeComplianceItem));
     } catch (e: any) {
       setError(e?.message || 'Failed to load compliance items');
     } finally {
@@ -307,7 +375,7 @@ const ComplianceModule: React.FC = () => {
   const nextAudit = useMemo(() => {
     const upcoming = items
       .filter(i => i.expiry_date && (i.status === 'Scheduled' || i.status === 'Valid'))
-      .sort((a, b) => new Date(a.expiry_date!).getTime() - new Date(b.expiry_date!).getTime());
+      .sort((a, b) => (timeOrNull(a.expiry_date) ?? Number.MAX_SAFE_INTEGER) - (timeOrNull(b.expiry_date) ?? Number.MAX_SAFE_INTEGER));
     return upcoming[0] || null;
   }, [items]);
   const nextAuditDays = daysUntil(nextAudit?.expiry_date || null);
@@ -317,7 +385,7 @@ const ComplianceModule: React.FC = () => {
     if (!form.title.trim() || !form.category || !form.type || !form.authority.trim()) return;
     setSubmitting(true);
     try {
-      const created = await createComplianceItem({
+      const createdResponse = await createComplianceItem({
         propertyId: currentPropertyId || undefined,
         title: form.title.trim(),
         category: form.category,
@@ -331,6 +399,7 @@ const ComplianceModule: React.FC = () => {
         responsiblePerson: form.responsiblePerson.trim() || undefined,
         notes: form.notes.trim() || undefined,
       });
+      const created = normalizeComplianceItem(compliancePayload(createdResponse) ?? createdResponse);
       setItems(prev => [created, ...prev]);
       addNotification(`Compliance item ${created.comp_number} logged for ${created.title}.`, 'task', 'Maintenance');
       setShowForm(false);
@@ -350,9 +419,11 @@ const ComplianceModule: React.FC = () => {
     setActingOn(id);
     setMenuOpen(null);
     try {
-      const { item } = await updateComplianceItem(id, { status });
-      setItems(prev => prev.map(i => (i.id === id ? item : i)));
-      addNotification(`Compliance item ${item.comp_number} → ${status}.`, 'task', 'Maintenance');
+      const response = await updateComplianceItem(id, { status });
+      const payload = compliancePayload(response);
+      setItems(prev => prev.map((i, idx) => (i.id === id ? normalizeComplianceItem({ ...i, ...(payload ?? { status }) }, idx) : i)));
+      const saved = payload ? normalizeComplianceItem(payload) : null;
+      addNotification(`Compliance item ${saved?.comp_number || id} → ${status}.`, 'task', 'Maintenance');
     } catch (e: any) {
       addNotification(e?.message || `Failed to update status to ${status}`, 'warning', 'Maintenance');
     } finally {
@@ -364,7 +435,7 @@ const ComplianceModule: React.FC = () => {
     if (!detail) return;
     setSavingDetail(true);
     try {
-      const { item } = await updateComplianceItem(detail.id, {
+      const response = await updateComplianceItem(detail.id, {
         certificateNumber: detailForm.certificateNumber.trim() || null,
         issueDate: detailForm.issueDate || null,
         expiryDate: detailForm.expiryDate || null,
@@ -374,7 +445,21 @@ const ComplianceModule: React.FC = () => {
         result: detailForm.result.trim() || null,
         notes: detailForm.notes.trim() || null,
       });
-      setItems(prev => prev.map(i => (i.id === detail.id ? item : i)));
+      const payload = compliancePayload(response);
+      const item = normalizeComplianceItem({
+        ...detail,
+        ...(payload ?? {
+          certificate_number: detailForm.certificateNumber.trim() || null,
+          issue_date: detailForm.issueDate || null,
+          expiry_date: detailForm.expiryDate || null,
+          last_inspected_date: detailForm.lastInspectedDate || null,
+          next_inspection_date: detailForm.nextInspectionDate || null,
+          responsible_person: detailForm.responsiblePerson.trim() || null,
+          result: detailForm.result.trim() || null,
+          notes: detailForm.notes.trim() || null,
+        }),
+      });
+      setItems(prev => prev.map((i, idx) => (i.id === detail.id ? normalizeComplianceItem({ ...i, ...item }, idx) : i)));
       setDetail(item);
       setDetailReadOnly(true);
       addNotification(`Compliance item ${item.comp_number} details updated.`, 'task', 'Maintenance');
@@ -389,14 +474,18 @@ const ComplianceModule: React.FC = () => {
     if (!convertId) return;
     setConverting(true);
     try {
-      const { item, workOrder } = await convertComplianceToWO(convertId, {
+      const response = await convertComplianceToWO(convertId, {
         assignedTo: convertForm.assignedTo.trim() || undefined,
         scheduledDate: convertForm.scheduledDate || undefined,
         notes: convertForm.notes.trim() || undefined,
       });
-      setItems(prev => prev.map(i => (i.id === convertId ? item : i)));
+      const payload = compliancePayload(response);
+      const workOrder = asObject(asObject(response)?.workOrder) ?? asObject(response)?.workOrder;
+      const workOrderNumber = toText(asObject(workOrder)?.wo_number || workOrder?.wo_number || 'created');
+      setItems(prev => prev.map((i, idx) => (i.id === convertId ? normalizeComplianceItem({ ...i, ...(payload ?? {}) }, idx) : i)));
+      const saved = payload ? normalizeComplianceItem(payload) : null;
       addNotification(
-        `Compliance item ${item.comp_number} converted to work order ${workOrder.wo_number}.`,
+        `Compliance item ${saved?.comp_number || convertId} converted to work order ${workOrderNumber}.`,
         'task', 'Maintenance'
       );
       setConvertId(null);

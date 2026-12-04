@@ -19,7 +19,112 @@ import {
   type RevenueEntry, type DeferredRevenue, type DailyPostingSummary, type PackageAllocation,
 } from '../../services/revenueAccountingService';
 
-const fmt = (n: number) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'entries', 'revenue', 'deferred', 'postings', 'packages', 'allocations', 'accounts', 'journals', 'transactions']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | undefined => {
+  const s = toText(v);
+  return s === '' ? undefined : s;
+};
+
+const pickEnum = (v: any, allowed: readonly string[], fallback: string): string => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? s : fallback;
+};
+
+const baseRow = (o: Record<string, any>, i: number, prefix: string) => ({
+  ...o,
+  id: toText(o.id) || `${prefix}-${i}`,
+  property_id: nullableText(o.property_id),
+  property_name: nullableText(o.property_name),
+});
+
+const REVENUE_SOURCES = ['room', 'f_b', 'spa', 'laundry', 'transport', 'retail', 'events', 'misc'] as const;
+
+const normalizeRevenueEntry = (v: any, i: number): RevenueEntry => {
+  const o = baseRow(asObject(v), i, 'rev-entry');
+  return {
+    ...o,
+    date: toText(o.date),
+    source: pickEnum(o.source, REVENUE_SOURCES, 'misc') as RevenueEntry['source'],
+    amount: num(o.amount),
+    tax_amount: num(o.tax_amount),
+    service_charge: num(o.service_charge),
+    net_amount: num(o.net_amount),
+    account_code: toText(o.account_code),
+    department: toText(o.department),
+    status: pickEnum(o.status, ['recognized', 'deferred', 'accrued'], 'recognized') as RevenueEntry['status'],
+    description: nullableText(o.description),
+  } as RevenueEntry;
+};
+
+const normalizeDeferredRevenue = (v: any, i: number): DeferredRevenue => {
+  const o = baseRow(asObject(v), i, 'deferred');
+  return {
+    ...o,
+    description: nullableText(o.description),
+    original_amount: num(o.original_amount),
+    recognized_amount: num(o.recognized_amount),
+    remaining_amount: num(o.remaining_amount),
+    recognition_start: toText(o.recognition_start),
+    recognition_end: toText(o.recognition_end),
+    recognition_schedule: o.recognition_schedule ?? 'Monthly',
+    status: pickEnum(o.status, ['Active', 'Fully Recognized', 'Cancelled'], 'Active') as DeferredRevenue['status'],
+  } as DeferredRevenue;
+};
+
+const normalizeDailyPosting = (v: any, i: number): DailyPostingSummary => {
+  const o = baseRow(asObject(v), i, 'daily-posting');
+  return {
+    ...o,
+    posting_date: toText(o.posting_date),
+    total_revenue: num(o.total_revenue),
+    total_tax: num(o.total_tax),
+    total_service_charge: num(o.total_service_charge),
+    total_net: num(o.total_net),
+    entry_count: num(o.entry_count),
+    status: pickEnum(o.status, ['Draft', 'Posted', 'Reversed'], 'Draft') as DailyPostingSummary['status'],
+    posted_by: nullableText(o.posted_by),
+    posted_at: nullableText(o.posted_at),
+  } as DailyPostingSummary;
+};
+
+const normalizePackageAllocation = (v: any, i: number): PackageAllocation => {
+  const o = baseRow(asObject(v), i, 'pkg-alloc');
+  return {
+    ...o,
+    package_name: toText(o.package_name ?? o.name) || 'Unnamed Package',
+    total_amount: num(o.total_amount),
+    room_portion: num(o.room_portion),
+    fb_portion: num(o.fb_portion),
+    spa_portion: num(o.spa_portion),
+    other_portion: num(o.other_portion),
+    allocation_method: toText(o.allocation_method) || 'Fixed Percentage',
+    status: pickEnum(o.status, ['Active', 'Inactive'], 'Active') as PackageAllocation['status'],
+  } as PackageAllocation;
+};
+
+const fmt = (n: any) => {
+  const v = typeof n === 'number' ? n : parseFloat(String(n ?? ''));
+  return (Number.isFinite(v) ? v : 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+};
 
 const SOURCE_META: Record<string, { label: string; icon: React.ComponentType<{ size?: number }> }> = {
   room:     { label: 'Room Revenue',      icon: BedDouble },
@@ -86,8 +191,8 @@ const RevenueAccounting = () => {
 
   const propertyName = useCallback((id?: string | null): string => {
     if (!id) return '—';
-    const p = properties.find(p => p.id === id);
-    return p?.property_name || '—';
+    const p = asArray(properties).find(p => asObject(p).id === id);
+    return toText(asObject(p).property_name) || '—';
   }, [properties]);
 
   const loadData = async () => {
@@ -101,10 +206,10 @@ const RevenueAccounting = () => {
         fetchDailyPostings(pid),
         fetchPackageAllocations(pid),
       ]);
-      setEntries(e);
-      setDeferred(d);
-      setDailyPostings(dp);
-      setPackages(pk);
+      setEntries(asArray(e).map(normalizeRevenueEntry));
+      setDeferred(asArray(d).map(normalizeDeferredRevenue));
+      setDailyPostings(asArray(dp).map(normalizeDailyPosting));
+      setPackages(asArray(pk).map(normalizePackageAllocation));
     } catch (err: any) {
       console.error('Error loading revenue data:', err);
       setError(err.message || 'Failed to load revenue data');
@@ -169,7 +274,7 @@ const RevenueAccounting = () => {
     try {
       const net = entryForm.amount - entryForm.tax_amount - entryForm.service_charge;
       const created = await createRevenueEntry({ ...entryForm, net_amount: net, propertyId: currentPropertyId || undefined });
-      setEntries(prev => [...prev, created]);
+      setEntries(prev => [...prev, normalizeRevenueEntry(created, prev.length)]);
       addNotification('Revenue entry created.', 'success', 'Finance');
       closeModal();
     } catch (err: any) {
@@ -183,7 +288,7 @@ const RevenueAccounting = () => {
     setSubmitting(true);
     try {
       const created = await createDeferredRevenue({ ...deferredForm, remaining_amount: deferredForm.original_amount, propertyId: currentPropertyId || undefined });
-      setDeferred(prev => [...prev, created]);
+      setDeferred(prev => [...prev, normalizeDeferredRevenue(created, prev.length)]);
       addNotification('Deferred revenue schedule created.', 'success', 'Finance');
       closeModal();
     } catch (err: any) {
@@ -198,7 +303,7 @@ const RevenueAccounting = () => {
     try {
       const total_net = dailyForm.total_revenue - dailyForm.total_tax - dailyForm.total_service_charge;
       const created = await createDailyPosting({ ...dailyForm, total_net, status: 'Draft', propertyId: currentPropertyId || undefined });
-      setDailyPostings(prev => [...prev, created]);
+      setDailyPostings(prev => [...prev, normalizeDailyPosting(created, prev.length)]);
       addNotification('Daily posting summary created.', 'success', 'Finance');
       closeModal();
     } catch (err: any) {
@@ -212,7 +317,7 @@ const RevenueAccounting = () => {
     setSubmitting(true);
     try {
       const created = await createPackageAllocation({ ...packageForm, status: 'Active', propertyId: currentPropertyId || undefined });
-      setPackages(prev => [...prev, created]);
+      setPackages(prev => [...prev, normalizePackageAllocation(created, prev.length)]);
       addNotification('Package allocation created.', 'success', 'Finance');
       closeModal();
     } catch (err: any) {
@@ -246,7 +351,9 @@ const RevenueAccounting = () => {
     setSubmitting(true);
     try {
       const updated = await updatePackageAllocation(selectedPackage.id, { ...packageForm });
-      setPackages(prev => prev.map(p => (p.id === updated.id ? updated : p)));
+      const uid = toText(asObject(updated).id);
+      const norm = normalizePackageAllocation(updated, 0);
+      setPackages(prev => prev.map(p => (p.id === (uid || norm.id) ? norm : p)));
       addNotification('Package allocation updated.', 'success', 'Finance');
       closeEditModal();
     } catch (err: any) {

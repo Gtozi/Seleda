@@ -148,9 +148,229 @@ const newLocalId = () => (typeof crypto !== 'undefined' && crypto.randomUUID ? c
 function formatDate(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
+  if (Number.isNaN(d.getTime())) return String(iso);
   return d.toLocaleDateString();
 }
+
+// ── Null-safety helpers (malformed API rows must not crash render) ────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'fiscal_years', 'periods', 'currencies', 'tax_codes', 'jurisdictions', 'posting_rules', 'journal_types', 'posting_profiles', 'approval_levels', 'accounts', 'cost_centers', 'profit_centers', 'delegation_rules', 'tax_rates', 'spending_limits']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null ? null : toText(v));
+
+const num = (v: any): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const boolVal = (v: any, fallback = false): boolean => (typeof v === 'boolean' ? v : v == null ? fallback : !!v);
+
+const toTextArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(toText);
+  if (v == null) return [];
+  const t = toText(v);
+  return t ? [t] : [];
+};
+
+const oneOf = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const t = toText(v);
+  return (allowed as readonly string[]).includes(t) ? (t as T) : fallback;
+};
+
+const FISCAL_YEAR_STATUS = ['open', 'closed'] as const;
+const ACTIVE_STATUS = ['active', 'inactive'] as const;
+const JURISDICTION_TYPES = ['National', 'Regional', 'Local'] as const;
+const FILING_FREQUENCIES = ['Monthly', 'Quarterly', 'Annual'] as const;
+
+const normalizeFiscalYear = (r: any, i: number): FinFiscalYearFE => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `fy-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    name: toText(o.name ?? o.year_name),
+    start_date: toText(o.start_date ?? o.startDate),
+    end_date: toText(o.end_date ?? o.endDate),
+    status: oneOf(o.status, FISCAL_YEAR_STATUS, 'open'),
+    is_current: boolVal(o.is_current ?? o.isCurrent),
+    closed_by: nullableText(o.closed_by),
+    closed_at: nullableText(o.closed_at),
+    notes: nullableText(o.notes),
+  } as FinFiscalYearFE;
+};
+
+const normalizeFiscalPeriod = (r: any, i: number): FinFiscalPeriodFE => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `fp-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    fiscal_year: num(o.fiscal_year ?? o.fiscalYear),
+    period_number: num(o.period_number ?? o.periodNumber),
+    period_name: toText(o.period_name ?? o.periodName ?? o.name),
+    start_date: toText(o.start_date ?? o.startDate),
+    end_date: toText(o.end_date ?? o.endDate),
+    status: toText(o.status) || 'Open',
+    is_locked: boolVal(o.is_locked ?? o.isLocked),
+    locked_by: nullableText(o.locked_by),
+    locked_at: nullableText(o.locked_at),
+    closed_by: nullableText(o.closed_by),
+    closed_at: nullableText(o.closed_at),
+    notes: nullableText(o.notes),
+  } as FinFiscalPeriodFE;
+};
+
+const normalizeCurrency = (r: any, i: number): FinCurrencyFE => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `cur-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    code: toText(o.code),
+    name: toText(o.name),
+    symbol: toText(o.symbol),
+    is_base: boolVal(o.is_base ?? o.isBase),
+    exchange_rate: num(o.exchange_rate ?? o.exchangeRate),
+    last_updated: nullableText(o.last_updated ?? o.lastUpdated),
+    status: oneOf(o.status, ACTIVE_STATUS, 'active'),
+  } as FinCurrencyFE;
+};
+
+const normalizeTaxCode = (r: any, i: number): FinTaxCodeFE => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `tax-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    code: toText(o.code),
+    name: toText(o.name),
+    tax_type: toText(o.tax_type ?? o.taxType),
+    rate: num(o.rate),
+    gl_mapping_in: nullableText(o.gl_mapping_in ?? o.glMappingIn),
+    gl_mapping_out: nullableText(o.gl_mapping_out ?? o.glMappingOut),
+    description: nullableText(o.description),
+    is_active: boolVal(o.is_active ?? o.isActive, true),
+    effective_from: toText(o.effective_from ?? o.effectiveFrom),
+    effective_to: nullableText(o.effective_to ?? o.effectiveTo),
+  } as FinTaxCodeFE;
+};
+
+const normalizeTaxJurisdiction = (r: any, i: number): FinTaxJurisdictionFE => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `jur-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    jurisdiction: toText(o.jurisdiction),
+    jurisdiction_type: oneOf(o.jurisdiction_type ?? o.jurisdictionType, JURISDICTION_TYPES, 'Regional'),
+    tax_authority: toText(o.tax_authority ?? o.taxAuthority),
+    filing_frequency: oneOf(o.filing_frequency ?? o.filingFrequency, FILING_FREQUENCIES, 'Monthly'),
+    registration_number: nullableText(o.registration_number ?? o.registrationNumber),
+    status: oneOf(o.status, ACTIVE_STATUS, 'active'),
+    notes: nullableText(o.notes),
+  } as FinTaxJurisdictionFE;
+};
+
+const normalizePostingRule = (r: any, i: number): FinPostingRuleFE => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `pr-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    name: toText(o.name),
+    description: nullableText(o.description),
+    source_module: toText(o.source_module ?? o.sourceModule),
+    transaction_type: toText(o.transaction_type ?? o.transactionType),
+    debit_account_code: nullableText(o.debit_account_code ?? o.debitAccountCode),
+    credit_account_code: nullableText(o.credit_account_code ?? o.creditAccountCode),
+    tax_account_code: nullableText(o.tax_account_code ?? o.taxAccountCode),
+    is_active: boolVal(o.is_active ?? o.isActive, true),
+    priority: num(o.priority),
+    valid_from: nullableText(o.valid_from ?? o.validFrom),
+    valid_to: nullableText(o.valid_to ?? o.validTo),
+  } as FinPostingRuleFE;
+};
+
+const normalizeJournalType = (r: any, i: number): FinJournalTypeFE => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `jt-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    code: toText(o.code),
+    name: toText(o.name),
+    description: nullableText(o.description),
+    color: toText(o.color) || 'bg-slate-100 text-slate-700',
+    is_system: boolVal(o.is_system ?? o.isSystem),
+    status: oneOf(o.status, ACTIVE_STATUS, 'active'),
+  } as FinJournalTypeFE;
+};
+
+const normalizePostingProfile = (r: any, i: number): FinPostingProfileFE => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `pp-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    name: toText(o.name),
+    module: toText(o.module),
+    debit_account_code: nullableText(o.debit_account_code ?? o.debitAccountCode),
+    debit_account_name: nullableText(o.debit_account_name ?? o.debitAccountName),
+    credit_account_code: nullableText(o.credit_account_code ?? o.creditAccountCode),
+    credit_account_name: nullableText(o.credit_account_name ?? o.creditAccountName),
+    description: nullableText(o.description),
+    status: oneOf(o.status, ACTIVE_STATUS, 'active'),
+  } as FinPostingProfileFE;
+};
+
+const normalizeApprovalLevel = (r: any, i: number): FinApprovalLevelFE => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `al-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    name: toText(o.name),
+    level: num(o.level),
+    requires_unanimous: boolVal(o.requires_unanimous ?? o.requiresUnanimous),
+    approvers: toTextArray(o.approvers),
+    spending_limit: numOrNull(o.spending_limit ?? o.spendingLimit),
+    description: nullableText(o.description),
+    status: oneOf(o.status, ACTIVE_STATUS, 'active'),
+  } as FinApprovalLevelFE;
+};
+
+const normalizeChartOfAccount = (r: any, i: number): ChartOfAccountFE => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `coa-${i}`,
+    code: toText(o.code),
+    name: toText(o.name),
+    account_type: toText(o.account_type ?? o.accountType ?? o.type),
+    category: nullableText(o.category),
+    normal_balance: nullableText(o.normal_balance ?? o.normalBalance),
+    is_active: o.is_active != null ? boolVal(o.is_active) : true,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+  } as ChartOfAccountFE;
+};
 
 export default function FinanceConfiguration() {
   const { currentPropertyId, addNotification } = useERP();
@@ -192,59 +412,59 @@ export default function FinanceConfiguration() {
       try {
         switch (section) {
           case 'fiscal-years':
-            setFiscalYears(await fetchFiscalYears(p));
+            setFiscalYears(asArray(await fetchFiscalYears(p)).map(normalizeFiscalYear));
             break;
           case 'fiscal-periods':
-            setFiscalPeriods(await fetchFiscalPeriods(p));
+            setFiscalPeriods(asArray(await fetchFiscalPeriods(p)).map(normalizeFiscalPeriod));
             break;
           case 'currencies':
           case 'exchange-rates':
-            setCurrencies(await fetchCurrencies(p));
+            setCurrencies(asArray(await fetchCurrencies(p)).map(normalizeCurrency));
             break;
           case 'tax-codes':
-            setTaxCodes(await fetchTaxCodesConfig(p));
+            setTaxCodes(asArray(await fetchTaxCodesConfig(p)).map(normalizeTaxCode));
             break;
           case 'tax-jurisdictions':
-            setTaxJurisdictions(await fetchTaxJurisdictions(p));
+            setTaxJurisdictions(asArray(await fetchTaxJurisdictions(p)).map(normalizeTaxJurisdiction));
             break;
           case 'posting-rules':
-            setPostingRules(await fetchPostingRulesConfig(p));
+            setPostingRules(asArray(await fetchPostingRulesConfig(p)).map(normalizePostingRule));
             break;
           case 'journal-types':
-            setJournalTypes(await fetchJournalTypes(p));
+            setJournalTypes(asArray(await fetchJournalTypes(p)).map(normalizeJournalType));
             break;
           case 'posting-profiles':
-            setPostingProfiles(await fetchPostingProfiles(p));
+            setPostingProfiles(asArray(await fetchPostingProfiles(p)).map(normalizePostingProfile));
             break;
           case 'approval-levels':
-            setApprovalLevels(await fetchApprovalLevelsConfig(p));
+            setApprovalLevels(asArray(await fetchApprovalLevelsConfig(p)).map(normalizeApprovalLevel));
             break;
           case 'chart-of-accounts':
-            setChartOfAccounts(await fetchChartOfAccounts(p));
+            setChartOfAccounts(asArray(await fetchChartOfAccounts(p)).map(normalizeChartOfAccount));
             break;
           case 'profit-centers': {
             const pc = await fetchProfitCentersConfig(p.propertyId).catch(() => []);
-            setProfitCenters(pc.map((r: any) => ({ id: r.id, code: r.code, name: r.name, department: r.department || '', manager: r.manager || '', status: r.status || 'Active' })));
+            setProfitCenters(asArray(pc).map((r: any, i: number) => ({ id: toText(r?.id) || `pc-${i}`, code: toText(r?.code), name: toText(r?.name), department: toText(r?.department), manager: toText(r?.manager), status: toText(r?.status) || 'Active' })));
             break;
           }
           case 'cost-centers': {
             const cc = await fetchCostCentersConfig(p.propertyId).catch(() => []);
-            setCostCenters(cc.map((r: any) => ({ id: r.id, code: r.code, name: r.name, department: r.department || '', manager: r.manager || '', status: r.status || 'Active' })));
+            setCostCenters(asArray(cc).map((r: any, i: number) => ({ id: toText(r?.id) || `cc-${i}`, code: toText(r?.code), name: toText(r?.name), department: toText(r?.department), manager: toText(r?.manager), status: toText(r?.status) || 'Active' })));
             break;
           }
           case 'delegation-rules': {
             const dr = await fetchDelegationRulesSvc(p).catch(() => []);
-            setDelegationRules(dr.map((r: any) => ({ id: r.id, delegator: r.delegator, delegatee: r.delegatee, scope: r.scope, spendingLimit: Number(r.spending_limit || 0), startDate: r.start_date || '', endDate: r.end_date || '', status: r.status || 'active' })));
+            setDelegationRules(asArray(dr).map((r: any, i: number) => ({ id: toText(r?.id) || `dr-${i}`, delegator: toText(r?.delegator), delegatee: toText(r?.delegatee), scope: toText(r?.scope), spendingLimit: num(r?.spending_limit ?? r?.spendingLimit), startDate: toText(r?.start_date ?? r?.startDate), endDate: toText(r?.end_date ?? r?.endDate), status: toText(r?.status) || 'active' })));
             break;
           }
           case 'tax-rates': {
             const tr = await fetchTaxRatesConfig(p.propertyId).catch(() => []);
-            setTaxRates(tr.map((r: any) => ({ id: r.id, taxCode: r.tax_code, rate: Number(r.rate || 0), effectiveDate: r.effective_date || '', jurisdiction: r.jurisdiction || '', status: r.status || 'Active' })));
+            setTaxRates(asArray(tr).map((r: any, i: number) => ({ id: toText(r?.id) || `tr-${i}`, taxCode: toText(r?.tax_code ?? r?.taxCode), rate: num(r?.rate), effectiveDate: toText(r?.effective_date ?? r?.effectiveDate), jurisdiction: toText(r?.jurisdiction), status: toText(r?.status) || 'Active' })));
             break;
           }
           case 'spending-limits': {
             const sl = await fetchSpendingLimitsConfig(p.propertyId).catch(() => []);
-            setSpendingLimits(sl.map((r: any) => ({ id: r.id, role: r.role, limitAmount: Number(r.limit_amount || 0), approvalLevel: r.approval_level || '', currency: r.currency || 'ETB', status: r.status || 'Active' })));
+            setSpendingLimits(asArray(sl).map((r: any, i: number) => ({ id: toText(r?.id) || `sl-${i}`, role: toText(r?.role), limitAmount: num(r?.limit_amount ?? r?.limitAmount), approvalLevel: toText(r?.approval_level ?? r?.approvalLevel), currency: toText(r?.currency) || 'ETB', status: toText(r?.status) || 'Active' })));
             break;
           }
         }

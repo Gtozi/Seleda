@@ -59,6 +59,142 @@ import {
 
 const fmt = (n: number) => Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+// ── API response hardening helpers ──────────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'accounts', 'bank_accounts', 'lines', 'statement_lines', 'batches', 'reconciliations', 'petty_cash', 'pettyCashFloats', 'transactions', 'cash_transactions']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s || null;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const toTextArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(toText).filter(Boolean);
+  if (typeof v === 'string' && v.trim()) return v.split(',').map((s) => s.trim()).filter(Boolean);
+  return [];
+};
+
+const fmtDate = (v: any): string => {
+  if (v == null || v === '') return '—';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? toText(v) || '—' : d.toLocaleDateString();
+};
+
+const fmtDateTime = (v: any): string => {
+  if (v == null || v === '') return '—';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? toText(v) || '—' : d.toLocaleString();
+};
+
+const CASH_TX_TYPES: CashTransactionType[] = ['Receipt', 'Payment', 'Transfer', 'Electronic Payment', 'Bank Transfer', 'Bank Charges', 'Interest Income'];
+
+const normalizeBankAccount = (a: any, i: number): BankAccount => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `bank-${i}`,
+    account_number: toText(o.account_number),
+    account_name: toText(o.account_name),
+    bank_name: toText(o.bank_name),
+    currency: toText(o.currency) || 'ETB',
+    balance: num(o.balance ?? o.current_balance, 0),
+    status: toText(o.status) || 'Active',
+    last_reconciled_date: nullableText(o.last_reconciled_date),
+  } as BankAccount;
+};
+
+const normalizeStatementLine = (l: any, i: number): StatementLine => {
+  const o = asObject(l);
+  return {
+    ...o,
+    id: toText(o.id) || `line-${i}`,
+    bank_account_id: toText(o.bank_account_id),
+    bank_account_name: toText(o.bank_account_name) || null,
+    statement_date: toText(o.statement_date),
+    transaction_date: toText(o.transaction_date),
+    description: toText(o.description),
+    reference: toText(o.reference),
+    debit: num(o.debit, 0),
+    credit: num(o.credit, 0),
+    balance: num(o.balance, 0),
+    status: toText(o.status) || 'Unmatched',
+    matched_journal_line_id: nullableText(o.matched_journal_line_id),
+  } as StatementLine;
+};
+
+const normalizeBatch = (b: any, i: number): ReconciliationBatch => {
+  const o = asObject(b);
+  const ba = asObject(o.bank_accounts);
+  return {
+    ...o,
+    id: toText(o.id) || `batch-${i}`,
+    bank_account_id: toText(o.bank_account_id),
+    period_start: toText(o.period_start),
+    period_end: toText(o.period_end),
+    opening_balance: num(o.opening_balance, 0),
+    closing_balance: num(o.closing_balance, 0),
+    total_debits: num(o.total_debits, 0),
+    total_credits: num(o.total_credits, 0),
+    status: toText(o.status) || 'Draft',
+    reconciled_by: nullableText(o.reconciled_by),
+    reconciled_at: nullableText(o.reconciled_at),
+    bank_accounts: (ba.account_name || ba.account_number) ? { account_name: toText(ba.account_name), account_number: toText(ba.account_number) } : undefined,
+  } as ReconciliationBatch;
+};
+
+const normalizePettyCash = (p: any, i: number): PettyCashFloat => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `petty-${i}`,
+    department: toText(o.department),
+    float_code: toText(o.float_code),
+    float_amount: num(o.float_amount, 0),
+    current_balance: num(o.current_balance, 0),
+    custodian: toText(o.custodian),
+    status: toText(o.status) || 'Active',
+  } as PettyCashFloat;
+};
+
+const normalizeCashTx = (t: any, i: number): CashTransaction => {
+  const o = asObject(t);
+  const type = toText(o.type);
+  return {
+    ...o,
+    id: toText(o.id) || `cax-${i}`,
+    type: (CASH_TX_TYPES as string[]).includes(type) ? (type as CashTransactionType) : 'Receipt',
+    description: toText(o.description),
+    amount: num(o.amount, 0),
+    transaction_date: toText(o.transaction_date),
+    reference: toText(o.reference),
+    department: toText(o.department),
+    bank_account_id: toText(o.bank_account_id),
+    recipient: toText(o.recipient),
+    payment_method: toText(o.payment_method),
+    charge_type: toText(o.charge_type),
+    interest_period: toText(o.interest_period),
+    from_account: toText(o.from_account),
+    to_account: toText(o.to_account),
+  } as CashTransaction;
+};
+
 const BankReconciliation = () => {
   const { currentPropertyId, addNotification, properties } = useERP();
   const [activeTab, setActiveTab] = useState<'overview' | 'cash_ops' | 'import' | 'match' | 'finalize'>('overview');
@@ -550,11 +686,11 @@ const BankReconciliation = () => {
         fetchPettyCashFloats(pid),
         fetchCashTransactions(undefined, pid),
       ]);
-      setBankAccounts(accounts);
-      setStatementLines(lines);
-      setReconciliationBatches(batches);
-      setPettyCashFloats(pettyCash);
-      setCashTransactions(cashTx);
+      setBankAccounts(asArray(accounts).map(normalizeBankAccount));
+      setStatementLines(asArray(lines).map(normalizeStatementLine));
+      setReconciliationBatches(asArray(batches).map(normalizeBatch));
+      setPettyCashFloats(asArray(pettyCash).map(normalizePettyCash));
+      setCashTransactions(asArray(cashTx).map(normalizeCashTx));
     } catch (err: any) {
       console.error('Error loading bank reconciliation data:', err);
       setError(err.message || 'Failed to load bank reconciliation data');

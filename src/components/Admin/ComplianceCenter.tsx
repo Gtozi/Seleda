@@ -46,6 +46,88 @@ const TABS = [
 
 type TabId = typeof TABS[number]['id'];
 
+// ── API response hardening helpers ──────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'logs', 'policies', 'exports', 'erasures', 'requests', 'consentLogs', 'retentionPolicies', 'piiRequests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const pickArray = (o: any, ...keys: string[]): any[] => {
+  for (const k of keys) {
+    const v = asArray(o?.[k]);
+    if (v.length) return v;
+  }
+  return asArray(o);
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, d = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : d;
+};
+
+const fmtDateTime = (v: any): string => {
+  if (!v) return '—';
+  const t = new Date(v).getTime();
+  return Number.isFinite(t) ? new Date(t).toLocaleString() : '—';
+};
+
+const CONSENT_TYPES = ['marketing', 'analytics', 'personalization', 'communications', 'data_processing', 'cookies', 'profiling'] as const;
+const POLICY_ACTIONS = ['archive', 'delete', 'anonymize'] as const;
+const PII_STATUSES = ['pending', 'processing', 'completed', 'exported', 'erased', 'failed', 'error', 'cancelled'] as const;
+
+const normalizeConsentLog = (l: any, i: number): ConsentLog => {
+  const o = asObject(l);
+  const type = toText(o.consent_type ?? o.consentType ?? o.type).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `consent-${i}`,
+    guest_id: toText(o.guest_id ?? o.guestId) || null,
+    consent_type: (CONSENT_TYPES as readonly string[]).includes(type) ? type : (toText(o.consent_type ?? o.consentType) || 'consent'),
+    granted: o.granted === true || o.granted === 'true' || o.status === 'granted',
+    policy_version: toText(o.policy_version ?? o.policyVersion) || null,
+    timestamp: toText(o.timestamp ?? o.created_at ?? o.createdAt),
+  } as ConsentLog;
+};
+
+const normalizeRetentionPolicy = (p: any, i: number): RetentionPolicy => {
+  const o = asObject(p);
+  const action = toText(o.action).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `policy-${i}`,
+    table_name: toText(o.table_name ?? o.tableName),
+    retention_days: num(o.retention_days ?? o.retentionDays, 0),
+    action: (POLICY_ACTIONS as readonly string[]).includes(action) ? action : 'archive',
+    enabled: o.enabled === true || o.enabled === 'true',
+    property_id: toText(o.property_id ?? o.propertyId) || null,
+  } as RetentionPolicy;
+};
+
+const normalizePiiRequest = (r: any, i: number): PiiRequest => {
+  const o = asObject(r);
+  const status = toText(o.status).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `pii-${i}`,
+    requested_by: toText(o.requested_by ?? o.requestedBy) || null,
+    target_entity: toText(o.target_entity ?? o.targetEntity),
+    status: (PII_STATUSES as readonly string[]).includes(status) ? status : 'pending',
+    exported_at: toText(o.exported_at ?? o.exportedAt) || null,
+    erased_at: toText(o.erased_at ?? o.erasedAt) || null,
+    created_at: toText(o.created_at ?? o.createdAt),
+  } as PiiRequest;
+};
+
 const actionTone = (a?: string) =>
   a === 'delete' ? 'danger' as const : a === 'anonymize' ? 'warning' as const : 'info' as const;
 
@@ -91,10 +173,10 @@ const ComplianceCenter: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
         api('/compliance/retention-policies').catch(() => ({ policies: [] })),
         api('/compliance/requests').catch(() => ({ exports: [], erasures: [] })),
       ]);
-      setConsentLogs(consentRes.logs || []);
-      setPolicies(retentionRes.policies || []);
-      setExports(reqRes.exports || []);
-      setErasures(reqRes.erasures || []);
+      setConsentLogs(pickArray(consentRes, 'logs', 'consentLogs', 'consent_logs', 'data', 'items').map(normalizeConsentLog));
+      setPolicies(pickArray(retentionRes, 'policies', 'retentionPolicies', 'retention_policies', 'data', 'items').map(normalizeRetentionPolicy));
+      setExports(pickArray(reqRes, 'exports', 'exportRequests', 'data', 'items').map(normalizePiiRequest));
+      setErasures(pickArray(reqRes, 'erasures', 'erasureRequests', 'erasures_list', 'requests').map(normalizePiiRequest));
     } catch (err: any) { setError(err.message); }
     finally { setLoading(false); }
   }, []);
@@ -105,11 +187,11 @@ const ComplianceCenter: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
     setBusy('export');
     try {
       const data = await api('/compliance/pii-export', { method: 'POST', body: JSON.stringify({ targetEntity }) });
-      if (data.success) {
-        setExportResult(data.data);
+      if (data?.success) {
+        setExportResult(asObject(data.data ?? data));
         notify('PII export completed');
         loadData();
-      } else { setError(data.error || 'Export failed'); }
+      } else { setError(data?.error || 'Export failed'); }
     } catch (err: any) { setError(err.message); }
     finally { setBusy(null); }
   };
@@ -118,8 +200,8 @@ const ComplianceCenter: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
     setBusy('erase');
     try {
       const data = await api('/compliance/pii-erasure', { method: 'POST', body: JSON.stringify({ targetEntity }) });
-      if (data.success) { setShowEraseModal(false); setTargetEntity(''); notify('PII erasure completed'); loadData(); }
-      else { setError(data.error || 'Erasure failed'); }
+      if (data?.success) { setShowEraseModal(false); setTargetEntity(''); notify('PII erasure completed'); loadData(); }
+      else { setError(data?.error || 'Erasure failed'); }
     } catch (err: any) { setError(err.message); }
     finally { setBusy(null); }
   };
@@ -318,11 +400,11 @@ function ConsentTable({ logs, loading }: { logs: ConsentLog[]; loading: boolean 
         <tbody className="divide-y divide-gray-100 dark:divide-slate-700">
           {logs.map(l => (
             <tr key={l.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/30">
-              <td className={`${td} font-mono text-xs text-gray-500 dark:text-gray-400`}>{l.guest_id?.slice(0, 12) || '—'}</td>
-              <td className={td}><span className="text-sm font-bold text-gray-800 dark:text-gray-200">{l.consent_type}</span></td>
+              <td className={`${td} font-mono text-xs text-gray-500 dark:text-gray-400`}>{toText(l.guest_id).slice(0, 12) || '—'}</td>
+              <td className={td}><span className="text-sm font-bold text-gray-800 dark:text-gray-200">{toText(l.consent_type)}</span></td>
               <td className={td}>{l.granted ? <Badge tone="success"><CheckCircle2 size={11} /> Granted</Badge> : <Badge tone="danger"><AlertTriangle size={11} /> Denied</Badge>}</td>
-              <td className={td}><span className="text-xs font-bold text-gray-500">{l.policy_version || '—'}</span></td>
-              <td className={td}><span className="text-xs text-gray-500 dark:text-gray-400">{new Date(l.timestamp).toLocaleString()}</span></td>
+              <td className={td}><span className="text-xs font-bold text-gray-500">{toText(l.policy_version) || '—'}</span></td>
+              <td className={td}><span className="text-xs text-gray-500 dark:text-gray-400">{fmtDateTime(l.timestamp)}</span></td>
             </tr>
           ))}
         </tbody>
@@ -344,9 +426,9 @@ function RetentionTable({ policies, loading, onEdit }: { policies: RetentionPoli
         <tbody className="divide-y divide-gray-100 dark:divide-slate-700">
           {policies.map(p => (
             <tr key={p.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/30">
-              <td className={td}><span className="font-mono text-xs font-bold text-gray-800 dark:text-gray-200">{p.table_name}</span></td>
-              <td className={td}><span className="text-sm font-bold text-indigo-600 dark:text-indigo-400">{p.retention_days} days</span></td>
-              <td className={td}><Badge tone={actionTone(p.action)}>{p.action}</Badge></td>
+              <td className={td}><span className="font-mono text-xs font-bold text-gray-800 dark:text-gray-200">{toText(p.table_name)}</span></td>
+              <td className={td}><span className="text-sm font-bold text-indigo-600 dark:text-indigo-400">{num(p.retention_days)} days</span></td>
+              <td className={td}><Badge tone={actionTone(p.action)}>{toText(p.action)}</Badge></td>
               <td className={td}><Badge tone={p.enabled ? 'success' : 'neutral'}>{p.enabled ? 'Active' : 'Disabled'}</Badge></td>
               <td className={`${td} text-right`}>
                 <button onClick={() => onEdit(p)} className={button.ghost}>Edit</button>
@@ -368,12 +450,12 @@ function RequestTable({ rows, loading, kind }: { rows: PiiRequest[]; loading: bo
         <div key={r.id} className="flex items-center justify-between gap-3 px-5 py-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="text-sm font-bold text-gray-900 dark:text-white font-mono">{r.target_entity?.slice(0, 12)}</span>
-              <Badge tone={reqTone(r.status)}>{r.status}</Badge>
+              <span className="text-sm font-bold text-gray-900 dark:text-white font-mono">{toText(r.target_entity).slice(0, 12)}</span>
+              <Badge tone={reqTone(r.status)}>{toText(r.status)}</Badge>
             </div>
-            <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">requested {new Date(r.created_at).toLocaleString()}</div>
+            <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">requested {fmtDateTime(r.created_at)}</div>
           </div>
-          <span className="text-xs text-gray-500 dark:text-gray-400 shrink-0">{r[ts] ? new Date(r[ts]!).toLocaleString() : '—'}</span>
+          <span className="text-xs text-gray-500 dark:text-gray-400 shrink-0">{r[ts] ? fmtDateTime(r[ts]) : '—'}</span>
         </div>
       ))}
     </div>

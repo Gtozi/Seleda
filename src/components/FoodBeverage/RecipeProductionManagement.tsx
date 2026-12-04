@@ -139,6 +139,183 @@ interface SubRecipe {
   bar_category?: string | null;
 }
 
+// ── API response normalization helpers ──────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'recipes', 'ingredients', 'sub_recipes', 'subRecipes', 'menu_items', 'menuItems', 'lines']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableNum = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = typeof v === 'number' ? v : parseFloat(String(v));
+  return Number.isFinite(n) ? n : null;
+};
+
+const normalizeJoinedIngredient = (v: any) => {
+  const o = asObject(v);
+  if (!o) return null;
+  return {
+    ...o,
+    id: toText(o.id),
+    name: toText(o.name),
+    current_cost: num(o.current_cost),
+    unit_of_measure: toText(o.unit_of_measure),
+    category: toText(o.category),
+  };
+};
+
+const normalizeJoinedSubRecipe = (v: any) => {
+  const o = asObject(v);
+  if (!o) return null;
+  return {
+    ...o,
+    id: toText(o.id),
+    name: toText(o.name),
+    category: toText(o.category),
+    yield_qty: num(o.yield_qty),
+    yield_unit: toText(o.yield_unit),
+  };
+};
+
+const normalizeRecipeLine = (l: any, i: number): RecipeLine => {
+  const o = asObject(l) || {};
+  return {
+    ...o,
+    id: toText(o.id) || `rl-${i}`,
+    recipe_id: toText(o.recipe_id),
+    ingredient_id: nullableText(o.ingredient_id),
+    sub_recipe_id: nullableText(o.sub_recipe_id),
+    quantity: num(o.quantity),
+    unit: toText(o.unit),
+    cost_at_time_of_costing: num(o.cost_at_time_of_costing),
+    ingredients: normalizeJoinedIngredient(o.ingredients) ?? undefined,
+    sub_recipe: normalizeJoinedSubRecipe(o.sub_recipe) ?? undefined,
+  } as RecipeLine;
+};
+
+const normalizeRecipe = (r: any, i: number): Recipe => {
+  const o = asObject(r) || {};
+  const mi = asObject(o.menu_items);
+  return {
+    ...o,
+    id: toText(o.id) || `recipe-${i}`,
+    menu_item_id: nullableText(o.menu_item_id),
+    name: nullableText(o.name),
+    yield: num(o.yield, 1),
+    portions: num(o.portions, 1),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+    menu_items: mi ? {
+      ...mi,
+      name: toText(mi.name),
+      selling_price: num(mi.selling_price),
+      category: nullableText(mi.category),
+      preparation_time_minutes: nullableNum(mi.preparation_time_minutes),
+      description: nullableText(mi.description),
+      item_code: nullableText(mi.item_code),
+    } : null,
+    recipe_lines: asArray(o.recipe_lines).map(normalizeRecipeLine),
+    is_bar_recipe: !!o.is_bar_recipe,
+    recipe_code: nullableText(o.recipe_code),
+    bar_category: nullableText(o.bar_category),
+    abv: nullableNum(o.abv),
+    serving_glass: nullableText(o.serving_glass),
+    total_cost: nullableNum(o.total_cost),
+    cost_per_portion: nullableNum(o.cost_per_portion),
+    selling_price: nullableNum(o.selling_price),
+    pour_cost_percent: nullableNum(o.pour_cost_percent),
+    recipe_type: nullableText(o.recipe_type),
+  } as Recipe;
+};
+
+const normalizeIngredient = (ing: any, i: number): Ingredient => {
+  const o = asObject(ing) || {};
+  return {
+    ...o,
+    id: toText(o.id) || `ing-${i}`,
+    name: toText(o.name),
+    category: toText(o.category),
+    unit_of_measure: toText(o.unit_of_measure),
+    par_level: num(o.par_level),
+    reorder_point: num(o.reorder_point),
+    current_cost: num(o.current_cost),
+    suppliers: Array.isArray(o.suppliers) ? o.suppliers.map(toText).filter(Boolean) : [],
+    is_active: o.is_active !== false,
+  } as Ingredient;
+};
+
+const normalizeMenuItem = (m: any, i: number): MenuItem => {
+  const o = asObject(m) || {};
+  return {
+    ...o,
+    id: toText(o.id) || `mi-${i}`,
+    name: toText(o.name),
+    item_code: nullableText(o.item_code),
+    category: nullableText(o.category),
+    selling_price: num(o.selling_price),
+    preparation_time_minutes: nullableNum(o.preparation_time_minutes),
+    is_active: o.is_active !== false,
+  } as MenuItem;
+};
+
+const normalizeSubRecipeLine = (l: any, i: number): SubRecipeLine => {
+  const o = asObject(l) || {};
+  return {
+    ...o,
+    id: toText(o.id) || `srl-${i}`,
+    sub_recipe_id: toText(o.sub_recipe_id),
+    ingredient_id: toText(o.ingredient_id),
+    quantity: num(o.quantity),
+    unit: toText(o.unit),
+    cost_at_time_of_costing: num(o.cost_at_time_of_costing),
+    ingredients: normalizeJoinedIngredient(o.ingredients) ?? undefined,
+  } as SubRecipeLine;
+};
+
+const normalizeSubRecipe = (sr: any, i: number): SubRecipe => {
+  const o = asObject(sr) || {};
+  return {
+    ...o,
+    id: toText(o.id) || `sr-${i}`,
+    name: toText(o.name),
+    description: nullableText(o.description),
+    category: toText(o.category),
+    yield_qty: num(o.yield_qty, 1),
+    yield_unit: toText(o.yield_unit),
+    portions: num(o.portions, 1),
+    prep_time_minutes: num(o.prep_time_minutes),
+    cook_time_minutes: num(o.cook_time_minutes),
+    shelf_life_hours: nullableNum(o.shelf_life_hours),
+    storage_temp: nullableText(o.storage_temp),
+    haccp_control: nullableText(o.haccp_control),
+    is_active: o.is_active !== false,
+    sub_recipe_lines: asArray(o.sub_recipe_lines).map(normalizeSubRecipeLine),
+    is_bar_recipe: !!o.is_bar_recipe,
+    recipe_code: nullableText(o.recipe_code),
+    bar_category: nullableText(o.bar_category),
+  } as SubRecipe;
+};
+
 export default function RecipeProductionManagement() {
   const { formatAmount, addNotification } = useERP();
   const [activeTab, setActiveTab] = useState<'recipes' | 'sub-recipes' | 'costing' | 'standards'>('recipes');
@@ -186,7 +363,7 @@ export default function RecipeProductionManagement() {
       const response = await fetch('/api/fb/recipes');
       if (!response.ok) throw new Error('Failed to fetch recipes');
       const data = await response.json();
-      setRecipes(data.data || data || []);
+      setRecipes(asArray(data?.data ?? data).map(normalizeRecipe));
     } catch (error) {
       console.error('Error fetching recipes:', error);
       addNotification('Failed to load recipes', 'warning', 'F&B');
@@ -200,7 +377,7 @@ export default function RecipeProductionManagement() {
       const response = await fetch('/api/fb/ingredients');
       if (!response.ok) throw new Error('Failed to fetch ingredients');
       const data = await response.json();
-      setIngredients(data.data || data || []);
+      setIngredients(asArray(data?.data ?? data).map(normalizeIngredient));
     } catch (error) {
       console.error('Error fetching ingredients:', error);
     }
@@ -211,7 +388,7 @@ export default function RecipeProductionManagement() {
       const response = await fetch('/api/fb/sub-recipes');
       if (!response.ok) throw new Error('Failed to fetch sub-recipes');
       const data = await response.json();
-      setSubRecipes(data.data || data || []);
+      setSubRecipes(asArray(data?.data ?? data).map(normalizeSubRecipe));
     } catch (error) {
       console.error('Error fetching sub-recipes:', error);
     }
@@ -222,7 +399,7 @@ export default function RecipeProductionManagement() {
       const response = await fetch('/api/fb/menu-items');
       if (!response.ok) throw new Error('Failed to fetch menu items');
       const data = await response.json();
-      setMenuItems(data.data || data || []);
+      setMenuItems(asArray(data?.data ?? data).map(normalizeMenuItem));
     } catch (error) {
       console.error('Error fetching menu items:', error);
     }
@@ -512,7 +689,7 @@ export default function RecipeProductionManagement() {
                                 <span className="text-xs text-slate-500">Price: {formatAmount(Number(recipe.menu_items.selling_price))}</span>
                               )}
                               {recipe.is_bar_recipe && recipe.selling_price && (
-                                <span className="text-xs text-slate-500">Price: {formatAmount(recipe.selling_price)}</span>
+                                <span className="text-xs text-slate-500">Price: {formatAmount(recipe.selling_price ?? 0)}</span>
                               )}
                             </div>
                           </div>

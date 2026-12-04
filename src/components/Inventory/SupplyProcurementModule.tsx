@@ -57,6 +57,167 @@ const STATUS_BADGE: Record<string, 'info' | 'success' | 'warning' | 'danger' | '
   rejected: 'danger',
 };
 
+// ── Response normalization helpers ─────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'demand', 'requisitions', 'suppliers', 'lines', 'lowStockItems', 'low_stock_items', 'requests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const normalizeStats = (raw: any): SupplyProcurementStats => {
+  const o = asObject(raw);
+  return {
+    openRequisitions: num(o.openRequisitions ?? o.open_requisitions),
+    pendingApproval: num(o.pendingApproval ?? o.pending_approval),
+    activeSuppliers: num(o.activeSuppliers ?? o.active_suppliers),
+    avgLeadTimeDays: num(o.avgLeadTimeDays ?? o.avg_lead_time_days),
+    departmentCount: num(o.departmentCount ?? o.department_count),
+  } as SupplyProcurementStats;
+};
+
+const normalizeDemandRow = (raw: any, i: number): SupplyDemandRow => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.balance_id ?? o.item_id) || `demand-${i}`,
+    department: toText(o.department) || 'Inventory',
+    item_name: toText(o.item_name ?? o.name) || `Item ${i + 1}`,
+    item_code: toText(o.item_code ?? o.code),
+    category: toText(o.category),
+    unit: toText(o.unit ?? o.unit_of_measure) || 'pcs',
+    current_stock: num(o.current_stock ?? o.on_hand ?? o.quantity),
+    reorder_point: num(o.reorder_point ?? o.reorderPoint),
+    shortage: num(o.shortage),
+    reorder_qty: num(o.reorder_qty ?? o.reorderQuantity ?? o.suggested_qty),
+    unit_cost: num(o.unit_cost ?? o.unitCost ?? o.last_cost),
+    supplier: toText(o.supplier),
+  } as SupplyDemandRow;
+};
+
+const normalizeReqItem = (raw: any, i: number): SupplyRequisition['items'][number] => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.item_id ?? o.line_id) || `line-${i}`,
+    item_name: toText(o.item_name ?? o.itemName ?? o.name) || `Item ${i + 1}`,
+    category: toText(o.category),
+    requested_quantity: num(o.requested_quantity ?? o.requestedQuantity ?? o.quantity),
+    unit: toText(o.unit ?? o.unit_of_measure) || 'pcs',
+    estimated_unit_cost: num(o.estimated_unit_cost ?? o.estimatedUnitCost ?? o.unit_cost),
+    estimated_total: num(o.estimated_total ?? o.estimatedTotal ?? o.total),
+    required_by: toText(o.required_by ?? o.requiredBy ?? o.required_date),
+    reason: toText(o.reason ?? o.notes),
+  } as SupplyRequisition['items'][number];
+};
+
+const normalizeRequisition = (raw: any, i: number): SupplyRequisition => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.requisition_id) || `req-${i}`,
+    source_department: toText(o.source_department),
+    source_table: toText(o.source_table),
+    requisition_number: toText(o.requisition_number ?? o.po_number ?? o.number) || `REQ-${i + 1}`,
+    requested_by: toText(o.requested_by ?? o.requester ?? o.created_by),
+    request_date: toText(o.request_date ?? o.created_at),
+    department: toText(o.department) || 'Inventory',
+    priority: toText(o.priority) || 'medium',
+    status: toText(o.status) || 'draft',
+    po_status: toText(o.po_status ?? o.poStatus) || 'draft',
+    items: asArray(o.items ?? o.lines).map(normalizeReqItem),
+    total_cost: num(o.total_cost ?? o.totalCost ?? o.estimated_total),
+    notes: toText(o.notes),
+    supplier_name: nullableText(o.supplier_name),
+    supplier_id: nullableText(o.supplier_id ?? o.supplierId),
+  } as SupplyRequisition;
+};
+
+const normalizeSupplier = (raw: any, i: number): SupplySupplier => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.supplier_id) || `supplier-${i}`,
+    supplier_id: toText(o.supplier_id ?? o.code ?? o.id) || `SUP-${i + 1}`,
+    supplier_name: toText(o.supplier_name ?? o.name) || `Supplier ${i + 1}`,
+    category: toText(o.category),
+    item_name: toText(o.item_name),
+    minimum_order_qty: num(o.minimum_order_qty ?? o.minimumOrderQty ?? o.moq),
+    unit: toText(o.unit) || 'pcs',
+    lead_time_days: num(o.lead_time_days ?? o.leadTimeDays),
+    payment_terms: toText(o.payment_terms ?? o.paymentTerms),
+    status: toText(o.status) || 'active',
+    last_order_date: nullableText(o.last_order_date ?? o.lastOrderDate),
+  } as SupplySupplier;
+};
+
+const normalizeTriggerPreview = (raw: any, i: number): ProcurementTriggerPreview => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    balanceId: toText(o.balanceId ?? o.balance_id ?? o.id) || `preview-${i}`,
+    itemId: toText(o.itemId ?? o.item_id),
+    itemName: toText(o.itemName ?? o.item_name ?? o.name) || `Item ${i + 1}`,
+    itemCode: toText(o.itemCode ?? o.item_code ?? o.code),
+    category: toText(o.category),
+    onHand: num(o.onHand ?? o.on_hand ?? o.current_stock),
+    reorderPoint: num(o.reorderPoint ?? o.reorder_point),
+    maxStock: num(o.maxStock ?? o.max_stock),
+    lastCost: num(o.lastCost ?? o.last_cost ?? o.unit_cost),
+    suggestedOrderQty: num(o.suggestedOrderQty ?? o.suggested_order_qty ?? o.suggested_qty ?? o.reorder_qty),
+    estimatedValue: num(o.estimatedValue ?? o.estimated_value),
+  } as ProcurementTriggerPreview;
+};
+
+const normalizeDraftLine = (raw: any, i: number): ProcDraftLine => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: nullableText(o.id) ?? undefined,
+    item_code: toText(o.item_code ?? o.itemCode) || undefined,
+    item_name: toText(o.item_name ?? o.itemName ?? o.name) || `Item ${i + 1}`,
+    category: toText(o.category) || undefined,
+    quantity: num(o.quantity, 1),
+    unit_of_measure: toText(o.unit_of_measure ?? o.unit) || 'pcs',
+    estimated_unit_price: num(o.estimated_unit_price ?? o.estimatedUnitPrice ?? o.unit_price),
+    required_date: nullableText(o.required_date ?? o.requiredDate) ?? undefined,
+  } as ProcDraftLine;
+};
+
+const normalizeDraftRequisition = (raw: any, i: number): ProcDraftRequisition => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.requisition_id ?? o.pr_id) || `draft-${i}`,
+    pr_number: toText(o.pr_number ?? o.number ?? o.requisition_number) || `PR-${i + 1}`,
+    status: toText(o.status) || 'draft',
+    estimated_total: numOrNull(o.estimated_total ?? o.estimatedTotal) ?? undefined,
+    notes: toText(o.notes) || undefined,
+    priority: toText(o.priority) || undefined,
+  } as ProcDraftRequisition;
+};
+
 type TabId = 'demand' | 'requisitions' | 'suppliers';
 
 const SupplyProcurementModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar }) => {
@@ -114,10 +275,10 @@ const SupplyProcurementModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ su
         fetchSupplyRequisitions({ propertyId: currentPropertyId || undefined }),
         fetchSupplySuppliers(),
       ]);
-      setStats(s);
-      setDemand(d);
-      setRequisitions(r);
-      setSuppliers(sup);
+      setStats(s ? normalizeStats(s) : null);
+      setDemand(asArray(d).map(normalizeDemandRow));
+      setRequisitions(asArray(r).map(normalizeRequisition));
+      setSuppliers(asArray(sup).map(normalizeSupplier));
     } catch (e: any) {
       setError(e?.message || 'Failed to load supply & procurement data');
     } finally {
@@ -132,7 +293,7 @@ const SupplyProcurementModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ su
     setCentralLoading(true);
     try {
       const data = await previewProcurementTrigger(currentPropertyId || undefined);
-      setCentralLowStock(data || []);
+      setCentralLowStock(asArray(data).map(normalizeTriggerPreview));
     } catch (e: any) {
       // Non-fatal — central preview is supplementary
       setCentralLowStock([]);
@@ -145,15 +306,18 @@ const SupplyProcurementModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ su
     setCentralGenerating(true);
     try {
       const result = await generateDraftRequisition(currentPropertyId || undefined);
-      if (result.requisition) {
-        setDraftReq(result.requisition);
-        setDraftLines(result.lines || []);
+      const res = asObject(result);
+      const normLines = asArray(res.lines).map(normalizeDraftLine);
+      if (res.requisition) {
+        const requisition = normalizeDraftRequisition(res.requisition, 0);
+        setDraftReq(requisition);
+        setDraftLines(normLines);
         setDraftNotes('');
         setDraftPriority('High');
         setDraftModalOpen(true);
-        addNotification(result.message || `Draft requisition ${result.requisition.pr_number} created with ${result.lines?.length || 0} items.`, 'success', 'Inventory');
+        addNotification(toText(res.message) || `Draft requisition ${requisition.pr_number} created with ${normLines.length} items.`, 'success', 'Inventory');
       } else {
-        addNotification(result.message || 'No low-stock items found.', 'info', 'Inventory');
+        addNotification(toText(res.message) || 'No low-stock items found.', 'info', 'Inventory');
       }
       await loadCentralLowStock();
     } catch (e: any) {
@@ -200,7 +364,7 @@ const SupplyProcurementModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ su
       // Save first, then submit
       await updateDraftRequisition(draftReq.id, { lines: validLines, notes: draftNotes, priority: draftPriority });
       const result = await submitDraftRequisition(draftReq.id);
-      addNotification(result.message || `Requisition ${draftReq.pr_number} submitted to Procurement.`, 'success', 'Inventory');
+      addNotification(toText(result?.message) || `Requisition ${draftReq.pr_number} submitted to Procurement.`, 'success', 'Inventory');
       setDraftModalOpen(false);
       setDraftReq(null);
       await loadCentralLowStock();
@@ -305,7 +469,7 @@ const SupplyProcurementModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ su
           reason: l.reason,
         })),
       });
-      addNotification(`Requisition ${result.po_number} created for ${result.department}`, 'success', 'Inventory');
+      addNotification(toText(result?.po_number) ? `Requisition ${toText(result?.po_number)} created for ${toText(result?.department)}` : 'Requisition created.', 'success', 'Inventory');
       setShowCreate(false);
       load();
     } catch (e: any) {
@@ -321,7 +485,7 @@ const SupplyProcurementModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ su
       // If it's an inventory-sourced draft, use the draft submit endpoint
       if (req.department === 'Inventory' && req.po_status === 'draft' && nextStatus === 'submitted') {
         const result = await submitDraftRequisition(req.id);
-        addNotification(result.message || `${req.requisition_number} submitted`, 'success', 'Inventory');
+        addNotification(toText(result?.message) || `${req.requisition_number} submitted`, 'success', 'Inventory');
         load();
         return;
       }
@@ -337,19 +501,12 @@ const SupplyProcurementModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ su
   const openDraftFromList = async (reqId: string) => {
     try {
       const result = await fetchDraftRequisition(reqId);
-      setDraftReq(result.requisition);
-      setDraftLines(result.lines.map(l => ({
-        id: l.id,
-        item_code: l.item_code || '',
-        item_name: l.item_name,
-        category: l.category || '',
-        quantity: l.quantity,
-        unit_of_measure: l.unit_of_measure || 'pcs',
-        estimated_unit_price: l.estimated_unit_price,
-        required_date: l.required_date || '',
-      })));
-      setDraftNotes(result.requisition.notes || '');
-      setDraftPriority(result.requisition.priority || 'High');
+      const res = asObject(result);
+      if (!res.requisition) { addNotification('Draft requisition not found.', 'warning', 'Inventory'); return; }
+      setDraftReq(normalizeDraftRequisition(res.requisition, 0));
+      setDraftLines(asArray(res.lines).map(normalizeDraftLine));
+      setDraftNotes(toText(res.requisition.notes));
+      setDraftPriority(toText(res.requisition.priority) || 'High');
       setDraftModalOpen(true);
     } catch (e: any) {
       addNotification(e?.message || 'Failed to load draft', 'error', 'Inventory');
@@ -375,7 +532,7 @@ const SupplyProcurementModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ su
         department: receiveTarget.department,
         lines: receiveLines.map(l => ({ lineId: l.lineId, receivedQty: l.receivedQty })),
       });
-      addNotification(`Received ${receiveTarget.requisition_number} — ${result.fullyReceived ? 'fully' : 'partially'} (${result.transactionsLogged} ledger entries)`, 'success', 'Inventory');
+      addNotification(toText(result?.message) || `Received ${receiveTarget.requisition_number} — ${result?.fullyReceived ? 'fully' : 'partially'} (${num(result?.transactionsLogged)} ledger entries)`, 'success', 'Inventory');
       setReceiveTarget(null);
       load();
     } catch (e: any) {
@@ -496,7 +653,7 @@ const SupplyProcurementModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ su
               {centralLowStock.length > 0 && (
                 <div className="flex gap-3">
                   <StatCard label="Low-Stock Items" value={centralLowStock.length} icon={AlertTriangle} tone="warning" />
-                  <StatCard label="Total Est. Value" value={`$${centralLowStock.reduce((s, p) => s + Number(p.estimatedValue || 0), 0).toFixed(2)}`} icon={DollarSign} tone="info" />
+                  <StatCard label="Total Est. Value" value={`$${centralLowStock.reduce((s, p) => s + num(p.estimatedValue), 0).toFixed(2)}`} icon={DollarSign} tone="info" />
                 </div>
               )}
               <InventoryTable
@@ -513,8 +670,8 @@ const SupplyProcurementModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ su
                   { key: 'on_hand', header: 'On Hand', align: 'right', widthClass: 'md:w-24 shrink-0', render: (r) => <span className="text-sm text-red-600 font-semibold">{r.onHand}</span> },
                   { key: 'reorder', header: 'Reorder Point', align: 'right', widthClass: 'md:w-28 shrink-0', render: (r) => <span className="text-sm">{r.reorderPoint}</span> },
                   { key: 'suggested', header: 'Suggested Qty', align: 'right', widthClass: 'md:w-28 shrink-0', render: (r) => <span className="text-sm font-bold">{r.suggestedOrderQty}</span> },
-                  { key: 'unit_cost', header: 'Unit Cost', align: 'right', widthClass: 'md:w-24 shrink-0', render: (r) => <span className="text-sm">{Number(r.lastCost).toFixed(2)}</span> },
-                  { key: 'est_value', header: 'Est. Value', align: 'right', widthClass: 'md:w-28 shrink-0', render: (r) => <span className="text-sm font-semibold">{Number(r.estimatedValue).toFixed(2)}</span> },
+                  { key: 'unit_cost', header: 'Unit Cost', align: 'right', widthClass: 'md:w-24 shrink-0', render: (r) => <span className="text-sm">{num(r.lastCost).toFixed(2)}</span> },
+                  { key: 'est_value', header: 'Est. Value', align: 'right', widthClass: 'md:w-28 shrink-0', render: (r) => <span className="text-sm font-semibold">{num(r.estimatedValue).toFixed(2)}</span> },
                 ]}
               />
             </div>
@@ -562,7 +719,7 @@ const SupplyProcurementModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ su
                   key: 'stock',
                   header: 'On Hand',
                   widthClass: 'md:w-24 shrink-0 text-right',
-                  render: (r) => <span className="text-sm tabular-nums font-bold text-red-600">{r.current_stock.toFixed(1)}</span>,
+                  render: (r) => <span className="text-sm tabular-nums font-bold text-red-600">{num(r.current_stock).toFixed(1)}</span>,
                 },
                 {
                   key: 'reorder',
@@ -574,13 +731,13 @@ const SupplyProcurementModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ su
                   key: 'shortage',
                   header: 'Shortage',
                   widthClass: 'md:w-24 shrink-0 text-right',
-                  render: (r) => <span className="text-sm tabular-nums font-bold text-amber-600">{r.shortage.toFixed(1)}</span>,
+                  render: (r) => <span className="text-sm tabular-nums font-bold text-amber-600">{num(r.shortage).toFixed(1)}</span>,
                 },
                 {
                   key: 'cost',
                   header: 'Unit Cost',
                   widthClass: 'md:w-24 shrink-0 text-right',
-                  render: (r) => <span className="text-sm tabular-nums text-slate-600 dark:text-slate-400">${r.unit_cost.toFixed(2)}</span>,
+                  render: (r) => <span className="text-sm tabular-nums text-slate-600 dark:text-slate-400">${num(r.unit_cost).toFixed(2)}</span>,
                 },
               ]}
             />
@@ -641,7 +798,7 @@ const SupplyProcurementModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ su
               key: 'total',
               header: 'Total',
               widthClass: 'md:w-24 shrink-0 text-right',
-              render: (r) => <span className="text-sm tabular-nums font-bold text-slate-700 dark:text-slate-300">${Number(r.total_cost || 0).toFixed(2)}</span>,
+              render: (r) => <span className="text-sm tabular-nums font-bold text-slate-700 dark:text-slate-300">${num(r.total_cost).toFixed(2)}</span>,
             },
             {
               key: 'status',
@@ -886,7 +1043,7 @@ const SupplyProcurementModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ su
         footer={
           <div className="flex items-center justify-between w-full">
             <div className="text-sm text-slate-500">
-              {draftLines.filter(l => l.item_name && l.quantity > 0).length} items · Est. Total: <span className="font-bold text-slate-700 dark:text-slate-300">${draftLines.reduce((s, l) => s + (Number(l.quantity) || 0) * (Number(l.estimated_unit_price) || 0), 0).toFixed(2)}</span>
+              {draftLines.filter(l => l.item_name && num(l.quantity) > 0).length} items · Est. Total: <span className="font-bold text-slate-700 dark:text-slate-300">${draftLines.reduce((s, l) => s + num(l.quantity) * num(l.estimated_unit_price), 0).toFixed(2)}</span>
             </div>
             <div className="flex gap-2">
               <button onClick={() => setDraftModalOpen(false)} className={button.secondary}>Close</button>
@@ -948,7 +1105,7 @@ const SupplyProcurementModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ su
                   </div>
                   <div className="col-span-2 md:col-span-2">
                     <span className="block text-[10px] font-bold text-gray-400 uppercase mb-1">Line Total</span>
-                    <div className="text-sm font-semibold py-2">{(Number(line.quantity) * Number(line.estimated_unit_price)).toFixed(2)}</div>
+                    <div className="text-sm font-semibold py-2">{(num(line.quantity) * num(line.estimated_unit_price)).toFixed(2)}</div>
                   </div>
                   <div className="col-span-12 md:col-span-1 flex justify-end">
                     <button onClick={() => removeDraftLine(idx)} className="text-red-500 hover:text-red-700 p-2">

@@ -9,12 +9,105 @@ import { rmsGet, rmsRequest } from '../../services/rmsService';
 const API = '/api/rms-portal/overbooking-management';
 
 
-type OverbookLimit = { id: string; room_type: string; total_rooms: number; overbook_limit: number; current_overbook: number; risk_level: 'low' | 'medium' | 'high'; active: boolean };
+type OverbookLimit = { id: string; room_type: string; total_rooms: number; overbook_limit: number; current_overbook: number; risk_level: 'low' | 'medium' | 'high' | 'critical'; active: boolean };
 type WashAnalysis = { id: string; period: string; cancellations: number; no_shows: number; wash_rate: number; expected_wash: number };
 type CancellationTrend = { id: string; segment: string; rate: number; trend: 'up' | 'down' | 'stable'; change: number };
 type NoshowPrediction = { id: string; date: string; room_type: string; bookings: number; predicted_no_shows: number; confidence: number };
 type WalkPartner = { id: string; partner: string; distance: string | null; rate: string | null; agreement: 'active' | 'pending'; active: boolean };
 type RiskAssessment = { id: string; date: string; room_type: string; overbook_count: number; risk_level: 'low' | 'medium' | 'high' | 'critical'; factors: string[]; active: boolean };
+
+// ── API normalization helpers (malformed/null-safe) ──
+const ARR_KEYS = ['data', 'items', 'records', 'rows', 'results', 'list', 'payload', 'overbookingLimits', 'overbooking_limits', 'washAnalysis', 'wash_analysis', 'cancellationTrends', 'cancellation_trends', 'noshowPredictions', 'noshow_predictions', 'walkPartners', 'walk_partners', 'riskAssessment', 'risk_assessment', 'channels', 'rates', 'forecasts', 'competitors', 'segments', 'restrictions', 'recommendations', 'scenarios', 'pickup', 'pace'];
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') for (const k of ARR_KEYS) if (Array.isArray(v[k])) return v[k];
+  return [];
+};
+const asObject = (v: any): Record<string, any> => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const nullableText = (v: any): string | null => { const t = toText(v).trim(); return t === '' ? null : t; };
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const boolVal = (v: any, dflt = false): boolean => (v == null ? dflt : typeof v === 'boolean' ? v : v === 'true' || v === 1 || v === '1');
+const toTextArray = (v: any): string[] => (Array.isArray(v) ? v : v == null || v === '' ? [] : [v]).map(toText).filter(Boolean);
+const enumVal = (v: any, allowed: readonly string[], dflt: string): string => { const t = toText(v); return (allowed as readonly string[]).includes(t) ? t : dflt; };
+
+const RISK_LEVELS = ['low', 'medium', 'high', 'critical'] as const;
+const TRENDS = ['up', 'down', 'stable'] as const;
+const AGREEMENTS = ['active', 'pending'] as const;
+
+const normalizeLimit = (l: any, i: number): OverbookLimit => {
+  const o = asObject(l);
+  return {
+    ...o,
+    id: toText(o.id) || `limit-${i}`,
+    room_type: toText(o.room_type ?? o.roomType),
+    total_rooms: num(o.total_rooms ?? o.totalRooms),
+    overbook_limit: num(o.overbook_limit ?? o.limit),
+    current_overbook: num(o.current_overbook ?? o.overbooked),
+    risk_level: enumVal(o.risk_level, RISK_LEVELS, 'low') as OverbookLimit['risk_level'],
+    active: boolVal(o.active, true),
+  } as OverbookLimit;
+};
+const normalizeWash = (w: any, i: number): WashAnalysis => {
+  const o = asObject(w);
+  return {
+    ...o,
+    id: toText(o.id) || `wash-${i}`,
+    period: toText(o.period ?? o.label ?? o.range),
+    cancellations: num(o.cancellations),
+    no_shows: num(o.no_shows ?? o.noShows),
+    wash_rate: num(o.wash_rate ?? o.washRate),
+    expected_wash: num(o.expected_wash ?? o.expectedWash),
+  } as WashAnalysis;
+};
+const normalizeTrend = (t: any, i: number): CancellationTrend => {
+  const o = asObject(t);
+  return {
+    ...o,
+    id: toText(o.id) || `trend-${i}`,
+    segment: toText(o.segment ?? o.name ?? o.channel),
+    rate: num(o.rate ?? o.cancellation_rate),
+    trend: enumVal(o.trend, TRENDS, 'stable') as CancellationTrend['trend'],
+    change: num(o.change),
+  } as CancellationTrend;
+};
+const normalizePrediction = (p: any, i: number): NoshowPrediction => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `noshow-${i}`,
+    date: toText(o.date ?? o.forecast_date),
+    room_type: toText(o.room_type ?? o.roomType),
+    bookings: num(o.bookings),
+    predicted_no_shows: num(o.predicted_no_shows ?? o.predictedNoShows),
+    confidence: num(o.confidence),
+  } as NoshowPrediction;
+};
+const normalizePartner = (p: any, i: number): WalkPartner => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `partner-${i}`,
+    partner: toText(o.partner ?? o.name ?? o.hotel),
+    distance: nullableText(o.distance),
+    rate: nullableText(o.rate),
+    agreement: enumVal(o.agreement, AGREEMENTS, 'pending') as WalkPartner['agreement'],
+    active: boolVal(o.active, true),
+  } as WalkPartner;
+};
+const normalizeRisk = (r: any, i: number): RiskAssessment => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `risk-${i}`,
+    date: toText(o.date ?? o.assessment_date),
+    room_type: toText(o.room_type ?? o.roomType),
+    overbook_count: num(o.overbook_count ?? o.overbooked),
+    risk_level: enumVal(o.risk_level, RISK_LEVELS, 'low') as RiskAssessment['risk_level'],
+    factors: toTextArray(o.factors),
+    active: boolVal(o.active, true),
+  } as RiskAssessment;
+};
 
 const riskColors: Record<string, string> = {
   low: 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300 border-green-200 dark:border-green-800',
@@ -42,8 +135,8 @@ export default function OverbookingManagement() {
     setLoading(true); setError(null);
     try {
       const json = await rmsGet(API, { propertyId: currentPropertyId });
-      setLimits(json.overbookingLimits || []); setWashAnalysis(json.washAnalysis || []); setCancellationTrends(json.cancellationTrends || []);
-      setNoshowPredictions(json.noshowPredictions || []); setWalkPartners(json.walkPartners || []); setRiskAssessment(json.riskAssessment || []);
+      setLimits(asArray(json?.overbookingLimits ?? json?.overbooking_limits ?? json).map(normalizeLimit)); setWashAnalysis(asArray(json?.washAnalysis ?? json?.wash_analysis ?? json).map(normalizeWash)); setCancellationTrends(asArray(json?.cancellationTrends ?? json?.cancellation_trends ?? json).map(normalizeTrend));
+      setNoshowPredictions(asArray(json?.noshowPredictions ?? json?.noshow_predictions ?? json).map(normalizePrediction)); setWalkPartners(asArray(json?.walkPartners ?? json?.walk_partners ?? json).map(normalizePartner)); setRiskAssessment(asArray(json?.riskAssessment ?? json?.risk_assessment ?? json).map(normalizeRisk));
     } catch (e: any) { setError(e.message || 'Failed to load overbooking management'); }
     finally { setLoading(false); }
   }, [currentPropertyId]);
@@ -71,12 +164,12 @@ export default function OverbookingManagement() {
     const limit = limits.find(l => l.id === id);
     if (!limit) return;
     setBusy(true); setError(null);
-    try { await request(`${API}/limits/${id}`, 'PUT', { overbook_limit: Math.max(0, limit.overbook_limit + delta), propertyId: currentPropertyId }); await load(); } catch (e: any) { setError(e.message); }
+    try { await request(`${API}/limits/${id}`, 'PUT', { overbook_limit: Math.max(0, num(limit.overbook_limit) + delta), propertyId: currentPropertyId }); await load(); } catch (e: any) { setError(e.message); }
     finally { setBusy(false); }
   };
 
-  const totalLimit = useMemo(() => limits.reduce((s, l) => s + l.overbook_limit, 0), [limits]);
-  const totalOverbook = useMemo(() => limits.reduce((s, l) => s + l.current_overbook, 0), [limits]);
+  const totalLimit = useMemo(() => limits.reduce((s, l) => s + num(l.overbook_limit), 0), [limits]);
+  const totalOverbook = useMemo(() => limits.reduce((s, l) => s + num(l.current_overbook), 0), [limits]);
   const criticalRisks = useMemo(() => riskAssessment.filter(r => r.risk_level === 'critical' || r.risk_level === 'high').length, [riskAssessment]);
 
   if (loading && !limits.length) return <div className="p-6 flex justify-center py-20 text-slate-400"><Loader2 className="w-6 h-6 animate-spin mr-2"/>Loading overbooking management…</div>;
@@ -89,13 +182,13 @@ export default function OverbookingManagement() {
       <StatCard title="Total Overbook Limit" value={totalLimit} icon={Bed} tone="info" />
       <StatCard title="Current Overbooked" value={totalOverbook} icon={Users} tone="warning" />
       <StatCard title="High/Critical Risks" value={criticalRisks} icon={AlertTriangle} tone="danger" />
-      <StatCard title="Wash Rate (30d)" value={`${washAnalysis.find(w=>w.period.includes('30'))?.wash_rate || 0}%`} icon={BarChart3} tone="accent" />
+      <StatCard title="Wash Rate (30d)" value={`${num(washAnalysis.find(w=>w.period.includes('30'))?.wash_rate)}%`} icon={BarChart3} tone="accent" />
     </div>
 
     <SectionCard title="Overbooking Limits by Room Type" icon={Bed} pad="md">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        {limits.map(limit => { const usage = Math.round((limit.current_overbook / limit.overbook_limit) * 100); return <div key={limit.id} onClick={() => setSelectedRoomType(limit.id)} className={`p-4 rounded-lg border-2 cursor-pointer transition-all ${selectedRoomType === limit.id ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20' : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'}`}>
-          <div className="flex justify-between mb-3"><div className="flex items-center gap-2"><Bed className="w-5 h-5 text-slate-600 dark:text-slate-400"/><h4 className="font-semibold text-slate-900 dark:text-white">{limit.room_type}</h4></div><Badge tone={limit.risk_level === 'high' ? 'danger' : limit.risk_level === 'medium' ? 'warning' : 'success'}>{limit.risk_level}</Badge></div>
+        {limits.map(limit => { const usage = limit.overbook_limit ? Math.round((limit.current_overbook / limit.overbook_limit) * 100) : 0; return <div key={limit.id} onClick={() => setSelectedRoomType(limit.id)} className={`p-4 rounded-lg border-2 cursor-pointer transition-all ${selectedRoomType === limit.id ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20' : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'}`}>
+          <div className="flex justify-between mb-3"><div className="flex items-center gap-2"><Bed className="w-5 h-5 text-slate-600 dark:text-slate-400"/><h4 className="font-semibold text-slate-900 dark:text-white">{limit.room_type}</h4></div><Badge tone={limit.risk_level === 'high' || limit.risk_level === 'critical' ? 'danger' : limit.risk_level === 'medium' ? 'warning' : 'success'}>{limit.risk_level}</Badge></div>
           <div className="space-y-2"><div className="flex justify-between text-sm"><span className="text-slate-600 dark:text-slate-400">Limit</span><span className="font-medium text-slate-900 dark:text-white">{limit.overbook_limit} rooms</span></div><div className="flex justify-between text-sm"><span className="text-slate-600 dark:text-slate-400">Current</span><span className="font-medium text-slate-900 dark:text-white">{limit.current_overbook} rooms</span></div><div className="h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden"><div className={`h-full rounded-full ${usage >= 80 ? 'bg-red-500' : usage >= 50 ? 'bg-amber-500' : 'bg-green-500'}`} style={{ width: `${usage}%` }}/></div><p className="text-xs text-slate-600 dark:text-slate-400">{usage}% of limit used</p></div>
           <div className="mt-3 flex gap-2"><button onClick={(e)=>{e.stopPropagation();adjustLimit(limit.id,-1)}} disabled={busy} className="px-2 py-1 text-xs bg-slate-200 dark:bg-slate-700 rounded">-1</button><button onClick={(e)=>{e.stopPropagation();adjustLimit(limit.id,1)}} disabled={busy} className="px-2 py-1 text-xs bg-slate-200 dark:bg-slate-700 rounded">+1</button></div>
         </div>; })}
@@ -116,7 +209,7 @@ export default function OverbookingManagement() {
 
     <SectionCard title="No-Show Predictions" icon={Users} pad="md">
       <div className="space-y-3">
-        {noshowPredictions.map(p => { const rate = Math.round((p.predicted_no_shows / p.bookings) * 100); return <div key={p.id} className="flex justify-between p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50"><div className="flex items-center gap-4"><Users className="w-5 h-5 text-slate-600 dark:text-slate-400"/><div><div className="flex items-center gap-2 mb-1"><h4 className="font-medium text-slate-900 dark:text-white">{p.date}</h4><span className="text-sm text-slate-600 dark:text-slate-400">• {p.room_type}</span></div><div className="flex gap-4 text-sm text-slate-600 dark:text-slate-400"><span>Bookings: {p.bookings}</span><span>Predicted No-Shows: {p.predicted_no_shows}</span></div></div></div><div className="flex gap-6 text-right"><div><p className="text-sm text-slate-600 dark:text-slate-400">No-Show Rate</p><p className="text-lg font-semibold text-slate-900 dark:text-white">{rate}%</p></div><div><p className="text-sm text-slate-600 dark:text-slate-400">Confidence</p><p className="text-lg font-semibold text-blue-600">{p.confidence}%</p></div></div></div>; })}
+        {noshowPredictions.map(p => { const rate = p.bookings ? Math.round((p.predicted_no_shows / p.bookings) * 100) : 0; return <div key={p.id} className="flex justify-between p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50"><div className="flex items-center gap-4"><Users className="w-5 h-5 text-slate-600 dark:text-slate-400"/><div><div className="flex items-center gap-2 mb-1"><h4 className="font-medium text-slate-900 dark:text-white">{p.date}</h4><span className="text-sm text-slate-600 dark:text-slate-400">• {p.room_type}</span></div><div className="flex gap-4 text-sm text-slate-600 dark:text-slate-400"><span>Bookings: {p.bookings}</span><span>Predicted No-Shows: {p.predicted_no_shows}</span></div></div></div><div className="flex gap-6 text-right"><div><p className="text-sm text-slate-600 dark:text-slate-400">No-Show Rate</p><p className="text-lg font-semibold text-slate-900 dark:text-white">{rate}%</p></div><div><p className="text-sm text-slate-600 dark:text-slate-400">Confidence</p><p className="text-lg font-semibold text-blue-600">{p.confidence}%</p></div></div></div>; })}
       </div>
     </SectionCard>
 

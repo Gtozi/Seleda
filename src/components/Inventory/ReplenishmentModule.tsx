@@ -38,6 +38,77 @@ const STATUS_TONE: Record<ReplStatus, keyof typeof statusTone> = {
   'Requested': 'info', 'Fulfilled': 'success', 'Cancelled': 'danger',
 };
 
+// ── API response hardening helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'requests', 'replenishment', 'stores', 'stock', 'balances']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+    for (const k of Object.keys(v)) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+const bool = (v: any, fallback = false): boolean =>
+  v == null ? fallback : (v === true || v === 'true' || v === 1 || v === '1');
+
+const normalizeItemLight = (it: any): any => {
+  const o = asObject(it);
+  return {
+    ...o,
+    id: toText(o.id),
+    item_name: toText(o.item_name),
+    item_code: toText(o.item_code),
+    unit_of_measure: toText(o.unit_of_measure) || 'pcs',
+    category: toText(o.category),
+  };
+};
+
+const normalizeStoreLight = (s: any): any => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id),
+    store_name: toText(o.store_name),
+    store_code: toText(o.store_code),
+    store_type: toText(o.store_type),
+    is_active: bool(o.is_active, true),
+  };
+};
+
+const normalizeReplenishment = (r: any, i: number): UinvReplenishment => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `repl-${i}`,
+    replenishment_number: toText(o.replenishment_number),
+    item_id: toText(o.item_id),
+    store_id: nullableText(o.store_id),
+    status: toText(o.status) || 'Requested',
+    urgency: nullableText(o.urgency),
+    notes: nullableText(o.notes),
+    current_stock: num(o.current_stock),
+    reorder_point: num(o.reorder_point),
+    par_level: num(o.par_level),
+    suggested_qty: num(o.suggested_qty),
+    item: o.item ? normalizeItemLight(o.item) : undefined,
+    store: o.store ? normalizeStoreLight(o.store) : undefined,
+  } as UinvReplenishment;
+};
+
 const ReplenishmentModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar }) => {
   const { currentPropertyId, addNotification } = useERP();
   const [records, setRecords] = useState<UinvReplenishment[]>([]);
@@ -70,9 +141,9 @@ const ReplenishmentModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTab
         fetchItems({ propertyId: currentPropertyId || undefined, active: 'true' }),
       ]);
       // Central only sees requests that departments have sent (not Drafts)
-      setRecords((data || []).filter(r => r.status !== 'Draft' && r.status !== 'Suggested'));
-      setStores(s);
-      setItems(it);
+      setRecords(asArray(data).map(normalizeReplenishment).filter(r => r.status !== 'Draft' && r.status !== 'Suggested'));
+      setStores(asArray(s).map((x, i) => normalizeStoreLight(x) as UinvStore));
+      setItems(asArray(it).map((x, i) => normalizeItemLight(x) as UinvItem));
     } catch (e: any) {
       setError(e?.message || 'Failed to load replenishment');
     } finally {
@@ -86,14 +157,14 @@ const ReplenishmentModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTab
     setFulfillingId(r.id);
     setMenuOpen(null);
     try {
-      const result = await fulfillReplenishment(r.id);
+      const result = asObject(await fulfillReplenishment(r.id));
       addNotification(
-        `Fulfilled: ${result.quantity} units via ${result.transferNumber}. Stock transferred from Main Warehouse → ${r.store?.store_name || 'department'}.`,
+        `Fulfilled: ${num(result?.quantity)} units via ${toText(result?.transferNumber) || 'transfer'}. Stock transferred from Main Warehouse → ${r.store?.store_name || 'department'}.`,
         'success',
         'Inventory',
       );
       if (result.procurementTriggered && result.procurementMessage) {
-        addNotification(result.procurementMessage, 'warning', 'Inventory');
+        addNotification(toText(result.procurementMessage), 'warning', 'Inventory');
       }
       await load();
     } catch (e: any) {
@@ -125,11 +196,14 @@ const ReplenishmentModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTab
     const newStatus = transitions[action];
     if (!newStatus) return;
     try {
-      const updated = await updateReplenishment(r.id, {
+      const updatedRaw = await updateReplenishment(r.id, {
         status: newStatus,
         notes: (r.notes || '') + ` | Rejected by Central Inventory.`,
       });
-      setRecords(prev => prev.map(x => (x.id === r.id ? updated : x)));
+      const updated = updatedRaw ? normalizeReplenishment(updatedRaw, 0) : null;
+      if (updated) {
+        setRecords(prev => prev.map(x => (x.id === r.id ? updated : x)));
+      }
       addNotification(`Replenishment request ${newStatus === 'Cancelled' ? 'rejected' : '→ ' + newStatus}.`, 'success', 'Inventory');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to update', 'warning', 'Inventory');

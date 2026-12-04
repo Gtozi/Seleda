@@ -47,6 +47,108 @@ const CATEGORY_LIST: LaundryCategory[] = ['Guest', 'Uniform', 'Linen'];
 const SERVICE_LIST: ServiceType[] = ['Wash', 'Dry Clean', 'Iron', 'Express Service'];
 const STATUS_FLOW: LaundryStatus[] = ['Pickup Requested', 'Collected', 'Washing', 'Drying', 'Ironing', 'Ready', 'Delivered'];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'jobs', 'entries', 'laundry', 'consumption']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const pickEnum = <T extends string>(v: any, valid: readonly T[], fallback: T): T => {
+  const s = toText(v);
+  return (valid as readonly string[]).includes(s) ? (s as T) : fallback;
+};
+
+const normalizeLaundryJob = (r: any, i: number): LaundryJob => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `job-${i}`,
+    category: pickEnum(o.category ?? o.laundry_category, CATEGORY_LIST, 'Guest'),
+    serviceType: pickEnum(o.serviceType ?? o.service_type, SERVICE_LIST, 'Wash'),
+    pieces: num(o.pieces ?? o.item_count ?? o.count, 0),
+    status: pickEnum(o.status, STATUS_FLOW, 'Pickup Requested'),
+    guestName: toText(o.guestName ?? o.guest_name ?? o.guest) || undefined,
+    roomNumber: toText(o.roomNumber ?? o.room_number ?? o.room) || undefined,
+    staff: toText(o.staff ?? o.staff_name ?? o.assigned_to) || undefined,
+    requestedAt: toText(o.requestedAt ?? o.requested_at ?? o.created_at ?? o.createdAt),
+    eta: toText(o.eta ?? o.eta_time ?? o.estimated_delivery) || undefined,
+    exception: toText(o.exception ?? o.exception_note ?? o.notes) || undefined,
+    updatedAt: toText(o.updatedAt ?? o.updated_at ?? o.requestedAt ?? o.requested_at),
+  } as LaundryJob;
+};
+
+const normalizeConsumptionEntry = (r: any, i: number): ConsumptionEntry => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `cons-${i}`,
+    propertyId: toText(o.propertyId ?? o.property_id),
+    jobId: toText(o.jobId ?? o.job_id) || undefined,
+    supplyName: toText(o.supplyName ?? o.supply_name ?? o.item_name ?? o.name),
+    category: pickEnum(o.category, CONSUMPTION_CATEGORIES, 'Supply'),
+    unit: toText(o.unit) || 'pcs',
+    quantity: num(o.quantity, 0),
+    recordedBy: toText(o.recordedBy ?? o.recorded_by ?? o.created_by) || undefined,
+    note: toText(o.note ?? o.notes) || undefined,
+    recordedAt: toText(o.recordedAt ?? o.recorded_at ?? o.created_at ?? o.createdAt),
+  } as ConsumptionEntry;
+};
+
+const normalizeConsumptionData = (json: any): ConsumptionData => {
+  const o = asObject(json);
+  const sum = asObject(o.summary);
+  return {
+    ...o,
+    propertyId: toText(o.propertyId ?? o.property_id),
+    entries: asArray(o.entries ?? o.data ?? json).map(normalizeConsumptionEntry),
+    summary: {
+      totalEntries: num(sum.totalEntries ?? sum.total_entries, 0),
+      bySupply: asArray(sum.bySupply ?? sum.by_supply).map((s: any) => {
+        const so = asObject(s);
+        return {
+          supplyName: toText(so.supplyName ?? so.supply_name ?? so.name),
+          category: pickEnum(so.category, CONSUMPTION_CATEGORIES, 'Supply'),
+          unit: toText(so.unit) || 'pcs',
+          total: num(so.total ?? so.quantity, 0),
+        };
+      }),
+      byCategory: asArray(sum.byCategory ?? sum.by_category).map((c: any) => {
+        const co = asObject(c);
+        return {
+          category: pickEnum(co.category, CONSUMPTION_CATEGORIES, 'Supply'),
+          total: num(co.total ?? co.quantity, 0),
+        };
+      }),
+    },
+    generatedAt: toText(o.generatedAt ?? o.generated_at),
+  } as ConsumptionData;
+};
+
+const normalizeLaundryData = (json: any): LaundryData => {
+  const o = asObject(json);
+  return {
+    ...o,
+    propertyId: toText(o.propertyId ?? o.property_id),
+    jobs: asArray(o.jobs ?? o.data ?? json).map(normalizeLaundryJob),
+    generatedAt: toText(o.generatedAt ?? o.generated_at),
+    summary: o.summary,
+  } as LaundryData;
+};
+
 interface LaundryJob {
   id: string;
   category: LaundryCategory;
@@ -146,8 +248,9 @@ function authHeaders(json = false): Record<string, string> {
 
 function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return '—';
-  try { return new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); }
-  catch { return '—'; }
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '—';
+  return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 // ── New Pickup modal ───────────────────────────────────────────────────
@@ -506,8 +609,8 @@ export default function LaundryModule() {
     try {
       const res = await fetch(`/api/hk-portal/laundry/${currentPropertyId}`, { headers: authHeaders() });
       if (!res.ok) throw new Error(`Failed to load laundry data (${res.status})`);
-      const json = (await res.json()) as LaundryData;
-      setData(json);
+      const json = await res.json().catch(() => ({}));
+      setData(normalizeLaundryData(json));
     } catch (e: any) {
       setError(e?.message || 'Failed to load laundry data');
     } finally {
@@ -520,8 +623,8 @@ export default function LaundryModule() {
     try {
       const res = await fetch(`/api/hk-portal/laundry/consumption/${currentPropertyId}`, { headers: authHeaders() });
       if (!res.ok) throw new Error(`Failed to load consumption data (${res.status})`);
-      const json = (await res.json()) as ConsumptionData;
-      setConsumption(json);
+      const json = await res.json().catch(() => ({}));
+      setConsumption(normalizeConsumptionData(json));
     } catch (e: any) {
       // Non-fatal — consumption sub-tab just shows empty state.
       setConsumption(null);
@@ -572,9 +675,10 @@ export default function LaundryModule() {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `Failed to advance job (${res.status})`);
       }
-      const result = (await res.json()) as { job: LaundryJob };
-      setData(prev => prev ? { ...prev, jobs: prev.jobs.map(j => j.id === id ? result.job : j) } : prev);
-      addNotification(`Job ${id} advanced to ${result.job.status}`, 'info', 'Housekeeping');
+      const result = await res.json().catch(() => ({}));
+      const norm = normalizeLaundryJob({ ...asObject(asObject(result).job), id: toText(asObject(asObject(result).job).id) || id }, 0);
+      setData(prev => prev ? { ...prev, jobs: prev.jobs.map(j => j.id === id ? norm : j) } : prev);
+      addNotification(`Job ${id} advanced to ${norm.status}`, 'info', 'Housekeeping');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to advance job', 'danger', 'Housekeeping');
     } finally {
@@ -590,8 +694,9 @@ export default function LaundryModule() {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `Failed to resolve exception (${res.status})`);
       }
-      const result = (await res.json()) as { job: LaundryJob };
-      setData(prev => prev ? { ...prev, jobs: prev.jobs.map(j => j.id === id ? result.job : j) } : prev);
+      const result = await res.json().catch(() => ({}));
+      const norm = normalizeLaundryJob({ ...asObject(asObject(result).job), id: toText(asObject(asObject(result).job).id) || id }, 0);
+      setData(prev => prev ? { ...prev, jobs: prev.jobs.map(j => j.id === id ? norm : j) } : prev);
       addNotification(`Exception for ${id} resolved`, 'success', 'Housekeeping');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to resolve exception', 'danger', 'Housekeeping');
@@ -622,9 +727,10 @@ export default function LaundryModule() {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `Failed to create pickup request (${res.status})`);
       }
-      const result = (await res.json()) as { job: LaundryJob };
-      setData(prev => prev ? { ...prev, jobs: [result.job, ...prev.jobs] } : prev);
-      addNotification(`Pickup request ${result.job.id} created`, 'success', 'Housekeeping');
+      const result = await res.json().catch(() => ({}));
+      const norm = normalizeLaundryJob(asObject(asObject(result).job), 0);
+      setData(prev => prev ? { ...prev, jobs: [norm, ...prev.jobs] } : prev);
+      addNotification(`Pickup request ${norm.id} created`, 'success', 'Housekeeping');
       setModalOpen(false);
     } catch (e: any) {
       addNotification(e?.message || 'Failed to create pickup request', 'danger', 'Housekeeping');
@@ -654,12 +760,13 @@ export default function LaundryModule() {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `Failed to log consumption (${res.status})`);
       }
-      const result = (await res.json()) as { entry: ConsumptionEntry };
+      const result = await res.json().catch(() => ({}));
+      const norm = normalizeConsumptionEntry(asObject(asObject(result).entry), 0);
       setConsumption(prev => prev
-        ? { ...prev, entries: [result.entry, ...prev.entries] }
-        : { propertyId: currentPropertyId, entries: [result.entry], summary: { totalEntries: 1, bySupply: [], byCategory: [] }, generatedAt: new Date().toISOString() }
+        ? { ...prev, entries: [norm, ...prev.entries] }
+        : { propertyId: currentPropertyId, entries: [norm], summary: { totalEntries: 1, bySupply: [], byCategory: [] }, generatedAt: new Date().toISOString() }
       );
-      addNotification(`Consumption logged: ${result.entry.supplyName} (${result.entry.quantity} ${result.entry.unit})`, 'success', 'Housekeeping');
+      addNotification(`Consumption logged: ${norm.supplyName} (${norm.quantity} ${norm.unit})`, 'success', 'Housekeeping');
       setConsumptionModalOpen(false);
       // Refetch to refresh the aggregated summary.
       fetchConsumption();

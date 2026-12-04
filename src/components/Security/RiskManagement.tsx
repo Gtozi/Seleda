@@ -60,6 +60,95 @@ const ACTION_DOT: Record<SecRiskActionType, string> = {
   Note: 'bg-slate-400',
 };
 
+// ── Response hardening helpers ────────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'risks', 'actions', 'staff', 'incidents', 'alerts', 'visitors', 'patrols', 'cameras', 'keys', 'evidence', 'investigations', 'reports', 'shifts', 'events', 'cases', 'messages', 'requests', 'timeline', 'logs']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null ? null : typeof v === 'object' ? null : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const clamp15 = (v: any, fallback: number): number => Math.min(5, Math.max(1, num(v, fallback)));
+
+const normalizeRisk = (row: any, i: number): SecRisk => {
+  const o = asObject(row);
+  const status = toText(o.status);
+  const category = toText(o.category);
+  const level = toText(o.risk_level ?? o.riskLevel);
+  const likelihood = clamp15(o.likelihood, 3);
+  const impact = clamp15(o.impact, 3);
+  const riskScore = num(o.risk_score ?? o.riskScore, likelihood * impact);
+  const riskLevel = (LEVELS as readonly string[]).includes(level)
+    ? (level as SecRiskLevel)
+    : levelFor(num(o.risk_score, likelihood * impact));
+  return {
+    ...o,
+    id: toText(o.id) || `risk-${i}`,
+    title: toText(o.title),
+    description: nullableText(o.description),
+    category: (CATEGORIES as readonly string[]).includes(category) ? (category as SecRiskCategory) : 'Physical Security',
+    status: (STATUSES as readonly string[]).includes(status) ? (status as SecRiskStatus) : 'Open',
+    risk_level: riskLevel,
+    likelihood,
+    impact,
+    risk_score: riskScore,
+    owner: nullableText(o.owner),
+    mitigation_plan: nullableText(o.mitigation_plan ?? o.mitigationPlan),
+    next_review: nullableText(o.next_review ?? o.nextReview),
+    identified_at: nullableText(o.identified_at ?? o.identifiedAt),
+    closed_at: nullableText(o.closed_at ?? o.closedAt),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SecRisk;
+};
+
+const normalizeRiskDetail = (raw: any): SecRiskDetail | null => {
+  const o = asObject(raw);
+  const r = o.risk ?? o;
+  if (!r || typeof r !== 'object') return null;
+  return {
+    ...o,
+    risk: normalizeRisk(r, 0),
+    actions: asArray(o.actions).map((a: any, i: number) => {
+      const x = asObject(a);
+      const actionType = toText(x.action ?? x.action_type ?? x.actionType);
+      return {
+        ...x,
+        id: toText(x.id) || `act-${i}`,
+        action: (ACTION_TYPES as readonly string[]).includes(actionType) ? (actionType as SecRiskActionType) : 'Note',
+        description: toText(x.description),
+        owner: nullableText(x.owner),
+        due_date: nullableText(x.due_date ?? x.dueDate),
+        completed_at: nullableText(x.completed_at ?? x.completedAt),
+        actor: nullableText(x.actor),
+        done: x.done === true || x.done === 1 || x.done === 'true',
+        created_at: toText(x.created_at),
+      };
+    }),
+  } as SecRiskDetail;
+};
+
+const normalizeStaffRow = (row: any, i: number): SecStaff => {
+  const o = asObject(row);
+  return { ...o, id: toText(o.id) || `staff-${i}`, name: toText(o.name), role: toText(o.role) } as SecStaff;
+};
+
 // ── UI helpers ───────────────────────────────────────────────────────────
 
 const inputClass =
@@ -96,7 +185,8 @@ function fmtDateTime(iso: string | null | undefined): string {
 
 function reviewOverdue(nextReview: string | null | undefined): boolean {
   if (!nextReview) return false;
-  return new Date(nextReview) < new Date();
+  const t = new Date(nextReview).getTime();
+  return !isNaN(t) && t < Date.now();
 }
 
 function levelFor(score: number): SecRiskLevel {
@@ -188,8 +278,8 @@ const RiskManagement: React.FC = () => {
         fetchSecRisks(currentPropertyId),
         fetchSecStaff(currentPropertyId),
       ]);
-      setRisks(r);
-      setStaff(s);
+      setRisks(asArray(r).map((x, i) => normalizeRisk(x, i)));
+      setStaff(asArray(s).map((x, i) => normalizeStaffRow(x, i)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load risks');
     } finally {
@@ -200,7 +290,8 @@ const RiskManagement: React.FC = () => {
   const loadDetail = useCallback(async (id: string) => {
     setDetailLoading(true);
     try {
-      setDetail(await fetchSecRisk(id));
+      const detail = normalizeRiskDetail(await fetchSecRisk(id));
+      if (detail) setDetail(detail);
     } catch (e: any) {
       addNotification(e?.message || 'Failed to load risk detail', 'warning', 'Security');
     } finally {
@@ -244,10 +335,10 @@ const RiskManagement: React.FC = () => {
       const matchesLevel = filterLevel === 'all' || r.risk_level === filterLevel;
       const matchesCategory = filterCategory === 'all' || r.category === filterCategory;
       const matchesSearch = !q ||
-        r.id.toLowerCase().includes(q) ||
-        r.title.toLowerCase().includes(q) ||
-        (r.description?.toLowerCase().includes(q) ?? false) ||
-        (r.owner?.toLowerCase().includes(q) ?? false);
+        toText(r.id).toLowerCase().includes(q) ||
+        toText(r.title).toLowerCase().includes(q) ||
+        toText(r.description).toLowerCase().includes(q) ||
+        toText(r.owner).toLowerCase().includes(q);
       return matchesStatus && matchesLevel && matchesCategory && matchesSearch;
     });
   }, [risks, filterStatus, filterLevel, filterCategory, search]);
@@ -294,13 +385,19 @@ const RiskManagement: React.FC = () => {
       };
       if (editing) {
         const res = await updateSecRisk(editing.id, payload);
-        setRisks(prev => prev.map(r => (r.id === editing.id ? res.risk : r)));
-        if (detail?.risk.id === editing.id) loadDetail(editing.id);
-        addNotification(`Risk ${editing.id} updated — score ${res.risk.risk_score} (${res.risk.risk_level})`, 'task', 'Security');
+        const updated = res?.risk ? normalizeRisk(res.risk, 0) : null;
+        if (updated) {
+          setRisks(prev => (Array.isArray(prev) ? prev.map(r => (r.id === editing.id ? updated : r)) : prev));
+          if (detail?.risk.id === editing.id) loadDetail(editing.id);
+          addNotification(`Risk ${toText(editing.id)} updated — score ${toText(updated.risk_score)} (${toText(updated.risk_level)})`, 'task', 'Security');
+        }
       } else {
-        const created = await createSecRisk({ propertyId: currentPropertyId, ...payload });
-        setRisks(prev => [created, ...prev]);
-        addNotification(`Risk registered — score ${created.risk_score} (${created.risk_level}) ${created.id}`, 'task', 'Security');
+        const createdRaw = await createSecRisk({ propertyId: currentPropertyId, ...payload });
+        const created = createdRaw ? normalizeRisk(createdRaw, 0) : null;
+        if (created) {
+          setRisks(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
+          addNotification(`Risk registered — score ${toText(created.risk_score)} (${toText(created.risk_level)}) ${toText(created.id)}`, 'task', 'Security');
+        }
       }
       setShowForm(false);
       setEditing(null);
@@ -315,7 +412,8 @@ const RiskManagement: React.FC = () => {
     setActingOn(r.id);
     try {
       const res = await updateSecRisk(r.id, patch);
-      setRisks(prev => prev.map(x => (x.id === r.id ? res.risk : x)));
+      const updated = res?.risk ? normalizeRisk(res.risk, 0) : null;
+      if (updated) setRisks(prev => (Array.isArray(prev) ? prev.map(x => (x.id === r.id ? updated : x)) : prev));
       if (detail?.risk.id === r.id) loadDetail(r.id);
       addNotification(toast || `Risk ${r.id} updated`, 'task', 'Security');
     } catch (e: any) {
@@ -462,24 +560,24 @@ const RiskManagement: React.FC = () => {
                   <ShieldAlert className={`w-4 h-4 ${r.risk_level === 'Critical' ? 'text-red-500' : 'text-[var(--color-accent-operations)]'}`} />
                 </div>
                 <div className="min-w-0">
-                  <button onClick={() => openDetail(r)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{r.title}</button>
+                  <button onClick={() => openDetail(r)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{toText(r.title)}</button>
                   <div className="text-[10px] text-slate-400 font-mono">{r.id}</div>
                 </div>
               </div>,
-              <Badge tone="neutral">{r.category}</Badge>,
+              <Badge tone="neutral">{toText(r.category)}</Badge>,
               <span className="font-mono text-xs font-bold" title={`Likelihood ${r.likelihood} × Impact ${r.impact}`}>
                 {r.likelihood}×{r.impact} = {r.risk_score}
               </span>,
-              <Badge tone={LEVEL_TONE[r.risk_level]}>{r.risk_level}</Badge>,
+              <Badge tone={LEVEL_TONE[r.risk_level] || 'neutral'}>{r.risk_level}</Badge>,
               <select
                 value={r.status}
-                onChange={e => patchRisk(r, { status: e.target.value as SecRiskStatus }, `Risk ${r.id} → ${e.target.value}`)}
+                onChange={e => patchRisk(r, { status: e.target.value as SecRiskStatus }, `Risk ${toText(r.id)} → ${e.target.value}`)}
                 disabled={actingOn === r.id}
                 className={inlineStatusSelect}
               >
                 {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
               </select>,
-              <span className="text-xs flex items-center gap-1"><User size={11} className="text-slate-400" />{r.owner || '—'}</span>,
+              <span className="text-xs flex items-center gap-1"><User size={11} className="text-slate-400" />{toText(r.owner) || '—'}</span>,
               <span className={`text-xs ${reviewOverdue(r.next_review) ? 'text-red-600 font-semibold' : 'text-slate-500'}`}>
                 {r.next_review ? fmtDate(r.next_review) : '—'}{reviewOverdue(r.next_review) ? ' · overdue' : ''}
               </span>,
@@ -502,8 +600,8 @@ const RiskManagement: React.FC = () => {
         isOpen={showForm}
         onClose={() => { setShowForm(false); setEditing(null); }}
         onConfirm={saveRisk}
-        title={editing ? `Edit ${editing.id}` : 'Register New Risk'}
-        subtitle={editing ? editing.title : 'Assess likelihood × impact — score is derived automatically'}
+        title={editing ? `Edit ${toText(editing.id)}` : 'Register New Risk'}
+        subtitle={editing ? toText(editing.title) : 'Assess likelihood × impact — score is derived automatically'}
         variant="form"
         loading={submitting}
         confirmLabel={editing ? 'Save Changes' : 'Register Risk'}
@@ -546,7 +644,7 @@ const RiskManagement: React.FC = () => {
                 placeholder="Select or type owner"
               />
               <datalist id="sec-risk-owners">
-                {staff.map(s => <option key={s.id} value={s.name}>{s.role}</option>)}
+                {staff.map(s => <option key={toText(s.id)} value={toText(s.name)}>{toText(s.role)}</option>)}
               </datalist>
             </Field>
             <Field label="Next Review">
@@ -563,8 +661,8 @@ const RiskManagement: React.FC = () => {
       <ModalSystem
         isOpen={!!detail || detailLoading}
         onClose={() => setDetail(null)}
-        title={detail ? `Risk ${detail.risk.id}` : 'Risk Detail'}
-        subtitle={detail ? `${detail.risk.title} · ${detail.risk.category}` : ''}
+        title={detail ? `Risk ${toText(detail.risk.id)}` : 'Risk Detail'}
+        subtitle={detail ? `${toText(detail.risk.title)} · ${toText(detail.risk.category)}` : ''}
         variant="info"
         size="lg"
         showFooter={false}
@@ -574,11 +672,11 @@ const RiskManagement: React.FC = () => {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Status</p>
-                <Badge tone={STATUS_TONE[detail.risk.status]}>{detail.risk.status}</Badge>
+                <Badge tone={STATUS_TONE[detail.risk.status] || 'neutral'}>{detail.risk.status}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Level</p>
-                <Badge tone={LEVEL_TONE[detail.risk.risk_level]}>{detail.risk.risk_level}</Badge>
+                <Badge tone={LEVEL_TONE[detail.risk.risk_level] || 'neutral'}>{detail.risk.risk_level}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Score</p>
@@ -588,7 +686,7 @@ const RiskManagement: React.FC = () => {
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Owner</p>
-                <p className="font-medium text-slate-900 dark:text-white flex items-center gap-1"><User size={11} />{detail.risk.owner || '—'}</p>
+                <p className="font-medium text-slate-900 dark:text-white flex items-center gap-1"><User size={11} />{toText(detail.risk.owner) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Identified</p>
@@ -604,13 +702,13 @@ const RiskManagement: React.FC = () => {
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Closed</p>
                 <p className="text-slate-600 dark:text-slate-300">{fmtDate(detail.risk.closed_at)}</p>
               </div>
-              {detail.risk.description && (
+              {toText(detail.risk.description) && (
                 <div className="col-span-2 sm:col-span-4">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Description</p>
                   <p className="text-sm text-slate-600 dark:text-slate-300">{detail.risk.description}</p>
                 </div>
               )}
-              {detail.risk.mitigation_plan && (
+              {toText(detail.risk.mitigation_plan) && (
                 <div className="col-span-2 sm:col-span-4">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Mitigation Plan</p>
                   <p className="text-sm text-slate-600 dark:text-slate-300">{detail.risk.mitigation_plan}</p>
@@ -670,7 +768,7 @@ const RiskManagement: React.FC = () => {
                   placeholder="Owner"
                 />
                 <datalist id="sec-risk-action-owners">
-                  {staff.map(s => <option key={s.id} value={s.name}>{s.role}</option>)}
+                  {staff.map(s => <option key={toText(s.id)} value={toText(s.name)}>{toText(s.role)}</option>)}
                 </datalist>
                 <input type="date" className={inputClass + ' !w-auto'} value={actDue} onChange={e => setActDue(e.target.value)} />
                 <input className={inputClass + ' flex-1 min-w-[160px]'} value={actDesc} onChange={e => setActDesc(e.target.value)} placeholder="Action description…" />
@@ -686,7 +784,7 @@ const RiskManagement: React.FC = () => {
                 <History className="w-4 h-4 text-[var(--color-accent-operations)]" /> Mitigation Checklist & Log
               </h4>
               <div className="space-y-0 max-h-64 overflow-y-auto">
-                {detail.actions.map((a, idx) => (
+                {asArray(detail.actions).map((a, idx) => (
                   <div key={a.id} className="flex gap-3">
                     <div className="flex flex-col items-center">
                       <button
@@ -704,9 +802,9 @@ const RiskManagement: React.FC = () => {
                     <div className="pb-3 min-w-0 flex-1">
                       <p className={`text-sm font-medium ${a.done ? 'text-slate-400 line-through' : 'text-slate-900 dark:text-white'}`}>{a.description}</p>
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-slate-400 mt-0.5">
-                        <span className={`inline-block w-1.5 h-1.5 rounded-full ${ACTION_DOT[a.action]}`} />{a.action}
+                        <span className={`inline-block w-1.5 h-1.5 rounded-full ${ACTION_DOT[a.action] || 'bg-slate-400'}`} />{a.action}
                         {a.owner && <span>· {a.owner}</span>}
-                        {a.due_date && <span className={!a.done && new Date(a.due_date) < new Date() ? 'text-red-500 font-semibold' : ''}>· due {fmtDate(a.due_date)}</span>}
+                        {a.due_date && <span className={!a.done && (() => { const t = new Date(a.due_date).getTime(); return !isNaN(t) && t < Date.now(); })() ? 'text-red-500 font-semibold' : ''}>· due {fmtDate(a.due_date)}</span>}
                         <span>· {a.done ? `done ${fmtDateTime(a.completed_at)}` : fmtDateTime(a.created_at)}</span>
                         {a.actor && <span>· {a.actor}</span>}
                       </div>

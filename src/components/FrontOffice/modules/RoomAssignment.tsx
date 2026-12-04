@@ -28,6 +28,29 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'rooms', 'reservations', 'assignments']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const toTextArray = (v: any): string[] =>
+  Array.isArray(v) ? v.map(toText).filter(Boolean) : [];
+
 // Mutations go through the Express API — the service-role key must never be
 // shipped to the browser.
 const apiFetch = async (path: string, options: RequestInit = {}) => {
@@ -42,7 +65,7 @@ const apiFetch = async (path: string, options: RequestInit = {}) => {
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(body.error || `Request failed (${response.status})`);
+    throw new Error(asObject(body).error || `Request failed (${response.status})`);
   }
   return response.json();
 };
@@ -112,19 +135,23 @@ const RoomAssignment = () => {
         if (error) throw error;
 
         // Transform database data to match Room interface
-        const transformedRooms: Room[] = data.map(room => ({
-          id: room.id,
-          roomNumber: room.number,
-          roomType: room.type,
-          floor: room.floor.toString(),
-          wing: room.wing || 'Main',
-          status: mapRoomStatus(room.status),
-          features: room.features || [],
-          bedType: extractBedType(room.features),
-          view: extractView(room.features),
-          smoking: room.features?.includes('smoking') || false,
-          accessible: room.features?.includes('accessible') || false,
-        }));
+        const transformedRooms: Room[] = asArray(data).map((room: any, idx: number) => {
+          const ro = asObject(room);
+          const feats = toTextArray(ro.features);
+          return {
+            id: toText(ro.id) || `room-${idx}`,
+            roomNumber: toText(ro.number),
+            roomType: toText(ro.type),
+            floor: toText(ro.floor),
+            wing: toText(ro.wing) || 'Main',
+            status: mapRoomStatus(toText(ro.status)),
+            features: feats,
+            bedType: extractBedType(feats),
+            view: extractView(feats),
+            smoking: feats.includes('smoking'),
+            accessible: feats.includes('accessible'),
+          };
+        });
 
         setRooms(transformedRooms);
       } catch (err) {
@@ -171,27 +198,27 @@ const RoomAssignment = () => {
       'House Use': 'house-use',
       'Blocked': 'blocked',
     };
-    return statusMap[dbStatus] || 'available';
+    return statusMap[toText(dbStatus)] || 'available';
   };
 
   // Helper function to extract bed type from features
   const extractBedType = (features: string[]): string | undefined => {
     const bedTypes = ['King', 'Queen', 'Twin', 'Double', 'Single'];
-    return features?.find(f => bedTypes.some(bt => f.toLowerCase().includes(bt.toLowerCase())));
+    return (Array.isArray(features) ? features : []).find(f => typeof f === 'string' && bedTypes.some(bt => f.toLowerCase().includes(bt.toLowerCase())));
   };
 
   // Helper function to extract view from features
   const extractView = (features: string[]): string | undefined => {
     const views = ['Ocean', 'City', 'Mountain', 'Garden', 'Pool', 'Panoramic'];
-    return features?.find(f => views.some(v => f.toLowerCase().includes(v.toLowerCase())));
+    return (Array.isArray(features) ? features : []).find(f => typeof f === 'string' && views.some(v => f.toLowerCase().includes(v.toLowerCase())));
   };
 
   // Filter rooms based on search and filters
   const filteredRooms = rooms.filter(room => {
-    const matchesSearch = !searchQuery || 
-      room.roomNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      room.roomType.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      room.features.some(f => f.toLowerCase().includes(searchQuery.toLowerCase()));
+    const matchesSearch = !searchQuery ||
+      toText(room.roomNumber).toLowerCase().includes(searchQuery.toLowerCase()) ||
+      toText(room.roomType).toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (Array.isArray(room.features) ? room.features : []).some(f => typeof f === 'string' && f.toLowerCase().includes(searchQuery.toLowerCase()));
     
     const matchesRoomType = !roomTypeFilter || room.roomType === roomTypeFilter;
     const matchesStatus = !statusFilter || room.status === statusFilter;
@@ -239,19 +266,23 @@ const RoomAssignment = () => {
 
       if (roomsError) throw roomsError;
 
-      const transformedRooms: Room[] = roomsData.map(room => ({
-        id: room.id,
-        roomNumber: room.number,
-        roomType: room.type,
-        floor: room.floor.toString(),
-        wing: room.wing || 'Main',
-        status: mapRoomStatus(room.status),
-        features: room.features || [],
-        bedType: extractBedType(room.features),
-        view: extractView(room.features),
-        smoking: room.features?.includes('smoking') || false,
-        accessible: room.features?.includes('accessible') || false,
-      }));
+      const transformedRooms: Room[] = asArray(roomsData).map((room: any, idx: number) => {
+        const ro = asObject(room);
+        const feats = toTextArray(ro.features);
+        return {
+          id: toText(ro.id) || `room-${idx}`,
+          roomNumber: toText(ro.number),
+          roomType: toText(ro.type),
+          floor: toText(ro.floor),
+          wing: toText(ro.wing) || 'Main',
+          status: mapRoomStatus(toText(ro.status)),
+          features: feats,
+          bedType: extractBedType(feats),
+          view: extractView(feats),
+          smoking: feats.includes('smoking'),
+          accessible: feats.includes('accessible'),
+        };
+      });
 
       setRooms(transformedRooms);
 
@@ -266,24 +297,28 @@ const RoomAssignment = () => {
 
       if (assignmentsError) throw assignmentsError;
 
-      const transformedAssignments: AssignmentRequest[] = assignmentsData.map(res => ({
-        id: res.id,
-        guestName: res.guest_name,
-        roomType: res.room_type,
-        checkIn: res.check_in_date,
-        checkOut: res.check_out_date,
-        adults: res.adults,
-        children: res.children,
-        preferences: {
-          floor: res.preferences?.floor,
-          bedType: res.preferences?.bed_type,
-          view: res.preferences?.view,
-          smoking: res.preferences?.smoking,
-          accessible: res.preferences?.accessible,
-          adjacentTo: res.preferences?.adjacent_to,
-        },
-        assignedRoom: res.room_number,
-      }));
+      const transformedAssignments: AssignmentRequest[] = asArray(assignmentsData).map((res: any, idx: number) => {
+        const ro = asObject(res);
+        const prefs = asObject(ro.preferences);
+        return {
+          id: toText(ro.id) || `assign-${idx}`,
+          guestName: toText(ro.guest_name),
+          roomType: toText(ro.room_type),
+          checkIn: toText(ro.check_in_date),
+          checkOut: toText(ro.check_out_date),
+          adults: num(ro.adults, 0),
+          children: num(ro.children, 0),
+          preferences: {
+            floor: toText(prefs.floor) || undefined,
+            bedType: toText(prefs.bed_type) || undefined,
+            view: toText(prefs.view) || undefined,
+            smoking: prefs.smoking === true,
+            accessible: prefs.accessible === true,
+            adjacentTo: toText(prefs.adjacent_to) || undefined,
+          },
+          assignedRoom: toText(ro.room_number) || undefined,
+        };
+      });
 
       setAssignments(transformedAssignments);
     } catch (err) {
@@ -311,13 +346,14 @@ const RoomAssignment = () => {
       if (fetchError) throw fetchError;
 
       // For each reservation, find and assign an available room
-      for (const reservation of unassignedReservations) {
+      for (const reservation of asArray(unassignedReservations)) {
+        if (!reservation || typeof reservation !== 'object') continue;
         // Find available rooms of the correct type
         const availableRooms = rooms.filter(
           room => room.status === 'available' && room.roomType === reservation.room_type
         );
 
-        if (availableRooms.length > 0) {
+        if (availableRooms.length > 0 && reservation.id) {
           // Simple assignment: pick first available room
           const assignedRoom = availableRooms[0];
 
@@ -397,7 +433,7 @@ const RoomAssignment = () => {
     const room = rooms.find(r => r.id === selectedRoom);
     if (!room) return;
 
-    const isLocked = room.features.includes('locked');
+    const isLocked = (Array.isArray(room.features) ? room.features : []).includes('locked');
     const action = isLocked ? 'unlock' : 'lock';
     const confirmed = window.confirm(`Are you sure you want to ${action} room ${roomNumber}?`);
     if (!confirmed) return;
@@ -406,10 +442,11 @@ const RoomAssignment = () => {
       console.log(`${action}ing room:`, roomNumber, 'Current features:', room.features);
       
       let updatedFeatures;
+      const safeFeatures = Array.isArray(room.features) ? room.features : [];
       if (isLocked) {
-        updatedFeatures = room.features.filter(f => f !== 'locked');
+        updatedFeatures = safeFeatures.filter(f => f !== 'locked');
       } else {
-        updatedFeatures = [...room.features, 'locked'];
+        updatedFeatures = [...safeFeatures, 'locked'];
       }
 
       await apiFetch(`/front-office/rooms/${selectedRoom}/features`, {
@@ -559,24 +596,28 @@ const RoomAssignment = () => {
         if (error) throw error;
 
         // Transform database data to match AssignmentRequest interface
-        const transformedAssignments: AssignmentRequest[] = data.map(res => ({
-          id: res.id,
-          guestName: res.guest_name,
-          roomType: res.room_type,
-          checkIn: res.check_in_date,
-          checkOut: res.check_out_date,
-          adults: res.adults,
-          children: res.children,
-          preferences: {
-            floor: res.preferences?.floor,
-            bedType: res.preferences?.bed_type,
-            view: res.preferences?.view,
-            smoking: res.preferences?.smoking,
-            accessible: res.preferences?.accessible,
-            adjacentTo: res.preferences?.adjacent_to,
-          },
-          assignedRoom: res.room_number,
-        }));
+        const transformedAssignments: AssignmentRequest[] = asArray(data).map((res: any, idx: number) => {
+          const ro = asObject(res);
+          const prefs = asObject(ro.preferences);
+          return {
+            id: toText(ro.id) || `assign-${idx}`,
+            guestName: toText(ro.guest_name),
+            roomType: toText(ro.room_type),
+            checkIn: toText(ro.check_in_date),
+            checkOut: toText(ro.check_out_date),
+            adults: num(ro.adults, 0),
+            children: num(ro.children, 0),
+            preferences: {
+              floor: toText(prefs.floor) || undefined,
+              bedType: toText(prefs.bed_type) || undefined,
+              view: toText(prefs.view) || undefined,
+              smoking: prefs.smoking === true,
+              accessible: prefs.accessible === true,
+              adjacentTo: toText(prefs.adjacent_to) || undefined,
+            },
+            assignedRoom: toText(ro.room_number) || undefined,
+          };
+        });
 
         setAssignments(transformedAssignments);
       } catch (err) {
@@ -644,7 +685,7 @@ const RoomAssignment = () => {
 
     switch (actionId) {
       case 'lock':
-        return selectedRoomData.features.includes('locked') ? 'Unlock Room' : 'Lock Room';
+        return (Array.isArray(selectedRoomData.features) ? selectedRoomData.features : []).includes('locked') ? 'Unlock Room' : 'Lock Room';
       case 'ooo':
         return selectedRoomData.status === 'out-of-order' ? 'Return to Service' : 'Out of Order';
       case 'block':
@@ -712,7 +753,7 @@ const RoomAssignment = () => {
           
           // Determine if action should show as active state
           const isActive = selectedRoomData && (
-            (action.id === 'lock' && selectedRoomData.features.includes('locked')) ||
+            (action.id === 'lock' && (Array.isArray(selectedRoomData.features) ? selectedRoomData.features : []).includes('locked')) ||
             (action.id === 'ooo' && selectedRoomData.status === 'out-of-order') ||
             (action.id === 'block' && selectedRoomData.status === 'out-of-order') // Use out-of-order for blocked
           );
@@ -949,7 +990,7 @@ const RoomAssignment = () => {
                     )}
                   </div>
                   <div className="flex flex-wrap gap-1 mt-3">
-                    {room.features.map((feature) => (
+                    {(Array.isArray(room.features) ? room.features : []).map((feature) => (
                       <span key={feature} className="px-2 py-0.5 bg-white dark:bg-slate-800 text-xs text-gray-600 dark:text-gray-400 rounded">
                         {feature}
                       </span>

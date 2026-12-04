@@ -55,6 +55,89 @@ const getCategoryColor = (lineType: string): string => {
   return colors[lineType] || colors.Extra;
 };
 
+// ── Response-safety helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reservations', 'folios', 'lines', 'payments', 'charges']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const objOrNull = (v: any): Record<string, any> | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : 0;
+};
+const fmtDate = (v: any): string => {
+  const d = new Date(toText(v));
+  return isNaN(d.getTime()) || !toText(v) ? '—' : d.toLocaleDateString();
+};
+const fmtDateTime = (v: any): string => {
+  const t = toText(v);
+  const d = new Date(t);
+  return isNaN(d.getTime()) || !t ? '—' : d.toLocaleString();
+};
+
+const FOLIO_STATUSES = ['Open', 'Closed', 'Suspended', 'Pending'] as const;
+
+const normalizeFolio = (f: any, i: number): MappedFolio => {
+  const o = asObject(f);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `folio-${i}`,
+    reservationId: toText(o.reservationId ?? o.reservation_id),
+    folioType: toText(o.folioType ?? o.folio_type),
+    status: (FOLIO_STATUSES as readonly string[]).includes(status) ? status : 'Open',
+    balance: num(o.balance),
+    totalCharges: num(o.totalCharges ?? o.total_charges),
+    totalPayments: num(o.totalPayments ?? o.total_payments),
+    taxTotal: num(o.taxTotal ?? o.tax_total),
+    serviceChargeTotal: num(o.serviceChargeTotal ?? o.service_charge_total),
+    currency: toText(o.currency) || 'USD',
+  } as MappedFolio;
+};
+
+const normalizeLine = (l: any, i: number): MappedFolioLine => {
+  const o = asObject(l);
+  return {
+    ...o,
+    id: toText(o.id) || `line-${i}`,
+    folioId: toText(o.folioId ?? o.folio_id),
+    transactionDate: toText(o.transactionDate ?? o.transaction_date ?? o.postingDate ?? o.posting_date),
+    postingDate: toText(o.postingDate ?? o.posting_date ?? o.transactionDate ?? o.transaction_date),
+    description: toText(o.description),
+    amount: num(o.amount),
+    quantity: num(o.quantity ?? 1),
+    lineType: toText(o.lineType ?? o.line_type) || 'Extra',
+    taxAmount: num(o.taxAmount ?? o.tax_amount),
+    isVoided: !!(o.isVoided ?? o.is_voided),
+    sourceModule: toText(o.sourceModule ?? o.source_module),
+  } as MappedFolioLine;
+};
+
+const normalizePayment = (p: any, i: number): MappedFolioPayment => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `payment-${i}`,
+    folioId: toText(o.folioId ?? o.folio_id),
+    paymentDate: toText(o.paymentDate ?? o.payment_date ?? o.createdAt ?? o.created_at),
+    amount: num(o.amount),
+    paymentMethod: toText(o.paymentMethod ?? o.payment_method) || 'Other',
+    referenceNumber: toText(o.referenceNumber ?? o.reference_number) || undefined,
+    isVoided: !!(o.isVoided ?? o.is_voided),
+    isRefund: !!(o.isRefund ?? o.is_refund),
+    postedToGl: !!(o.postedToGl ?? o.posted_to_gl),
+  } as MappedFolioPayment;
+};
+
 function authHeaders(): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   return token ? { Authorization: `Bearer ${token}` } : {};
@@ -108,15 +191,16 @@ const BillingFolioModule: React.FC<BillingFolioModuleProps> = ({ reservationId, 
         const res = await fetch(`/api/guest-portal/reservations/${encodeURIComponent(guestId)}`, {
           headers: authHeaders(), credentials: 'include',
         });
-        const payload = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(payload.error || `Failed to resolve stay (${res.status})`);
-        const rows: any[] = payload.reservations || [];
+        const payload = asObject(await res.json().catch(() => ({})));
+        if (!res.ok) throw new Error(toText(payload.error) || `Failed to resolve stay (${res.status})`);
+        const rows = asArray(payload.reservations).map(asObject);
         const today = new Date().toISOString().slice(0, 10);
-        resvId = rows.find(r => r.status === 'CheckedIn')?.id
-          || rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(r.status)
-              && r.checkInDate <= today && r.checkOutDate >= today)[0]?.id
-          || rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(r.status))
-              .sort((a, b) => a.checkInDate.localeCompare(b.checkInDate))[0]?.id;
+        resvId = toText(rows.find(r => r.status === 'CheckedIn')?.id)
+          || toText(rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(toText(r.status))
+              && toText(r.checkInDate ?? r.check_in_date) <= today && toText(r.checkOutDate ?? r.check_out_date) >= today)[0]?.id)
+          || toText(rows.filter(r => ['Reserved', 'Pending', 'Confirmed'].includes(toText(r.status)))
+              .sort((a, b) => toText(a.checkInDate ?? a.check_in_date).localeCompare(toText(b.checkInDate ?? b.check_in_date)))[0]?.id);
+        resvId = resvId || undefined;
       }
       if (!resvId) {
         setResolvedReservationId(undefined);
@@ -126,16 +210,16 @@ const BillingFolioModule: React.FC<BillingFolioModuleProps> = ({ reservationId, 
         return;
       }
       setResolvedReservationId(resvId);
-      const data = await fetchReservationFolio(resvId, guestId);
-      setFolios(data.folios || []);
-      setLines(data.lines || []);
-      setPayments(data.payments || []);
-      setBillingBreakdown(data.billingBreakdown || null);
-      setConsolidatedBalance(data.consolidatedBalance ?? 0);
-      setConsolidatedCharges(data.consolidatedCharges ?? 0);
-      setConsolidatedPayments(data.consolidatedPayments ?? 0);
+      const data = asObject(await fetchReservationFolio(resvId, guestId));
+      setFolios(asArray(data.folios).map(normalizeFolio));
+      setLines(asArray(data.lines).map(normalizeLine));
+      setPayments(asArray(data.payments).map(normalizePayment));
+      setBillingBreakdown(objOrNull(data.billingBreakdown));
+      setConsolidatedBalance(num(data.consolidatedBalance));
+      setConsolidatedCharges(num(data.consolidatedCharges));
+      setConsolidatedPayments(num(data.consolidatedPayments));
     } catch (err: any) {
-      setError(err.message || 'Failed to load folio');
+      setError(toText(err?.message) || 'Failed to load folio');
     } finally {
       setLoading(false);
     }
@@ -146,10 +230,11 @@ const BillingFolioModule: React.FC<BillingFolioModuleProps> = ({ reservationId, 
   }, [loadFolio]);
 
   // Use billing breakdown for tax/service charge when available, else sum from folios.
-  const taxTotal = billingBreakdown?.taxTotal ?? folios.reduce((s, f) => s + (f.taxTotal || 0), 0);
-  const serviceChargeTotal =
-    billingBreakdown?.serviceChargeTotal ?? folios.reduce((s, f) => s + (f.serviceChargeTotal || 0), 0);
-  const currency = folios[0]?.currency || 'USD';
+  const taxTotal = num(billingBreakdown?.taxTotal ?? billingBreakdown?.tax_total
+    ?? folios.reduce((s, f) => s + num(asObject(f).taxTotal), 0));
+  const serviceChargeTotal = num(billingBreakdown?.serviceChargeTotal ?? billingBreakdown?.service_charge_total
+    ?? folios.reduce((s, f) => s + num(asObject(f).serviceChargeTotal), 0));
+  const currency = toText(folios[0]?.currency) || 'USD';
   const folioStatus = folios.some((f) => f.status === 'Open') ? 'Open' : folios.length ? 'Closed' : '—';
   const primaryFolio = folios[0] || null;
 
@@ -202,7 +287,7 @@ const BillingFolioModule: React.FC<BillingFolioModuleProps> = ({ reservationId, 
       URL.revokeObjectURL(url);
       showToast('success', 'Folio statement downloaded');
     } catch (err: any) {
-      showToast('error', err.message || 'Failed to download statement');
+      showToast('error', toText(err?.message) || 'Failed to download statement');
     } finally {
       setInvoiceInFlight(false);
     }
@@ -231,7 +316,7 @@ const BillingFolioModule: React.FC<BillingFolioModuleProps> = ({ reservationId, 
       setPaymentReference('');
       await loadFolio();
     } catch (err: any) {
-      showToast('error', err.message || 'Failed to process payment');
+      showToast('error', toText(err?.message) || 'Failed to process payment');
     } finally {
       setSubmittingPayment(false);
     }
@@ -263,7 +348,7 @@ const BillingFolioModule: React.FC<BillingFolioModuleProps> = ({ reservationId, 
       setShowSplitBillModal(false);
       await loadFolio();
     } catch (err: any) {
-      showToast('error', err.message || 'Failed to split bill');
+      showToast('error', toText(err?.message) || 'Failed to split bill');
     } finally {
       setSubmittingSplit(false);
     }
@@ -445,7 +530,7 @@ const BillingFolioModule: React.FC<BillingFolioModuleProps> = ({ reservationId, 
                       <div className="flex items-center gap-2">
                         <Calendar size={18} className="text-slate-400" />
                         <span className="text-sm text-slate-600 dark:text-slate-400">
-                          {line.transactionDate ? new Date(line.transactionDate).toLocaleDateString() : '—'}
+                          {fmtDate(line.transactionDate)}
                         </span>
                       </div>
                       <div>
@@ -519,7 +604,7 @@ const BillingFolioModule: React.FC<BillingFolioModuleProps> = ({ reservationId, 
                       <div>
                         <div className="text-sm font-medium text-slate-900 dark:text-white">{p.paymentMethod}</div>
                         <div className="text-xs text-slate-500 dark:text-slate-400">
-                          {p.paymentDate ? new Date(p.paymentDate).toLocaleString() : '—'}
+                          {fmtDateTime(p.paymentDate)}
                           {p.referenceNumber ? ` · Ref ${p.referenceNumber}` : ''}
                         </div>
                       </div>

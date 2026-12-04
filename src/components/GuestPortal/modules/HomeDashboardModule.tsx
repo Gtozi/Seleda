@@ -81,6 +81,100 @@ interface CatalogItem {
   available?: boolean;
 }
 
+// ── Response-safety helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reservations', 'notifications', 'services', 'catalog']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const objOrNull = (v: any): Record<string, any> | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : 0;
+};
+const fmtDate = (v: any): string => {
+  const t = toText(v);
+  const d = new Date(t);
+  return isNaN(d.getTime()) || !t ? '—' : d.toLocaleDateString();
+};
+const fmtDateTime = (v: any): string => {
+  const t = toText(v);
+  const d = new Date(t);
+  return isNaN(d.getTime()) || !t ? '—' : d.toLocaleString();
+};
+
+const normalizeReservation = (r: any, i: number): GuestReservation => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `reservation-${i}`,
+    confirmationNumber: toText(o.confirmationNumber ?? o.confirmation_number ?? o.confirmationCode ?? o.confirmation_code ?? o.id),
+    hotelName: toText(o.hotelName ?? o.hotel_name ?? o.property_name ?? o.propertyName) || 'Hotel',
+    checkInDate: toText(o.checkInDate ?? o.check_in_date ?? o.checkin_date ?? o.arrival_date),
+    checkOutDate: toText(o.checkOutDate ?? o.check_out_date ?? o.checkout_date ?? o.departure_date),
+    roomType: toText(o.roomType ?? o.room_type ?? o.roomTypeName) || undefined,
+    roomNumber: o.roomNumber == null && o.room_number == null ? null : toText(o.roomNumber ?? o.room_number),
+    totalAmount: num(o.totalAmount ?? o.total_amount ?? o.grand_total ?? o.total),
+    currency: toText(o.currency) || 'USD',
+    paymentStatus: toText(o.paymentStatus ?? o.payment_status) || 'Unpaid',
+    status: toText(o.status) || 'Reserved',
+  } as GuestReservation;
+};
+
+const normalizeLoyalty = (l: any): LoyaltyData | null => {
+  const o = asObject(l);
+  if (!Object.keys(o).length) return null;
+  const nt = objOrNull(o.nextTier ?? o.next_tier ?? o.next_tier_info);
+  return {
+    ...o,
+    balance: num(o.balance ?? o.points ?? o.loyalty_points ?? o.loyaltyPoints),
+    tier: toText(o.tier ?? o.tier_name ?? o.level ?? o.membership_tier) || 'Member',
+    nextTier: nt ? {
+      name: toText(nt.name ?? nt.tier ?? nt.tier_name) || 'Next tier',
+      threshold: num(nt.threshold ?? nt.points_required ?? nt.required_points ?? nt.min_points),
+    } : null,
+  } as LoyaltyData;
+};
+
+const NOTIF_PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const;
+
+const normalizeNotification = (n: any, i: number): GuestNotification => {
+  const o = asObject(n);
+  const priority = toText(o.priority).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `notif-${i}`,
+    category: toText(o.category ?? o.type) || 'general',
+    title: toText(o.title ?? o.subject),
+    message: toText(o.message ?? o.body ?? o.content ?? o.text),
+    priority: (NOTIF_PRIORITIES as readonly string[]).includes(priority) ? priority : 'medium',
+    read: !!(o.read ?? o.is_read ?? o.isRead ?? o.read_at),
+    created_at: toText(o.created_at ?? o.createdAt ?? o.timestamp ?? o.date),
+  } as GuestNotification;
+};
+
+const normalizeCatalogItem = (s: any, i: number): CatalogItem => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `item-${i}`,
+    name: toText(o.name ?? o.service_name ?? o.title),
+    category: toText(o.category ?? o.service_category) || 'service',
+    description: o.description == null ? null : toText(o.description),
+    price: o.price == null ? null : num(o.price),
+    currency: o.currency == null ? null : toText(o.currency),
+    available: o.available !== false,
+  } as CatalogItem;
+};
+
 const IN_HOUSE_STATUSES = new Set(['CheckedIn', 'Checked In', 'InHouse', 'In House']);
 const UPCOMING_STATUSES = new Set(['Reserved', 'Confirmed', 'Pending', 'Guaranteed']);
 
@@ -135,37 +229,46 @@ const HomeDashboardModule: React.FC<HomeDashboardModuleProps> = ({
       ]);
 
       if (resRes.status === 401 || resRes.status === 403) {
-        const d = await resRes.json().catch(() => null);
-        throw new Error(d?.error || 'Not authorized to view this guest portal');
+        const d = asObject(await resRes.json().catch(() => null));
+        throw new Error(toText(d.error) || 'Not authorized to view this guest portal');
       }
       if (!resRes.ok) throw new Error('Failed to load your reservations');
 
-      const resData = await resRes.json();
-      const rows: GuestReservation[] = resData.reservations || [];
+      const resData = asObject(await resRes.json());
+      const rows = asArray(resData.reservations ?? resData.data ?? resData.items).map(normalizeReservation);
       const pick = pickFeatured(rows);
       setFeatured(pick);
       setFolioBalance(null);
 
-      if (loyRes.ok) setLoyalty(await loyRes.json());
+      if (loyRes.ok) setLoyalty(normalizeLoyalty(await loyRes.json()));
       if (notifRes.ok) {
-        const d = await notifRes.json();
-        setNotifications(d.notifications || []);
+        const d = asObject(await notifRes.json());
+        setNotifications(asArray(d.notifications ?? d.data ?? d.items).map(normalizeNotification));
       }
       if (catRes.ok) {
-        const d = await catRes.json();
-        const items: CatalogItem[] = (d.services || d.catalog || d.items || [])
-          .filter((s: CatalogItem) => s.available !== false);
+        const d = asObject(await catRes.json());
+        const svcList = [d.services, d.catalog, d.items, d.data]
+          .map(asArray)
+          .find(a => a.length > 0) || [];
+        const items = svcList
+          .map(asObject)
+          .filter(s => s.available !== false)
+          .map(normalizeCatalogItem);
         setRecommendations(items.slice(0, 3));
       }
       if (profRes.ok) {
-        const d = await profRes.json();
-        setGuestName([d.firstName, d.lastName].filter(Boolean).join(' ').trim());
+        const d = asObject(await profRes.json());
+        const firstName = toText(d.firstName ?? d.first_name ?? d.guest?.first_name ?? d.guest?.firstName);
+        const lastName = toText(d.lastName ?? d.last_name ?? d.guest?.last_name ?? d.guest?.lastName);
+        const fallbackName = toText(d.name ?? d.guest?.name ?? d.guest_name);
+        setGuestName([firstName, lastName].filter(Boolean).join(' ').trim() || fallbackName);
       }
 
       if (pick) {
         try {
-          const folio = await fetchReservationFolio(pick.id, guestId);
-          setFolioBalance(folio.consolidatedBalance);
+          const folio = asObject(await fetchReservationFolio(pick.id, guestId));
+          const bal = num(folio.consolidatedBalance ?? folio.balance);
+          setFolioBalance(Number.isFinite(bal) ? bal : null);
         } catch {
           setFolioBalance(null);
         }
@@ -309,9 +412,9 @@ const HomeDashboardModule: React.FC<HomeDashboardModuleProps> = ({
                   <h2 className="text-2xl sm:text-3xl font-bold mb-1 truncate">{featured.confirmationNumber}</h2>
                   <p className="text-sm opacity-90 mb-1">{featured.hotelName}</p>
                   <div className="flex items-center gap-4 text-sm opacity-90">
-                    <span>{new Date(featured.checkInDate).toLocaleDateString()}</span>
+                    <span>{fmtDate(featured.checkInDate)}</span>
                     <ArrowRight size={16} />
-                    <span>{new Date(featured.checkOutDate).toLocaleDateString()}</span>
+                    <span>{fmtDate(featured.checkOutDate)}</span>
                   </div>
                 </div>
                 <div className={`shrink-0 px-3 py-1 rounded-full text-xs font-medium border ${getStatusColor(featured.status)}`}>
@@ -397,7 +500,7 @@ const HomeDashboardModule: React.FC<HomeDashboardModuleProps> = ({
                     className="bg-gradient-to-r from-amber-400 to-amber-600 h-2 rounded-full transition-all"
                     style={{
                       width: `${loyalty.nextTier
-                        ? Math.min(100, (loyalty.balance / loyalty.nextTier.threshold) * 100)
+                        ? Math.min(100, (loyalty.balance / (loyalty.nextTier.threshold || 1)) * 100)
                         : 100}%`
                     }}
                   />
@@ -465,7 +568,7 @@ const HomeDashboardModule: React.FC<HomeDashboardModuleProps> = ({
                     </div>
                     <p className="text-sm text-slate-600 dark:text-slate-400 line-clamp-2">{n.message}</p>
                     <p className="text-xs text-slate-400 dark:text-slate-500 mt-1">
-                      {new Date(n.created_at).toLocaleString()}
+                      {fmtDateTime(n.created_at)}
                     </p>
                   </button>
                 ))}

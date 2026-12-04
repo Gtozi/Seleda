@@ -20,6 +20,42 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'usali', 'usali_revenue_summary', 'usali_cost_summary', 'revenue', 'cost', 'summary']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const normalizeUSALISummary = (item: any, i: number): USALIRevenueSummary & USALICostSummary => {
+  const o = asObject(item);
+  return {
+    ...o,
+    id: toText(o.id) || `usali-${i}`,
+    department: toText(o.department) || 'Unknown',
+    subcategory: toText(o.subcategory),
+    usali_code: toText(o.usali_code ?? o.code),
+    usali_account_name: toText(o.usali_account_name ?? o.account_name),
+    transaction_count: num(o.transaction_count),
+    total_revenue: num(o.total_revenue),
+    total_cost: num(o.total_cost),
+    transaction_date: toText(o.transaction_date),
+  } as USALIRevenueSummary & USALICostSummary;
+};
+
 interface USALIRevenueSummary {
   department: string;
   subcategory: string;
@@ -67,8 +103,8 @@ export default function USALIReporting() {
           .order('total_cost', { ascending: false })
       ]);
 
-      if (revenueResult.data) setRevenueData(revenueResult.data);
-      if (costResult.data) setCostData(costResult.data);
+      setRevenueData(asArray(revenueResult?.data).map(normalizeUSALISummary));
+      setCostData(asArray(costResult?.data).map(normalizeUSALISummary));
     } catch (error) {
       console.error('Failed to fetch USALI data:', error);
     } finally {
@@ -76,8 +112,8 @@ export default function USALIReporting() {
     }
   };
 
-  const totalRevenue = revenueData.reduce((sum, item) => sum + Number(item.total_revenue), 0);
-  const totalCost = costData.reduce((sum, item) => sum + Number(item.total_cost), 0);
+  const totalRevenue = revenueData.reduce((sum, item) => sum + num(item.total_revenue), 0);
+  const totalCost = costData.reduce((sum, item) => sum + num(item.total_cost), 0);
   const grossProfit = totalRevenue - totalCost;
   const profitMargin = totalRevenue > 0 ? (grossProfit / totalRevenue) * 100 : 0;
 
@@ -285,7 +321,7 @@ export default function USALIReporting() {
                         {item.transaction_count}
                       </td>
                       <td className="px-6 py-4 text-sm font-mono text-right font-black text-green-600">
-                        ${Number(item.total_revenue).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                        ${num(item.total_revenue).toLocaleString('en-US', { minimumFractionDigits: 2 })}
                       </td>
                     </tr>
                   ))}
@@ -368,7 +404,7 @@ export default function USALIReporting() {
                         {item.transaction_count}
                       </td>
                       <td className="px-6 py-4 text-sm font-mono text-right font-black text-red-600">
-                        ${Number(item.total_cost).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                        ${num(item.total_cost).toLocaleString('en-US', { minimumFractionDigits: 2 })}
                       </td>
                     </tr>
                   ))}

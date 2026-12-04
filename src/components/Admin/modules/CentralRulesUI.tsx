@@ -3,6 +3,23 @@ import { Play, Check, X, Loader2, AlertTriangle, FlaskConical, HelpCircle } from
 import { ResourceManager, adminAuthHeaders } from '../shared/ResourceManager';
 import { SectionCard, Badge } from '../../FrontOffice/ui';
 import { button } from '../../FrontOffice/brandTheme';
+import { asArray, asObject, toText, num } from '../shared/apiSafety';
+
+const normalizeInstance = (i: any, idx: number) => {
+  const o = asObject(i);
+  return {
+    ...o,
+    id: toText(o.id) || `inst-${idx}`,
+    workflowName: toText(o.workflowName ?? o.workflow_name ?? o.name),
+    entityType: toText(o.entityType ?? o.entity_type),
+    entityId: toText(o.entityId ?? o.entity_id),
+    status: toText(o.status) || 'pending',
+    currentStep: num(o.currentStep ?? o.current_step, 0),
+    assignedRole: toText(o.assignedRole ?? o.assigned_role),
+    steps: asArray(o.steps),
+    context: asObject(o.context),
+  };
+};
 
 const box = 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl p-4';
 const input = 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500';
@@ -23,8 +40,8 @@ export const RuleTester: React.FC = () => {
     try {
       const res = await fetch('/api/admin/control/rules/evaluate', { method: 'POST', headers: adminAuthHeaders(), body: JSON.stringify({ condition, action, context: JSON.parse(context || '{}') }) });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || `Request failed (${res.status})`);
-      setResult(json);
+      if (!res.ok) throw new Error(toText(asObject(json).error) || `Request failed (${res.status})`);
+      setResult(asObject(json));
     } catch (e: any) {
       setError(e instanceof SyntaxError ? 'Sample context is not valid JSON' : e.message);
     } finally { setBusy(false); }
@@ -123,10 +140,10 @@ export const RuleTester: React.FC = () => {
           )}
         </div>
 
-        {result?.effects?.length > 0 && (
+        {asArray(result?.effects).length > 0 && (
           <div className="p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700">
             <div className="text-xs font-bold text-slate-700 dark:text-slate-300 mb-2">Effects:</div>
-            <pre className="text-xs font-mono overflow-x-auto">{JSON.stringify(result.effects, null, 2)}</pre>
+            <pre className="text-xs font-mono overflow-x-auto">{JSON.stringify(asArray(result?.effects), null, 2)}</pre>
           </div>
         )}
       </div>
@@ -145,8 +162,8 @@ const MyQueue: React.FC<{ onChanged: () => void; version: number }> = ({ onChang
     try {
       const res = await fetch('/api/admin/control/workflow-instances/mine', { headers: adminAuthHeaders() });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || `Request failed (${res.status})`);
-      setItems(json.items || []);
+      if (!res.ok) throw new Error(toText(asObject(json).error) || `Request failed (${res.status})`);
+      setItems(asArray(asObject(json).items ?? json).map(normalizeInstance));
       setError(null);
     } catch (e: any) { setError(e.message); } finally { setLoading(false); }
   }, []);
@@ -156,7 +173,7 @@ const MyQueue: React.FC<{ onChanged: () => void; version: number }> = ({ onChang
   const decide = async (id: string, decision: 'approve' | 'reject') => {
     const comment = decision === 'reject' ? window.prompt('Reason for rejection (optional)') ?? undefined : undefined;
     const res = await fetch(`/api/admin/control/workflow-instances/${id}/advance`, { method: 'POST', headers: adminAuthHeaders(), body: JSON.stringify({ decision, comment }) });
-    if (!res.ok) setError((await res.json().catch(() => ({}))).error || 'Action failed');
+    if (!res.ok) setError(toText(asObject(await res.json().catch(() => ({}))).error) || 'Action failed');
     else { setError(null); await load(); onChanged(); }
   };
 
@@ -170,7 +187,7 @@ const MyQueue: React.FC<{ onChanged: () => void; version: number }> = ({ onChang
         return (
           <div key={i.id} className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800">
             <div className="min-w-0">
-              <div className="text-sm font-bold text-slate-900 dark:text-white truncate">{i.workflowName}: {step?.name || `Step ${i.currentStep + 1}`}</div>
+              <div className="text-sm font-bold text-slate-900 dark:text-white truncate">{i.workflowName}: {toText(step?.name) || `Step ${i.currentStep + 1}`}</div>
               <div className="text-[11px] text-slate-500 truncate">{i.entityType} · {i.entityId}{i.context?.poNumber ? ` · ${i.context.poNumber}` : ''}{i.context?.amount ? ` · ${i.context.amount}` : ''}</div>
             </div>
             <div className="flex gap-2">

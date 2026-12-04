@@ -27,6 +27,93 @@ import { JournalsTab } from './OperationalEnhancementsModule';
 const inputClass =
   'w-full px-3 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-operations)]';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'periods', 'logs', 'approvals', 'audit']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null || typeof v === 'object' ? '' : String(v));
+
+const fmtDT = (v: any): string => {
+  const t = toText(v);
+  if (!t) return '—';
+  const d = new Date(t);
+  return isNaN(d.getTime()) ? '—' : d.toLocaleString();
+};
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const PERIOD_STATUSES = ['Open', 'Frozen', 'Closed'];
+const APPROVAL_STATUSES = ['Pending', 'Approved', 'Partially Approved', 'Rejected', 'Cancelled'];
+
+const normalizePeriod = (p: any, i: number) => {
+  const o = asObject(p);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `period-${i}`,
+    period_name: toText(o.period_name),
+    period_type: toText(o.period_type) || 'Monthly',
+    start_date: toText(o.start_date),
+    end_date: toText(o.end_date),
+    status: (PERIOD_STATUSES as string[]).includes(status) ? status : 'Open',
+    closed_at: toText(o.closed_at) || null,
+    frozen_at: toText(o.frozen_at) || null,
+    notes: toText(o.notes),
+  } as UinvInventoryPeriod;
+};
+
+const normalizeAuditLog = (l: any, i: number) => {
+  const o = asObject(l);
+  return {
+    ...o,
+    id: toText(o.id) || `log-${i}`,
+    timestamp: toText(o.timestamp ?? o.created_at),
+    user_name: toText(o.user_name),
+    department: toText(o.department),
+    transaction_type: toText(o.transaction_type),
+    entity_type: toText(o.entity_type),
+    entity_id: toText(o.entity_id) || null,
+    item_or_asset: toText(o.item_or_asset),
+    reason: toText(o.reason),
+    quantity: o.quantity == null || o.quantity === '' ? null : num(o.quantity),
+    value: o.value == null || o.value === '' ? null : num(o.value),
+    location: toText(o.location),
+  } as UinvAuditLog;
+};
+
+const normalizeApproval = (a: any, i: number) => {
+  const o = asObject(a);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `appr-${i}`,
+    request_number: toText(o.request_number),
+    approval_type: toText(o.approval_type) || 'Other',
+    requester: toText(o.requester),
+    requester_department: toText(o.requester_department),
+    entity_type: toText(o.entity_type),
+    entity_id: toText(o.entity_id) || null,
+    approver: toText(o.approver),
+    reason: toText(o.reason),
+    notes: toText(o.notes),
+    status: (APPROVAL_STATUSES as string[]).includes(status) ? status : 'Pending',
+    value: o.value == null || o.value === '' ? null : num(o.value),
+    quantity: o.quantity == null || o.quantity === '' ? null : num(o.quantity),
+  } as UinvApprovalRequest;
+};
+
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="block">
@@ -102,9 +189,9 @@ const GovernanceModule: React.FC<{ initialTab?: SubTab }> = ({ initialTab = 'per
         fetchAuditLogs({ propertyId }),
         fetchApprovalRequests({ propertyId }),
       ]);
-      setPeriods(p);
-      setAuditLogs(a);
-      setApprovals(r);
+      setPeriods(asArray(p).map(normalizePeriod));
+      setAuditLogs(asArray(a).map(normalizeAuditLog));
+      setApprovals(asArray(r).map(normalizeApproval));
     } catch (e: any) {
       setError(e?.message || 'Failed to load governance data');
     } finally {
@@ -114,7 +201,7 @@ const GovernanceModule: React.FC<{ initialTab?: SubTab }> = ({ initialTab = 'per
 
   useEffect(() => { load(); }, [load]);
 
-  const matchSearch = (s: string) => !search || s.toLowerCase().includes(search.toLowerCase());
+  const matchSearch = (s: any) => !search || toText(s).toLowerCase().includes(search.toLowerCase());
 
   const kpis = useMemo(() => ({
     openPeriods: periods.filter(p => p.status === 'Open').length,
@@ -251,7 +338,7 @@ const GovernanceModule: React.FC<{ initialTab?: SubTab }> = ({ initialTab = 'per
             { key: 'start', header: 'Start', widthClass: 'md:w-32 shrink-0', render: p => <span className="text-xs text-slate-500">{p.start_date}</span> },
             { key: 'end', header: 'End', widthClass: 'md:w-32 shrink-0', render: p => <span className="text-xs text-slate-500">{p.end_date}</span> },
             { key: 'status', header: 'Status', widthClass: 'md:w-28 shrink-0', render: p => <Badge tone={statusToneFor(p.status)} variant="solid">{p.status}</Badge> },
-            { key: 'closed', header: 'Closed At', widthClass: 'md:w-36 shrink-0', render: p => <span className="text-xs text-slate-500">{p.closed_at ? new Date(p.closed_at).toLocaleString() : '—'}</span> },
+            { key: 'closed', header: 'Closed At', widthClass: 'md:w-36 shrink-0', render: p => <span className="text-xs text-slate-500">{p.closed_at ? fmtDT(p.closed_at) : '—'}</span> },
             { key: 'ops', header: 'Ops', widthClass: 'md:w-32 shrink-0', align: 'right', render: p => (
               <OpsCell>
                 {p.status === 'Open' && <IconButton onClick={() => updatePeriodStatus(p, 'Frozen')} title="Freeze"><Lock className="w-4 h-4" /></IconButton>}
@@ -277,7 +364,7 @@ const GovernanceModule: React.FC<{ initialTab?: SubTab }> = ({ initialTab = 'per
           onRetry={load}
           emptyMessage="No audit log entries."
           columns={[
-            { key: 'time', header: 'Timestamp', widthClass: 'md:w-36 shrink-0', render: l => <span className="text-xs text-slate-500">{new Date(l.timestamp).toLocaleString()}</span> },
+            { key: 'time', header: 'Timestamp', widthClass: 'md:w-36 shrink-0', render: l => <span className="text-xs text-slate-500">{fmtDT(l.timestamp)}</span> },
             { key: 'user', header: 'User', widthClass: 'md:w-32 shrink-0', render: l => <span className="text-sm text-slate-700 dark:text-slate-300">{l.user_name}</span> },
             { key: 'dept', header: 'Dept', widthClass: 'md:w-28 shrink-0', render: l => <Badge tone="neutral">{l.department || '—'}</Badge> },
             { key: 'transaction', header: 'Transaction', widthClass: 'md:w-36 shrink-0', render: l => <span className="text-sm font-medium text-slate-900 dark:text-white">{l.transaction_type}</span> },

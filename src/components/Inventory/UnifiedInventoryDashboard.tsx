@@ -52,6 +52,205 @@ function toneForSearch(status: string | null): 'success' | 'warning' | 'danger' 
   return 'neutral';
 }
 
+// ── Response normalization helpers ─────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'assets', 'tools', 'linen', 'uniforms', 'reservations', 'lowStockItems', 'low_stock_items', 'expiringItems', 'expiring_items', 'expiredItems', 'expired_items', 'stock', 'balances']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const normalizeDashboard = (raw: any): DashboardData => {
+  const o = asObject(raw);
+  const pick = (...keys: string[]) => {
+    for (const k of keys) if (o[k] != null) return o[k];
+    return undefined;
+  };
+  return {
+    ...o,
+    totalValue: num(pick('totalValue', 'total_value', 'inventoryValue', 'inventory_value')),
+    totalSkus: num(pick('totalSkus', 'total_skus', 'totalItems', 'total_items')),
+    onHand: num(pick('onHand', 'on_hand')),
+    available: num(o.available),
+    reserved: num(o.reserved),
+    lowStockCount: num(pick('lowStockCount', 'low_stock_count')),
+    outOfStockCount: num(pick('outOfStockCount', 'out_of_stock_count')),
+    expiringCount: num(pick('expiringCount', 'expiring_count')),
+    expiredCount: num(pick('expiredCount', 'expired_count')),
+    pendingReceipts: num(pick('pendingReceipts', 'pending_receipts')),
+    pendingIssues: num(pick('pendingIssues', 'pending_issues')),
+    pendingTransfers: num(pick('pendingTransfers', 'pending_transfers')),
+    inventoryVariance: num(pick('inventoryVariance', 'inventory_variance')),
+    wasteValue: num(pick('wasteValue', 'waste_value')),
+    totalItems: num(pick('totalItems', 'total_items')),
+    totalStores: num(pick('totalStores', 'total_stores')),
+    totalAssets: num(pick('totalAssets', 'total_assets')),
+    missingAssets: num(pick('missingAssets', 'missing_assets')),
+    inventoryValue: num(pick('inventoryValue', 'inventory_value')),
+    assetValue: num(pick('assetValue', 'asset_value')),
+    lowStockItems: asArray(pick('lowStockItems', 'low_stock_items')).map(normalizeStockListItem),
+    expiringItems: asArray(pick('expiringItems', 'expiring_items')).map(normalizeBatchAlert),
+    expiredItems: asArray(pick('expiredItems', 'expired_items')).map(normalizeBatchAlert),
+  } as DashboardData;
+};
+
+const normalizeStockListItem = (raw: any, i: number): any => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    item_name: toText(o.item_name ?? o.name ?? o.itemName) || `Item ${i + 1}`,
+    item_code: toText(o.item_code ?? o.code ?? o.itemCode),
+    unit_of_measure: toText(o.unit_of_measure ?? o.unit) || 'pcs',
+    reorder_point: num(o.reorder_point ?? o.reorderPoint),
+    on_hand: num(o.on_hand ?? o.onHand ?? o.current_stock ?? o.quantity),
+  };
+};
+
+const normalizeBatchAlert = (raw: any, i: number): any => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    batch_number: toText(o.batch_number ?? o.batchNumber ?? o.lot_number ?? o.number) || `Batch ${i + 1}`,
+    item_name: toText(o.item_name ?? o.name) || '',
+    quantity: num(o.quantity),
+    expiry_date: toText(o.expiry_date ?? o.expiryDate),
+    daysUntilExpiry: num(o.daysUntilExpiry ?? o.days_until_expiry),
+  };
+};
+
+const ASSET_STATUSES = ['Ordered', 'Received', 'Inspection', 'Tagged', 'Available', 'Assigned', 'In Service', 'In Transit', 'Under Maintenance', 'Damaged', 'Lost', 'Stolen', 'Impaired', 'Held for Disposal', 'Disposed', 'Retired'] as const;
+const normalizeAsset = (raw: any, i: number): UinvAsset => {
+  const o = asObject(raw);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id ?? o.asset_id) || `asset-${i}`,
+    asset_number: toText(o.asset_number ?? o.number ?? o.tag) || `AST-${i + 1}`,
+    asset_name: toText(o.asset_name ?? o.name) || `Asset ${i + 1}`,
+    department: nullableText(o.department),
+    status: (ASSET_STATUSES as readonly string[]).includes(status) ? status : (status || 'Available'),
+    condition: toText(o.condition) || 'Good',
+    acquisition_cost: num(o.acquisition_cost),
+    is_active: o.is_active !== false,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as UinvAsset;
+};
+
+const TOOL_STATUSES = ['In Stock', 'Issued', 'In Calibration', 'Out of Service', 'Lost', 'Retired'] as const;
+const normalizeTool = (raw: any, i: number): UinvTool => {
+  const o = asObject(raw);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id ?? o.tool_id) || `tool-${i}`,
+    tool_code: toText(o.tool_code ?? o.code) || `TOOL-${i + 1}`,
+    tool_name: toText(o.tool_name ?? o.name) || `Tool ${i + 1}`,
+    type: toText(o.type),
+    status: (TOOL_STATUSES as readonly string[]).includes(status) ? status : (status || 'In Stock'),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as UinvTool;
+};
+
+const LINEN_CATEGORIES = ['Bed Sheets', 'Pillowcases', 'Duvets', 'Towels', 'Bath Mats', 'Table Linen', 'Pool Towels', 'Spa Linen', 'Kitchen Linen', 'Other'] as const;
+const normalizeLinen = (raw: any, i: number): UinvLinenItem => {
+  const o = asObject(raw);
+  const category = toText(o.category);
+  return {
+    ...o,
+    id: toText(o.id ?? o.linen_id) || `linen-${i}`,
+    item_code: toText(o.item_code ?? o.code),
+    item_name: toText(o.item_name ?? o.name) || `Linen ${i + 1}`,
+    category: (LINEN_CATEGORIES as readonly string[]).includes(category) ? category : 'Other',
+    size: nullableText(o.size),
+    store_quantity: num(o.store_quantity),
+    department_quantity: num(o.department_quantity),
+    laundry_quantity: num(o.laundry_quantity),
+    clean_quantity: num(o.clean_quantity),
+    dirty_quantity: num(o.dirty_quantity),
+    damaged_quantity: num(o.damaged_quantity),
+    lost_quantity: num(o.lost_quantity),
+    retired_quantity: num(o.retired_quantity),
+    par_level: num(o.par_level),
+    unit_cost: num(o.unit_cost),
+    is_active: o.is_active !== false,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as UinvLinenItem;
+};
+
+const normalizeUniform = (raw: any, i: number): UinvUniformItem => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.uniform_id) || `uniform-${i}`,
+    item_code: toText(o.item_code ?? o.code),
+    item_name: toText(o.item_name ?? o.name) || `Uniform ${i + 1}`,
+    department: nullableText(o.department),
+    role: nullableText(o.role),
+    size: nullableText(o.size),
+    stock_quantity: num(o.stock_quantity),
+    issued_quantity: num(o.issued_quantity),
+    par_level: num(o.par_level),
+    unit_cost: num(o.unit_cost),
+    is_active: o.is_active !== false,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as UinvUniformItem;
+};
+
+const normalizeReservation = (raw: any, i: number): UinvReservation => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.reservation_id) || `res-${i}`,
+    reservation_number: toText(o.reservation_number ?? o.number) || `RES-${i + 1}`,
+    item_id: toText(o.item_id),
+    store_id: nullableText(o.store_id),
+    quantity: num(o.quantity, 1),
+    department: nullableText(o.department),
+    reference: nullableText(o.reference),
+    required_date: nullableText(o.required_date),
+    expiry_date: nullableText(o.expiry_date),
+    status: toText(o.status) || 'Active',
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as UinvReservation;
+};
+
+const SEARCH_TYPES = ['Item', 'Asset', 'Serial', 'Batch', 'Store', 'Tool'] as const;
+const normalizeSearchResult = (raw: any, i: number): UinvSearchResult => {
+  const o = asObject(raw);
+  const type = toText(o.type);
+  return {
+    ...o,
+    type: (SEARCH_TYPES as readonly string[]).includes(type) ? type : (type || 'Item'),
+    id: toText(o.id ?? o.item_id ?? o.asset_id) || `result-${i}`,
+    label: toText(o.label ?? o.name ?? o.item_name ?? o.title) || `Result ${i + 1}`,
+    subtitle: toText(o.subtitle ?? o.description ?? o.code),
+    location: nullableText(o.location),
+    status: nullableText(o.status),
+    reference: nullableText(o.reference ?? o.reference_number),
+  } as UinvSearchResult;
+};
+
 const UnifiedInventoryDashboard: React.FC = () => {
   const { currentPropertyId, formatAmount } = useERP();
   const [data, setData] = useState<DashboardData | null>(null);
@@ -81,7 +280,7 @@ const UnifiedInventoryDashboard: React.FC = () => {
       setSearchLoading(true);
       try {
         const r = await globalResourceSearch(searchQuery, currentPropertyId || undefined);
-        setSearchResults(r);
+        setSearchResults(asArray(r).map(normalizeSearchResult));
         setSearchOpen(true);
       } catch {
         setSearchResults([]);
@@ -111,12 +310,12 @@ const UnifiedInventoryDashboard: React.FC = () => {
         fetchUniforms({ propertyId: propId }).catch(() => [] as UinvUniformItem[]),
         fetchReservations({ propertyId: propId, status: 'Active' }).catch(() => [] as UinvReservation[]),
       ]);
-      setData(d);
-      setAssets(a);
-      setTools(t);
-      setLinen(l);
-      setUniforms(u);
-      setReservations(r);
+      setData(d ? normalizeDashboard(d) : null);
+      setAssets(asArray(a).map(normalizeAsset));
+      setTools(asArray(t).map(normalizeTool));
+      setLinen(asArray(l).map(normalizeLinen));
+      setUniforms(asArray(u).map(normalizeUniform));
+      setReservations(asArray(r).map(normalizeReservation));
     } catch (e: any) {
       setError(e?.message || 'Failed to load dashboard');
     } finally {

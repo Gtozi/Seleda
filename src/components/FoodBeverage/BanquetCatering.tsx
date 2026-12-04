@@ -40,6 +40,64 @@ interface BanquetEvent {
   updated_at: string;
 }
 
+// ── API response normalization helpers (null/malformed-safe) ──────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'events']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const EVENT_STATUSES = ['Draft', 'Confirmed', 'InProgress', 'Completed', 'Cancelled'] as const;
+
+const normalizeBanquetEvent = (e: any, i: number): BanquetEvent => {
+  const o = asObject(e);
+  let status = toText(o.status);
+  if (status === 'In Progress') status = 'InProgress';
+  return {
+    ...o,
+    id: toText(o.id) || `event-${i}`,
+    event_name: toText(o.event_name ?? o.name ?? o.eventName),
+    event_date: toText(o.event_date ?? o.date ?? o.eventDate),
+    client_name: toText(o.client_name ?? o.clientName ?? o.client),
+    guest_count: Math.max(0, Math.round(num(o.guest_count ?? o.guests, 0))),
+    menu_package: nullableText(o.menu_package ?? o.menuPackage),
+    room_setup: nullableText(o.room_setup ?? o.roomSetup),
+    payment_terms: nullableText(o.payment_terms ?? o.paymentTerms),
+    status: (EVENT_STATUSES as readonly string[]).includes(status) ? (status as BanquetEvent['status']) : 'Draft',
+    estimated_revenue: num(o.estimated_revenue ?? o.estimatedRevenue, 0),
+    actual_revenue: num(o.actual_revenue ?? o.actualRevenue, 0),
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at ?? o.createdAt),
+    updated_at: toText(o.updated_at ?? o.updatedAt),
+  } as BanquetEvent;
+};
+
+const safeDate = (v: any): string => {
+  const t = toText(v);
+  if (!t) return '';
+  const d = new Date(t);
+  return Number.isNaN(d.getTime()) ? t : d.toLocaleDateString();
+};
+
 export default function BanquetCatering() {
   const { formatAmount, addNotification } = useERP();
   const [activeTab, setActiveTab] = useState<'events' | 'planning' | 'costing'>('events');
@@ -67,7 +125,7 @@ export default function BanquetCatering() {
       const response = await fetch('/api/fb/banquet-events');
       if (!response.ok) throw new Error('Failed to fetch events');
       const data = await response.json();
-      setEvents(data.data || []);
+      setEvents(asArray(data).map(normalizeBanquetEvent));
     } catch (error) {
       console.error('Error fetching events:', error);
       addNotification('Failed to load banquet events', 'warning', 'F&B');
@@ -160,8 +218,8 @@ export default function BanquetCatering() {
   // Calculate KPIs from real data
   const activeEvents = events.filter(e => e.status === 'Confirmed' || e.status === 'InProgress').length;
   const upcomingEvents = events.filter(e => new Date(e.event_date) >= new Date() && e.status !== 'Completed' && e.status !== 'Cancelled').length;
-  const totalRevenue = events.reduce((sum, e) => sum + (e.actual_revenue || 0), 0);
-  const avgProfit = events.length > 0 ? ((events.reduce((sum, e) => sum + (e.actual_revenue || 0), 0) - events.reduce((sum, e) => sum + (e.estimated_revenue * 0.78 || 0), 0)) / events.length * 100) : 0;
+  const totalRevenue = events.reduce((sum, e) => sum + num(e.actual_revenue, 0), 0);
+  const avgProfit = events.length > 0 ? num((events.reduce((sum, e) => sum + num(e.actual_revenue, 0), 0) - events.reduce((sum, e) => sum + num(e.estimated_revenue, 0) * 0.78, 0)) / events.length * 100, 0) : 0;
 
   const tabs = [
     { id: 'events', label: 'Events', icon: Cake },
@@ -256,7 +314,7 @@ export default function BanquetCatering() {
                         </div>
                         <div>
                           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{event.event_name}</h3>
-                          <p className="text-xs text-slate-500 dark:text-slate-400">{event.client_name} • {event.guest_count} guests • {new Date(event.event_date).toLocaleDateString()}</p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">{event.client_name} • {event.guest_count} guests • {safeDate(event.event_date)}</p>
                         </div>
                       </div>
                       <div className="flex items-center gap-3">

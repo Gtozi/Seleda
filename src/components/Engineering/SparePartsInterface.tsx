@@ -68,6 +68,198 @@ function authHeaders(json = false): Record<string, string> {
   return headers;
 }
 
+// ── Null-safety helpers (malformed API responses) ────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'parts', 'transactions', 'requisitions', 'recommendations', 'tools', 'tool_checkouts', 'checkouts', 'spare_parts']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+
+const toText = (v: any): string =>
+  v == null ? '' : (typeof v === 'string' ? v : String(v));
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v).trim();
+  return t ? t : null;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const numOrNull = (v: any): number | null => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const toTextArray = (v: any): string[] =>
+  asArray(v).map(toText).filter(Boolean);
+
+const TOOL_STATUSES: ToolStatus[] = ['Available', 'Checked Out', 'In Repair', 'Lost', 'Retired'];
+const TOOL_CONDITIONS: ToolCondition[] = ['New', 'Good', 'Fair', 'Poor'];
+const TX_TYPES: SparePartTransactionType[] = ['Reserve', 'Issue', 'Return', 'Consumption', 'Restock', 'Waste', 'Adjustment', 'Stock Count'];
+
+interface SparePartRequisition {
+  id: string;
+  number?: string;
+  status?: string;
+  [key: string]: any;
+}
+
+const normalizeSparePart = (v: any, i: number): SparePart => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as SparePart),
+    id: toText(o.id) || `part-${i}`,
+    property_id: nullableText(o.property_id),
+    part_number: nullableText(o.part_number ?? o.partNumber),
+    part_name: toText(o.part_name ?? o.partName ?? o.name) || 'Unnamed Part',
+    category: nullableText(o.category),
+    manufacturer: nullableText(o.manufacturer),
+    supplier: nullableText(o.supplier),
+    compatible_assets: asArray(o.compatible_assets ?? o.compatibleAssets),
+    unit: toText(o.unit) || 'pc',
+    min_stock: num(o.min_stock ?? o.minStock, 0),
+    max_stock: num(o.max_stock ?? o.maxStock, 0),
+    current_stock: num(o.current_stock ?? o.currentStock ?? o.quantity, 0),
+    unit_cost: num(o.unit_cost ?? o.unitCost, 0),
+    location: nullableText(o.location),
+    reorder_qty: num(o.reorder_qty ?? o.reorderQty, 0),
+    reorder_point: num(o.reorder_point ?? o.reorderPoint, 0),
+    last_reorder_date: nullableText(o.last_reorder_date),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  };
+};
+
+const normalizeSparePartTransaction = (v: any, i: number): SparePartTransaction => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as SparePartTransaction),
+    id: toText(o.id) || `tx-${i}`,
+    property_id: nullableText(o.property_id),
+    part_id: toText(o.part_id ?? o.partId),
+    transaction_type: (TX_TYPES as string[]).includes(o.transaction_type ?? o.transactionType)
+      ? (o.transaction_type ?? o.transactionType)
+      : 'Adjustment',
+    quantity: num(o.quantity, 0),
+    transaction_date: toText(o.transaction_date ?? o.transactionDate ?? o.created_at),
+    work_order: nullableText(o.work_order ?? o.workOrder),
+    technician: nullableText(o.technician),
+    notes: nullableText(o.notes),
+    created_by: nullableText(o.created_by),
+    created_at: toText(o.created_at),
+    unit_cost: num(o.unit_cost ?? o.unitCost, 0),
+    total_cost: num(o.total_cost ?? o.totalCost, 0),
+    performed_by: toText(o.performed_by ?? o.performedBy ?? o.technician),
+    reason: nullableText(o.reason),
+    reference_number: nullableText(o.reference_number ?? o.referenceNumber),
+    waste_type: nullableText(o.waste_type ?? o.wasteType) as SparePartWasteType | null,
+    theoretical_qty: numOrNull(o.theoretical_qty ?? o.theoreticalQty),
+    actual_qty: numOrNull(o.actual_qty ?? o.actualQty),
+  };
+};
+
+const normalizeReorderRecommendation = (v: any, i: number): ReorderRecommendation => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as ReorderRecommendation),
+    id: toText(o.id) || `rec-${i}`,
+    partName: toText(o.partName ?? o.part_name ?? o.name) || 'Unnamed Part',
+    partNumber: nullableText(o.partNumber ?? o.part_number),
+    category: nullableText(o.category),
+    currentStock: num(o.currentStock ?? o.current_stock, 0),
+    reorderPoint: num(o.reorderPoint ?? o.reorder_point, 0),
+    minStock: num(o.minStock ?? o.min_stock, 0),
+    suggestedOrderQuantity: num(o.suggestedOrderQuantity ?? o.suggested_order_quantity, 0),
+    estimatedCost: num(o.estimatedCost ?? o.estimated_cost, 0),
+    unitCost: num(o.unitCost ?? o.unit_cost, 0),
+    supplier: nullableText(o.supplier),
+    location: nullableText(o.location),
+  };
+};
+
+const normalizeMainStoreItem = (v: any, i: number): MainStoreItem => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as MainStoreItem),
+    id: toText(o.id) || `msi-${i}`,
+    name: toText(o.name ?? o.item_name ?? o.itemName) || 'Unnamed Item',
+    currentQuantity: num(o.currentQuantity ?? o.current_quantity ?? o.quantity, 0),
+    unitOfMeasure: toText(o.unitOfMeasure ?? o.unit_of_measure ?? o.unit) || 'pc',
+    unitCost: num(o.unitCost ?? o.unit_cost, 0),
+  };
+};
+
+const normalizeTool = (v: any, i: number): Tool => {
+  const o = asObject(v) ?? {};
+  const status = (TOOL_STATUSES as string[]).includes(o.status) ? o.status : 'Available';
+  const condition = (TOOL_CONDITIONS as string[]).includes(o.condition) ? o.condition : 'Good';
+  return {
+    ...(o as Tool),
+    id: toText(o.id) || `tool-${i}`,
+    property_id: nullableText(o.property_id),
+    tool_number: toText(o.tool_number ?? o.toolNumber) || `TL-${i + 1}`,
+    tool_name: toText(o.tool_name ?? o.toolName ?? o.name) || 'Unnamed Tool',
+    category: nullableText(o.category),
+    manufacturer: nullableText(o.manufacturer),
+    model: nullableText(o.model),
+    serial_number: nullableText(o.serial_number ?? o.serialNumber),
+    location: nullableText(o.location),
+    status: status as ToolStatus,
+    condition: condition as ToolCondition,
+    assigned_to: nullableText(o.assigned_to ?? o.assignedTo),
+    purchase_date: nullableText(o.purchase_date),
+    purchase_cost: num(o.purchase_cost, 0),
+    calibration_due_date: nullableText(o.calibration_due_date),
+    notes: nullableText(o.notes),
+    created_by: nullableText(o.created_by),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  };
+};
+
+const normalizeToolCheckout = (v: any, i: number): ToolCheckout => {
+  const o = asObject(v) ?? {};
+  const status = (['Active', 'Returned', 'Overdue'] as string[]).includes(o.status) ? o.status : 'Active';
+  return {
+    ...(o as ToolCheckout),
+    id: toText(o.id) || `co-${i}`,
+    property_id: nullableText(o.property_id),
+    tool_id: toText(o.tool_id ?? o.toolId),
+    technician: toText(o.technician) || '—',
+    work_order: nullableText(o.work_order ?? o.workOrder),
+    checked_out_at: toText(o.checked_out_at ?? o.checkedOutAt),
+    expected_return_at: nullableText(o.expected_return_at),
+    returned_at: nullableText(o.returned_at),
+    status: status as ToolCheckout['status'],
+    checkout_notes: nullableText(o.checkout_notes),
+    return_notes: nullableText(o.return_notes),
+    created_by: nullableText(o.created_by),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  };
+};
+
+const normalizeRequisition = (v: any, i: number): SparePartRequisition => {
+  const o = asObject(v) ?? {};
+  return {
+    ...o,
+    id: toText(o.id) || `req-${i}`,
+    number: toText(o.number ?? o.requisition_number ?? o.requisitionNumber),
+    status: toText(o.status ?? o.approval_status ?? o.approvalStatus) || 'pending',
+  };
+};
+
 // ── Component ────────────────────────────────────────────────────────────
 export default function SparePartsInterface() {
   const { currentPropertyId, addNotification, formatAmount } = useERP();
@@ -155,15 +347,15 @@ export default function SparePartsInterface() {
       ]);
       if (!pRes.ok) throw new Error(`Failed to load parts (${pRes.status})`);
       const pj = await pRes.json();
-      setParts(Array.isArray(pj) ? pj : (Array.isArray(pj?.parts) ? pj.parts : Array.isArray(pj?.data) ? pj.data : []));
+      setParts(asArray(pj).map(normalizeSparePart));
       if (tRes.ok) {
         const tj = await tRes.json();
-        setTransactions(Array.isArray(tj) ? tj : (Array.isArray(tj?.transactions) ? tj.transactions : Array.isArray(tj?.data) ? tj.data : []));
+        setTransactions(asArray(tj).map(normalizeSparePartTransaction));
       }
-      if (rRes.ok) { const rj = await rRes.json(); setRequisitions(Array.isArray(rj?.requisitions) ? rj.requisitions : Array.isArray(rj) ? rj : []); }
+      if (rRes.ok) { const rj = await rRes.json(); setRequisitions(asArray(rj?.requisitions ?? rj).map(normalizeRequisition)); }
       if (recRes.ok) {
         const recj = await recRes.json();
-        setRecommendations(Array.isArray(recj) ? recj : (Array.isArray(recj?.recommendations) ? recj.recommendations : Array.isArray(recj?.data) ? recj.data : []));
+        setRecommendations(asArray(recj).map(normalizeReorderRecommendation));
       }
     } catch (e: any) {
       setError(e.message || 'Failed to load spare parts data');
@@ -179,8 +371,8 @@ export default function SparePartsInterface() {
         fetchTools({ propertyId: currentPropertyId }),
         fetchToolCheckouts({ propertyId: currentPropertyId }),
       ]);
-      setTools(tl);
-      setToolCheckouts(co);
+      setTools(asArray(tl).map(normalizeTool));
+      setToolCheckouts(asArray(co).map(normalizeToolCheckout));
     } catch (e: any) {
       addNotification(e.message || 'Failed to load tools', 'warning', 'Maintenance');
     }
@@ -372,7 +564,7 @@ export default function SparePartsInterface() {
       const res = await fetch('/api/eng-portal/spare-parts/main-store-items', { headers: authHeaders() });
       if (res.ok) {
         const json = await res.json();
-        setMainStoreItems(json.items || []);
+        setMainStoreItems(asArray(json?.items ?? json).map(normalizeMainStoreItem));
       }
     } catch { /* ignore */ }
   };
@@ -657,9 +849,11 @@ export default function SparePartsInterface() {
       await checkoutTool(checkoutToolItem.id, {
         technician: checkoutForm.technician,
         workOrder: checkoutForm.workOrder || undefined,
-        expectedReturnAt: checkoutForm.expectedReturnAt
-          ? new Date(checkoutForm.expectedReturnAt).toISOString()
-          : undefined,
+        expectedReturnAt: (() => {
+          if (!checkoutForm.expectedReturnAt) return undefined;
+          const d = new Date(checkoutForm.expectedReturnAt);
+          return isNaN(d.getTime()) ? undefined : d.toISOString();
+        })(),
         notes: checkoutForm.notes || undefined,
         propertyId: currentPropertyId,
       });

@@ -242,8 +242,8 @@ const OTAInterface = () => {
     if (!searchQuery) return true;
     const q = searchQuery.toLowerCase();
     return (
-      ch.name.toLowerCase().includes(q) ||
-      ch.type.toLowerCase().includes(q)
+      String(ch?.name || '').toLowerCase().includes(q) ||
+      String(ch?.type || '').toLowerCase().includes(q)
     );
   });
 
@@ -254,7 +254,7 @@ const OTAInterface = () => {
       error: { bg: 'bg-rose-100', text: 'text-rose-700', label: 'Error' },
       syncing: { bg: 'bg-amber-100', text: 'text-amber-700', label: 'Syncing' },
     };
-    const c = config[status];
+    const c = config[status] || { bg: 'bg-slate-100', text: 'text-slate-700', label: String(status || 'Unknown') };
     return <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${c.bg} ${c.text}`}>{c.label}</span>;
   };
 
@@ -264,7 +264,7 @@ const OTAInterface = () => {
       pending: { bg: 'bg-amber-100', text: 'text-amber-700', label: 'Pending' },
       failed: { bg: 'bg-rose-100', text: 'text-rose-700', label: 'Failed' },
     };
-    const c = config[status];
+    const c = config[status] || { bg: 'bg-slate-100', text: 'text-slate-700', label: String(status || 'Unknown') };
     return <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${c.bg} ${c.text}`}>{c.label}</span>;
   };
 
@@ -384,14 +384,14 @@ const OTAInterface = () => {
                         <Globe size={16} className="text-slate-400" />
                         <div>
                           <div className="font-medium text-slate-900">{ch.name}</div>
-                          <div className="text-xs text-slate-500 capitalize">{ch.type.replace('_', ' ')}</div>
+                          <div className="text-xs text-slate-500 capitalize">{String(ch?.type || '').replace(/_/g, ' ')}</div>
                         </div>
                       </div>
                     </td>
                     <td className="px-4 py-3">{getStatusBadge(ch.status)}</td>
                     <td className="px-4 py-3 text-slate-900 font-medium">{ch.commissionRate}%</td>
                     <td className="px-4 py-3 text-slate-600">{ch.bookingCount}</td>
-                    <td className="px-4 py-3 text-slate-900 font-medium">${ch.revenue.toLocaleString()}</td>
+                    <td className="px-4 py-3 text-slate-900 font-medium">${(Number(ch?.revenue) || 0).toLocaleString()}</td>
                     <td className="px-4 py-3 text-slate-600">{ch.lastSync}</td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-1">
@@ -450,7 +450,7 @@ const OTAInterface = () => {
                       <div>{sync.checkIn}</div>
                       <div className="text-xs text-slate-500">to {sync.checkOut}</div>
                     </td>
-                    <td className="px-4 py-3 text-slate-900 font-medium">${sync.totalAmount}</td>
+                    <td className="px-4 py-3 text-slate-900 font-medium">${(Number(sync?.totalAmount) || 0).toLocaleString()}</td>
                     <td className="px-4 py-3">
                       {getSyncStatusBadge(sync.status)}
                       {sync.error && <div className="text-xs text-rose-600 mt-1">{sync.error}</div>}

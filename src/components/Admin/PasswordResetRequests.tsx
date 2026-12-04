@@ -25,6 +25,76 @@ interface ResetRequest {
 
 type DeliveryMethod = 'email' | 'sms' | 'both' | 'manual';
 
+// ── API response hardening helpers ──────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'requests', 'resets', 'passwordResetRequests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const pickArray = (o: any, ...keys: string[]): any[] => {
+  for (const k of keys) {
+    const v = asArray(o?.[k]);
+    if (v.length) return v;
+  }
+  return asArray(o);
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, d = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : d;
+};
+
+const fmtDateTime = (v: any): string => {
+  if (!v) return '—';
+  const t = new Date(v).getTime();
+  return Number.isFinite(t) ? new Date(t).toLocaleString() : '—';
+};
+
+const RESET_STATUSES = ['pending', 'fulfilled', 'cancelled', 'expired', 'approved', 'rejected', 'completed'] as const;
+const DELIVERY_METHODS: DeliveryMethod[] = ['email', 'sms', 'both', 'manual'];
+
+const normalizeUser = (u: any) => {
+  if (u == null) return null;
+  const o = asObject(u);
+  if (Object.keys(o).length === 0) return null;
+  return {
+    id: toText(o.id),
+    name: toText(o.name ?? o.full_name ?? o.fullName) || undefined,
+    email: toText(o.email) || undefined,
+    username: toText(o.username ?? o.user_name) || undefined,
+    role: toText(o.role) || undefined,
+  };
+};
+
+const normalizeResetRequest = (r: any, i: number): ResetRequest => {
+  const o = asObject(r);
+  const status = toText(o.status).toLowerCase();
+  const resolvedBy = o.resolvedBy ?? o.resolved_by ?? o.resolvedByUser;
+  const rb = resolvedBy == null ? null : asObject(resolvedBy);
+  return {
+    ...o,
+    id: toText(o.id) || `req-${i}`,
+    status: (RESET_STATUSES as readonly string[]).includes(status) ? (status as ResetRequest['status']) : 'pending',
+    requested_identifier: toText(o.requested_identifier ?? o.requestedIdentifier ?? o.identifier ?? o.email),
+    requested_at: toText(o.requested_at ?? o.requestedAt ?? o.created_at ?? o.createdAt),
+    resolved_at: toText(o.resolved_at ?? o.resolvedAt) || null,
+    delivery_method: toText(o.delivery_method ?? o.deliveryMethod) || null,
+    delivery_result: o.delivery_result ?? o.deliveryResult ?? o.delivery ?? null,
+    user: normalizeUser(o.user ?? o.user_profile ?? o.profile),
+    resolvedBy: rb && Object.keys(rb).length ? { id: toText(rb.id), name: toText(rb.name ?? rb.full_name) || undefined } : null,
+  } as ResetRequest;
+};
+
 const METHOD_OPTIONS: { value: DeliveryMethod; label: string; hint: string }[] = [
   { value: 'both', label: 'Email + SMS', hint: 'Send via configured providers and show the password once' },
   { value: 'email', label: 'Email only', hint: 'Send via configured email provider' },
@@ -55,9 +125,9 @@ export default function PasswordResetRequests({ apiPath = '/api/admin/password-r
     setError(null);
     try {
       const res = await fetch(apiPath, { headers: adminAuthHeaders() });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      setRequests(data.requests || []);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(asObject(data).error || `HTTP ${res.status}`);
+      setRequests(pickArray(data, 'requests', 'resets', 'data', 'items').map(normalizeResetRequest));
     } catch (e: any) {
       setError(e.message || 'Failed to load reset requests');
     } finally {
@@ -76,13 +146,13 @@ export default function PasswordResetRequests({ apiPath = '/api/admin/password-r
         headers: adminAuthHeaders(),
         body: JSON.stringify({ method }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(asObject(data).error || `HTTP ${res.status}`);
       setIssued({
         requestId: req.id,
-        userName: req.user?.name || req.requested_identifier,
-        tempPassword: data.tempPassword,
-        delivery: data.delivery,
+        userName: toText(req.user?.name) || toText(req.requested_identifier) || 'Unknown user',
+        tempPassword: toText(asObject(data).tempPassword ?? asObject(data).temp_password ?? asObject(data).password),
+        delivery: asObject(data).delivery ?? asObject(data).delivery_result ?? null,
       });
       setCopied(false);
       await load();
@@ -102,8 +172,8 @@ export default function PasswordResetRequests({ apiPath = '/api/admin/password-r
         headers: adminAuthHeaders(),
         body: JSON.stringify({}),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(asObject(data).error || `HTTP ${res.status}`);
       await load();
     } catch (e: any) {
       alert(e.message || 'Failed to cancel request');
@@ -127,11 +197,14 @@ export default function PasswordResetRequests({ apiPath = '/api/admin/password-r
   const resolved = requests.filter(r => r.status !== 'pending');
 
   const deliverySummary = (d: any) => {
-    if (!d) return '—';
+    const o = asObject(d);
+    if (!d || Object.keys(o).length === 0) return '—';
     const parts: string[] = [];
-    if (d.email?.provider && d.email.provider !== 'none') parts.push(`email: ${d.email.provider} (${d.email.delivered ?? 0} sent)`);
-    if (d.sms?.provider && d.sms.provider !== 'none') parts.push(`sms: ${d.sms.provider} (${d.sms.delivered ?? 0} sent)`);
-    if (parts.length === 0) return d.method === 'manual' ? 'manual hand-off' : 'no delivery';
+    const email = asObject(o.email);
+    const sms = asObject(o.sms);
+    if (toText(email.provider) && toText(email.provider) !== 'none') parts.push(`email: ${toText(email.provider)} (${num(email.delivered ?? email.sent, 0)} sent)`);
+    if (toText(sms.provider) && toText(sms.provider) !== 'none') parts.push(`sms: ${toText(sms.provider)} (${num(sms.delivered ?? sms.sent, 0)} sent)`);
+    if (parts.length === 0) return toText(o.method) === 'manual' ? 'manual hand-off' : 'no delivery';
     return parts.join(' · ');
   };
 
@@ -178,7 +251,7 @@ export default function PasswordResetRequests({ apiPath = '/api/admin/password-r
                       {req.user?.username && <> · @{req.user.username}</>}
                     </div>
                     <div className="text-[10px] text-gray-400 mt-0.5">
-                      {new Date(req.requested_at).toLocaleString()}
+                      {fmtDateTime(req.requested_at)}
                     </div>
                   </div>
                   <Badge tone="warning">Pending</Badge>
@@ -233,7 +306,7 @@ export default function PasswordResetRequests({ apiPath = '/api/admin/password-r
                   <div className="text-xs text-gray-500 dark:text-gray-400">
                     {req.status === 'fulfilled' ? `via ${req.delivery_method || 'provider'}` : 'cancelled'}
                     {req.resolvedBy?.name ? ` · by ${req.resolvedBy.name}` : ''}
-                    {req.resolved_at ? ` · ${new Date(req.resolved_at).toLocaleString()}` : ''}
+                    {req.resolved_at ? ` · ${fmtDateTime(req.resolved_at)}` : ''}
                   </div>
                   {req.status === 'fulfilled' && (
                     <div className="text-[10px] text-gray-400 mt-0.5">{deliverySummary(req.delivery_result)}</div>

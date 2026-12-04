@@ -90,6 +90,112 @@ const ASSIGNEE_OPTIONS = [
   'External Contractor',
 ] as const;
 
+// ── Null-safety helpers (malformed API responses) ────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'schedules', 'work_orders', 'pm_schedules']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+
+const toText = (v: any): string =>
+  v == null ? '' : (typeof v === 'string' ? v : String(v));
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v).trim();
+  return t ? t : null;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const pick = <T extends string>(v: any, allowed: readonly T[], fallback: T): T =>
+  (allowed as readonly string[]).includes(v) ? (v as T) : fallback;
+
+const normalizeChecklist = (v: any): ChecklistItemLike[] =>
+  asArray(v).map((item, i) => {
+    const o = asObject(item);
+    if (typeof item === 'string') return { id: `CL-${i + 1}`, description: item };
+    if (o) {
+      return {
+        id: toText(o.id) || `CL-${i + 1}`,
+        description: toText(o.description ?? o.text ?? o.name),
+        completed: o.completed === true,
+      };
+    }
+    return { id: `CL-${i + 1}`, description: toText(item) };
+  });
+
+interface ChecklistItemLike { id: string; description: string; completed?: boolean }
+
+const normalizePMSchedule = (v: any, i: number): PMSchedule => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as PMSchedule),
+    id: toText(o.id) || `sched-${i}`,
+    schedule_name: toText(o.schedule_name ?? o.name ?? o.title),
+    asset_id: nullableText(o.asset_id),
+    frequency: toText(o.frequency) || 'Monthly',
+    interval_days: num(o.interval_days, 30),
+    next_due_date: toText(o.next_due_date),
+    last_completed_date: nullableText(o.last_completed_date),
+    checklist_template: normalizeChecklist(o.checklist_template ?? o.checklist),
+    assigned_technician: nullableText(o.assigned_technician),
+    priority: pick(o.priority, PRIORITY_OPTIONS, 'Medium'),
+    status: pick(o.status, ['Active', 'Inactive'] as const, 'Active'),
+    fixed_assets: asObject(o.fixed_assets) ? {
+      asset_name: toText(asObject(o.fixed_assets)!.asset_name),
+      asset_code: toText(asObject(o.fixed_assets)!.asset_code),
+      location: toText(asObject(o.fixed_assets)!.location),
+    } : null,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  };
+};
+
+const normalizeWorkOrder = (v: any, i: number): WorkOrder => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as WorkOrder),
+    id: toText(o.id) || `wo-${i}`,
+    wo_number: nullableText(o.wo_number),
+    pm_schedule_id: nullableText(o.pm_schedule_id),
+    asset_id: nullableText(o.asset_id),
+    title: toText(o.title ?? o.description ?? o.name) || 'Untitled',
+    description: nullableText(o.description),
+    type: toText(o.type) || 'Corrective',
+    priority: pick(o.priority, PRIORITY_OPTIONS, 'Medium'),
+    status: toText(o.status) || 'Open',
+    assigned_to: nullableText(o.assigned_to),
+    room_number: nullableText(o.room_number),
+    checklist: asArray(o.checklist),
+    completed_checklist: asArray(o.completed_checklist ?? o.completedChecklist),
+    spare_parts_used: asArray(o.spare_parts_used),
+    labor_hours: num(o.labor_hours, 0),
+    cost_estimate: num(o.cost_estimate, 0),
+    actual_cost: num(o.actual_cost, 0),
+    created_date: toText(o.created_date ?? o.created_at),
+    scheduled_date: nullableText(o.scheduled_date),
+    started_at: nullableText(o.started_at),
+    completed_at: nullableText(o.completed_at),
+    notes: nullableText(o.notes),
+    created_by: nullableText(o.created_by),
+    fixed_assets: asObject(o.fixed_assets) ? {
+      asset_name: toText(asObject(o.fixed_assets)!.asset_name),
+      asset_code: toText(asObject(o.fixed_assets)!.asset_code),
+      location: toText(asObject(o.fixed_assets)!.location),
+    } : null,
+  };
+};
+
 // ── Field helper ─────────────────────────────────────────────────────────
 const inputClass =
   'w-full px-3 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-operations)]';
@@ -161,8 +267,8 @@ const PreventiveMaintenanceScheduler: React.FC = () => {
         fetchPMSchedules({ propertyId: currentPropertyId || undefined }),
         fetchWorkOrders(),
       ]);
-      setSchedules(scheds);
-      setWorkOrders(wos);
+      setSchedules(asArray(scheds).map(normalizePMSchedule));
+      setWorkOrders(asArray(wos).map(normalizeWorkOrder));
     } catch (e: any) {
       setError(e?.message || 'Failed to load data');
     } finally {
@@ -254,8 +360,8 @@ const PreventiveMaintenanceScheduler: React.FC = () => {
     setGenResult(null);
     try {
       const result = await generatePMWorkOrders();
-      const generated = (result as any).generated || [];
-      setGenResult(`Generated ${generated.length} work order(s)${generated.length > 0 ? ': ' + generated.map((g: any) => g.wo_number).join(', ') : ''}`);
+      const generated = asArray(asObject(result)?.generated);
+      setGenResult(`Generated ${generated.length} work order(s)${generated.length > 0 ? ': ' + generated.map((g: any) => toText(g?.wo_number ?? g?.woNumber ?? g?.id)).filter(Boolean).join(', ') : ''}`);
       addNotification(`Generated ${generated.length} PM work order(s).`, 'task', 'Maintenance');
       load();
     } catch (e: any) {
@@ -312,7 +418,8 @@ const PreventiveMaintenanceScheduler: React.FC = () => {
     setActingOn(wo.id);
     try {
       await updateWorkOrder(wo.id, { status: 'In Progress', startedAt: new Date().toISOString() });
-      addNotification(`Work order ${wo.wo_number || wo.id.slice(0, 8)} started.`, 'task', 'Maintenance');
+      const woLabel = wo.wo_number || toText(wo.id).slice(0, 8) || 'WO';
+      addNotification(`Work order ${woLabel} started.`, 'task', 'Maintenance');
       load();
     } catch (e: any) {
       addNotification(e?.message || 'Failed to start work order', 'warning', 'Maintenance');
@@ -325,7 +432,8 @@ const PreventiveMaintenanceScheduler: React.FC = () => {
     setActingOn(wo.id);
     try {
       await updateWorkOrder(wo.id, { status: 'Completed', completedChecklist: wo.checklist || [] });
-      addNotification(`Work order ${wo.wo_number || wo.id.slice(0, 8)} completed.`, 'success', 'Maintenance');
+      const woLabel = wo.wo_number || toText(wo.id).slice(0, 8) || 'WO';
+      addNotification(`Work order ${woLabel} completed.`, 'success', 'Maintenance');
       load();
     } catch (e: any) {
       addNotification(e?.message || 'Failed to complete work order', 'warning', 'Maintenance');

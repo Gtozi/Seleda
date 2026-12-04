@@ -122,6 +122,11 @@ const SLUG_TO_MODULE: Record<string, ModuleType> = Object.fromEntries(
   Object.entries(MODULE_SLUGS).map(([mod, slug]) => [slug, mod as ModuleType])
 );
 
+// ── Response-safety helpers ──
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
 interface GuestIdentity {
   guestId: string;
   name: string;
@@ -153,9 +158,13 @@ const GuestLoginScreen: React.FC<{
         credentials: 'include',
         body: JSON.stringify({ name: name.trim(), password }),
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || 'Sign in failed');
-      onSuccess(payload as GuestIdentity);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || 'Sign in failed');
+      onSuccess({
+        guestId: toText(payload.guestId ?? payload.guest_id),
+        name: toText(payload.name),
+        forcePasswordChange: !!(payload.forcePasswordChange ?? payload.force_password_change),
+      });
     } catch (err: any) {
       setError(err?.message || 'Sign in failed');
     } finally {
@@ -252,8 +261,8 @@ const GuestPasswordChangeScreen: React.FC<{ guestName?: string; onDone: () => vo
         credentials: 'include',
         body: JSON.stringify({ newPassword }),
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || 'Failed to change password');
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || 'Failed to change password');
       onDone();
     } catch (err: any) {
       setError(err?.message || 'Failed to change password');
@@ -332,12 +341,15 @@ const GuestPortal: React.FC<GuestPortalProps> = ({
       try {
         const res = await fetch('/api/guest-portal/auth/session', { credentials: 'include' });
         if (res.ok) {
-          const data = await res.json();
+          const data = asObject(await res.json());
           if (cancelled) return;
           if (data.type === 'guest') {
-            setSessionGuest({ guestId: data.guestId, name: data.name, forcePasswordChange: !!data.forcePasswordChange });
-            sessionStorage.setItem('guest_portal_guest_id', data.guestId);
-            setAuthState(data.forcePasswordChange ? 'changePassword' : 'ready');
+            const guestId = toText(data.guestId ?? data.guest_id);
+            const name = toText(data.name);
+            const forcePasswordChange = !!(data.forcePasswordChange ?? data.force_password_change);
+            setSessionGuest({ guestId, name, forcePasswordChange });
+            if (guestId) sessionStorage.setItem('guest_portal_guest_id', guestId);
+            setAuthState(forcePasswordChange ? 'changePassword' : 'ready');
             return;
           }
           // Staff session — portal access governed by the bearer context.

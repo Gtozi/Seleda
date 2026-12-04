@@ -60,6 +60,74 @@ const STATUS_TONE: Record<ReplStatus, keyof typeof statusTone> = {
   'Draft': 'neutral', 'Requested': 'info', 'Fulfilled': 'success', 'Cancelled': 'danger',
 };
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'stores', 'replenishment', 'requests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null || typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const joinObj = (v: any, keys: string[]): Record<string, any> | undefined => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const out: Record<string, any> = {};
+  for (const k of keys) out[k] = toText(v[k]);
+  return out;
+};
+
+const normalizeStore = (s: any, i: number) => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `store-${i}`,
+    store_code: toText(o.store_code),
+    store_name: toText(o.store_name),
+    department: toText(o.department) || null,
+  } as UinvStore;
+};
+
+const normalizeItem = (it: any, i: number) => {
+  const o = asObject(it);
+  return {
+    ...o,
+    id: toText(o.id) || `item-${i}`,
+    item_code: toText(o.item_code),
+    item_name: toText(o.item_name),
+    unit_of_measure: toText(o.unit_of_measure) || 'PCS',
+  } as UinvItem;
+};
+
+const normalizeReplenishment = (r: any, i: number) => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `repl-${i}`,
+    store_id: toText(o.store_id),
+    item_id: toText(o.item_id),
+    status: toText(o.status) || 'Draft',
+    urgency: toText(o.urgency) || 'Normal',
+    current_stock: num(o.current_stock),
+    reorder_point: num(o.reorder_point),
+    par_level: num(o.par_level),
+    suggested_qty: num(o.suggested_qty),
+    notes: toText(o.notes),
+    item: joinObj(o.item, ['item_name', 'item_code']),
+    store: joinObj(o.store, ['store_name', 'store_code']),
+  } as UinvReplenishment;
+};
+
 interface Props {
   department: string;
   hideStats?: boolean;
@@ -88,20 +156,23 @@ const DepartmentReplenishmentPanel: React.FC<Props> = ({ department, hideStats, 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [allStores, allRecords, allItems] = await Promise.all([
+      const [allStoresRaw, allRecordsRaw, allItemsRaw] = await Promise.all([
         fetchStores({ propertyId: currentPropertyId || undefined, active: 'true' }),
         fetchReplenishment({ propertyId: currentPropertyId || undefined }),
         fetchItems({ propertyId: currentPropertyId || undefined, active: 'true' }),
       ]);
+      const allStores = asArray(allStoresRaw).map(normalizeStore);
+      const allRecords = asArray(allRecordsRaw).map(normalizeReplenishment);
+      const allItems = asArray(allItemsRaw).map(normalizeItem);
       const matcher = STORE_MATCHERS[department];
       const deptStores = matcher
-        ? (allStores || []).filter(matcher)
-        : (allStores || []).filter(s => s.department === department);
+        ? allStores.filter(matcher)
+        : allStores.filter(s => s.department === department);
       setStores(deptStores);
-      setItems(allItems || []);
+      setItems(allItems);
       // Filter replenishment records to this department's stores
       const deptStoreIds = new Set(deptStores.map(s => s.id));
-      setRecords((allRecords || []).filter(r => r.store_id && deptStoreIds.has(r.store_id)));
+      setRecords(allRecords.filter(r => r.store_id && deptStoreIds.has(r.store_id)));
     } catch (e: any) {
       notify(e?.message || 'Failed to load replenishment data', 'error');
     } finally {
@@ -121,11 +192,12 @@ const DepartmentReplenishmentPanel: React.FC<Props> = ({ department, hideStats, 
     setCalculating(true);
     try {
       const result = await generateReplenishmentRequests(currentPropertyId || undefined);
+      const generated = num(asObject(result).generated);
       notify(
-        result.generated > 0
-          ? `${result.generated} draft request(s) auto-calculated from reorder points. Review and approve to send to Central Inventory.`
+        generated > 0
+          ? `${generated} draft request(s) auto-calculated from reorder points. Review and approve to send to Central Inventory.`
           : 'No new draft requests — all department stores are above their reorder points.',
-        result.generated > 0 ? 'success' : 'info',
+        generated > 0 ? 'success' : 'info',
       );
       await load();
     } catch (e: any) {
@@ -139,10 +211,10 @@ const DepartmentReplenishmentPanel: React.FC<Props> = ({ department, hideStats, 
   const handleApproveSend = async (r: UinvReplenishment) => {
     setActingId(r.id);
     try {
-      const updated = await updateReplenishment(r.id, {
+      const updated = normalizeReplenishment({ ...asObject(await updateReplenishment(r.id, {
         status: 'Requested',
         notes: (r.notes || '') + ` | Approved and sent to Central Inventory by department.`,
-      });
+      })), id: r.id }, 0);
       setRecords(prev => prev.map(x => (x.id === r.id ? updated : x)));
       notify(`Request sent to Central Inventory.`, 'success');
     } catch (e: any) {
@@ -156,7 +228,7 @@ const DepartmentReplenishmentPanel: React.FC<Props> = ({ department, hideStats, 
   const handleCancel = async (r: UinvReplenishment) => {
     setActingId(r.id);
     try {
-      const updated = await updateReplenishment(r.id, { status: 'Cancelled' });
+      const updated = normalizeReplenishment({ ...asObject(await updateReplenishment(r.id, { status: 'Cancelled' })), id: r.id }, 0);
       setRecords(prev => prev.map(x => (x.id === r.id ? updated : x)));
       notify('Request cancelled.', 'info');
     } catch (e: any) {
@@ -317,7 +389,7 @@ const DepartmentReplenishmentPanel: React.FC<Props> = ({ department, hideStats, 
                         {r.store?.store_name || '—'}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <span className={`font-bold tabular-nums ${Number(r.current_stock) <= Number(r.reorder_point) ? 'text-red-600' : 'text-slate-600 dark:text-slate-400'}`}>
+                        <span className={`font-bold tabular-nums ${num(r.current_stock) <= num(r.reorder_point) ? 'text-red-600' : 'text-slate-600 dark:text-slate-400'}`}>
                           {r.current_stock}
                         </span>
                       </td>

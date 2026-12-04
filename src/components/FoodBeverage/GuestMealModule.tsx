@@ -35,6 +35,31 @@ interface ServedMeal {
   isExtra: boolean;
 }
 
+// ── Response-shape hardening helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any, d = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+};
+const fmtTime = (v: any, fallback?: any): string => {
+  const d = new Date(v ?? fallback ?? Date.now());
+  return isNaN(d.getTime()) ? '' : d.toLocaleTimeString();
+};
+const MEAL_PERIODS: MealPeriod[] = ['Breakfast', 'Lunch', 'Dinner', 'Morning Snack', 'Afternoon Snack'];
+const normalizeMealPeriod = (v: any): MealPeriod => {
+  const t = toText(v).trim();
+  return (MEAL_PERIODS as string[]).includes(t) ? (t as MealPeriod) : 'Breakfast';
+};
+
 export default function GuestMealModule() {
   const { reservations, formatAmount, addFolioCharge, addNotification } = useERP();
   const [searchTerm, setSearchTerm] = useState('');
@@ -75,31 +100,38 @@ export default function GuestMealModule() {
       ]);
 
       const pkgMap: Record<string, any> = {};
-      (pkgRes.data || []).forEach((p: any) => { pkgMap[p.id] = p; });
+      asArray(pkgRes?.data).forEach((p: any) => {
+        const pid = toText(p?.id);
+        if (pid) pkgMap[pid] = p;
+      });
       setPackagesById(pkgMap);
 
-      if (menuRes.data?.[0]?.price) {
-        setExtraMealPrice(Number(menuRes.data[0].price) || 25);
+      const firstMenu = asArray(menuRes?.data)[0];
+      if (firstMenu?.price != null) {
+        setExtraMealPrice(num(firstMenu.price, 25) || 25);
       }
 
-      setDbReservations((resRes.data || []).map((r: any) => ({
-        id: r.id,
-        guestName: r.guest_name || 'Guest',
-        roomNumber: r.room_number || 'TBA',
+      setDbReservations(asArray(resRes?.data).map((r: any) => ({
+        id: toText(r?.id),
+        guestName: toText(r?.guest_name) || 'Guest',
+        roomNumber: toText(r?.room_number) || 'TBA',
         status: 'Check-In',
-        packageId: r.package_id,
-        notes: r.notes || '',
+        packageId: r?.package_id ?? null,
+        notes: toText(r?.notes),
+        adults: num(r?.adults, 1),
+        children: num(r?.children),
       })));
 
-      setServedMeals((mealLogsRes.data || []).map((log: any) => {
-        const parts = String(log.notes || '').split('|');
+      setServedMeals(asArray(mealLogsRes?.data).map((log: any) => {
+        const parts = toText(log?.notes).split('|');
+        const createdAt = toText(log?.created_at) || today;
         return {
-          reservationId: log.reservation_id || log.id,
-          guestName: log.guest_name || 'Guest',
-          roomNumber: log.room_number || 'TBA',
-          mealPeriod: (parts[0]?.trim() || 'Breakfast') as MealPeriod,
-          date: (log.created_at || today).slice(0, 10),
-          timestamp: new Date(log.created_at || Date.now()).toLocaleTimeString(),
+          reservationId: toText(log?.reservation_id) || toText(log?.id),
+          guestName: toText(log?.guest_name) || 'Guest',
+          roomNumber: toText(log?.room_number) || 'TBA',
+          mealPeriod: normalizeMealPeriod(parts[0]),
+          date: createdAt.slice(0, 10),
+          timestamp: fmtTime(log?.created_at, Date.now()),
           isExtra: parts[1]?.trim() === 'extra',
         };
       }));
@@ -118,9 +150,9 @@ export default function GuestMealModule() {
   }, [dbReservations, reservations]);
 
   const filteredGuests = useMemo(() => {
-    return activeReservations.filter(r => 
-      r.guestName.toLowerCase().includes(searchTerm.toLowerCase()) || 
-      String(r.roomNumber || '').includes(searchTerm)
+    return activeReservations.filter(r =>
+      toText(r.guestName).toLowerCase().includes(searchTerm.toLowerCase()) ||
+      toText(r.roomNumber).includes(searchTerm)
     );
   }, [activeReservations, searchTerm]);
 
@@ -294,7 +326,7 @@ export default function GuestMealModule() {
                    </div>
                    <div className="bg-slate-50 dark:bg-slate-850 p-3 rounded-2xl border dark:border-slate-800/50 text-right">
                       <p className="text-[8px] font-black uppercase text-slate-400 tracking-widest mb-1">Pax Count</p>
-                      <span className="text-sm font-black text-slate-850 dark:text-white">{res.adults + res.children} Guests</span>
+                      <span className="text-sm font-black text-slate-850 dark:text-white">{num(res.adults, 1) + num(res.children)} Guests</span>
                    </div>
                 </div>
 

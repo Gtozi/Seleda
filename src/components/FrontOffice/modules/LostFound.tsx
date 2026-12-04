@@ -54,6 +54,59 @@ interface LostFoundItem {
 
 type StatusFilter = 'All' | 'Found' | 'Claimed' | 'Donated' | 'Disposed' | 'Returned to Owner';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const normalizeItem = (raw: any, i: number): LostFoundItem => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id) || `lf-${i}`,
+    item_name: toText(o.item_name),
+    item_description: toText(o.item_description),
+    item_category: toText(o.item_category),
+    item_color: toText(o.item_color),
+    item_brand: toText(o.item_brand),
+    found_location: toText(o.found_location),
+    found_date: toText(o.found_date),
+    found_time: toText(o.found_time),
+    found_by: o.found_by != null ? toText(o.found_by) : undefined,
+    found_by_name: o.found_by_name != null ? toText(o.found_by_name) : undefined,
+    guest_name: toText(o.guest_name),
+    room_number: toText(o.room_number),
+    status: toText(o.status) || 'Found',
+    estimated_value: num(o.estimated_value, 0),
+    storage_location: toText(o.storage_location),
+    photo_url: toText(o.photo_url),
+    claimed_by: toText(o.claimed_by),
+    claimed_date: toText(o.claimed_date),
+    created_at: toText(o.created_at),
+  } as LostFoundItem;
+};
+
+const safeDate = (v: any): string => {
+  if (v == null || v === '') return '';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString();
+};
+
 const LostFound = () => {
   const [items, setItems] = useState<LostFoundItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -112,8 +165,9 @@ const LostFound = () => {
       const { data, error } = await query;
       if (error) throw error;
 
-      setItems(data || []);
-      calculateStats(data || []);
+      const rows = asArray(data).map(normalizeItem);
+      setItems(rows);
+      calculateStats(rows);
     } catch (error) {
       console.error('Failed to load items:', error);
     } finally {
@@ -131,12 +185,13 @@ const LostFound = () => {
     });
   };
 
+  const q = searchTerm.toLowerCase();
   const filteredItems = items.filter(item =>
-    item.item_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    item.item_description?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    item.found_location.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    item.guest_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    item.room_number?.toLowerCase().includes(searchTerm.toLowerCase())
+    toText(item.item_name).toLowerCase().includes(q) ||
+    toText(item.item_description).toLowerCase().includes(q) ||
+    toText(item.found_location).toLowerCase().includes(q) ||
+    toText(item.guest_name).toLowerCase().includes(q) ||
+    toText(item.room_number).toLowerCase().includes(q)
   );
 
   const getStatusColor = (status: string) => {
@@ -292,17 +347,17 @@ const LostFound = () => {
                     <td className="py-4 px-6">
                       <div className="flex items-center gap-3">
                         {item.photo_url ? (
-                          <img src={item.photo_url} alt={item.item_name} className="w-10 h-10 rounded object-cover" />
+                          <img src={toText(item.photo_url)} alt={toText(item.item_name)} className="w-10 h-10 rounded object-cover" />
                         ) : (
                           <div className="w-10 h-10 bg-gray-100 dark:bg-slate-700 rounded-lg flex items-center justify-center">
                             <Package className="w-5 h-5 text-gray-400" />
                           </div>
                         )}
                         <div>
-                          <div className="font-medium text-gray-900 dark:text-white">{item.item_name}</div>
+                          <div className="font-medium text-gray-900 dark:text-white">{toText(item.item_name) || 'Unnamed item'}</div>
                           {item.item_description && (
-                            <div className="text-sm text-gray-500 dark:text-gray-400 truncate max-w-[200px]">
-                              {item.item_description}
+                            <div className="truncate max-w-[200px]">
+                              {toText(item.item_description)}
                             </div>
                           )}
                         </div>
@@ -327,12 +382,12 @@ const LostFound = () => {
                     <td className="py-4 px-6 text-gray-600 dark:text-gray-400 text-sm">
                       <div className="flex items-center gap-1">
                         <Calendar className="w-4 h-4" />
-                        {new Date(item.found_date).toLocaleDateString()}
+                        {safeDate(item.found_date)}
                       </div>
                     </td>
                     <td className="py-4 px-6">
                       <span className={`px-2 py-1 text-xs font-medium rounded-full ${getStatusColor(item.status)}`}>
-                        {statusOptions.find(opt => opt.value === item.status)?.label || item.status}
+                        {statusOptions.find(opt => opt.value === item.status)?.label || toText(item.status) || 'Unknown'}
                       </span>
                     </td>
                     <td className="py-4 px-6 text-gray-600 dark:text-gray-400">
@@ -401,7 +456,7 @@ const LostFound = () => {
                 <div>
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Status</label>
                   <span className={`px-2 py-1 text-xs font-medium rounded-full ${getStatusColor(selectedItem.status)}`}>
-                    {statusOptions.find(opt => opt.value === selectedItem.status)?.label || selectedItem.status}
+                    {statusOptions.find(opt => opt.value === selectedItem.status)?.label || toText(selectedItem.status) || 'Unknown'}
                   </span>
                 </div>
 
@@ -417,7 +472,7 @@ const LostFound = () => {
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Found Date</label>
                   <div className="flex items-center gap-1 text-gray-900 dark:text-white">
                     <Calendar className="w-4 h-4" />
-                    {new Date(selectedItem.found_date).toLocaleDateString()} at {selectedItem.found_time}
+                    {safeDate(selectedItem.found_date)}{selectedItem.found_time ? ` at ${toText(selectedItem.found_time)}` : ''}
                   </div>
                 </div>
 

@@ -11,7 +11,7 @@ import {
   Calendar, MapPin, Star, ArrowRight, Sparkles, UtensilsCrossed, Heart, Building, Car, Award,
   Search, ShieldCheck, Tag, Headphones, Users, ChevronDown, Quote
 } from 'lucide-react';
-import { formatMoney, usePublicData, usePublicSettings } from '../shared';
+import { asArray, asObject, formatMoney, num, toText, toTextArray, usePublicData, usePublicSettings } from '../shared';
 
 interface HomeModuleProps {
   onNavigate?: (module: string) => void;
@@ -20,6 +20,48 @@ interface HomeModuleProps {
 interface Offer { id: string; title: string; discount: string; description: string; validUntil: string }
 interface Property { id: string; name: string; location: string; description: string; imageUrl: string; startingPrice: number; rating: number | null; reviewCount: number; amenities: string[]; starRating: number | null; roomCount: number }
 interface Review { id: string; name: string; location: string; rating: number; comment: string }
+
+// Normalize API rows — public payloads can contain missing/wrong-typed fields.
+const normOffer = (o: any, i: number): Offer => {
+  const x = asObject(o);
+  return {
+    id: toText(x.id) || `offer-${i}`,
+    title: toText(x.title ?? x.name),
+    discount: toText(x.discount),
+    description: toText(x.description),
+    validUntil: toText(x.validUntil ?? x.valid_until ?? x.end_date ?? x.endDate).slice(0, 10),
+  };
+};
+
+const normProperty = (p: any, i: number): Property => {
+  const x = asObject(p);
+  const rating = num(x.rating, NaN);
+  const star = num(x.starRating ?? x.star_rating, NaN);
+  return {
+    id: toText(x.id) || `property-${i}`,
+    name: toText(x.name ?? x.property_name),
+    location: toText(x.location),
+    description: toText(x.description),
+    imageUrl: toText(x.imageUrl ?? x.image_url),
+    startingPrice: num(x.startingPrice ?? x.starting_price),
+    rating: Number.isFinite(rating) ? rating : null,
+    reviewCount: num(x.reviewCount ?? x.review_count),
+    amenities: toTextArray(x.amenities),
+    starRating: Number.isFinite(star) ? star : null,
+    roomCount: num(x.roomCount ?? x.room_count),
+  };
+};
+
+const normReview = (r: any, i: number): Review => {
+  const x = asObject(r);
+  return {
+    id: toText(x.id) || `review-${i}`,
+    name: toText(x.name ?? x.guest_name) || 'Guest',
+    location: toText(x.location),
+    rating: Math.min(5, Math.max(0, num(x.rating))),
+    comment: toText(x.comment),
+  };
+};
 
 const FALLBACK_HERO = 'https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&q=80&w=1920';
 const toISO = (d: Date) => d.toISOString().slice(0, 10);
@@ -62,9 +104,9 @@ const HomeModule: React.FC<HomeModuleProps> = ({ onNavigate }) => {
   const [adults, setAdults] = useState(2);
   const [children, setChildren] = useState(0);
 
-  const { data: offers } = usePublicData<Offer[]>('/api/public/special-offers', j => j.offers || [], []);
-  const { data: properties } = usePublicData<Property[]>('/api/public/properties', j => j.properties || [], []);
-  const { data: reviews } = usePublicData<Review[]>('/api/public/reviews', j => (j.reviews || []).slice(0, 3), []);
+  const { data: offers } = usePublicData<Offer[]>('/api/public/special-offers', j => asArray(asObject(j).offers ?? j).map(normOffer), []);
+  const { data: properties } = usePublicData<Property[]>('/api/public/properties', j => asArray(asObject(j).properties ?? j).map(normProperty), []);
+  const { data: reviews } = usePublicData<Review[]>('/api/public/reviews', j => asArray(asObject(j).reviews ?? j).map(normReview).slice(0, 3), []);
 
   const hotelName = settings.customHotelName || 'Our Hotel';
   const heroImage = settings.heroImageUrl || FALLBACK_HERO;

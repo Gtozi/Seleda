@@ -286,6 +286,215 @@ const emptyForm = {
   email: '', phone: '', hireDate: '', salary: 0,
 };
 
+// ── Response normalization helpers ────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'staff', 'employees', 'shifts', 'staffing', 'training', 'productivity', 'summary', 'tasks', 'counts']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const toTextArray = (v: any): string[] =>
+  asArray(v).map(toText).filter(s => s !== '');
+
+const nullableText = (v: any): string | null => toText(v) || null;
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableNum = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const pickEnum = <T extends string>(v: any, valid: readonly T[], fallback: T): T => {
+  const s = toText(v);
+  return (valid as readonly string[]).includes(s) ? (s as T) : fallback;
+};
+
+const normalizeStaff = (r: any, i: number): Staff => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `staff-${i}`,
+    name: toText(o.name ?? o.full_name ?? o.staff_name ?? o.employee_name),
+    avatar: toText(o.avatar ?? o.photo ?? o.image ?? o.initials),
+    role: pickEnum(o.role ?? o.position ?? o.job_title, ROLES, 'Room Attendant'),
+    shift: pickEnum(o.shift ?? o.shift_name, SHIFTS, 'Morning'),
+    assignedRooms: toTextArray(o.assignedRooms ?? o.assigned_rooms ?? o.rooms),
+    floor: num(o.floor, 0),
+    zone: toText(o.zone ?? o.area ?? o.district),
+    roomsCompleted: num(o.roomsCompleted ?? o.rooms_completed, 0),
+    cleaningTimeMin: num(o.cleaningTimeMin ?? o.cleaning_time_min ?? o.avg_cleaning_time, 0),
+    inspectionScore: num(o.inspectionScore ?? o.inspection_score, 0),
+    workload: num(o.workload ?? o.workload_percent ?? o.utilization, 0),
+    status: toText(o.status ?? o.attendance_status) || 'Active Duty',
+    isActive: o.isActive ?? o.is_active ?? o.active ?? true,
+    employeeId: nullableText(o.employeeId ?? o.employee_id ?? o.hr_employee_id),
+    email: nullableText(o.email),
+    phone: nullableText(o.phone ?? o.phone_number ?? o.mobile),
+    hireDate: nullableText(o.hireDate ?? o.hire_date ?? o.joining_date),
+    salary: nullableNum(o.salary ?? o.monthly_salary),
+    department: toText(o.department ?? o.dept),
+    position: toText(o.position ?? o.job_title ?? o.designation),
+  } as Staff;
+};
+
+const normalizeAvailableEmployee = (r: any, i: number): AvailableEmployee => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id ?? o.employee_id) || `emp-${i}`,
+    name: toText(o.name ?? o.full_name ?? o.employee_name),
+    email: nullableText(o.email),
+    phone: nullableText(o.phone ?? o.phone_number ?? o.mobile),
+    position: nullableText(o.position ?? o.job_title ?? o.designation),
+    hire_date: nullableText(o.hire_date ?? o.hireDate ?? o.joining_date),
+    salary: nullableNum(o.salary ?? o.monthly_salary),
+  } as AvailableEmployee;
+};
+
+const normalizeShiftReq = (r: any, i: number): ShiftReq => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `shift-${i}`,
+    name: toText(o.name ?? o.shift_name ?? o.title),
+    start_time: toText(o.start_time ?? o.startTime ?? o.start ?? o.from),
+    end_time: toText(o.end_time ?? o.endTime ?? o.end ?? o.to),
+    assigned_staff: num(o.assigned_staff ?? o.assignedStaff ?? o.assigned, 0),
+    required_staff: num(o.required_staff ?? o.requiredStaff ?? o.required, 0),
+  } as ShiftReq;
+};
+
+const normalizeStaffingReq = (r: any, i: number): StaffingReq => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `staffing-${i}`,
+    floor: nullableNum(o.floor),
+    zone: nullableText(o.zone ?? o.area),
+    role: toText(o.role ?? o.position) || 'Room Attendant',
+    required_count: num(o.required_count ?? o.requiredCount ?? o.required, 0),
+    assigned_count: num(o.assigned_count ?? o.assignedCount ?? o.assigned, 0),
+    shift: toText(o.shift ?? o.shift_name) || 'Morning',
+  } as StaffingReq;
+};
+
+const normalizeTraining = (r: any, i: number): Training => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `training-${i}`,
+    course: toText(o.course ?? o.course_name ?? o.title ?? o.name),
+    employee_id: nullableText(o.employee_id ?? o.employeeId),
+    staff_id: nullableText(o.staff_id ?? o.staffId ?? o.employee_id ?? o.employeeId),
+    due_date: nullableText(o.due_date ?? o.dueDate ?? o.due),
+    status: toText(o.status) || 'Not Started',
+  } as Training;
+};
+
+const normalizeProductivityRow = (r: any, i: number): ProductivityRow => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `prod-${i}`,
+    employee_id: nullableText(o.employee_id ?? o.employeeId),
+    staff_id: nullableText(o.staff_id ?? o.staffId ?? o.employee_id ?? o.employeeId),
+    rooms_cleaned: num(o.rooms_cleaned ?? o.roomsCleaned, 0),
+    hours: num(o.hours ?? o.total_hours ?? o.hours_worked, 0),
+    inspection_score: num(o.inspection_score ?? o.inspectionScore, 0),
+    productivity_score: num(o.productivity_score ?? o.productivityScore ?? o.score, 0),
+    period_date: nullableText(o.period_date ?? o.periodDate ?? o.date),
+  } as ProductivityRow;
+};
+
+const normalizeTaskCount = (v: any): TaskCount => {
+  const o = asObject(v);
+  return {
+    total: num(o.total, 0),
+    pending: num(o.pending, 0),
+    inProgress: num(o.inProgress ?? o.in_progress, 0),
+    completed: num(o.completed, 0),
+  };
+};
+
+const normalizeStaffTask = (r: any, i: number): StaffTask => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `task-${i}`,
+    type: toText(o.type ?? o.task_type ?? o.title),
+    category: toText(o.category ?? o.task_category),
+    location: toText(o.location ?? o.room ?? o.area),
+    assignedTo: toText(o.assignedTo ?? o.assigned_to ?? o.assignee) || undefined,
+    attendantId: o.attendantId ?? o.attendant_id ?? null,
+    priority: toText(o.priority) || 'Medium',
+    dueDate: toText(o.dueDate ?? o.due_date ?? o.due),
+    status: toText(o.status) || 'Pending',
+    progress: num(o.progress, 0),
+  } as StaffTask;
+};
+
+const normalizeAttendanceRecord = (r: any, i: number): AttendanceRecord => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `att-${i}`,
+    staffId: toText(o.staffId ?? o.staff_id ?? o.staff),
+    staffName: toText(o.staffName ?? o.staff_name ?? o.name ?? o.employee_name),
+    departmentScope: toText(o.departmentScope ?? o.department_scope ?? o.department),
+    employeeId: nullableText(o.employeeId ?? o.employee_id),
+    attendanceDate: toText(o.attendanceDate ?? o.attendance_date ?? o.date ?? o.day),
+    shift: toText(o.shift ?? o.shift_name) || 'Morning',
+    checkIn: nullableText(o.checkIn ?? o.check_in ?? o.clock_in),
+    checkOut: nullableText(o.checkOut ?? o.check_out ?? o.clock_out),
+    status: toText(o.status) || 'Present',
+    hoursWorked: num(o.hoursWorked ?? o.hours_worked ?? o.hours, 0),
+    overtimeHours: num(o.overtimeHours ?? o.overtime_hours ?? o.overtime, 0),
+    notes: nullableText(o.notes ?? o.note),
+    email: nullableText(o.email),
+    phone: nullableText(o.phone ?? o.phone_number),
+    department: nullableText(o.department),
+    position: nullableText(o.position),
+  } as AttendanceRecord;
+};
+
+const normalizeStaffAttendanceSummary = (r: any, i: number): StaffAttendanceSummary => {
+  const o = asObject(r);
+  const pick = (k: string) => num(o[k], 0);
+  return {
+    ...o,
+    staffId: toText(o.staffId ?? o.staff_id ?? o.id) || `staff-${i}`,
+    staffName: toText(o.staffName ?? o.staff_name ?? o.name ?? o.employee_name),
+    employeeId: nullableText(o.employeeId ?? o.employee_id),
+    records: asArray(o.records ?? o.attendance ?? o.days).map(normalizeAttendanceRecord),
+    present: pick('present'), late: pick('late'), absent: pick('absent'),
+    onLeave: pick('onLeave' in o ? 'onLeave' : 'on_leave'), sick: pick('sick'), halfDay: pick('halfDay' in o ? 'halfDay' : 'half_day'),
+    dayOff: pick('dayOff' in o ? 'dayOff' : 'day_off'), publicHoliday: pick('publicHoliday' in o ? 'publicHoliday' : 'public_holiday'),
+    workFromHome: pick('workFromHome' in o ? 'workFromHome' : 'work_from_home'), mission: pick('mission'), trainingDay: pick('trainingDay' in o ? 'trainingDay' : 'training_day'),
+    totalHours: num(o.totalHours ?? o.total_hours, 0),
+    totalOvertime: num(o.totalOvertime ?? o.total_overtime, 0),
+    totalDays: num(o.totalDays ?? o.total_days, 0),
+    email: nullableText(o.email),
+    phone: nullableText(o.phone ?? o.phone_number),
+    department: nullableText(o.department),
+    position: nullableText(o.position),
+    attendanceRate: num(o.attendanceRate ?? o.attendance_rate, 0),
+  } as StaffAttendanceSummary;
+};
+
 export default function StaffManagementModule() {
   const { currentPropertyId, addNotification } = useERP();
 
@@ -355,8 +564,8 @@ export default function StaffManagementModule() {
     try {
       const res = await fetch(`/api/hk-portal/staff/${currentPropertyId}`, { headers: authHeaders() });
       if (!res.ok) throw new Error(`Failed to load staff (${res.status})`);
-      const data = (await res.json()) as { staff: Staff[] };
-      setStaff(data.staff || []);
+      const data = await res.json().catch(() => ({}));
+      setStaff(asArray(asObject(data).staff ?? data).map(normalizeStaff));
     } catch (e: any) {
       setError(e?.message || 'Failed to load staff');
     } finally {
@@ -370,8 +579,11 @@ export default function StaffManagementModule() {
     try {
       const res = await fetch(`/api/hk-portal/task-management/staff-counts/${currentPropertyId}`, { headers: authHeaders() });
       if (!res.ok) return;
-      const data = (await res.json()) as { counts: Record<string, TaskCount> };
-      setTaskCounts(data.counts || {});
+      const data = asObject(await res.json().catch(() => ({})));
+      const countsObj = asObject(data.counts ?? data);
+      const next: Record<string, TaskCount> = {};
+      for (const [k, v] of Object.entries(countsObj)) next[k] = normalizeTaskCount(v);
+      setTaskCounts(next);
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -382,8 +594,8 @@ export default function StaffManagementModule() {
     try {
       const res = await fetch(`/api/hk-portal/task-management/staff-tasks/${currentPropertyId}/${staffId}`, { headers: authHeaders() });
       if (!res.ok) return;
-      const data = (await res.json()) as { tasks: StaffTask[] };
-      setStaffTasks(data.tasks || []);
+      const data = await res.json().catch(() => ({}));
+      setStaffTasks(asArray(asObject(data).tasks ?? data).map(normalizeStaffTask));
     } catch { /* non-fatal */ }
     finally { setLoadingStaffTasks(false); }
   }, [currentPropertyId]);
@@ -399,8 +611,8 @@ export default function StaffManagementModule() {
     try {
       const res = await fetch(`/api/hk-portal/staff/available-employees/${currentPropertyId}`, { headers: authHeaders() });
       if (!res.ok) return;
-      const data = (await res.json()) as { employees: AvailableEmployee[] };
-      setAvailableEmployees(data.employees || []);
+      const data = await res.json().catch(() => ({}));
+      setAvailableEmployees(asArray(asObject(data).employees ?? data).map(normalizeAvailableEmployee).filter(e => e.name !== ''));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -409,7 +621,10 @@ export default function StaffManagementModule() {
     setLoadingShifts(true);
     try {
       const res = await fetch(`/api/hk-portal/staff/shifts/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setShifts(await res.json());
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setShifts(asArray(asObject(data).shifts ?? data).map(normalizeShiftReq));
+      }
     } catch { /* non-fatal */ }
     finally { setLoadingShifts(false); }
   }, [currentPropertyId]);
@@ -419,7 +634,10 @@ export default function StaffManagementModule() {
     setLoadingStaffing(true);
     try {
       const res = await fetch(`/api/hk-portal/staff/staffing/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setStaffing(await res.json());
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setStaffing(asArray(asObject(data).staffing ?? asObject(data).requirements ?? data).map(normalizeStaffingReq));
+      }
     } catch { /* non-fatal */ }
     finally { setLoadingStaffing(false); }
   }, [currentPropertyId]);
@@ -429,7 +647,10 @@ export default function StaffManagementModule() {
     setLoadingTraining(true);
     try {
       const res = await fetch(`/api/hk-portal/staff/training/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setTraining(await res.json());
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setTraining(asArray(asObject(data).training ?? asObject(data).records ?? data).map(normalizeTraining));
+      }
     } catch { /* non-fatal */ }
     finally { setLoadingTraining(false); }
   }, [currentPropertyId]);
@@ -439,7 +660,10 @@ export default function StaffManagementModule() {
     setLoadingProductivity(true);
     try {
       const res = await fetch(`/api/hk-portal/staff/productivity/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setProductivity(await res.json());
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setProductivity(asArray(asObject(data).productivity ?? asObject(data).records ?? data).map(normalizeProductivityRow));
+      }
     } catch { /* non-fatal */ }
     finally { setLoadingProductivity(false); }
   }, [currentPropertyId]);
@@ -451,8 +675,8 @@ export default function StaffManagementModule() {
     try {
       const res = await fetch(`/api/hk-portal/attendance/summary/${currentPropertyId}`, { headers: authHeaders() });
       if (!res.ok) throw new Error(`Failed to load attendance (${res.status})`);
-      const data = (await res.json()) as { summary: StaffAttendanceSummary[] };
-      setAttSummary(data.summary || []);
+      const data = await res.json().catch(() => ({}));
+      setAttSummary(asArray(asObject(data).summary ?? data).map(normalizeStaffAttendanceSummary));
     } catch { /* non-fatal */ }
     finally { setLoadingAttendance(false); }
   }, [currentPropertyId]);
@@ -499,7 +723,8 @@ export default function StaffManagementModule() {
   const quickCheckOut = async (rec: AttendanceRecord) => {
     const now = new Date().toISOString();
     const checkInTime = rec.checkIn ? new Date(rec.checkIn) : null;
-    const hours = checkInTime ? Math.max(0, (Date.now() - checkInTime.getTime()) / 3600000) : 8;
+    const checkInValid = checkInTime && !isNaN(checkInTime.getTime());
+    const hours = checkInValid ? Math.max(0, (Date.now() - checkInTime.getTime()) / 3600000) : 8;
     try {
       const res = await fetch(`/api/hk-portal/attendance/${rec.id}`, {
         method: 'PUT', headers: authHeaders(true),
@@ -659,9 +884,9 @@ export default function StaffManagementModule() {
       const body: Record<string, unknown> = { [field]: field === 'floor' ? Number(value) : value };
       const res = await fetch(`/api/hk-portal/staff/${id}`, { method: 'PUT', headers: authHeaders(true), body: JSON.stringify(body) });
       if (!res.ok) throw new Error(`Failed to update (${res.status})`);
-      const updated = (await res.json()) as Staff;
+      const updated = normalizeStaff({ ...asObject(await res.json().catch(() => ({}))), id }, 0);
       setStaff(prev => prev.map(a => (a.id === id ? updated : a)));
-      addNotification(`${updated.name} reassigned (${field})`, 'info', 'Housekeeping');
+      addNotification(`${updated.name || id} reassigned (${field})`, 'info', 'Housekeeping');
     } catch (e: any) {
       addNotification(e?.message || 'Reassign failed', 'warning', 'Housekeeping');
     } finally {
@@ -691,9 +916,9 @@ export default function StaffManagementModule() {
       }
       const res = await fetch('/api/hk-portal/staff', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(payload) });
       if (!res.ok) throw new Error(`Failed to create (${res.status})`);
-      const created = (await res.json()) as Staff;
+      const created = normalizeStaff(await res.json().catch(() => ({})), prev => prev.length);
       setStaff(prev => [...prev, created]);
-      addNotification(`${created.name} added`, 'success', 'Housekeeping');
+      addNotification(`${created.name || 'Staff'} added`, 'success', 'Housekeeping');
       setShowForm(false);
       setForm({ ...emptyForm });
     } catch (e: any) {
@@ -709,9 +934,9 @@ export default function StaffManagementModule() {
     try {
       const res = await fetch(`/api/hk-portal/staff/${linkTarget.id}`, { method: 'PUT', headers: authHeaders(true), body: JSON.stringify({ employeeId: linkEmployeeId }) });
       if (!res.ok) throw new Error(`Failed to link (${res.status})`);
-      const updated = (await res.json()) as Staff;
+      const updated = normalizeStaff({ ...asObject(await res.json().catch(() => ({}))), id: linkTarget.id }, 0);
       setStaff(prev => prev.map(a => (a.id === linkTarget.id ? updated : a)));
-      addNotification(`${updated.name} linked to HR employee`, 'success', 'Housekeeping');
+      addNotification(`${updated.name || linkTarget.name} linked to HR employee`, 'success', 'Housekeeping');
       setLinkTarget(null); setLinkEmployeeId('');
     } catch (e: any) {
       addNotification(e?.message || 'Link failed', 'warning', 'Housekeeping');
@@ -1451,10 +1676,10 @@ export default function StaffManagementModule() {
           {attEditing && (
             <>
               <Field label="Check-In Time">
-                <input type="datetime-local" className={inputCls} value={attForm.checkIn ? new Date(attForm.checkIn).toISOString().slice(0, 16) : ''} onChange={e => setAttForm(f => ({ ...f, checkIn: e.target.value ? new Date(e.target.value).toISOString() : '' }))} />
+                <input type="datetime-local" className={inputCls} value={attForm.checkIn && !isNaN(new Date(attForm.checkIn).getTime()) ? new Date(attForm.checkIn).toISOString().slice(0, 16) : ''} onChange={e => setAttForm(f => ({ ...f, checkIn: e.target.value ? new Date(e.target.value).toISOString() : '' }))} />
               </Field>
               <Field label="Check-Out Time">
-                <input type="datetime-local" className={inputCls} value={attForm.checkOut ? new Date(attForm.checkOut).toISOString().slice(0, 16) : ''} onChange={e => setAttForm(f => ({ ...f, checkOut: e.target.value ? new Date(e.target.value).toISOString() : '' }))} />
+                <input type="datetime-local" className={inputCls} value={attForm.checkOut && !isNaN(new Date(attForm.checkOut).getTime()) ? new Date(attForm.checkOut).toISOString().slice(0, 16) : ''} onChange={e => setAttForm(f => ({ ...f, checkOut: e.target.value ? new Date(e.target.value).toISOString() : '' }))} />
               </Field>
               <Field label="Hours Worked">
                 <input type="number" min={0} step="0.25" className={inputCls} value={attForm.hoursWorked} onChange={e => setAttForm(f => ({ ...f, hoursWorked: Number(e.target.value) }))} />
@@ -1477,7 +1702,7 @@ export default function StaffManagementModule() {
 
 // ── Helpers ────────────────────────────────────────────────────────────
 function fmtTime(t: string | null | undefined): string {
-  if (!t) return '—';
+  if (t == null || typeof t !== 'string' || !t) return '—';
   return t.length >= 5 ? t.slice(0, 5) : t;
 }
 

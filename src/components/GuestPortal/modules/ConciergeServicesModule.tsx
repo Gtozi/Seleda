@@ -55,6 +55,58 @@ interface ServiceRequest {
   feedback?: string | null;
 }
 
+// ── Response-safety helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'services', 'requests', 'catalog']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : 0;
+};
+const fmtDateTime = (v: any): string => {
+  const t = toText(v);
+  const d = new Date(t);
+  return isNaN(d.getTime()) || !t ? '—' : d.toLocaleString();
+};
+
+const normalizeService = (s: any, i: number): CatalogService => {
+  const o = asObject(s);
+  return {
+    id: toText(o.id) || `service-${i}`,
+    name: toText(o.name ?? o.service_name ?? o.title),
+    description: o.description == null ? null : toText(o.description),
+    category: toText(o.category ?? o.service_category) || 'General',
+    price: o.price == null ? null : num(o.price),
+  };
+};
+
+const normalizeRequest = (r: any, i: number): ServiceRequest => {
+  const o = asObject(r);
+  const rawStatus = toText(o.status);
+  const mapped = STATUS_LABEL[rawStatus];
+  return {
+    id: toText(o.id ?? o.request_id) || `request-${i}`,
+    request_number: o.request_number == null && o.requestNumber == null ? null : toText(o.request_number ?? o.requestNumber),
+    type: toText(o.request_type ?? o.requestType ?? o.type ?? o.service_name) || 'Concierge',
+    description: toText(o.description ?? o.request_details ?? o.details),
+    status: mapped || 'Open',
+    submittedAt: toText(o.submitted_at ?? o.submittedAt ?? o.created_at ?? o.createdAt),
+    scheduledAt: toText(o.scheduled_for ?? o.scheduledFor ?? o.scheduled_at) || undefined,
+    completedAt: toText(o.completed_at ?? o.completedAt) || undefined,
+    rating: o.rating == null ? null : num(o.rating),
+    feedback: o.feedback == null ? null : toText(o.feedback),
+  };
+};
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -111,8 +163,8 @@ const RatingControl: React.FC<{
         credentials: 'include',
         body: JSON.stringify({ rating, feedback: feedback.trim() || null, reservationId: reservationId || undefined }),
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Rating failed (${res.status})`);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Rating failed (${res.status})`);
       onSubmitted(rating, feedback.trim() || null);
     } catch (e: any) {
       setSubmitError(e?.message || 'Failed to submit rating');
@@ -203,25 +255,14 @@ const ConciergeServicesModule: React.FC<ConciergeServicesModuleProps> = ({
           headers: authHeaders(), credentials: 'include',
         }),
       ]);
-      const catalogPayload = await catalogRes.json().catch(() => ({}));
-      const requestsPayload = await requestsRes.json().catch(() => ({}));
-      if (!catalogRes.ok) throw new Error(catalogPayload.error || `Catalog failed (${catalogRes.status})`);
-      if (!requestsRes.ok) throw new Error(requestsPayload.error || `Requests failed (${requestsRes.status})`);
+      const catalogPayload = asObject(await catalogRes.json().catch(() => ({})));
+      const requestsPayload = asObject(await requestsRes.json().catch(() => ({})));
+      if (!catalogRes.ok) throw new Error(toText(catalogPayload.error) || `Catalog failed (${catalogRes.status})`);
+      if (!requestsRes.ok) throw new Error(toText(requestsPayload.error) || `Requests failed (${requestsRes.status})`);
 
-      setServices(catalogPayload.services || []);
-      setRequests((requestsPayload.requests || []).map((r: any) => ({
-        id: r.id,
-        request_number: r.request_number,
-        type: r.request_type || 'Concierge',
-        description: r.description || '',
-        status: STATUS_LABEL[r.status] || 'Open',
-        submittedAt: r.submitted_at || r.created_at,
-        scheduledAt: r.scheduled_for || undefined,
-        completedAt: r.completed_at || undefined,
-        rating: r.rating ?? null,
-        feedback: r.feedback ?? null,
-      })));
-      setFeedbackPrompt(requestsPayload.feedback_prompt !== false);
+      setServices(asArray(catalogPayload.services ?? catalogPayload.data ?? catalogPayload.items).map(normalizeService));
+      setRequests(asArray(requestsPayload.requests ?? requestsPayload.data ?? requestsPayload.items).map(normalizeRequest));
+      setFeedbackPrompt(requestsPayload.feedback_prompt !== false && requestsPayload.feedbackPrompt !== false);
     } catch (e: any) {
       setError(e?.message || 'Failed to load concierge services');
     } finally {
@@ -258,11 +299,15 @@ const ConciergeServicesModule: React.FC<ConciergeServicesModuleProps> = ({
           service_id: service?.id,
           service_name: service?.name,
           request_details: requestDescription.trim(),
-          scheduled_for: requestDateTime ? new Date(requestDateTime).toISOString() : undefined,
+          scheduled_for: (() => {
+            if (!requestDateTime) return undefined;
+            const d = new Date(requestDateTime);
+            return isNaN(d.getTime()) ? undefined : d.toISOString();
+          })(),
         }),
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Request failed (${res.status})`);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Request failed (${res.status})`);
 
       setShowNewRequestModal(false);
       setSelectedService('');
@@ -285,8 +330,8 @@ const ConciergeServicesModule: React.FC<ConciergeServicesModuleProps> = ({
         credentials: 'include',
         body: JSON.stringify({ reservationId: reservationId || undefined }),
       });
-      const payload = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(payload.error || `Cancel failed (${res.status})`);
+      const payload = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(payload.error) || `Cancel failed (${res.status})`);
       setRequests(requests.map(req =>
         req.id === requestId ? { ...req, status: 'Cancelled' as const } : req
       ));
@@ -391,18 +436,18 @@ const ConciergeServicesModule: React.FC<ConciergeServicesModuleProps> = ({
                   <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400">
                     <div className="flex items-center gap-1">
                       <Clock size={12} />
-                      <span>Submitted: {new Date(request.submittedAt).toLocaleString()}</span>
+                      <span>Submitted: {fmtDateTime(request.submittedAt)}</span>
                     </div>
                     {request.scheduledAt && (
                       <div className="flex items-center gap-1">
                         <Calendar size={12} />
-                        <span>Scheduled: {new Date(request.scheduledAt).toLocaleString()}</span>
+                        <span>Scheduled: {fmtDateTime(request.scheduledAt)}</span>
                       </div>
                     )}
                     {request.completedAt && (
                       <div className="flex items-center gap-1">
                         <CheckCircle2 size={12} />
-                        <span>Completed: {new Date(request.completedAt).toLocaleString()}</span>
+                        <span>Completed: {fmtDateTime(request.completedAt)}</span>
                       </div>
                     )}
                   </div>

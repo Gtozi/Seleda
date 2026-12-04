@@ -54,6 +54,56 @@ const STATION_TYPES = [
   'Hot', 'Cold', 'Prep', 'Grill', 'Sauté', 'Fry', 'Dessert', 'Beverage', 'Expo', 'Other'
 ] as const;
 
+// ── Response-shape hardening helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'stations', 'instances']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any, d = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+};
+const normalizeStationType = (v: any): KitchenStation['station_type'] => {
+  const t = toText(v);
+  return (STATION_TYPES as readonly string[]).includes(t) ? t as KitchenStation['station_type'] : 'Other';
+};
+const normalizeStation = (s: any, i: number): KitchenStation => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `station-${i}`,
+    station_name: toText(o.station_name) || 'Station',
+    station_type: normalizeStationType(o.station_type),
+    outlet_id: o.outlet_id ?? null,
+    description: o.description ?? null,
+    capacity_per_hour: num(o.capacity_per_hour, 30),
+    active_hours_start: toText(o.active_hours_start) || '06:00',
+    active_hours_end: toText(o.active_hours_end) || '22:00',
+    is_active: o.is_active !== false,
+    kds_instance_id: o.kds_instance_id ?? null,
+  } as KitchenStation;
+};
+const normalizeStatistics = (d: any): KitchenStatistics => {
+  const o = asObject(d);
+  return {
+    totalStations: num(o.totalStations ?? o.total_stations),
+    activeStations: num(o.activeStations ?? o.active_stations),
+    stationsWithKDS: num(o.stationsWithKDS ?? o.stations_with_kds),
+  };
+};
+const normalizeKdsInstance = (k: any, i: number): any => {
+  const o = asObject(k);
+  return { ...o, id: toText(o.id) || `kds-${i}`, name: toText(o.name) || toText(o.instance_name) || 'KDS' };
+};
+
 export default function KitchenManagement({ embedded = false, onReady }: { embedded?: boolean; onReady?: (api: KitchenManagementAPI) => void }) {
   const { addNotification } = useERP();
   const [stations, setStations] = useState<KitchenStation[]>([]);
@@ -85,8 +135,8 @@ export default function KitchenManagement({ embedded = false, onReady }: { embed
         headers: token ? { Authorization: `Bearer ${token}` } : {}
       });
       if (!response.ok) throw new Error('Failed to fetch statistics');
-      const data = await response.json();
-      setStatistics(data);
+      const data = await response.json().catch(() => ({}));
+      setStatistics(normalizeStatistics(asObject(data?.data ?? data)));
     } catch (error) {
       console.error('Error fetching statistics:', error);
     }
@@ -100,8 +150,8 @@ export default function KitchenManagement({ embedded = false, onReady }: { embed
         headers: token ? { Authorization: `Bearer ${token}` } : {}
       });
       if (!response.ok) throw new Error('Failed to fetch stations');
-      const data = await response.json();
-      setStations(data.data || data || []);
+      const data = await response.json().catch(() => ({}));
+      setStations(asArray(data?.data ?? data).map(normalizeStation));
       fetchStatistics();
     } catch (error) {
       console.error('Error fetching stations:', error);
@@ -118,8 +168,8 @@ export default function KitchenManagement({ embedded = false, onReady }: { embed
         headers: { Authorization: `Bearer ${token}` }
       });
       if (response.ok) {
-        const data = await response.json();
-        setKdsInstances(data.instances || []);
+        const data = await response.json().catch(() => ({}));
+        setKdsInstances(asArray(data?.instances ?? data).map(normalizeKdsInstance));
       }
     } catch (error) {
       console.error('Error fetching KDS instances:', error);

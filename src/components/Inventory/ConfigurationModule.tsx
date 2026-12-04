@@ -17,6 +17,19 @@ import AttributeManager from '../Admin/MasterData/AttributeManager';
 const inputClass =
   'w-full px-3 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-operations)]';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'configs', 'config']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="block">
@@ -61,8 +74,9 @@ const ConfigurationModule: React.FC = () => {
       const d = await fetchConfig({ propertyId: currentPropertyId || undefined });
       // Merge all config sections into a single settings object
       const merged: Record<string, any> = {};
-      (d || []).forEach((c) => { Object.assign(merged, c.config || {}); });
-      setConfig(d?.[0] || null);
+      asArray(d).forEach((c) => { Object.assign(merged, asObject(asObject(c).config)); });
+      const rows = asArray(d);
+      setConfig(rows.length ? (asObject(rows[0]) as UinvConfig) : null);
       setForm(merged);
     } catch (e: any) {
       setError(e?.message || 'Failed to load configuration');
@@ -77,7 +91,7 @@ const ConfigurationModule: React.FC = () => {
     setSaving(true);
     try {
       const updated = await saveConfig({ propertyId: currentPropertyId || undefined, section: 'general', config: form });
-      setConfig(updated);
+      setConfig(asObject(updated) as UinvConfig);
       addNotification('Configuration saved.', 'success', 'Inventory');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to save configuration', 'error', 'Inventory');
@@ -154,17 +168,17 @@ const ConfigurationModule: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           <AttributeManager
             title="Inventory Categories"
-            items={globalHotelSettings.inventoryCategories || []}
+            items={asArray(globalHotelSettings.inventoryCategories)}
             onUpdate={(items) => submitGlobalSettingsChange('Inventory Categories', `Update inventory categories: ${items.join(', ') || 'none'}`, 'global-setting', { inventoryCategories: items })}
           />
           <AttributeManager
             title="Storage Locations"
-            items={globalHotelSettings.inventoryLocations || []}
+            items={asArray(globalHotelSettings.inventoryLocations)}
             onUpdate={(items) => submitGlobalSettingsChange('Storage Locations', `Update storage locations: ${items.join(', ') || 'none'}`, 'global-setting', { inventoryLocations: items })}
           />
           <AttributeManager
             title="Measurement Units"
-            items={globalHotelSettings.inventoryUnits || []}
+            items={asArray(globalHotelSettings.inventoryUnits)}
             onUpdate={(items) => submitGlobalSettingsChange('Measurement Units', `Update measurement units: ${items.join(', ') || 'none'}`, 'global-setting', { inventoryUnits: items })}
           />
         </div>

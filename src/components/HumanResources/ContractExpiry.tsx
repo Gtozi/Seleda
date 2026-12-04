@@ -32,6 +32,38 @@ interface ContractEmployee {
   phone: string | null;
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'employees', 'contracts']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const nullableText = (v: any): string | null => { const t = toText(v); return t ? t : null; };
+
+const normalizeEmployee = (e: any, i: number): ContractEmployee => {
+  const o = asObject(e);
+  const dept = asObject(o.department);
+  const pos = asObject(o.position);
+  return {
+    id: toText(o.id) || `contract-emp-${i}`,
+    name: toText(o.name ?? o.full_name ?? o.employee_name),
+    department: toText(o.department ?? dept.name ?? o.department_name),
+    position: toText(o.position ?? pos.title ?? o.position_title ?? o.job_title),
+    employment_type: toText(o.employment_type ?? o.employmentType),
+    contract_end_date: toText(o.contract_end_date ?? o.contractEndDate ?? o.end_date),
+    email: nullableText(o.email),
+    phone: nullableText(o.phone ?? o.phone_number),
+  };
+};
+
 function authHeaders(): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -40,10 +72,11 @@ function authHeaders(): Record<string, string> {
 }
 
 function daysUntil(dateStr: string): number {
+  const t = Date.parse(String(dateStr ?? '') + 'T00:00:00');
+  if (Number.isNaN(t)) return 0;
   const now = new Date();
   now.setHours(0, 0, 0, 0);
-  const target = new Date(dateStr + 'T00:00:00');
-  return Math.round((target.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+  return Math.round((t - now.getTime()) / (1000 * 60 * 60 * 24));
 }
 
 const ContractExpiry = () => {
@@ -56,7 +89,10 @@ const ContractExpiry = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/lifecycle/contract-expiry/${currentPropertyId}?days=${daysWindow}`, { headers: authHeaders() });
-      if (res.ok) setEmployees(((await res.json()) as { employees: ContractEmployee[] }).employees || []);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        setEmployees(asArray(asObject(body).employees ?? body).map(normalizeEmployee).filter((e) => e.contract_end_date));
+      }
     } catch { /* non-fatal */ }
   }, [currentPropertyId, daysWindow]);
 

@@ -12,7 +12,7 @@ const API = '/api/rms-portal/distribution-management';
 const formatTimestamp = (ts: string | null | undefined, fallback = '—'): string => {
   if (!ts) return fallback;
   const d = new Date(ts);
-  if (Number.isNaN(d.getTime())) return ts;
+  if (Number.isNaN(d.getTime())) return toText(ts) || fallback;
   const diff = Date.now() - d.getTime();
   if (diff < 0) return d.toLocaleString();
   const minutes = Math.round(diff / 60000);
@@ -27,6 +27,79 @@ type DistChannel = { id: string; code: string; name: string; status: 'connected'
 type ParityIssue = { id: string; channel: string; room_type: string; our_rate: number; channel_rate: number; diff_percent: number; status: 'violation' | 'warning'; active: boolean };
 type DistRule = { id: string; channel: string; room_type: string; allocation: number; restriction: string; active: boolean };
 type SyncSchedule = { id: string; sync_type: string; frequency: string; last_run: string | null; next_run: string | null; active: boolean };
+
+// ── API normalization helpers (malformed/null-safe) ──
+const ARR_KEYS = ['data', 'items', 'records', 'rows', 'results', 'list', 'payload', 'channels', 'parityIssues', 'parity_issues', 'rules', 'syncSchedule', 'sync_schedule', 'rates', 'forecasts', 'competitors', 'segments', 'restrictions', 'recommendations', 'scenarios', 'pickup', 'pace'];
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') for (const k of ARR_KEYS) if (Array.isArray(v[k])) return v[k];
+  return [];
+};
+const asObject = (v: any): Record<string, any> => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const nullableText = (v: any): string | null => { const t = toText(v).trim(); return t === '' ? null : t; };
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const boolVal = (v: any, dflt = false): boolean => (v == null ? dflt : typeof v === 'boolean' ? v : v === 'true' || v === 1 || v === '1');
+const enumVal = (v: any, allowed: readonly string[], dflt: string): string => { const t = toText(v); return (allowed as readonly string[]).includes(t) ? t : dflt; };
+
+const CHANNEL_STATUSES = ['connected', 'disconnected'] as const;
+const PARITY_STATUSES = ['ok', 'violation', 'unknown'] as const;
+const ISSUE_STATUSES = ['violation', 'warning'] as const;
+
+const normalizeChannel = (c: any, i: number): DistChannel => {
+  const o = asObject(c);
+  return {
+    ...o,
+    id: toText(o.id) || `dist-${i}`,
+    code: toText(o.code ?? o.id),
+    name: toText(o.name ?? o.channel ?? o.code),
+    status: enumVal(o.status, CHANNEL_STATUSES, 'disconnected') as DistChannel['status'],
+    last_sync: nullableText(o.last_sync ?? o.lastSync),
+    availability_sync: boolVal(o.availability_sync),
+    rate_sync: boolVal(o.rate_sync),
+    booking_sync: boolVal(o.booking_sync),
+    parity_status: enumVal(o.parity_status, PARITY_STATUSES, 'unknown') as DistChannel['parity_status'],
+    active: boolVal(o.active, true),
+  } as DistChannel;
+};
+const normalizeIssue = (p: any, i: number): ParityIssue => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `parity-${i}`,
+    channel: toText(o.channel ?? o.channel_name),
+    room_type: toText(o.room_type ?? o.roomType),
+    our_rate: num(o.our_rate),
+    channel_rate: num(o.channel_rate),
+    diff_percent: num(o.diff_percent),
+    status: enumVal(o.status, ISSUE_STATUSES, 'warning') as ParityIssue['status'],
+    active: boolVal(o.active, true),
+  } as ParityIssue;
+};
+const normalizeRule = (r: any, i: number): DistRule => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `rule-${i}`,
+    channel: toText(o.channel ?? o.channel_name),
+    room_type: toText(o.room_type ?? o.roomType),
+    allocation: num(o.allocation),
+    restriction: toText(o.restriction ?? o.type) || 'None',
+    active: boolVal(o.active, true),
+  } as DistRule;
+};
+const normalizeSchedule = (s: any, i: number): SyncSchedule => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `sync-${i}`,
+    sync_type: toText(o.sync_type ?? o.type ?? o.name),
+    frequency: toText(o.frequency ?? o.interval),
+    last_run: nullableText(o.last_run ?? o.lastRun),
+    next_run: nullableText(o.next_run ?? o.nextRun),
+    active: boolVal(o.active, true),
+  } as SyncSchedule;
+};
 
 export default function DistributionManagement() {
   const { currentPropertyId } = useERP();
@@ -44,7 +117,7 @@ export default function DistributionManagement() {
     setLoading(true); setError(null);
     try {
       const json = await rmsGet(API, { propertyId: currentPropertyId });
-      setChannels(json.channels || []); setParityIssues(json.parityIssues || []); setRules(json.rules || []); setSyncSchedule(json.syncSchedule || []);
+      setChannels(asArray(json?.channels ?? json).map(normalizeChannel)); setParityIssues(asArray(json?.parityIssues ?? json?.parity_issues ?? json).map(normalizeIssue)); setRules(asArray(json?.rules ?? json).map(normalizeRule)); setSyncSchedule(asArray(json?.syncSchedule ?? json?.sync_schedule ?? json).map(normalizeSchedule));
     } catch (e: any) { setError(e.message || 'Failed to load distribution management'); }
     finally { setLoading(false); }
   }, [currentPropertyId]);

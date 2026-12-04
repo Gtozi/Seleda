@@ -50,6 +50,141 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 type SubTab = 'pulls' | 'par-overrides' | 'procurement' | 'journals' | 'borrows';
 
+// ── API response hardening helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'pulls', 'overrides', 'journals', 'borrows', 'lowStockItems', 'entries', 'lines', 'stores', 'stock', 'balances']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+    for (const k of Object.keys(v)) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+const fmtDate = (v: any): string => {
+  if (!v) return '';
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? '' : d.toLocaleDateString();
+};
+const fmtDateTime = (v: any): string => {
+  if (!v) return '';
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? '' : d.toLocaleString();
+};
+
+const normalizeStoreRef = (s: any): UinvStore => {
+  const o = asObject(s);
+  return { ...o, id: toText(o.id), store_name: toText(o.store_name), store_code: toText(o.store_code), store_type: toText(o.store_type), parent_store_id: nullableText(o.parent_store_id), temperature_zone: nullableText(o.temperature_zone) } as UinvStore;
+};
+const normalizeItemRef = (it: any): UinvItem => {
+  const o = asObject(it);
+  return { ...o, id: toText(o.id), item_name: toText(o.item_name), item_code: toText(o.item_code), last_cost: num(o.last_cost) } as UinvItem;
+};
+const normalizePull = (p: any, i: number): ReplenishmentPull => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `pull-${i}`,
+    pull_number: toText(o.pull_number),
+    dept_store_id: toText(o.dept_store_id),
+    source_store_id: toText(o.source_store_id),
+    item_id: toText(o.item_id),
+    quantity_requested: num(o.quantity_requested),
+    quantity_shipped: num(o.quantity_shipped),
+    trigger_type: toText(o.trigger_type) || 'Manual',
+    status: toText(o.status) || 'Pending',
+    dept_store: o.dept_store ? normalizeStoreRef(o.dept_store) : undefined,
+    source_store: o.source_store ? normalizeStoreRef(o.source_store) : undefined,
+    item: o.item ? normalizeItemRef(o.item) : undefined,
+  } as ReplenishmentPull;
+};
+const normalizeParOverride = (p: any, i: number): ManualParOverride => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `override-${i}`,
+    store_id: toText(o.store_id),
+    item_id: toText(o.item_id),
+    manual_par_level: num(o.manual_par_level),
+    manual_replenish_min: o.manual_replenish_min == null ? null : num(o.manual_replenish_min),
+    manual_replenish_max: o.manual_replenish_max == null ? null : num(o.manual_replenish_max),
+    reason: nullableText(o.reason),
+    effective_until: nullableText(o.effective_until),
+    is_active: o.is_active == null ? true : (o.is_active === true || o.is_active === 'true' || o.is_active === 1 || o.is_active === '1'),
+    item: o.item ? normalizeItemRef(o.item) : undefined,
+    store: o.store ? normalizeStoreRef(o.store) : undefined,
+  } as ManualParOverride;
+};
+const normalizePreview = (p: any, i: number): ProcurementTriggerPreview => {
+  const o = asObject(p);
+  return {
+    ...o,
+    balanceId: toText(o.balanceId ?? o.balance_id) || `preview-${i}`,
+    itemId: toText(o.itemId ?? o.item_id),
+    itemName: toText(o.itemName ?? o.item_name),
+    itemCode: toText(o.itemCode ?? o.item_code),
+    category: toText(o.category),
+    onHand: num(o.onHand ?? o.on_hand),
+    reorderPoint: num(o.reorderPoint ?? o.reorder_point),
+    maxStock: num(o.maxStock ?? o.max_stock),
+    lastCost: num(o.lastCost ?? o.last_cost),
+    suggestedOrderQty: num(o.suggestedOrderQty ?? o.suggested_order_qty),
+    estimatedValue: num(o.estimatedValue ?? o.estimated_value),
+  } as ProcurementTriggerPreview;
+};
+const normalizeJournal = (j: any, i: number): JournalPostingLogEntry => {
+  const o = asObject(j);
+  return {
+    ...o,
+    id: toText(o.id) || `journal-${i}`,
+    source_entity: toText(o.source_entity),
+    source_id: toText(o.source_id),
+    journal_id: toText(o.journal_id),
+    posting_type: toText(o.posting_type) || 'Other',
+    amount: num(o.amount),
+    posted_at: toText(o.posted_at),
+  } as JournalPostingLogEntry;
+};
+const normalizeBorrow = (b: any, i: number): DeptBorrow => {
+  const o = asObject(b);
+  return {
+    ...o,
+    id: toText(o.id) || `borrow-${i}`,
+    borrow_number: toText(o.borrow_number),
+    borrowing_store_id: toText(o.borrowing_store_id),
+    lending_store_id: toText(o.lending_store_id),
+    item_id: toText(o.item_id),
+    quantity_borrowed: num(o.quantity_borrowed),
+    quantity_returned: num(o.quantity_returned),
+    expected_return_date: nullableText(o.expected_return_date),
+    status: toText(o.status) || 'Requested',
+    purpose: nullableText(o.purpose),
+  } as DeptBorrow;
+};
+const normalizeEffectivePar = (p: any): EffectiveParResult => {
+  const o = asObject(p);
+  return {
+    ...o,
+    par_level: num(o.par_level),
+    replenish_min: num(o.replenish_min),
+    replenish_max: num(o.replenish_max),
+    source: (['manual', 'dynamic', 'standard'] as const).includes(o.source) ? o.source : 'standard',
+  } as EffectiveParResult;
+};
+
 const SUB_TABS: { key: SubTab; label: string; icon: React.ElementType }[] = [
   { key: 'pulls', label: 'Replenishment Pulls', icon: TrendingUp },
   { key: 'par-overrides', label: 'Manual Par Overrides', icon: Zap },
@@ -85,9 +220,9 @@ const PullsTab: React.FC<{
         deptStoreId: deptStoreFilter || undefined,
         status: statusFilter !== 'All' ? statusFilter : undefined,
       });
-      setRecords(data || []);
+      setRecords(asArray(data).map(normalizePull));
     } catch (e: any) {
-      setError(e.message);
+      setError(toText(e?.message) || 'Failed to load');
     } finally {
       setLoading(false);
     }
@@ -99,10 +234,10 @@ const PullsTab: React.FC<{
     if (!deptStoreFilter) { notify('Select a department store first', 'error'); return; }
     setGenerating(true);
     try {
-      const result = await generateReplenishmentPulls(deptStoreFilter, propertyId || undefined);
-      notify(`Generated ${result?.created || 0} pull(s)`, 'success');
+      const result = asObject(await generateReplenishmentPulls(deptStoreFilter, propertyId || undefined));
+      notify(`Generated ${num(result?.created)} pull(s)`, 'success');
       load();
-    } catch (e: any) { notify(e.message, 'error'); }
+    } catch (e: any) { notify(toText(e?.message) || 'Request failed', 'error'); }
     finally { setGenerating(false); }
   };
 
@@ -114,7 +249,7 @@ const PullsTab: React.FC<{
       else if (action === 'convert') { await convertPullToTransfer(id); notify('Converted to transfer', 'success'); }
       else if (action === 'delete') { await deleteReplenishmentPull(id); notify('Pull deleted', 'success'); }
       load();
-    } catch (e: any) { notify(e.message, 'error'); }
+    } catch (e: any) { notify(toText(e?.message) || 'Request failed', 'error'); }
     finally { setActingId(null); }
   };
 
@@ -209,7 +344,7 @@ const ParOverridesTab: React.FC<{
     setError(null);
     try {
       const data = await fetchManualParOverrides({ propertyId: propertyId || undefined, activeOnly: 'true' });
-      setRecords(data || []);
+      setRecords(asArray(data).map(normalizeParOverride));
     } catch (e: any) { setError(e.message); }
     finally { setLoading(false); }
   }, [propertyId]);
@@ -234,7 +369,7 @@ const ParOverridesTab: React.FC<{
       setShowForm(false);
       setForm({ store_id: '', item_id: '', manual_par_level: 0, manual_replenish_min: '', manual_replenish_max: '', reason: '', effective_until: '' });
       load();
-    } catch (e: any) { notify(e.message, 'error'); }
+    } catch (e: any) { notify(toText(e?.message) || 'Request failed', 'error'); }
     finally { setSubmitting(false); }
   };
 
@@ -244,7 +379,7 @@ const ParOverridesTab: React.FC<{
       if (action === 'deactivate') { await deactivateManualParOverride(id); notify('Override deactivated', 'success'); }
       else if (action === 'delete') { await deleteManualParOverride(id); notify('Override deleted', 'success'); }
       load();
-    } catch (e: any) { notify(e.message, 'error'); }
+    } catch (e: any) { notify(toText(e?.message) || 'Request failed', 'error'); }
     finally { setActingId(null); }
   };
 
@@ -252,8 +387,8 @@ const ParOverridesTab: React.FC<{
     if (!parLookup.itemId || !parLookup.storeId) { notify('Select item and store', 'error'); return; }
     try {
       const result = await resolveEffectivePar(parLookup.itemId, parLookup.storeId);
-      setEffectivePar(result);
-    } catch (e: any) { notify(e.message, 'error'); }
+      setEffectivePar(result ? normalizeEffectivePar(result) : null);
+    } catch (e: any) { notify(toText(e?.message) || 'Request failed', 'error'); }
   };
 
   const itemName = (id: string) => items.find(i => i.id === id)?.item_name || id;
@@ -266,7 +401,7 @@ const ParOverridesTab: React.FC<{
     { key: 'min', header: 'Min', align: 'right', render: r => <span className="text-sm">{r.manual_replenish_min ?? '-'}</span> },
     { key: 'max', header: 'Max', align: 'right', render: r => <span className="text-sm">{r.manual_replenish_max ?? '-'}</span> },
     { key: 'reason', header: 'Reason', render: r => <span className="text-sm text-slate-500">{r.reason || '-'}</span> },
-    { key: 'until', header: 'Effective Until', render: r => <span className="text-sm">{r.effective_until ? new Date(r.effective_until).toLocaleDateString() : 'No expiry'}</span> },
+    { key: 'until', header: 'Effective Until', render: r => <span className="text-sm">{r.effective_until ? fmtDate(r.effective_until) || '—' : 'No expiry'}</span> },
     { key: 'status', header: 'Status', render: r => <Badge tone={r.is_active ? 'success' : 'neutral'}>{r.is_active ? 'Active' : 'Inactive'}</Badge> },
     { key: 'actions', header: 'Actions', align: 'right', render: r => (
       <div className="flex gap-1 justify-end">
@@ -353,7 +488,7 @@ const ProcurementTab: React.FC<{
     setError(null);
     try {
       const data = await previewProcurementTrigger(propertyId || undefined);
-      setPreview(data || []);
+      setPreview(asArray(data).map(normalizePreview));
     } catch (e: any) { setError(e.message); }
     finally { setLoading(false); }
   }, [propertyId]);
@@ -364,14 +499,14 @@ const ProcurementTab: React.FC<{
     if (!propertyId) { notify('Property ID is required', 'error'); return; }
     setGenerating(true);
     try {
-      const result = await generateProcurementRequisitions(propertyId);
-      notify(`Generated ${result?.count || 0} requisition(s)`, 'success');
+      const result = asObject(await generateProcurementRequisitions(propertyId));
+      notify(`Generated ${num(result?.count)} requisition(s)`, 'success');
       load();
-    } catch (e: any) { notify(e.message, 'error'); }
+    } catch (e: any) { notify(toText(e?.message) || 'Request failed', 'error'); }
     finally { setGenerating(false); }
   };
 
-  const totalEst = preview.reduce((sum, p) => sum + Number(p.estimatedValue || 0), 0);
+  const totalEst = preview.reduce((sum, p) => sum + num(p.estimatedValue), 0);
 
   const columns: InventoryColumn<ProcurementTriggerPreview>[] = [
     { key: 'item', header: 'Item', render: r => <span className="text-sm font-medium">{r.itemName}</span> },
@@ -379,8 +514,8 @@ const ProcurementTab: React.FC<{
     { key: 'on_hand', header: 'On Hand', align: 'right', render: r => <span className="text-sm text-red-600 font-semibold">{r.onHand}</span> },
     { key: 'reorder', header: 'Reorder Point', align: 'right', render: r => <span className="text-sm">{r.reorderPoint}</span> },
     { key: 'suggested', header: 'Suggested Qty', align: 'right', render: r => <span className="text-sm font-bold">{r.suggestedOrderQty}</span> },
-    { key: 'unit_cost', header: 'Unit Cost', align: 'right', render: r => <span className="text-sm">{Number(r.lastCost).toFixed(2)}</span> },
-    { key: 'est_value', header: 'Est. Value', align: 'right', render: r => <span className="text-sm font-semibold">{Number(r.estimatedValue).toFixed(2)}</span> },
+    { key: 'unit_cost', header: 'Unit Cost', align: 'right', render: r => <span className="text-sm">{num(r.lastCost).toFixed(2)}</span> },
+    { key: 'est_value', header: 'Est. Value', align: 'right', render: r => <span className="text-sm font-semibold">{num(r.estimatedValue).toFixed(2)}</span> },
   ];
 
   return (
@@ -407,7 +542,7 @@ const ProcurementTab: React.FC<{
       <InventoryTable
         columns={columns}
         rows={preview}
-        rowKey={r => r.item_id}
+        rowKey={r => r.itemId || r.balanceId}
         loading={loading}
         error={error}
         onRetry={load}
@@ -435,7 +570,7 @@ const JournalsTab: React.FC<{
     setError(null);
     try {
       const data = await fetchJournalPostingLog({ postingType: typeFilter || undefined });
-      setRecords(data || []);
+      setRecords(asArray(data).map(normalizeJournal));
     } catch (e: any) { setError(e.message); }
     finally { setLoading(false); }
   }, [typeFilter]);
@@ -445,22 +580,22 @@ const JournalsTab: React.FC<{
   const handleBatchPost = async () => {
     setBatchPosting(true);
     try {
-      const result = await batchPostWasteJournals();
-      notify(`Posted ${result?.posted || 0} waste journal(s)`, 'success');
+      const result = asObject(await batchPostWasteJournals());
+      notify(`Posted ${num(result?.posted)} waste journal(s)`, 'success');
       load();
-    } catch (e: any) { notify(e.message, 'error'); }
+    } catch (e: any) { notify(toText(e?.message) || 'Request failed', 'error'); }
     finally { setBatchPosting(false); }
   };
 
-  const totalAmount = records.reduce((sum, r) => sum + Number(r.amount || 0), 0);
+  const totalAmount = records.reduce((sum, r) => sum + num(r.amount), 0);
 
   const columns: InventoryColumn<JournalPostingLogEntry>[] = [
     { key: 'source', header: 'Source Entity', render: r => <span className="text-sm font-mono">{r.source_entity}</span> },
     { key: 'source_id', header: 'Source ID', render: r => <span className="text-xs font-mono text-slate-500">{r.source_id}</span> },
     { key: 'journal_id', header: 'Journal ID', render: r => <span className="text-xs font-mono text-slate-500">{r.journal_id}</span> },
     { key: 'type', header: 'Posting Type', render: r => <Badge tone="info">{r.posting_type}</Badge> },
-    { key: 'amount', header: 'Amount', align: 'right', render: r => <span className="text-sm font-semibold">{Number(r.amount).toFixed(2)}</span> },
-    { key: 'posted_at', header: 'Posted At', render: r => <span className="text-sm">{new Date(r.posted_at).toLocaleString()}</span> },
+    { key: 'amount', header: 'Amount', align: 'right', render: r => <span className="text-sm font-semibold">{num(r.amount).toFixed(2)}</span> },
+    { key: 'posted_at', header: 'Posted At', render: r => <span className="text-sm">{fmtDateTime(r.posted_at) || '—'}</span> },
   ];
 
   return (
@@ -518,7 +653,7 @@ const BorrowsTab: React.FC<{
         propertyId: propertyId || undefined,
         status: statusFilter !== 'All' ? statusFilter : undefined,
       });
-      setRecords(data || []);
+      setRecords(asArray(data).map(normalizeBorrow));
     } catch (e: any) { setError(e.message); }
     finally { setLoading(false); }
   }, [propertyId, statusFilter]);
@@ -545,7 +680,7 @@ const BorrowsTab: React.FC<{
       setShowForm(false);
       setForm({ borrowing_store_id: '', lending_store_id: '', item_id: '', quantity_borrowed: 0, expected_return_date: '', purpose: '' });
       load();
-    } catch (e: any) { notify(e.message, 'error'); }
+    } catch (e: any) { notify(toText(e?.message) || 'Request failed', 'error'); }
     finally { setSubmitting(false); }
   };
 
@@ -559,7 +694,7 @@ const BorrowsTab: React.FC<{
       else if (action === 'cancel') { await cancelDeptBorrow(id); notify('Borrow cancelled', 'success'); }
       else if (action === 'delete') { await deleteDeptBorrow(id); notify('Borrow deleted', 'success'); }
       load();
-    } catch (e: any) { notify(e.message, 'error'); }
+    } catch (e: any) { notify(toText(e?.message) || 'Request failed', 'error'); }
     finally { setActingId(null); }
   };
 
@@ -572,7 +707,7 @@ const BorrowsTab: React.FC<{
       setReturnModal(null);
       setReturnQty(0);
       load();
-    } catch (e: any) { notify(e.message, 'error'); }
+    } catch (e: any) { notify(toText(e?.message) || 'Request failed', 'error'); }
     finally { setActingId(null); }
   };
 
@@ -586,7 +721,7 @@ const BorrowsTab: React.FC<{
     { key: 'lending', header: 'Lending', render: r => <span className="text-sm">{storeName(r.lending_store_id)}</span> },
     { key: 'qty', header: 'Qty', align: 'right', render: r => <span className="text-sm font-semibold">{r.quantity_borrowed}</span> },
     { key: 'returned', header: 'Returned', align: 'right', render: r => <span className="text-sm">{r.quantity_returned}/{r.quantity_borrowed}</span> },
-    { key: 'due', header: 'Due Date', render: r => <span className="text-sm">{r.expected_return_date ? new Date(r.expected_return_date).toLocaleDateString() : '-'}</span> },
+    { key: 'due', header: 'Due Date', render: r => <span className="text-sm">{r.expected_return_date ? fmtDate(r.expected_return_date) || '—' : '-'}</span> },
     { key: 'status', header: 'Status', render: r => {
       const tone = r.status === 'Requested' ? 'warning' : r.status === 'Approved' ? 'info' :
         r.status === 'Dispatched' ? 'info' : r.status === 'Received' ? 'success' :
@@ -681,8 +816,8 @@ const OperationalEnhancementsModule: React.FC<{ initialTab?: string }> = ({ init
     (async () => {
       try {
         const [s, i] = await Promise.all([fetchStores(), fetchItems()]);
-        setStores(s || []);
-        setItems(i || []);
+        setStores(asArray(s).map(normalizeStoreRef));
+        setItems(asArray(i).map(normalizeItemRef));
       } catch (e) {
         // non-critical — tabs will show raw IDs
       }

@@ -31,6 +31,67 @@ interface RoomTypeManagerProps {
   onUpdate: (roomTypes: RoomTypeData[]) => void;
 }
 
+// ── Data hardening helpers ──────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'roomTypes', 'room_types', 'types']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, d = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : d;
+};
+
+const toTextArray = (v: any): string[] =>
+  asArray(v).map(toText).filter(s => s.length > 0);
+
+const normalizeRoomType = (rt: any, i: number): RoomTypeData => {
+  const o = asObject(rt);
+  return {
+    ...o,
+    id: toText(o.id) || `rt-${i}`,
+    name: toText(o.name ?? o.room_type_name ?? o.title),
+    description: toText(o.description),
+    basePrice: num(o.basePrice ?? o.base_price ?? o.price, 0),
+    maxOccupancy: num(o.maxOccupancy ?? o.max_occupancy ?? o.occupancy, 0),
+    bedConfiguration: toText(o.bedConfiguration ?? o.bed_configuration ?? o.bedType),
+    roomSizeSqm: num(o.roomSizeSqm ?? o.room_size_sqm ?? o.size_sqm, 0),
+    amenities: toTextArray(o.amenities),
+    imageUrl1: toText(o.imageUrl1 ?? o.image_url_1 ?? o.image ?? o.imageUrl),
+    imageUrl2: toText(o.imageUrl2 ?? o.image_url_2) || undefined,
+    imageUrl3: toText(o.imageUrl3 ?? o.image_url_3) || undefined,
+    isActive: o.isActive !== false && o.isActive !== 'false' && o.is_active !== false && o.is_active !== 'false',
+    displayOrder: num(o.displayOrder ?? o.display_order, i),
+    createdAt: toText(o.createdAt ?? o.created_at) || undefined,
+    updatedAt: toText(o.updatedAt ?? o.updated_at) || undefined,
+  } as RoomTypeData;
+};
+
+const normalizeForm = (rt: RoomTypeData | null): Partial<RoomTypeData> => ({
+  name: toText(rt?.name),
+  description: toText(rt?.description),
+  basePrice: num(rt?.basePrice, 100) || 100,
+  maxOccupancy: num(rt?.maxOccupancy, 2) || 2,
+  bedConfiguration: toText(rt?.bedConfiguration) || '1 King Bed',
+  roomSizeSqm: num(rt?.roomSizeSqm, 28) || 28,
+  amenities: toTextArray(rt?.amenities),
+  imageUrl1: toText(rt?.imageUrl1),
+  imageUrl2: toText(rt?.imageUrl2) || '',
+  imageUrl3: toText(rt?.imageUrl3) || '',
+  isActive: rt?.isActive !== false,
+  displayOrder: num(rt?.displayOrder, 0),
+});
+
 // --------------- ROOM TYPE MODAL ---------------
 interface RoomTypeModalProps {
   roomType: RoomTypeData | null;
@@ -39,20 +100,7 @@ interface RoomTypeModalProps {
 }
 
 function RoomTypeModal({ roomType, onSave, onClose }: RoomTypeModalProps) {
-  const [form, setForm] = useState<Partial<RoomTypeData>>(roomType || {
-    name: '',
-    description: '',
-    basePrice: 100,
-    maxOccupancy: 2,
-    bedConfiguration: '1 King Bed',
-    roomSizeSqm: 28,
-    amenities: [],
-    imageUrl1: '',
-    imageUrl2: '',
-    imageUrl3: '',
-    isActive: true,
-    displayOrder: 0
-  });
+  const [form, setForm] = useState<Partial<RoomTypeData>>(() => normalizeForm(roomType));
   const [amenityInput, setAmenityInput] = useState('');
   const fileInputRefs = [useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null)];
 
@@ -67,15 +115,17 @@ function RoomTypeModal({ roomType, onSave, onClose }: RoomTypeModalProps) {
     reader.readAsDataURL(file);
   };
 
+  const formAmenities = toTextArray(form.amenities);
+
   const handleAddAmenity = () => {
-    if (amenityInput.trim() && !form.amenities?.includes(amenityInput.trim())) {
-      setForm({ ...form, amenities: [...(form.amenities || []), amenityInput.trim()] });
+    if (amenityInput.trim() && !formAmenities.includes(amenityInput.trim())) {
+      setForm({ ...form, amenities: [...formAmenities, amenityInput.trim()] });
       setAmenityInput('');
     }
   };
 
   const handleRemoveAmenity = (amenity: string) => {
-    setForm({ ...form, amenities: form.amenities?.filter(a => a !== amenity) || [] });
+    setForm({ ...form, amenities: formAmenities.filter(a => a !== amenity) });
   };
 
   return (
@@ -187,7 +237,7 @@ function RoomTypeModal({ roomType, onSave, onClose }: RoomTypeModalProps) {
               </button>
             </div>
             <div className="flex flex-wrap gap-2">
-              {form.amenities?.map((amenity, idx) => (
+              {formAmenities.map((amenity, idx) => (
                 <div key={idx} className="px-3 py-1.5 bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-100 dark:border-indigo-800 rounded-lg text-[10px] font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-2">
                   {amenity}
                   <button 
@@ -207,7 +257,7 @@ function RoomTypeModal({ roomType, onSave, onClose }: RoomTypeModalProps) {
               {[0, 1, 2].map((index) => {
                 const keys = ['imageUrl1', 'imageUrl2', 'imageUrl3'] as const;
                 const labels = ['Primary Image', 'Secondary Image', 'Tertiary Image'];
-                const imageUrl = form[keys[index]];
+                const imageUrl = toText(form[keys[index]]);
                 return (
                   <div key={index} className="space-y-1.5">
                     <label className="text-[8px] text-slate-400">{labels[index]}</label>
@@ -253,15 +303,17 @@ export default function RoomTypeManager({ roomTypes, onUpdate }: RoomTypeManager
   const [editingRoomType, setEditingRoomType] = useState<RoomTypeData | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
 
-  const filteredRoomTypes = roomTypes.filter(rt => 
-    rt.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    rt.description.toLowerCase().includes(searchQuery.toLowerCase())
+  const safeRoomTypes = asArray(roomTypes).map(normalizeRoomType);
+  const q = searchQuery.toLowerCase();
+  const filteredRoomTypes = safeRoomTypes.filter(rt =>
+    toText(rt.name).toLowerCase().includes(q) ||
+    toText(rt.description).toLowerCase().includes(q)
   );
 
   const handleSave = (roomTypeData: Partial<RoomTypeData>) => {
     if (editingRoomType) {
-      const updated = roomTypes.map(rt => 
-        rt.id === editingRoomType.id 
+      const updated = safeRoomTypes.map(rt =>
+        rt.id === editingRoomType.id
           ? { ...rt, ...roomTypeData, updatedAt: new Date().toISOString() }
           : rt
       );
@@ -270,28 +322,28 @@ export default function RoomTypeManager({ roomTypes, onUpdate }: RoomTypeManager
     } else {
       const newRoomType: RoomTypeData = {
         id: `rt_${Date.now()}`,
-        name: roomTypeData.name || '',
-        description: roomTypeData.description || '',
-        basePrice: roomTypeData.basePrice || 100,
-        maxOccupancy: roomTypeData.maxOccupancy || 2,
-        bedConfiguration: roomTypeData.bedConfiguration || '1 King Bed',
-        roomSizeSqm: roomTypeData.roomSizeSqm || 28,
-        amenities: roomTypeData.amenities || [],
-        imageUrl1: roomTypeData.imageUrl1 || '',
-        imageUrl2: roomTypeData.imageUrl2 || '',
-        imageUrl3: roomTypeData.imageUrl3 || '',
+        name: toText(roomTypeData.name),
+        description: toText(roomTypeData.description),
+        basePrice: num(roomTypeData.basePrice, 100) || 100,
+        maxOccupancy: num(roomTypeData.maxOccupancy, 2) || 2,
+        bedConfiguration: toText(roomTypeData.bedConfiguration) || '1 King Bed',
+        roomSizeSqm: num(roomTypeData.roomSizeSqm, 28) || 28,
+        amenities: toTextArray(roomTypeData.amenities),
+        imageUrl1: toText(roomTypeData.imageUrl1),
+        imageUrl2: toText(roomTypeData.imageUrl2) || undefined,
+        imageUrl3: toText(roomTypeData.imageUrl3) || undefined,
         isActive: true,
-        displayOrder: roomTypes.length + 1,
+        displayOrder: safeRoomTypes.length + 1,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
       };
-      onUpdate([...roomTypes, newRoomType]);
+      onUpdate([...safeRoomTypes, newRoomType]);
     }
     setShowAddModal(false);
   };
 
   const handleDelete = (id: string) => {
-    const updated = roomTypes.filter(rt => rt.id !== id);
+    const updated = safeRoomTypes.filter(rt => rt.id !== id);
     onUpdate(updated);
   };
 
@@ -300,7 +352,7 @@ export default function RoomTypeManager({ roomTypes, onUpdate }: RoomTypeManager
       <div className="flex items-center justify-between">
         <h4 className="text-[10px] font-mono font-bold uppercase text-slate-700 dark:text-slate-300 tracking-widest">Room Types</h4>
         <div className="flex items-center gap-2">
-          <span className="text-[9px] font-bold text-slate-400 bg-slate-200 dark:bg-slate-800 px-2 py-0.5 rounded-full">{roomTypes.length}</span>
+          <span className="text-[9px] font-bold text-slate-400 bg-slate-200 dark:bg-slate-800 px-2 py-0.5 rounded-full">{safeRoomTypes.length}</span>
           <button 
             onClick={() => setShowAddModal(true)}
             className="w-8 h-8 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg flex items-center justify-center transition-colors"

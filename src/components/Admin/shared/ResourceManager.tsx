@@ -3,6 +3,7 @@ import { Plus, Pencil, Trash2, Search, X, Loader2, AlertTriangle, RefreshCw, Shi
 import StatCard from '../../FrontOffice/StatCard';
 import { PageHeader, SectionCard, Badge } from '../../FrontOffice/ui';
 import { button } from '../../FrontOffice/brandTheme';
+import { asArray, asObject, toText } from './apiSafety';
 
 export type FieldType = 'text' | 'number' | 'textarea' | 'select' | 'boolean' | 'list' | 'date' | 'json' | 'password';
 
@@ -72,7 +73,10 @@ const toForm = (fields: ResourceField[], item?: any) => {
     if (fd.type === 'list') f[fd.key] = Array.isArray(v) ? v.join(', ') : '';
     else if (fd.type === 'json') f[fd.key] = v === undefined || v === null ? '[]' : JSON.stringify(v, null, 2);
     else if (fd.type === 'boolean') f[fd.key] = !!v;
-    else f[fd.key] = v ?? (fd.type === 'select' && fd.options?.[0] ? fd.options[0].value : '');
+    else {
+      const vv = v ?? (fd.type === 'select' && fd.options?.[0] ? fd.options[0].value : '');
+      f[fd.key] = vv !== null && typeof vv === 'object' ? JSON.stringify(vv) : vv;
+    }
   }
   return f;
 };
@@ -143,10 +147,13 @@ export function ResourceManager({ title, description, resource, fields, itemLabe
       fetch(url!, { headers: adminAuthHeaders() })
         .then(r => (r.ok ? r.json() : {}))
         .then(j => {
-          const arr: any[] = j.items || j.outlets || j.data || (Array.isArray(j) ? j : []);
+          const arr = asArray(asObject(j)[listKey] ?? j);
           setDynamicOptions(m => ({
             ...m,
-            [key]: arr.map(r => ({ value: String(r.id ?? r.value ?? ''), label: String(r.name ?? r.label ?? r.code ?? r.id ?? '') })),
+            [key]: arr.map(raw => {
+              const r = asObject(raw);
+              return { value: toText(r.id ?? r.value), label: toText(r.name ?? r.label ?? r.code ?? r.id ?? r.value) };
+            }).filter(o => o.value !== ''),
           }));
         })
         .catch(() => {});
@@ -164,8 +171,12 @@ export function ResourceManager({ title, description, resource, fields, itemLabe
     try {
       const res = await fetch(base, { headers: adminAuthHeaders() });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || `Request failed (${res.status})`);
-      setItems((json[listKey] || []).map(camelKeys));
+      if (!res.ok) throw new Error(toText(asObject(json).error) || `Request failed (${res.status})`);
+      setItems(asArray(asObject(json)[listKey] ?? json).map((row, i) => {
+        const o = camelKeys(asObject(row));
+        if (o.id === undefined || o.id === null || o.id === '') o.id = `row-${i}`;
+        return o;
+      }));
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -198,7 +209,7 @@ export function ResourceManager({ title, description, resource, fields, itemLabe
       const isNew = editing === 'new';
       const res = await fetch(isNew ? base : `${base}/${editing.id}`, { method: isNew ? 'POST' : 'PATCH', headers: adminAuthHeaders(), body: JSON.stringify(body) });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || `Save failed (${res.status})`);
+      if (!res.ok) throw new Error(toText(asObject(json).error) || `Save failed (${res.status})`);
       setEditing(null);
       await load();
     } catch (e: any) {
@@ -211,13 +222,13 @@ export function ResourceManager({ title, description, resource, fields, itemLabe
   const remove = async (item: any) => {
     if (!window.confirm(`Delete this ${itemLabel}? This cannot be undone.`)) return;
     const res = await fetch(`${base}/${item.id}`, { method: 'DELETE', headers: adminAuthHeaders() });
-    if (!res.ok) setError((await res.json().catch(() => ({}))).error || 'Delete failed');
+    if (!res.ok) setError(toText(asObject(await res.json().catch(() => ({}))).error) || 'Delete failed');
     else await load();
   };
 
   const toggle = async (item: any, key: string) => {
     const res = await fetch(`${base}/${item.id}`, { method: 'PATCH', headers: adminAuthHeaders(), body: JSON.stringify({ [snakeBody ? key.replace(/[A-Z]/g, l => `_${l.toLowerCase()}`) : key]: !item[key] }) });
-    if (!res.ok) setError((await res.json().catch(() => ({}))).error || 'Update failed');
+    if (!res.ok) setError(toText(asObject(await res.json().catch(() => ({}))).error) || 'Update failed');
     else await load();
   };
 

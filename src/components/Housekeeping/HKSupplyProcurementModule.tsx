@@ -103,6 +103,138 @@ interface SupplierRequirement {
   last_order_date: string | null;
 }
 
+// ── Response normalization helpers ─────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'forecasts', 'requisitions', 'suppliers', 'requirements']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const REQ_PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const;
+const REQ_STATUSES = ['draft', 'submitted', 'approved', 'rejected', 'processing'] as const;
+const SUPPLIER_STATUSES = ['active', 'inactive', 'on-hold'] as const;
+
+const normalizeForecast = (f: any, i: number): ForecastDemand => {
+  const o = asObject(f);
+  return {
+    ...o,
+    id: toText(o.id) || `forecast-${i}`,
+    period: toText(o.period ?? o.last_restock ?? o.date),
+    outlet_id: toText(o.outlet_id ?? o.location ?? o.outlet),
+    menu_item_id: toText(o.menu_item_id ?? o.item_name ?? o.item),
+    predicted_quantity: num(o.predicted_quantity ?? o.reorder_qty ?? o.quantity),
+    unit: toText(o.unit ?? o.unit_of_measure) || 'pcs',
+    confidence: num(o.confidence),
+    created_at: toText(o.created_at),
+    fb_outlet_stock: num(o.fb_outlet_stock),
+    main_store_stock: num(o.main_store_stock),
+    total_available: num(o.total_available),
+    shortage: num(o.shortage),
+    requisition_id: nullableText(o.requisition_id),
+    requisition_status: nullableText(o.requisition_status),
+    supplier_order_id: nullableText(o.supplier_order_id),
+    supplier_order_status: nullableText(o.supplier_order_status),
+  } as ForecastDemand;
+};
+
+const normalizeRequisitionItem = (it: any, i: number): RequisitionItem => {
+  const o = asObject(it);
+  return {
+    ...o,
+    id: toText(o.id) || `req-item-${i}`,
+    item_name: toText(o.item_name ?? o.name ?? o.item),
+    category: toText(o.category),
+    requested_quantity: num(o.requested_quantity ?? o.quantity),
+    unit: toText(o.unit ?? o.unit_of_measure) || 'pcs',
+    estimated_unit_cost: num(o.estimated_unit_cost ?? o.unit_cost),
+    estimated_total: num(o.estimated_total ?? o.total),
+    required_by: toText(o.required_by ?? o.requiredBy ?? o.required_date),
+    reason: toText(o.reason ?? o.notes),
+  } as RequisitionItem;
+};
+
+const normalizeRequisition = (r: any, i: number): PurchaseRequisition => {
+  const o = asObject(r);
+  const raw = asObject(o.requisition ?? o.purchase_requisition ?? o);
+  const src = Object.keys(raw).length > 0 ? raw : o;
+  const priority = toText(src.priority).toLowerCase();
+  const status = toText(src.status).toLowerCase();
+  return {
+    ...src,
+    id: toText(src.id ?? src.requisition_id) || `req-${i}`,
+    requisition_number: toText(src.requisition_number ?? src.po_number ?? src.number) || `REQ-${i + 1}`,
+    requested_by: toText(src.requested_by ?? src.requester ?? src.created_by),
+    request_date: toText(src.request_date ?? src.created_at ?? src.date),
+    department: toText(src.department) || 'Housekeeping',
+    priority: (REQ_PRIORITIES as readonly string[]).includes(priority) ? (priority as PurchaseRequisition['priority']) : 'medium',
+    status: (REQ_STATUSES as readonly string[]).includes(status) ? (status as PurchaseRequisition['status']) : 'draft',
+    po_status: nullableText(src.po_status ?? src.purchase_order_status),
+    items: asArray(src.items ?? src.requisition_items ?? src.lines).map(normalizeRequisitionItem),
+    total_cost: num(src.total_cost ?? src.total ?? src.estimated_total),
+    notes: toText(src.notes ?? src.description),
+    supplier_order_id: nullableText(src.supplier_order_id),
+    supplier_order_number: nullableText(src.supplier_order_number),
+    supplier_order_status: nullableText(src.supplier_order_status),
+    supplier_name: nullableText(src.supplier_name),
+  } as PurchaseRequisition;
+};
+
+const normalizeSupplier = (s: any, i: number): SupplierRequirement => {
+  const o = asObject(s);
+  const status = toText(o.status).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id ?? o.requirement_id) || `supplier-${i}`,
+    supplier_id: toText(o.supplier_id ?? o.code ?? o.supplier_code),
+    supplier_name: toText(o.supplier_name ?? o.name ?? o.supplier),
+    category: toText(o.category),
+    item_name: toText(o.item_name ?? o.item ?? o.name),
+    minimum_order_qty: num(o.minimum_order_qty ?? o.min_order_qty ?? o.moq),
+    unit: toText(o.unit ?? o.unit_of_measure) || 'pcs',
+    lead_time_days: num(o.lead_time_days ?? o.lead_time),
+    payment_terms: toText(o.payment_terms),
+    status: (SUPPLIER_STATUSES as readonly string[]).includes(status) ? (status as SupplierRequirement['status']) : 'active',
+    last_order_date: o.last_order_date == null ? null : toText(o.last_order_date),
+  } as SupplierRequirement;
+};
+
+const normalizeHkItem = (i: any, idx: number) => {
+  const o = asObject(i);
+  return {
+    id: toText(o.id) || `hk-item-${idx}`,
+    name: toText(o.name ?? o.item_name),
+    category: 'General',
+    unit_of_measure: toText(o.unitOfMeasure ?? o.unit_of_measure ?? o.unit) || 'pcs',
+    current_cost: num(o.unitCost ?? o.unit_cost ?? o.current_cost),
+  };
+};
+
+const normalizeStats = (raw: any) => {
+  const o = asObject(raw);
+  return {
+    openRequisitions: num(o.openRequisitions ?? o.open_requisitions),
+    pendingApproval: num(o.pendingApproval ?? o.pending_approval),
+    activeSuppliers: num(o.activeSuppliers ?? o.active_suppliers),
+    avgLeadTimeDays: num(o.avgLeadTimeDays ?? o.avg_lead_time_days),
+  };
+};
+
 export default function HKSupplyProcurementModule() {
   const { formatAmount, addNotification, currentPropertyId } = useERP();
   const [activeTab, setActiveTab] = useState<'forecast' | 'requisitions' | 'suppliers'>('forecast');
@@ -148,14 +280,8 @@ export default function HKSupplyProcurementModule() {
     try {
       const res = await fetch('/api/hk-portal/inventory/main-store-items', { headers: authHeaders() });
       if (res.ok) {
-        const data = await res.json();
-        setHkItems((data?.items || []).map((i: any) => ({
-          id: i.id,
-          name: i.name,
-          category: 'General',
-          unit_of_measure: i.unitOfMeasure || 'pcs',
-          current_cost: Number(i.unitCost || 0),
-        })));
+        const data = await res.json().catch(() => ({}));
+        setHkItems(asArray(asObject(data).items ?? data).map(normalizeHkItem));
       }
     } catch (err) {
       console.error('Error fetching HK items:', err);
@@ -166,7 +292,7 @@ export default function HKSupplyProcurementModule() {
     try {
       const qs = currentPropertyId ? `?propertyId=${encodeURIComponent(currentPropertyId)}` : '';
       const res = await fetch(`/api/hk-portal/supply-procurement/stats${qs}`, { headers: authHeaders() });
-      if (res.ok) setStatsData(await res.json());
+      if (res.ok) setStatsData(normalizeStats(await res.json().catch(() => ({}))));
     } catch (err) {
       console.error('Error fetching stats:', err);
     }
@@ -180,7 +306,7 @@ export default function HKSupplyProcurementModule() {
       const qs = params.toString();
       const url = `/api/hk-portal/supply-procurement/requisitions${qs ? `?${qs}` : ''}`;
       const res = await fetch(url, { headers: authHeaders() });
-      if (res.ok) setRequisitions(await res.json());
+      if (res.ok) setRequisitions(asArray(await res.json().catch(() => ({}))).map(normalizeRequisition));
     } catch (err) {
       console.error('Error fetching requisitions:', err);
     }
@@ -195,9 +321,9 @@ export default function HKSupplyProcurementModule() {
         fetch(`/api/hk-portal/supply-procurement/requisitions${qs}`, { headers: authHeaders() }),
         fetch('/api/hk-portal/supply-procurement/suppliers', { headers: authHeaders() }),
       ]);
-      if (fcRes.ok) setForecasts(await fcRes.json());
-      if (reqRes.ok) setRequisitions(await reqRes.json());
-      if (supRes.ok) setSuppliers(await supRes.json());
+      if (fcRes.ok) setForecasts(asArray(await fcRes.json().catch(() => ({}))).map(normalizeForecast));
+      if (reqRes.ok) setRequisitions(asArray(await reqRes.json().catch(() => ({}))).map(normalizeRequisition));
+      if (supRes.ok) setSuppliers(asArray(await supRes.json().catch(() => ({}))).map(normalizeSupplier));
       await fetchStats();
     } catch (error) {
       addNotification('Failed to load procurement data', 'warning', 'Housekeeping');
@@ -237,11 +363,11 @@ export default function HKSupplyProcurementModule() {
         }),
       });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Failed to create requisition');
+        const err = asObject(await res.json().catch(() => ({})));
+        throw new Error(toText(err.error) || 'Failed to create requisition');
       }
-      const data = await res.json();
-      addNotification(`Purchase requisition ${data.po_number} submitted to Procurement`, 'success', 'Housekeeping');
+      const data = asObject(await res.json().catch(() => ({})));
+      addNotification(`Purchase requisition ${toText(data.po_number) || 'created'} submitted to Procurement`, 'success', 'Housekeeping');
       setShowRequisitionModal(false);
       setRequisitionForm({ supplierId: '', priority: 'medium', notes: '', items: [] });
       fetchData();
@@ -291,8 +417,8 @@ export default function HKSupplyProcurementModule() {
         body: JSON.stringify({ status: next }),
       });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        const err = asObject(await res.json().catch(() => ({})));
+        throw new Error(toText(err.error) || `Failed (${res.status})`);
       }
       addNotification(`PO ${poNumber} → ${next}`, 'success', 'Housekeeping');
       fetchData();
@@ -310,10 +436,10 @@ export default function HKSupplyProcurementModule() {
         body: JSON.stringify({}),
       });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed (${res.status})`);
+        const err = asObject(await res.json().catch(() => ({})));
+        throw new Error(toText(err.error) || `Failed (${res.status})`);
       }
-      const data = await res.json();
+      const data = asObject(await res.json().catch(() => ({})));
       addNotification(`Goods received for ${poNumber} — ${data.fullyReceived ? 'fully received' : 'partial'}`, 'success', 'Housekeeping');
       fetchData();
     } catch (err: any) {

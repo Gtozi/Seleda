@@ -25,6 +25,7 @@ import {
   type LandingModuleIcon,
   type LandingPricingPlan,
 } from '../../config/landingConfig';
+import { asArray, asObject, toText, nullableText, num, bool, enumOr, toTextArray, fmtDateTime } from './shared/apiSafety';
 
 interface WebsiteLead {
   id: string;
@@ -90,6 +91,96 @@ const extractSubdomainFromNotes = (notes?: string | null, company?: string | nul
     .slice(0, 32);
 };
 
+const MODULE_ICON_VALUES = MODULE_ICONS.map((m) => m.value) as LandingModuleIcon[];
+const LANDING_CURRENCIES: LandingCurrency[] = ['ETB', 'USD'];
+const LANDING_CYCLES: LandingBillingCycle[] = ['monthly', 'annual'];
+
+const strOr = (v: any, fallback: string): string => {
+  const t = toText(v);
+  return t === '' ? fallback : t;
+};
+
+const normalizeLandingConfig = (raw: any): LandingConfig => {
+  const o = asObject(raw);
+  const d = DEFAULT_LANDING_CONFIG;
+  return {
+    ...d,
+    brandTagline: strOr(o.brandTagline, d.brandTagline),
+    showSignIn: bool(o.showSignIn, d.showSignIn),
+    signInLabel: strOr(o.signInLabel, d.signInLabel),
+    headerCtaLabel: strOr(o.headerCtaLabel, d.headerCtaLabel),
+    heroBadge: strOr(o.heroBadge, d.heroBadge),
+    heroTitle: strOr(o.heroTitle, d.heroTitle),
+    heroSubtitle: strOr(o.heroSubtitle, d.heroSubtitle),
+    heroPrimaryCta: strOr(o.heroPrimaryCta, d.heroPrimaryCta),
+    heroSecondaryCta: strOr(o.heroSecondaryCta, d.heroSecondaryCta),
+    heroStats: asArray(o.heroStats).map((s: any, i: number) => ({
+      label: strOr(asObject(s).label, `Stat ${i + 1}`),
+      value: strOr(asObject(s).value, ''),
+    })),
+    modulesEyebrow: strOr(o.modulesEyebrow, d.modulesEyebrow),
+    modulesTitle: strOr(o.modulesTitle, d.modulesTitle),
+    modulesSubtitle: strOr(o.modulesSubtitle, d.modulesSubtitle),
+    modules: asArray(o.modules).map((m: any, i: number) => {
+      const mo = asObject(m);
+      return {
+        id: strOr(mo.id, `module-${i}`),
+        icon: enumOr<LandingModuleIcon>(mo.icon, MODULE_ICON_VALUES, 'building'),
+        title: strOr(mo.title, `Module ${i + 1}`),
+        desc: strOr(mo.desc, ''),
+      };
+    }),
+    pricingEyebrow: strOr(o.pricingEyebrow, d.pricingEyebrow),
+    pricingTitle: strOr(o.pricingTitle, d.pricingTitle),
+    annualDiscountPercent: num(o.annualDiscountPercent, d.annualDiscountPercent),
+    defaultCurrency: enumOr<LandingCurrency>(o.defaultCurrency, LANDING_CURRENCIES, d.defaultCurrency),
+    defaultBillingCycle: enumOr<LandingBillingCycle>(o.defaultBillingCycle, LANDING_CYCLES, d.defaultBillingCycle),
+    plans: asArray(o.plans).map((p: any, i: number) => {
+      const po = asObject(p);
+      return {
+        id: strOr(po.id, `plan-${i}`),
+        name: strOr(po.name, `Plan ${i + 1}`),
+        tagline: strOr(po.tagline, ''),
+        badge: nullableText(po.badge) ?? undefined,
+        monthlyEtb: num(po.monthlyEtb, 0),
+        monthlyUsd: num(po.monthlyUsd, 0),
+        limits: strOr(po.limits, ''),
+        features: toTextArray(po.features),
+        ctaLabel: nullableText(po.ctaLabel) ?? undefined,
+      };
+    }),
+    contactEyebrow: strOr(o.contactEyebrow, d.contactEyebrow),
+    contactTitle: strOr(o.contactTitle, d.contactTitle),
+    contactDescription: strOr(o.contactDescription, d.contactDescription),
+    contactEmail: strOr(o.contactEmail, d.contactEmail),
+    contactPhone: strOr(o.contactPhone, d.contactPhone),
+    contactAddress: strOr(o.contactAddress, d.contactAddress),
+    slaNote: strOr(o.slaNote, d.slaNote),
+    subscribeEnabled: bool(o.subscribeEnabled, d.subscribeEnabled),
+    formTitle: strOr(o.formTitle, d.formTitle),
+    submitButtonLabel: strOr(o.submitButtonLabel, d.submitButtonLabel),
+    footerText: strOr(o.footerText, d.footerText),
+  };
+};
+
+const normalizeLead = (l: any, i: number): WebsiteLead => {
+  const o = asObject(l);
+  return {
+    ...o,
+    id: toText(o.id) || `lead-${i}`,
+    lead_number: nullableText(o.lead_number ?? o.leadNumber) ?? undefined,
+    lead_name: toText(o.lead_name ?? o.leadName ?? o.name) || 'Subscription Inquiry',
+    company: nullableText(o.company),
+    contact_person: nullableText(o.contact_person ?? o.contactPerson),
+    contact_email: nullableText(o.contact_email ?? o.contactEmail ?? o.email),
+    contact_phone: nullableText(o.contact_phone ?? o.contactPhone ?? o.phone),
+    stage: enumOr<string>(o.stage, LEAD_STAGES as unknown as string[], 'Prospect'),
+    priority: enumOr<string>(o.priority, LEAD_PRIORITIES as unknown as string[], 'Medium'),
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at ?? o.createdAt),
+  };
+};
+
 export const WebsiteManagementTab: React.FC<{ onTenantsChanged?: () => void }> = ({ onTenantsChanged }) => {
   const [subTab, setSubTab] = useState<'content' | 'leads'>('content');
   const [section, setSection] = useState<'hero' | 'modules' | 'pricing' | 'contact'>('hero');
@@ -121,12 +212,12 @@ export const WebsiteManagementTab: React.FC<{ onTenantsChanged?: () => void }> =
     setNotice(null);
     try {
       const res = await fetch(`${apiBase}/api/admin/website/config`, { credentials: 'include' });
-      const data = await res.json().catch(() => ({}));
+      const data = asObject(await res.json().catch(() => ({})));
       if (res.ok && data.config) {
-        setConfig(data.config);
+        setConfig(normalizeLandingConfig(data.config));
         setDirty(false);
       } else {
-        setNotice({ type: 'error', message: data.error || 'Failed to load website configuration' });
+        setNotice({ type: 'error', message: toText(data.error) || 'Failed to load website configuration' });
       }
     } catch {
       setNotice({ type: 'error', message: 'Failed to connect to website config API' });
@@ -139,9 +230,9 @@ export const WebsiteManagementTab: React.FC<{ onTenantsChanged?: () => void }> =
     setLoadingLeads(true);
     try {
       const res = await fetch(`${apiBase}/api/admin/website/leads`, { credentials: 'include' });
-      const data = await res.json().catch(() => ({}));
+      const data = asObject(await res.json().catch(() => ({})));
       if (res.ok) {
-        setLeads(data.leads || []);
+        setLeads(asArray(asObject(data).leads ?? data).map((l: any, i: number) => normalizeLead(l, i)));
       }
     } catch {
       // handled silently in leads tab
@@ -172,16 +263,16 @@ export const WebsiteManagementTab: React.FC<{ onTenantsChanged?: () => void }> =
         credentials: 'include',
         body: JSON.stringify({ config }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = asObject(await res.json().catch(() => ({})));
       if (res.ok && data.config) {
-        setConfig(data.config);
+        setConfig(normalizeLandingConfig(data.config));
         setDirty(false);
         setNotice({
           type: 'success',
           message: `Published to www.${BASE_DOMAIN}. Changes appear live on the website.`,
         });
       } else {
-        setNotice({ type: 'error', message: data.error || 'Failed to save website configuration' });
+        setNotice({ type: 'error', message: toText(data.error) || 'Failed to save website configuration' });
       }
     } catch {
       setNotice({ type: 'error', message: 'Failed to save website configuration' });
@@ -205,9 +296,10 @@ export const WebsiteManagementTab: React.FC<{ onTenantsChanged?: () => void }> =
         credentials: 'include',
         body: JSON.stringify(patch),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = asObject(await res.json().catch(() => ({})));
       if (res.ok && data.lead) {
-        setLeads((prev) => prev.map((l) => (l.id === id ? data.lead : l)));
+        const lead = normalizeLead(data.lead, 0);
+        setLeads((prev) => prev.map((l) => (l.id === id ? lead : l)));
       }
     } catch {
       // ignore
@@ -255,19 +347,21 @@ export const WebsiteManagementTab: React.FC<{ onTenantsChanged?: () => void }> =
           phone: provPhone.trim(),
         }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = asObject(await res.json().catch(() => ({})));
       if (!res.ok) {
-        setProvError(data.error || 'Failed to provision tenant');
+        setProvError(toText(data.error) || 'Failed to provision tenant');
         return;
       }
       if (data.lead) {
-        setLeads((prev) => prev.map((l) => (l.id === provisionLead.id ? data.lead : l)));
+        const lead = normalizeLead(data.lead, 0);
+        setLeads((prev) => prev.map((l) => (l.id === provisionLead.id ? lead : l)));
       }
       setProvisionLead(null);
       onTenantsChanged?.();
+      const tenant = asObject(data.tenant);
       setNotice({
         type: 'success',
-        message: `Tenant "${data.tenant?.name}" (${data.tenant?.code}.${BASE_DOMAIN}) provisioned and lead marked Won.`,
+        message: `Tenant "${toText(tenant.name)}" (${toText(tenant.code)}.${BASE_DOMAIN}) provisioned and lead marked Won.`,
       });
     } catch {
       setProvError('Network error while provisioning tenant');
@@ -1092,7 +1186,7 @@ export const WebsiteManagementTab: React.FC<{ onTenantsChanged?: () => void }> =
                         <span className="text-xs font-mono text-slate-400">{lead.lead_number}</span>
                       )}
                       <span className="text-xs text-slate-400">
-                        {new Date(lead.created_at).toLocaleString()}
+                        {fmtDateTime(lead.created_at)}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 dark:text-slate-300">

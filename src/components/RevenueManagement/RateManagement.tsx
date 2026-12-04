@@ -8,10 +8,75 @@ import { rmsGet, rmsRequest } from '../../services/rmsService';
 
 const API = '/api/rms-portal/rate-management';
 
+// ── Response normalization helpers (malformed/null API safety) ────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'ratePlans', 'seasonalRates', 'weekendRates', 'plans', 'seasonal', 'weekend']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : 0;
+};
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t || null;
+};
+const toTextArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(toText).filter(Boolean);
+  const t = toText(v);
+  return t ? t.split(',').map(s => s.trim()).filter(Boolean) : [];
+};
 
 type RatePlan = { id: string; name: string; code: string; plan_type: string; base_rate: number; currency: string; active: boolean; description: string | null; features: string[] };
 type SeasonalRate = { id: string; name: string; start_date: string; end_date: string; adjustment: number; active: boolean };
 type WeekendRate = { id: string; room_type: string; weekday_rate: number; weekend_rate: number; active: boolean };
+
+const normalizePlan = (p: any, i: number): RatePlan => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `plan-${i}`,
+    name: toText(o.name),
+    code: toText(o.code),
+    plan_type: toText(o.plan_type) || 'Standard',
+    base_rate: num(o.base_rate),
+    currency: toText(o.currency) || 'USD',
+    active: o.active !== false,
+    description: nullableText(o.description),
+    features: toTextArray(o.features),
+  } as RatePlan;
+};
+const normalizeSeason = (s: any, i: number): SeasonalRate => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `season-${i}`,
+    name: toText(o.name),
+    start_date: toText(o.start_date),
+    end_date: toText(o.end_date),
+    adjustment: num(o.adjustment),
+    active: o.active !== false,
+  } as SeasonalRate;
+};
+const normalizeWeekend = (w: any, i: number): WeekendRate => {
+  const o = asObject(w);
+  return {
+    ...o,
+    id: toText(o.id) || `weekend-${i}`,
+    room_type: toText(o.room_type),
+    weekday_rate: num(o.weekday_rate),
+    weekend_rate: num(o.weekend_rate),
+    active: o.active !== false,
+  } as WeekendRate;
+};
 
 type EditState = { type: 'plan' | 'season' | 'weekend'; data: any };
 
@@ -29,7 +94,10 @@ export default function RateManagement() {
     setLoading(true); setError(null);
     try {
       const json = await rmsGet(API, { propertyId: currentPropertyId });
-      setRatePlans(json.ratePlans || []); setSeasonalRates(json.seasonalRates || []); setWeekendRates(json.weekendRates || []);
+      const o = asObject(json);
+      setRatePlans(asArray(o.ratePlans ?? o.plans ?? (Array.isArray(json) ? json : null)).map(normalizePlan));
+      setSeasonalRates(asArray(o.seasonalRates ?? o.seasonal).map(normalizeSeason));
+      setWeekendRates(asArray(o.weekendRates ?? o.weekend).map(normalizeWeekend));
     } catch (e: any) { setError(e.message || 'Failed to load rate management'); }
     finally { setLoading(false); }
   }, [currentPropertyId]);
@@ -100,7 +168,7 @@ export default function RateManagement() {
       <div className="space-y-3">
         {weekendRates.map(w => <div key={w.id} className="flex justify-between p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50">
           <div><div className="flex items-center gap-2 mb-1"><h4 className="font-medium text-slate-900 dark:text-white">{w.room_type}</h4><Badge tone={w.active ? 'success' : 'neutral'}>{w.active ? 'Active' : 'Inactive'}</Badge></div><div className="flex gap-4 text-sm text-slate-600 dark:text-slate-400"><span>Weekday: ${w.weekday_rate}</span><span>Weekend: ${w.weekend_rate}</span></div></div>
-          <div className="text-right flex flex-col items-end gap-1"><p className="text-lg font-semibold text-green-600">+{Math.round(((w.weekend_rate - w.weekday_rate) / w.weekday_rate) * 100)}%</p><div className="flex gap-1"><IconButton title="Edit" onClick={() => setEdit({ type: 'weekend', data: w })}><Edit className="w-4 h-4"/></IconButton><IconButton title="Delete" onClick={() => remove('weekend', w.id)} disabled={busy}><Trash2 className="w-4 h-4 text-red-600"/></IconButton></div></div>
+          <div className="text-right flex flex-col items-end gap-1"><p className={`text-lg font-semibold text-green-600`}>{w.weekday_rate !== 0 ? `+${Math.round(((w.weekend_rate - w.weekday_rate) / w.weekday_rate) * 100)}%` : '—'}</p><div className="flex gap-1"><IconButton title="Edit" onClick={() => setEdit({ type: 'weekend', data: w })}><Edit className="w-4 h-4"/></IconButton><IconButton title="Delete" onClick={() => remove('weekend', w.id)} disabled={busy}><Trash2 className="w-4 h-4 text-red-600"/></IconButton></div></div>
         </div>)}
         {!weekendRates.length && <p className="text-center py-8 text-slate-500">No weekend rates configured</p>}
       </div>
@@ -119,9 +187,9 @@ function Toggle({ checked, onChange, disabled, label }: { checked: boolean; onCh
 function FormModal({ edit, busy, onCancel, onSave }: { edit: EditState; busy: boolean; onCancel: () => void; onSave: (v: any) => void }) {
   const [f, setF] = useState<any>(() => {
     const d = edit.data ?? {};
-    if (edit.type === 'plan') return { name: d.name || '', code: d.code || '', plan_type: d.plan_type || 'Standard', base_rate: d.base_rate ?? 0, currency: d.currency || 'USD', active: d.active ?? true, description: d.description || '', features: (d.features || []).join(', ') };
-    if (edit.type === 'season') return { name: d.name || '', start_date: d.start_date || '', end_date: d.end_date || '', adjustment: d.adjustment ?? 0, active: d.active ?? true };
-    return { room_type: d.room_type || '', weekday_rate: d.weekday_rate ?? 0, weekend_rate: d.weekend_rate ?? 0, active: d.active ?? true };
+    if (edit.type === 'plan') return { name: d.name || '', code: d.code || '', plan_type: d.plan_type || 'Standard', base_rate: num(d.base_rate), currency: d.currency || 'USD', active: d.active ?? true, description: d.description || '', features: (Array.isArray(d.features) ? d.features : []).join(', ') };
+    if (edit.type === 'season') return { name: d.name || '', start_date: d.start_date || '', end_date: d.end_date || '', adjustment: num(d.adjustment), active: d.active ?? true };
+    return { room_type: d.room_type || '', weekday_rate: num(d.weekday_rate), weekend_rate: num(d.weekend_rate), active: d.active ?? true };
   });
   const set = (k: string, v: any) => setF((p:any)=>({...p,[k]:v}));
   const titles: Record<string,string> = { plan: 'Rate Plan', season: 'Seasonal Rate', weekend: 'Weekend Rate' };

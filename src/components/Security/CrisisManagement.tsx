@@ -34,7 +34,7 @@ import {
   fetchSecBcpPlans,
   type SecCrisis, type SecCrisisDetail, type SecCrisisType,
   type SecCrisisStatus, type SecCrisisUpdateType, type SecPriority,
-  type SecStaff, type SecIncident, type SecBcpPlan,
+  type SecStaff, type SecIncident, type SecBcpPlan, type SecCrisisUpdate,
 } from '../../services/securityService';
 
 // ── Static registries ────────────────────────────────────────────────────
@@ -72,6 +72,102 @@ const UPDATE_DOT: Record<SecCrisisUpdateType, string> = {
   'BCP Activated': 'bg-emerald-500',
   Resolved: 'bg-emerald-600',
   Note: 'bg-slate-400',
+};
+
+// ── Response hardening helpers ────────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'updates', 'crises', 'staff', 'incidents', 'alerts', 'visitors', 'patrols', 'cameras', 'keys', 'evidence', 'investigations', 'risks', 'reports', 'shifts', 'events', 'cases', 'plans', 'messages', 'requests', 'timeline', 'logs']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null ? null : typeof v === 'object' ? null : String(v));
+
+const normalizeCrisis = (row: any, i: number): SecCrisis => {
+  const o = asObject(row);
+  const crisisType = toText(o.crisis_type ?? o.crisisType);
+  const status = toText(o.status);
+  const severity = toText(o.severity);
+  return {
+    ...o,
+    id: toText(o.id) || `crisis-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    title: toText(o.title),
+    crisis_type: (CRISIS_TYPES as readonly string[]).includes(crisisType) ? (crisisType as SecCrisisType) : 'Other',
+    severity: (SEVERITIES as readonly string[]).includes(severity) ? (severity as SecPriority) : 'High',
+    status: (STATUSES as readonly string[]).includes(status) ? (status as SecCrisisStatus) : 'Monitoring',
+    location: nullableText(o.location),
+    crisis_lead: nullableText(o.crisis_lead ?? o.crisisLead),
+    comms_channel: nullableText(o.comms_channel ?? o.commsChannel),
+    summary: nullableText(o.summary),
+    incident_id: nullableText(o.incident_id ?? o.incidentId),
+    bcp_plan_id: nullableText(o.bcp_plan_id ?? o.bcpPlanId),
+    activated_at: nullableText(o.activated_at ?? o.activatedAt),
+    resolved_at: nullableText(o.resolved_at ?? o.resolvedAt),
+    created_by: nullableText(o.created_by ?? o.createdBy),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SecCrisis;
+};
+
+const normalizeCrisisUpdate = (row: any, i: number): SecCrisisUpdate => {
+  const o = asObject(row);
+  const updateType = toText(o.update_type ?? o.updateType);
+  return {
+    ...o,
+    id: toText(o.id) || `upd-${i}`,
+    crisis_id: toText(o.crisis_id ?? o.crisisId),
+    update_type: updateType in UPDATE_DOT ? (updateType as SecCrisisUpdateType) : 'Note',
+    message: toText(o.message),
+    actor: nullableText(o.actor),
+    created_at: toText(o.created_at),
+  } as SecCrisisUpdate;
+};
+
+const normalizeCrisisDetail = (raw: any): SecCrisisDetail | null => {
+  const o = asObject(raw);
+  const c = o.crisis ?? o;
+  if (!c || typeof c !== 'object') return null;
+  return {
+    ...o,
+    crisis: normalizeCrisis(c, 0),
+    updates: asArray(o.updates).map((u, i) => normalizeCrisisUpdate(u, i)),
+  } as SecCrisisDetail;
+};
+
+const normalizeStaffRow = (row: any, i: number): SecStaff => {
+  const o = asObject(row);
+  return { ...o, id: toText(o.id) || `staff-${i}`, name: toText(o.name), role: toText(o.role) } as SecStaff;
+};
+
+const normalizeIncidentRow = (row: any, i: number): SecIncident => {
+  const o = asObject(row);
+  return {
+    ...o,
+    id: toText(o.id) || `inc-${i}`,
+    incident_type: toText(o.incident_type ?? o.incidentType),
+    category: nullableText(o.category),
+    location: toText(o.location),
+  } as SecIncident;
+};
+
+const normalizeBcpPlanRow = (row: any, i: number): SecBcpPlan => {
+  const o = asObject(row);
+  return {
+    ...o,
+    id: toText(o.id) || `bcp-${i}`,
+    title: toText(o.title),
+  } as SecBcpPlan;
 };
 
 // ── UI helpers ───────────────────────────────────────────────────────────
@@ -186,10 +282,10 @@ const CrisisManagement: React.FC = () => {
         fetchSecIncidents(currentPropertyId),
         fetchSecBcpPlans(currentPropertyId),
       ]);
-      setCrises(c);
-      setStaff(s);
-      setIncidents(i);
-      setBcpPlans(b);
+      setCrises(asArray(c).map((x, i) => normalizeCrisis(x, i)));
+      setStaff(asArray(s).map((x, i) => normalizeStaffRow(x, i)));
+      setIncidents(asArray(i).map((x, idx) => normalizeIncidentRow(x, idx)));
+      setBcpPlans(asArray(b).map((x, idx) => normalizeBcpPlanRow(x, idx)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load crises');
     } finally {
@@ -200,7 +296,8 @@ const CrisisManagement: React.FC = () => {
   const loadDetail = useCallback(async (id: string) => {
     setDetailLoading(true);
     try {
-      setDetail(await fetchSecCrisis(id));
+      const detail = normalizeCrisisDetail(await fetchSecCrisis(id));
+      if (detail) setDetail(detail);
     } catch (e: any) {
       addNotification(e?.message || 'Failed to load crisis detail', 'warning', 'Security');
     } finally {
@@ -239,10 +336,10 @@ const CrisisManagement: React.FC = () => {
       const matchesType = filterType === 'all' || c.crisis_type === filterType;
       const matchesSeverity = filterSeverity === 'all' || c.severity === filterSeverity;
       const matchesSearch = !q ||
-        c.id.toLowerCase().includes(q) ||
-        c.title.toLowerCase().includes(q) ||
-        (c.location?.toLowerCase().includes(q) ?? false) ||
-        (c.crisis_lead?.toLowerCase().includes(q) ?? false);
+        toText(c.id).toLowerCase().includes(q) ||
+        toText(c.title).toLowerCase().includes(q) ||
+        toText(c.location).toLowerCase().includes(q) ||
+        toText(c.crisis_lead).toLowerCase().includes(q);
       return matchesStatus && matchesType && matchesSeverity && matchesSearch;
     });
   }, [crises, filterStatus, filterType, filterSeverity, search]);
@@ -291,13 +388,19 @@ const CrisisManagement: React.FC = () => {
       };
       if (editing) {
         const res = await updateSecCrisis(editing.id, payload);
-        setCrises(prev => prev.map(c => (c.id === editing.id ? res.crisis : c)));
-        if (detail?.crisis.id === editing.id) loadDetail(editing.id);
-        addNotification(`Crisis ${editing.id} updated`, 'task', 'Security');
+        const updated = res?.crisis ? normalizeCrisis(res.crisis, 0) : null;
+        if (updated) {
+          setCrises(prev => (Array.isArray(prev) ? prev.map(c => (c.id === editing.id ? updated : c)) : prev));
+          if (detail?.crisis.id === editing.id) loadDetail(editing.id);
+          addNotification(`Crisis ${toText(editing.id)} updated`, 'task', 'Security');
+        }
       } else {
-        const created = await createSecCrisis({ propertyId: currentPropertyId, ...payload });
-        setCrises(prev => [created, ...prev]);
-        addNotification(`Crisis declared — ${created.id}`, 'task', 'Security');
+        const createdRaw = await createSecCrisis({ propertyId: currentPropertyId, ...payload });
+        const created = createdRaw ? normalizeCrisis(createdRaw, 0) : null;
+        if (created) {
+          setCrises(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
+          addNotification(`Crisis declared — ${toText(created.id)}`, 'task', 'Security');
+        }
       }
       setShowForm(false);
       setEditing(null);
@@ -312,9 +415,12 @@ const CrisisManagement: React.FC = () => {
     setActingOn(c.id);
     try {
       const res = await updateSecCrisis(c.id, patch);
-      setCrises(prev => prev.map(x => (x.id === c.id ? res.crisis : x)));
+      const updated = res?.crisis ? normalizeCrisis(res.crisis, 0) : null;
+      if (updated) {
+        setCrises(prev => (Array.isArray(prev) ? prev.map(x => (x.id === c.id ? updated : x)) : prev));
+      }
       if (detail?.crisis.id === c.id) loadDetail(c.id);
-      addNotification(toast || `Crisis ${c.id} updated`, 'task', 'Security');
+      addNotification(toast || `Crisis ${toText(c.id)} updated`, 'task', 'Security');
     } catch (e: any) {
       addNotification(e?.message || 'Update failed', 'warning', 'Security');
     } finally {
@@ -440,24 +546,24 @@ const CrisisManagement: React.FC = () => {
                   <Radio className={`w-4 h-4 ${c.status === 'Active' ? 'text-red-500' : 'text-[var(--color-accent-operations)]'}`} />
                 </div>
                 <div className="min-w-0">
-                  <button onClick={() => openDetail(c)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{c.title}</button>
+                  <button onClick={() => openDetail(c)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{toText(c.title)}</button>
                   <div className="text-[10px] text-slate-400 font-mono">
-                    {c.id}{c.location ? ` · ${c.location}` : ''}
-                    {c.bcp_plan_id ? ` · BCP ${c.bcp_plan_id}` : ''}
+                    {toText(c.id)}{c.location ? ` · ${toText(c.location)}` : ''}
+                    {c.bcp_plan_id ? ` · BCP ${toText(c.bcp_plan_id)}` : ''}
                   </div>
                 </div>
               </div>,
-              <Badge tone="neutral">{c.crisis_type}</Badge>,
-              <Badge tone={SEVERITY_TONE[c.severity]}>{c.severity}</Badge>,
+              <Badge tone="neutral">{toText(c.crisis_type)}</Badge>,
+              <Badge tone={SEVERITY_TONE[c.severity] || 'neutral'}>{toText(c.severity)}</Badge>,
               <select
                 value={c.status}
-                onChange={e => patchCrisis(c, { status: e.target.value as SecCrisisStatus }, `Crisis ${c.id} → ${e.target.value}`)}
+                onChange={e => patchCrisis(c, { status: e.target.value as SecCrisisStatus }, `Crisis ${toText(c.id)} → ${e.target.value}`)}
                 disabled={actingOn === c.id}
                 className={inlineStatusSelect}
               >
                 {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
               </select>,
-              <span className="text-xs flex items-center gap-1"><User size={11} className="text-slate-400" />{c.crisis_lead || '—'}</span>,
+              <span className="text-xs flex items-center gap-1"><User size={11} className="text-slate-400" />{toText(c.crisis_lead) || '—'}</span>,
               <span className="text-xs text-slate-500 flex items-center gap-1"><Clock size={11} />{fmtDateTime(c.activated_at)}</span>,
               <div className="inline-flex gap-2">
                 <button onClick={() => openDetail(c)} className="p-1 text-slate-400 hover:text-[var(--color-accent-operations)]" title="View"><Eye className="w-4 h-4" /></button>
@@ -478,8 +584,8 @@ const CrisisManagement: React.FC = () => {
         isOpen={showForm}
         onClose={() => { setShowForm(false); setEditing(null); }}
         onConfirm={saveCrisis}
-        title={editing ? `Edit ${editing.id}` : 'Activate Crisis'}
-        subtitle={editing ? editing.title : 'Declare a crisis and mobilize the response team'}
+        title={editing ? `Edit ${toText(editing.id)}` : 'Activate Crisis'}
+        subtitle={editing ? toText(editing.title) : 'Declare a crisis and mobilize the response team'}
         variant="form"
         size="lg"
         loading={submitting}
@@ -522,19 +628,19 @@ const CrisisManagement: React.FC = () => {
                 placeholder="Select or type lead"
               />
               <datalist id="sec-crisis-leads">
-                {staff.map(s => <option key={s.id} value={s.name}>{s.role}</option>)}
+                {staff.map(s => <option key={toText(s.id)} value={toText(s.name)}>{toText(s.role)}</option>)}
               </datalist>
             </Field>
             <Field label="Linked Incident">
               <select className={inputClass} value={form.incidentId} onChange={e => setForm(f => ({ ...f, incidentId: e.target.value }))}>
                 <option value="">None</option>
-                {incidents.map(i => <option key={i.id} value={i.id}>{i.id} — {i.category || i.incident_type || 'Incident'}</option>)}
+                {incidents.map(i => <option key={toText(i.id)} value={toText(i.id)}>{toText(i.id)} — {toText(i.category) || toText(i.incident_type) || 'Incident'}</option>)}
               </select>
             </Field>
             <Field label="Linked BCP Plan">
               <select className={inputClass} value={form.bcpPlanId} onChange={e => setForm(f => ({ ...f, bcpPlanId: e.target.value }))}>
                 <option value="">None</option>
-                {bcpPlans.map(p => <option key={p.id} value={p.id}>{p.id} — {p.title}</option>)}
+                {bcpPlans.map(p => <option key={toText(p.id)} value={toText(p.id)}>{toText(p.id)} — {toText(p.title)}</option>)}
               </select>
             </Field>
           </div>
@@ -545,8 +651,8 @@ const CrisisManagement: React.FC = () => {
       <ModalSystem
         isOpen={!!detail || detailLoading}
         onClose={() => setDetail(null)}
-        title={detail ? `Crisis ${detail.crisis.id}` : 'Crisis Detail'}
-        subtitle={detail ? `${detail.crisis.title} · ${detail.crisis.crisis_type}` : ''}
+        title={detail ? `Crisis ${toText(detail.crisis.id)}` : 'Crisis Detail'}
+        subtitle={detail ? `${toText(detail.crisis.title)} · ${toText(detail.crisis.crisis_type)}` : ''}
         variant="info"
         size="lg"
         showFooter={false}
@@ -562,23 +668,23 @@ const CrisisManagement: React.FC = () => {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Status</p>
-                <Badge tone={STATUS_TONE[detail.crisis.status]}>{detail.crisis.status}</Badge>
+                <Badge tone={STATUS_TONE[detail.crisis.status] || 'neutral'}>{toText(detail.crisis.status)}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Severity</p>
-                <Badge tone={SEVERITY_TONE[detail.crisis.severity]}>{detail.crisis.severity}</Badge>
+                <Badge tone={SEVERITY_TONE[detail.crisis.severity] || 'neutral'}>{toText(detail.crisis.severity)}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Crisis Lead</p>
-                <p className="font-medium text-slate-900 dark:text-white flex items-center gap-1"><User size={11} />{detail.crisis.crisis_lead || '—'}</p>
+                <p className="font-medium text-slate-900 dark:text-white flex items-center gap-1"><User size={11} />{toText(detail.crisis.crisis_lead) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Location</p>
-                <p className="text-slate-600 dark:text-slate-300 flex items-center gap-1"><MapPin size={11} />{detail.crisis.location || '—'}</p>
+                <p className="text-slate-600 dark:text-slate-300 flex items-center gap-1"><MapPin size={11} />{toText(detail.crisis.location) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Comms Channel</p>
-                <p className="text-slate-600 dark:text-slate-300 flex items-center gap-1"><Megaphone size={11} />{detail.crisis.comms_channel || '—'}</p>
+                <p className="text-slate-600 dark:text-slate-300 flex items-center gap-1"><Megaphone size={11} />{toText(detail.crisis.comms_channel) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Activated</p>
@@ -592,16 +698,16 @@ const CrisisManagement: React.FC = () => {
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Links</p>
                 <p className="text-slate-600 dark:text-slate-300 flex items-center gap-1 text-xs">
                   <Link2 size={11} />
-                  {detail.crisis.incident_id ? `INC ${detail.crisis.incident_id}` : ''}
+                  {detail.crisis.incident_id ? `INC ${toText(detail.crisis.incident_id)}` : ''}
                   {detail.crisis.incident_id && detail.crisis.bcp_plan_id ? ' · ' : ''}
-                  {detail.crisis.bcp_plan_id ? `BCP ${detail.crisis.bcp_plan_id}` : ''}
+                  {detail.crisis.bcp_plan_id ? `BCP ${toText(detail.crisis.bcp_plan_id)}` : ''}
                   {!detail.crisis.incident_id && !detail.crisis.bcp_plan_id ? '—' : ''}
                 </p>
               </div>
-              {detail.crisis.summary && (
+              {toText(detail.crisis.summary) && (
                 <div className="col-span-2 sm:col-span-4">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Situation Summary</p>
-                  <p className="text-sm text-slate-600 dark:text-slate-300">{detail.crisis.summary}</p>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">{toText(detail.crisis.summary)}</p>
                 </div>
               )}
             </div>
@@ -609,27 +715,27 @@ const CrisisManagement: React.FC = () => {
             {/* Lifecycle actions */}
             <div className="flex flex-wrap gap-2">
               {detail.crisis.status === 'Monitoring' && (
-                <button onClick={() => patchCrisis(detail.crisis, { status: 'Active' }, `Crisis ${detail.crisis.id} activated`)} disabled={actingOn === detail.crisis.id} className={button.primary + ' disabled:opacity-50'}>
+                <button onClick={() => patchCrisis(detail.crisis, { status: 'Active' }, `Crisis ${toText(detail.crisis.id)} activated`)} disabled={actingOn === detail.crisis.id} className={button.primary + ' disabled:opacity-50'}>
                   <Siren className="w-4 h-4" /> Activate
                 </button>
               )}
               {detail.crisis.status === 'Active' && (
-                <button onClick={() => patchCrisis(detail.crisis, { status: 'Stabilizing' }, `Crisis ${detail.crisis.id} stabilizing`)} disabled={actingOn === detail.crisis.id} className={button.secondary + ' disabled:opacity-50'}>
+                <button onClick={() => patchCrisis(detail.crisis, { status: 'Stabilizing' }, `Crisis ${toText(detail.crisis.id)} stabilizing`)} disabled={actingOn === detail.crisis.id} className={button.secondary + ' disabled:opacity-50'}>
                   <Scale className="w-4 h-4" /> Mark Stabilizing
                 </button>
               )}
               {(detail.crisis.status === 'Active' || detail.crisis.status === 'Stabilizing') && (
-                <button onClick={() => patchCrisis(detail.crisis, { status: 'Resolved' }, `Crisis ${detail.crisis.id} resolved`)} disabled={actingOn === detail.crisis.id} className={button.primary + ' disabled:opacity-50'}>
+                <button onClick={() => patchCrisis(detail.crisis, { status: 'Resolved' }, `Crisis ${toText(detail.crisis.id)} resolved`)} disabled={actingOn === detail.crisis.id} className={button.primary + ' disabled:opacity-50'}>
                   <CheckCircle2 className="w-4 h-4" /> Resolve
                 </button>
               )}
               {detail.crisis.status === 'Resolved' && (
-                <button onClick={() => patchCrisis(detail.crisis, { status: 'Debrief' }, `Crisis ${detail.crisis.id} → debrief`)} disabled={actingOn === detail.crisis.id} className={button.secondary + ' disabled:opacity-50'}>
+                <button onClick={() => patchCrisis(detail.crisis, { status: 'Debrief' }, `Crisis ${toText(detail.crisis.id)} → debrief`)} disabled={actingOn === detail.crisis.id} className={button.secondary + ' disabled:opacity-50'}>
                   <History className="w-4 h-4" /> Move to Debrief
                 </button>
               )}
               {detail.crisis.status === 'Debrief' && (
-                <button onClick={() => patchCrisis(detail.crisis, { status: 'Monitoring' }, `Crisis ${detail.crisis.id} reopened`)} disabled={actingOn === detail.crisis.id} className={button.secondary + ' disabled:opacity-50'}>
+                <button onClick={() => patchCrisis(detail.crisis, { status: 'Monitoring' }, `Crisis ${toText(detail.crisis.id)} reopened`)} disabled={actingOn === detail.crisis.id} className={button.secondary + ' disabled:opacity-50'}>
                   Reopen
                 </button>
               )}
@@ -668,18 +774,18 @@ const CrisisManagement: React.FC = () => {
                 <History className="w-4 h-4 text-[var(--color-accent-operations)]" /> Communications & Decision Log
               </h4>
               <div className="space-y-0 max-h-64 overflow-y-auto">
-                {detail.updates.map((u, idx) => (
+                {asArray(detail.updates).map((u, idx) => (
                   <div key={u.id} className="flex gap-3">
                     <div className="flex flex-col items-center">
-                      <span className={`mt-1.5 inline-block w-2.5 h-2.5 rounded-full shrink-0 ${UPDATE_DOT[u.update_type]}`} />
+                      <span className={`mt-1.5 inline-block w-2.5 h-2.5 rounded-full shrink-0 ${UPDATE_DOT[u.update_type] || 'bg-slate-400'}`} />
                       {idx < detail.updates.length - 1 && <div className="w-0.5 flex-1 bg-slate-200 dark:bg-slate-700" />}
                     </div>
                     <div className="pb-3 min-w-0 flex-1">
-                      <p className="text-sm text-slate-900 dark:text-white">{u.message}</p>
+                      <p className="text-sm text-slate-900 dark:text-white">{toText(u.message)}</p>
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-slate-400 mt-0.5">
-                        <span className="font-bold uppercase">{u.update_type}</span>
+                        <span className="font-bold uppercase">{toText(u.update_type)}</span>
                         <span>· {fmtDateTime(u.created_at)}</span>
-                        {u.actor && <span>· {u.actor}</span>}
+                        {u.actor && <span>· {toText(u.actor)}</span>}
                       </div>
                     </div>
                   </div>
@@ -697,7 +803,7 @@ const CrisisManagement: React.FC = () => {
         onClose={() => setDeleteTarget(null)}
         onConfirm={removeCrisis}
         title="Remove Crisis"
-        subtitle={deleteTarget ? `Permanently remove crisis ${deleteTarget.id} (${deleteTarget.title}) and its update log?` : ''}
+        subtitle={deleteTarget ? `Permanently remove crisis ${toText(deleteTarget.id)} (${toText(deleteTarget.title)}) and its update log?` : ''}
         variant="confirm"
         loading={actingOn === deleteTarget?.id}
         confirmLabel="Remove"

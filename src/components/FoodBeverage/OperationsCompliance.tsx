@@ -221,6 +221,150 @@ const CHECKLIST_TEMPLATES: ChecklistTemplate[] = [
 
 const API = '/api/fb/quality-compliance';
 
+// ── Response-shape hardening helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'logs', 'checks', 'controls', 'outlets']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any, d = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+};
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+const enumOr = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const t = toText(v).toLowerCase();
+  return (allowed as readonly string[]).includes(t) ? (t as T) : fallback;
+};
+const joinOutlet = (v: any): { name: string } | null => {
+  const o = asObject(v);
+  return Object.keys(o).length ? { name: toText(o.name) || '—' } : null;
+};
+
+const normalizeOutletRow = (o: any, i: number): Outlet => {
+  const obj = asObject(o);
+  return { ...obj, id: toText(obj.id) || `outlet-${i}`, name: toText(obj.name) || 'Outlet', type: toText(obj.type) } as Outlet;
+};
+
+const baseRow = (o: Record<string, any>, i: number, prefix: string) => ({
+  ...o,
+  id: toText(o.id) || `${prefix}-${i}`,
+  outlet_id: o.outlet_id ?? null,
+  outlets: joinOutlet(o.outlets),
+});
+
+const normalizeTempLog = (v: any, i: number): TemperatureLog => {
+  const o = baseRow(asObject(v), i, 'temp');
+  return {
+    ...o,
+    location: toText(o.location),
+    type: enumOr(o.type, TEMP_TYPES, 'fridge'),
+    temperature: num(o.temperature),
+    target_min: num(o.target_min, 1),
+    target_max: num(o.target_max, 4),
+    status: enumOr(o.status, TEMP_STATUS, 'safe'),
+    logged_by: toText(o.logged_by) || null,
+    logged_at: toText(o.logged_at),
+    notes: toText(o.notes) || null,
+  } as TemperatureLog;
+};
+const normalizeHaccp = (v: any, i: number): HACCPCheck => {
+  const o = baseRow(asObject(v), i, 'haccp');
+  return {
+    ...o,
+    checkpoint: toText(o.checkpoint),
+    category: enumOr(o.category, HACCP_CATEGORIES, 'receiving'),
+    status: enumOr(o.status, HACCP_STATUS, 'pass'),
+    notes: toText(o.notes) || null,
+    checked_by: toText(o.checked_by) || null,
+    checked_at: toText(o.checked_at),
+  } as HACCPCheck;
+};
+const normalizeAllergen = (v: any, i: number): AllergenControl => {
+  const o = baseRow(asObject(v), i, 'alg');
+  return {
+    ...o,
+    item: toText(o.item),
+    allergen: toText(o.allergen),
+    control_measure: toText(o.control_measure) || null,
+    last_verified: toText(o.last_verified) || null,
+    status: enumOr(o.status, ALLERGEN_STATUS, 'verified'),
+  } as AllergenControl;
+};
+const normalizeExpiry = (v: any, i: number): ExpiryItem => {
+  const o = baseRow(asObject(v), i, 'exp');
+  return {
+    ...o,
+    item: toText(o.item),
+    batch: toText(o.batch) || null,
+    expiry_date: toText(o.expiry_date),
+    quantity: num(o.quantity),
+    unit: toText(o.unit) || 'kg',
+    status: enumOr(o.status, EXPIRY_STATUS, 'safe'),
+  } as ExpiryItem;
+};
+const normalizeStandard = (v: any, i: number): ServiceStandard => {
+  const o = baseRow(asObject(v), i, 'std');
+  return {
+    ...o,
+    standard: toText(o.standard),
+    category: enumOr(o.category, STD_CATEGORIES, 'grooming'),
+    score: num(o.score),
+    max_score: num(o.max_score, 100) || 100,
+    last_audited: toText(o.last_audited) || null,
+    auditor: toText(o.auditor) || null,
+  } as ServiceStandard;
+};
+const normalizeCleaning = (v: any, i: number): CleaningChecklist => {
+  const o = baseRow(asObject(v), i, 'cl');
+  return {
+    ...o,
+    area: toText(o.area),
+    task: toText(o.task),
+    checklist_type: enumOr(o.checklist_type, CHECKLIST_TYPES, 'cleaning'),
+    frequency: enumOr(o.frequency, CLEAN_FREQ, 'daily'),
+    status: enumOr(o.status, CLEAN_STATUS, 'pending'),
+    assigned_to: toText(o.assigned_to) || null,
+    due_date: toText(o.due_date) || null,
+    completed_at: toText(o.completed_at) || null,
+  } as CleaningChecklist;
+};
+const normalizeAudit = (v: any, i: number): ComplianceAudit => {
+  const o = baseRow(asObject(v), i, 'aud');
+  return {
+    ...o,
+    title: toText(o.title),
+    type: enumOr(o.type, AUDIT_TYPES, 'internal'),
+    status: enumOr(o.status, AUDIT_STATUS, 'scheduled'),
+    score: numOrNull(o.score),
+    max_score: num(o.max_score, 100) || 100,
+    auditor: toText(o.auditor) || null,
+    audit_date: toText(o.audit_date) || null,
+    findings: toText(o.findings) || null,
+  } as ComplianceAudit;
+};
+
+const RESOURCE_NORMALIZERS: Record<ResourceType, (v: any, i: number) => any> = {
+  'temperature-logs': normalizeTempLog,
+  'haccp-checks': normalizeHaccp,
+  'allergen-controls': normalizeAllergen,
+  'expiry-items': normalizeExpiry,
+  'service-standards': normalizeStandard,
+  'cleaning-checklists': normalizeCleaning,
+  'audits': normalizeAudit,
+};
+
 export default function OperationsCompliance() {
   const { addNotification } = useERP();
   const [subTab, setSubTab] = useState<SubTab>('food-safety');
@@ -246,16 +390,6 @@ export default function OperationsCompliance() {
   const [loading, setLoading] = useState<Record<string, boolean>>({});
 
   // ── API helper ───────────────────────────────────────────────────
-  const asArray = (v: any): any[] => {
-    if (Array.isArray(v)) return v;
-    if (v && typeof v === 'object') {
-      for (const k of ['data', 'items', 'records', 'rows', 'results']) {
-        if (Array.isArray(v[k])) return v[k];
-      }
-    }
-    return [];
-  };
-
   const apiCall = async (method: string, path: string, body?: any) => {
     const r = await fetch(`${API}${path}`, {
       method,
@@ -273,7 +407,7 @@ export default function OperationsCompliance() {
     setLoadingOutlets(true);
     try {
       const r = await fetch(`${API}/outlets`, { headers: { 'Content-Type': 'application/json' } });
-      if (r.ok) setOutlets(asArray(await r.json()));
+      if (r.ok) setOutlets(asArray(await r.json().catch(() => [])).map(normalizeOutletRow));
     } catch { /* ignore */ } finally { setLoadingOutlets(false); }
   }, []);
 
@@ -281,7 +415,7 @@ export default function OperationsCompliance() {
     setLoading(s => ({ ...s, [resource]: true }));
     try {
       const r = await fetch(`${API}/${resource}`, { headers: { 'Content-Type': 'application/json' } });
-      if (r.ok) setter(asArray(await r.json()));
+      if (r.ok) setter(asArray(await r.json().catch(() => [])).map(RESOURCE_NORMALIZERS[resource]));
       else addNotification(`Failed to load ${resource}`, 'warning', 'F&B');
     } catch {
       addNotification(`Failed to load ${resource}`, 'warning', 'F&B');
@@ -330,7 +464,7 @@ export default function OperationsCompliance() {
       if (resource === 'cleaning-checklists') fetchCleaning();
       if (resource === 'audits') fetchAudits();
     } catch (e: any) {
-      addNotification(e.message || 'Save failed', 'danger', 'F&B');
+      addNotification(e?.message || 'Save failed', 'danger', 'F&B');
     } finally { setSaving(false); }
   };
 
@@ -348,7 +482,7 @@ export default function OperationsCompliance() {
       if (resource === 'cleaning-checklists') setCleaningChecklists(a => a.filter(x => x.id !== id));
       if (resource === 'audits') setAudits(a => a.filter(x => x.id !== id));
     } catch (e: any) {
-      addNotification(e.message || 'Delete failed', 'danger', 'F&B');
+      addNotification(e?.message || 'Delete failed', 'danger', 'F&B');
     } finally { setSaving(false); }
   };
 
@@ -366,12 +500,12 @@ export default function OperationsCompliance() {
         const err = await r.json().catch(() => ({}));
         throw new Error(err.error || `Bulk create failed (${r.status})`);
       }
-      const created: CleaningChecklist[] = asArray(await r.json());
+      const created: CleaningChecklist[] = asArray(await r.json().catch(() => [])).map(normalizeCleaning);
       setCleaningChecklists(prev => [...created, ...(Array.isArray(prev) ? prev : [])]);
       addNotification(`${created.length} checklist task(s) created`, 'success', 'F&B');
       setShowChecklistBulkModal(false);
     } catch (e: any) {
-      addNotification(e.message || 'Bulk create failed', 'danger', 'F&B');
+      addNotification(e?.message || 'Bulk create failed', 'danger', 'F&B');
     } finally { setSaving(false); }
   };
 
@@ -394,12 +528,13 @@ export default function OperationsCompliance() {
         const err = await r.json().catch(() => ({}));
         throw new Error(err.error || `Toggle failed (${r.status})`);
       }
-      const updated: CleaningChecklist = await r.json();
+      const rawUpdated = await r.json().catch(() => ({}));
+      const updated = normalizeCleaning(asObject(rawUpdated?.checklist ?? rawUpdated?.data ?? rawUpdated), 0);
       setCleaningChecklists(list => list.map(c => c.id === id ? updated : c));
     } catch (e: any) {
       // Revert on failure
       setCleaningChecklists(list => list.map(c => c.id === id ? prev : c));
-      addNotification(e.message || 'Toggle failed', 'danger', 'F&B');
+      addNotification(e?.message || 'Toggle failed', 'danger', 'F&B');
     }
   };
 
@@ -987,7 +1122,7 @@ function ComplianceModal({
       payload = { outlet_id: outletId || null, standard, category: stdCategory, score, max_score: maxScore, last_audited: lastAudited || null, auditor: auditor || null };
     } else if (resource === 'cleaning-checklists') {
       if (!area || !task) return alert('Area and task are required');
-      payload = { outlet_id: outletId || null, area, task, checklist_type: checklistType, frequency, status: cleanStatus, assigned_to: assignedTo || null, due_date: dueDate ? new Date(dueDate).toISOString() : null };
+      payload = { outlet_id: outletId || null, area, task, checklist_type: checklistType, frequency, status: cleanStatus, assigned_to: assignedTo || null, due_date: (() => { const d = dueDate ? new Date(dueDate) : null; return d && !isNaN(d.getTime()) ? d.toISOString() : null; })() };
     } else if (resource === 'audits') {
       if (!auditTitle) return alert('Title is required');
       payload = { outlet_id: outletId || null, title: auditTitle, type: auditType, status: auditStatus, score: auditScore === '' ? null : Number(auditScore), max_score: auditMaxScore, auditor: auditAuditor || null, audit_date: auditDate || null, findings: findings || null };
@@ -1194,7 +1329,8 @@ function ChecklistBulkModal({
     if (outletIds.length === 0) return alert('Select at least one outlet');
     const validRows = rows.filter(r => r.area.trim() && r.task.trim());
     if (validRows.length === 0) return alert('Add at least one task with area and task');
-    const dueIso = dueDate ? new Date(dueDate).toISOString() : null;
+    const dueParsed = dueDate ? new Date(dueDate) : null;
+    const dueIso = dueParsed && !isNaN(dueParsed.getTime()) ? dueParsed.toISOString() : null;
     const items: any[] = [];
     for (const oid of outletIds) {
       for (const r of validRows) {

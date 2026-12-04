@@ -54,6 +54,78 @@ import {
   type FinReportStats,
 } from '../../services/financePortalService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reports', 'entries', 'accounts', 'transactions', 'stats']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s === '' ? null : s;
+};
+
+const pickEnum = (v: any, allowed: readonly string[], fallback: string): string => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? s : fallback;
+};
+
+const REPORT_STATUSES = ['Ready', 'Scheduled', 'Generating', 'Failed'] as const;
+const REPORT_FORMATS = ['PDF', 'Excel', 'CSV'] as const;
+
+const normalizeFinReport = (v: any, i: number): FinReportFE => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `report-${i}`,
+    property_id: nullableText(o.property_id),
+    report_key: toText(o.report_key) || toText(o.id) || `report-${i}`,
+    title: toText(o.title) || 'Untitled Report',
+    category: toText(o.category) || 'Department Reports',
+    period: nullableText(o.period),
+    status: pickEnum(o.status, REPORT_STATUSES, 'Scheduled'),
+    format: pickEnum(o.format, REPORT_FORMATS, 'PDF'),
+    frequency: toText(o.frequency) || 'Monthly',
+    last_run_at: nullableText(o.last_run_at),
+    last_run_by: nullableText(o.last_run_by),
+    description: nullableText(o.description),
+    sort_order: num(o.sort_order),
+    created_by: nullableText(o.created_by),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as FinReportFE;
+};
+
+const normalizeFinReportStats = (v: any): FinReportStats => {
+  const o = asObject(v);
+  const byCategory: Record<string, number> = {};
+  for (const [k, val] of Object.entries(asObject(o.byCategory))) {
+    byCategory[toText(k)] = num(val);
+  }
+  return {
+    total: num(o.total),
+    ready: num(o.ready),
+    scheduled: num(o.scheduled),
+    generating: num(o.generating),
+    failed: num(o.failed),
+    byCategory,
+  };
+};
+
 type ReportStatus = 'Ready' | 'Scheduled' | 'Generating' | 'Failed';
 type ReportFormat = 'PDF' | 'Excel' | 'CSV';
 type Period = 'Today' | 'WTD' | 'MTD' | 'YTD' | 'Custom';
@@ -686,16 +758,16 @@ const StatementOfChangesInEquity = ({ periodCols }: { periodCols: string[] }) =>
       .from('fin_accounts')
       .select('account_type, balance')
       .then(({ data }) => {
-        const rows = data || [];
+        const rows = asArray(data);
         const eq = rows
-          .filter((r: any) => String(r.account_type).toLowerCase() === 'equity')
-          .reduce((s: number, r: any) => s + (Number(r.balance) || 0), 0);
+          .filter((r: any) => String(r?.account_type ?? '').toLowerCase() === 'equity')
+          .reduce((s: number, r: any) => s + (Number(r?.balance) || 0), 0);
         const rev = rows
-          .filter((r: any) => String(r.account_type).toLowerCase() === 'revenue')
-          .reduce((s: number, r: any) => s + (Number(r.balance) || 0), 0);
+          .filter((r: any) => String(r?.account_type ?? '').toLowerCase() === 'revenue')
+          .reduce((s: number, r: any) => s + (Number(r?.balance) || 0), 0);
         const exp = rows
-          .filter((r: any) => String(r.account_type).toLowerCase() === 'expense')
-          .reduce((s: number, r: any) => s + (Number(r.balance) || 0), 0);
+          .filter((r: any) => String(r?.account_type ?? '').toLowerCase() === 'expense')
+          .reduce((s: number, r: any) => s + (Number(r?.balance) || 0), 0);
         setOpeningEquity(eq);
         setNetIncome(rev - exp);
       });
@@ -783,8 +855,8 @@ const FinancialReports = () => {
         fetchReports({ propertyId: pid }).catch(() => [] as FinReportFE[]),
         fetchReportStats({ propertyId: pid }).catch(() => null as FinReportStats | null),
       ]);
-      setAllReports(mergeWithFallback(reports));
-      setStats(s);
+      setAllReports(mergeWithFallback(asArray(reports).map(normalizeFinReport)));
+      setStats(s && typeof s === 'object' ? normalizeFinReportStats(s) : null);
     } catch (e: any) {
       addNotification(e?.message || 'Failed to load finance reports', 'warning', 'Finance');
     } finally {
@@ -863,7 +935,7 @@ const FinancialReports = () => {
       const pid = currentPropertyId || undefined;
       const result = await runAllReports({ propertyId: pid });
       await fetchAll();
-      addNotification(`${result.refreshed || 0} report(s) queued for refresh`, 'info', 'Finance');
+      addNotification(`${num(result?.refreshed)} report(s) queued for refresh`, 'info', 'Finance');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to run all reports', 'warning', 'Finance');
     } finally {

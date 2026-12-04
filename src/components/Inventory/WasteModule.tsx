@@ -41,6 +41,103 @@ const STATUS_TONE: Record<WasteStatus, keyof typeof statusTone> = {
   'Draft': 'neutral', 'Approved': 'success', 'Rejected': 'danger',
 };
 
+// ── Response normalization helpers ─────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'waste', 'waste_records', 'stores', 'stock', 'balances']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const normalizeWasteItem = (raw: any, i: number): UinvItem => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.item_id) || `item-${i}`,
+    item_name: toText(o.item_name ?? o.name) || `Item ${i + 1}`,
+    item_code: toText(o.item_code ?? o.code),
+    unit_of_measure: toText(o.unit_of_measure ?? o.unit) || 'PCS',
+    last_cost: num(o.last_cost ?? o.lastCost),
+  } as UinvItem;
+};
+
+const normalizeWasteStore = (raw: any, i: number): UinvStore => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.store_id) || `store-${i}`,
+    store_name: toText(o.store_name ?? o.name),
+    store_code: toText(o.store_code ?? o.code),
+    store_type: toText(o.store_type),
+  } as UinvStore;
+};
+
+const WASTE_STATUSES = ['Draft', 'Approved', 'Rejected'] as const;
+const normalizeWaste = (raw: any, i: number): UinvWaste => {
+  const o = asObject(raw);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id ?? o.waste_id) || `waste-${i}`,
+    waste_number: toText(o.waste_number ?? o.number) || `WST-${i + 1}`,
+    item_id: toText(o.item_id),
+    store_id: nullableText(o.store_id),
+    batch_id: nullableText(o.batch_id),
+    quantity: num(o.quantity),
+    unit_cost: num(o.unit_cost ?? o.unitCost),
+    total_cost: num(o.total_cost ?? o.totalCost),
+    waste_type: toText(o.waste_type ?? o.type) || 'Spoilage',
+    reason: nullableText(o.reason),
+    department: nullableText(o.department),
+    status: (WASTE_STATUSES as readonly string[]).includes(status) ? status : (status || 'Draft'),
+    approved_by: nullableText(o.approved_by),
+    approved_at: nullableText(o.approved_at),
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+    item: o.item ? normalizeWasteItem(o.item, 0) : o.item,
+    store: o.store ? normalizeWasteStore(o.store, 0) : o.store,
+  } as UinvWaste;
+};
+
+const normalizeStockBalance = (raw: any, i: number): UinvStockBalance => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id) || `bal-${i}`,
+    item_id: toText(o.item_id ?? o.itemId),
+    store_id: toText(o.store_id ?? o.storeId),
+    location_id: nullableText(o.location_id ?? o.locationId),
+    on_hand: num(o.on_hand ?? o.onHand ?? o.quantity ?? o.quantity_on_hand),
+    reserved: num(o.reserved),
+    allocated: num(o.allocated),
+    on_order: num(o.on_order ?? o.onOrder),
+    in_transit: num(o.in_transit ?? o.inTransit),
+    damaged: num(o.damaged),
+    quarantined: num(o.quarantined),
+    expired: num(o.expired),
+    unit_cost: num(o.unit_cost ?? o.unitCost),
+    last_movement_date: nullableText(o.last_movement_date),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as UinvStockBalance;
+};
+
 const emptyForm = () => ({ store_id: '', waste_type: 'Spoilage', reason: 'Spoilage', waste_date: new Date().toISOString().slice(0, 10), notes: '' });
 const emptyWasteLine = () => ({ item_id: '', quantity: 0, unit_cost: 0 });
 
@@ -71,9 +168,9 @@ const WasteModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar }) =
         fetchStores({ propertyId: currentPropertyId || undefined, active: 'true' }),
         fetchItems({ propertyId: currentPropertyId || undefined, active: 'true' }),
       ]);
-      setRecords(data);
-      setStores(s);
-      setItems(it);
+      setRecords(asArray(data).map(normalizeWaste));
+      setStores(asArray(s).map(normalizeWasteStore));
+      setItems(asArray(it).map(normalizeWasteItem));
     } catch (e: any) {
       setError(e?.message || 'Failed to load waste records');
     } finally {
@@ -88,17 +185,17 @@ const WasteModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar }) =
     return records.filter(w => {
       const matchesStatus = statusFilter === 'All' || w.status === statusFilter;
       const matchesReason = reasonFilter === 'All' || w.reason === reasonFilter;
-      const matchesSearch = !q || (w.waste_number || '').toLowerCase().includes(q) || (w.reason || '').toLowerCase().includes(q);
+      const matchesSearch = !q || toText(w.waste_number).toLowerCase().includes(q) || toText(w.reason).toLowerCase().includes(q);
       return matchesStatus && matchesReason && matchesSearch;
     });
   }, [records, search, statusFilter, reasonFilter]);
 
   const kpis = useMemo(() => {
-    const totalValue = records.filter(w => w.status === 'Approved').reduce((s, w) => s + (w.total_cost || 0), 0);
+    const totalValue = records.filter(w => toText(w.status) === 'Approved').reduce((s, w) => s + num(w.total_cost), 0);
     return {
       total: records.length,
-      pending: records.filter(w => w.status === 'Draft').length,
-      approved: records.filter(w => w.status === 'Approved').length,
+      pending: records.filter(w => toText(w.status) === 'Draft').length,
+      approved: records.filter(w => toText(w.status) === 'Approved').length,
       totalValue,
     };
   }, [records]);
@@ -126,7 +223,7 @@ const WasteModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar }) =
           quantity: Number(line.quantity),
           unit_cost: Number(line.unit_cost || 0),
         });
-        setRecords(prev => [created, ...prev]);
+        setRecords(prev => [normalizeWaste(created, prev.length), ...prev]);
         addNotification(`Waste record ${created.waste_number} created.`, 'success', 'Inventory');
       } else {
         const created = await createWasteBulk({
@@ -141,8 +238,8 @@ const WasteModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar }) =
             unit_cost: Number(l.unit_cost || 0),
           })),
         });
-        setRecords(prev => [...created, ...prev]);
-        addNotification(`${created.length} waste records created.`, 'success', 'Inventory');
+        setRecords(prev => [...asArray(created).map((c: any, j: number) => normalizeWaste(c, j)), ...prev]);
+        addNotification(`${asArray(created).length} waste records created.`, 'success', 'Inventory');
       }
       setShowForm(false);
       setForm(emptyForm());
@@ -168,7 +265,7 @@ const WasteModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar }) =
     if (storeId) {
       try {
         const stock = await fetchStock({ propertyId: currentPropertyId || undefined, storeId });
-        setStockBalances(stock);
+        setStockBalances(asArray(stock).map(normalizeStockBalance));
       } catch { setStockBalances([]); }
     } else {
       setStockBalances([]);
@@ -185,7 +282,7 @@ const WasteModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar }) =
     const newStatus = action === 'Approve' ? 'Approved' : 'Rejected';
     try {
       const updated = await updateWaste(w.id, { status: newStatus });
-      setRecords(prev => prev.map(x => (x.id === w.id ? updated : x)));
+      setRecords(prev => prev.map(x => (x.id === w.id ? normalizeWaste(updated, 0) : x)));
       addNotification(`Waste ${w.waste_number} → ${newStatus}.`, 'success', 'Inventory');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to update', 'error', 'Inventory');
@@ -304,7 +401,7 @@ const WasteModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar }) =
             key: 'date',
             header: 'Date',
             widthClass: 'md:w-28 shrink-0',
-            render: (w) => <span className="text-slate-600 dark:text-slate-400 text-sm">{w.created_at?.slice(0, 10)}</span>,
+            render: (w) => <span className="text-slate-600 dark:text-slate-400 text-sm">{toText(w.created_at).slice(0, 10)}</span>,
           },
           {
             key: 'qty',
@@ -318,7 +415,7 @@ const WasteModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar }) =
             header: 'Value',
             widthClass: 'md:w-28 shrink-0',
             align: 'right',
-            render: (w) => <span className="text-slate-700 dark:text-slate-300 tabular-nums font-medium">{money(w.total_cost || 0)}</span>,
+            render: (w) => <span className="text-slate-700 dark:text-slate-300 tabular-nums font-medium">{money(num(w.total_cost))}</span>,
           },
           {
             key: 'notes',

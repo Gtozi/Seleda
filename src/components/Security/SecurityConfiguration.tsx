@@ -199,6 +199,34 @@ function buildDefaultSectionData(meta: SectionMeta): Record<string, any> {
   return data;
 }
 
+// ── Response hardening helpers ────────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'inspections', 'hazards', 'staff', 'incidents', 'alerts', 'visitors', 'patrols', 'cameras', 'keys', 'evidence', 'investigations', 'risks', 'reports', 'shifts', 'events', 'cases', 'messages', 'requests', 'timeline', 'logs', 'zones', 'routes', 'categories', 'roles']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+/** Ensure every row-group key in a fetched config blob is an array of plain objects. */
+function sanitizeSectionData(meta: SectionMeta, data: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = { ...data };
+  for (const rg of meta.rowGroups) {
+    const raw = out[rg.key];
+    if (raw === undefined || raw === null) continue;
+    out[rg.key] = asArray(raw).map(r => asObject(r));
+  }
+  return out;
+}
+
 // ── Component ────────────────────────────────────────────────────────────
 
 export default function SecurityConfiguration() {
@@ -250,9 +278,10 @@ export default function SecurityConfiguration() {
       await Promise.all(
         SEC_CONFIG_SECTIONS.map(async (sec) => {
           try {
-            const data = await fetchSecConfig(currentPropertyId, sec);
-            if (data && Object.keys(data).length > 0) {
-              next[sec] = { ...next[sec], ...data };
+            const data = asObject(await fetchSecConfig(currentPropertyId, sec));
+            if (Object.keys(data).length > 0) {
+              const meta = SECTIONS.find(s => s.id === sec);
+              next[sec] = { ...next[sec], ...sanitizeSectionData(meta ?? SECTIONS[0], data) };
             }
           } catch {
             // Non-fatal — keep seed defaults.
@@ -285,7 +314,7 @@ export default function SecurityConfiguration() {
       ...prev,
       [sec]: {
         ...prev[sec],
-        [groupKey]: [...(prev[sec][groupKey] || []), newRow()],
+        [groupKey]: [...(asArray(prev[sec]?.[groupKey])), newRow()],
       },
     }));
     setDirty(prev => new Set(prev).add(sec));
@@ -296,8 +325,8 @@ export default function SecurityConfiguration() {
       ...prev,
       [sec]: {
         ...prev[sec],
-        [groupKey]: (prev[sec][groupKey] || []).map((r: any, i: number) =>
-          i === idx ? { ...r, ...values } : r
+        [groupKey]: asArray(prev[sec]?.[groupKey]).map((r: any, i: number) =>
+          i === idx ? { ...asObject(r), ...values } : r
         ),
       },
     }));
@@ -309,7 +338,7 @@ export default function SecurityConfiguration() {
       ...prev,
       [sec]: {
         ...prev[sec],
-        [groupKey]: (prev[sec][groupKey] || []).filter((_: any, i: number) => i !== idx),
+        [groupKey]: asArray(prev[sec]?.[groupKey]).filter((_: any, i: number) => i !== idx),
       },
     }));
     setDirty(prev => new Set(prev).add(sec));
@@ -377,7 +406,7 @@ export default function SecurityConfiguration() {
   );
 
   const renderRowGroup = (meta: SectionMeta, rg: RowGroupMeta) => {
-    const rows: Record<string, any>[] = config[meta.id]?.[rg.key] || [];
+    const rows: Record<string, any>[] = asArray(config[meta.id]?.[rg.key]).map(r => asObject(r));
     const Icon = rg.icon;
     return (
       <SectionCard
@@ -396,9 +425,9 @@ export default function SecurityConfiguration() {
           )}
           {rows.map((row, i) => (
             <ConfigRow
-              key={row.id || i}
-              title={rg.rowTitle(row)}
-              sub={rg.rowSub?.(row)}
+              key={toText(row.id) || i}
+              title={toText(rg.rowTitle(row))}
+              sub={toText(rg.rowSub?.(row)) || undefined}
               onRemove={() => removeRow(meta.id, rg.key, i)}
               onEdit={() => openEditModal(`Edit ${rg.title.slice(0, -1)}`, rg.fields, row, (v) => updateRow(meta.id, rg.key, i, v))}
             />

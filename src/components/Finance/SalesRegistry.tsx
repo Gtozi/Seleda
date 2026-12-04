@@ -27,6 +27,43 @@ import {
   ArrowRight
 } from 'lucide-react';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'transactions', 'sales', 'allotments', 'invoices', 'payments']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const fmtDateTime = (v: any): string => {
+  if (v == null || v === '') return '';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString();
+};
+
+const fmtDate = (v: any): string => {
+  if (v == null || v === '') return '';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString();
+};
+
+const normalizeAllotment = (a: any, i: number) => {
+  const o = asObject(a);
+  return { ...o, id: toText(o.id) || `allotment-${i}` };
+};
+
 type SalesTab = 'transactions' | 'allotments';
 
 export default function SalesRegistry() {
@@ -47,7 +84,10 @@ export default function SalesRegistry() {
     setLoadingAllotments(true);
     try {
       const r = await fetch('/api/b2b/allotments', { credentials: 'include' });
-      if (r.ok) setAllotments(await r.json());
+      if (r.ok) {
+        const d = await r.json().catch(() => null);
+        setAllotments(asArray(d).map(normalizeAllotment));
+      }
     } catch {}
     setLoadingAllotments(false);
   };
@@ -55,8 +95,13 @@ export default function SalesRegistry() {
   React.useEffect(() => { if (activeTab === 'allotments') fetchAllotments(); }, [activeTab]);
 
   // Filter COA for bank accounts
-  const bankAccounts = React.useMemo(() => 
-    chartOfAccounts?.filter(a => a.subCategory === 'Bank') || [], 
+  const bankAccounts = React.useMemo(() =>
+    asArray(chartOfAccounts)
+      .filter(a => asObject(a).subCategory === 'Bank')
+      .map(a => {
+        const o = asObject(a);
+        return { ...o, code: toText(o.code ?? o.account_code), name: toText(o.name ?? o.account_name) };
+      }),
     [chartOfAccounts]
   );
   
@@ -73,26 +118,34 @@ export default function SalesRegistry() {
 
   // Determine posting status for each transaction
   const enrichedTransactions = useMemo(() => {
-    return salesTransactions.map(tx => {
-      const isPosted = journals.some(je => 
-        je.reference === tx.invoiceNumber || (je.description && je.description.includes(tx.invoiceNumber))
-      );
+    return asArray(salesTransactions).map((txRaw, idx) => {
+      const tx = { ...asObject(txRaw), id: toText(asObject(txRaw).id) || `tx-${idx}` };
+      const inv = toText(tx.invoiceNumber);
+      const isPosted = asArray(journals).some(je => {
+        const j = asObject(je);
+        const ref = toText(j.reference);
+        const desc = toText(j.description);
+        return (inv !== '' && ref === inv) || (inv !== '' && desc.includes(inv));
+      });
       return { ...tx, isPosted };
     });
   }, [salesTransactions, journals]);
 
   const filteredTransactions = useMemo(() => {
     return enrichedTransactions.filter(tx => {
-      const matchSearch = tx.invoiceNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                          tx.customerName.toLowerCase().includes(searchTerm.toLowerCase());
-      const matchPayment = filterPayment === 'All' || tx.paymentMethod === filterPayment;
-      const matchModule = filterModule === 'All' || tx.module === filterModule;
-      const matchStatus = filterStatus === 'All' || 
+      const inv = toText(tx.invoiceNumber).toLowerCase();
+      const cust = toText(tx.customerName).toLowerCase();
+      const search = searchTerm.toLowerCase();
+      const matchSearch = inv.includes(search) || cust.includes(search);
+      const matchPayment = filterPayment === 'All' || toText(tx.paymentMethod) === filterPayment;
+      const matchModule = filterModule === 'All' || toText(tx.module) === filterModule;
+      const matchStatus = filterStatus === 'All' ||
                          (filterStatus === 'Posted' ? tx.isPosted : !tx.isPosted);
-      
-      const matchFolio = showRoomCharges || tx.paymentMethod !== 'Room Charge';
-      
-      const txDate = toISODate(new Date(tx.date));
+
+      const matchFolio = showRoomCharges || toText(tx.paymentMethod) !== 'Room Charge';
+
+      const txDateRaw = new Date(tx.date);
+      const txDate = Number.isNaN(txDateRaw.getTime()) ? '' : toISODate(txDateRaw);
       const matchStart = !startDate || txDate >= startDate;
       const matchEnd = !endDate || txDate <= endDate;
       
@@ -136,8 +189,10 @@ export default function SalesRegistry() {
         const defaultBankName = selectedBank?.name || 'Operating Bank A/C';
 
         // Determine Debit Lines
-        if (tx.splitPayments && tx.splitPayments.length > 0) {
-          tx.splitPayments.forEach((sp, idx) => {
+        const splitPayments = asArray(tx.splitPayments).map(sp => ({ method: toText(asObject(sp).method), amount: num(asObject(sp).amount) }));
+        const payMethod = toText(tx.paymentMethod);
+        if (splitPayments.length > 0) {
+          splitPayments.forEach((sp, idx) => {
             const isCash = sp.method.toLowerCase().includes('cash');
             lines.push({
               id: `JL-${tx.id}-D-${idx}`,
@@ -152,11 +207,12 @@ export default function SalesRegistry() {
           // Single Payment Method
           let debitAccountCode = defaultBankCode;
           let debitAccountName = defaultBankName;
-          
-          if (tx.paymentMethod.toLowerCase().includes('cash')) {
+
+          const pmLower = payMethod.toLowerCase();
+          if (pmLower.includes('cash')) {
             debitAccountCode = '1010';
             debitAccountName = 'Cash on Hand';
-          } else if (tx.paymentMethod.toLowerCase().includes('room charge')) {
+          } else if (pmLower.includes('room charge')) {
             debitAccountCode = '1100';
             debitAccountName = 'Accounts Receivable';
           }
@@ -166,7 +222,7 @@ export default function SalesRegistry() {
             accountId: debitAccountCode,
             accountName: debitAccountName,
             description: `Payment for ${tx.invoiceNumber} via ${tx.paymentMethod}`,
-            debit: tx.total,
+            debit: num(tx.total),
             credit: 0
           });
         }
@@ -178,7 +234,7 @@ export default function SalesRegistry() {
           accountName: creditAccountName,
           description: `Revenue recognition: ${tx.invoiceNumber} (${tx.module})`,
           debit: 0,
-          credit: tx.total
+          credit: num(tx.total)
         });
 
         addJournalEntry({
@@ -187,7 +243,7 @@ export default function SalesRegistry() {
           reference: tx.invoiceNumber,
           status: 'Posted',
           createdBy: 'SYSTEM_SALES_AUTO',
-          amount: tx.total,
+          amount: num(tx.total),
           lines: lines
         });
       });
@@ -198,14 +254,15 @@ export default function SalesRegistry() {
     }, 1200);
   };
 
-  const uniquePaymentMethods = useMemo(() => ['All', ...Array.from(new Set(salesTransactions.map(t => t.paymentMethod)))], [salesTransactions]);
-  const uniqueModules = useMemo(() => ['All', ...Array.from(new Set(salesTransactions.map(t => t.module)))], [salesTransactions]);
+  const uniquePaymentMethods = useMemo(() => ['All', ...Array.from(new Set(asArray(salesTransactions).map(t => toText(asObject(t).paymentMethod)).filter(Boolean)))], [salesTransactions]);
+  const uniqueModules = useMemo(() => ['All', ...Array.from(new Set(asArray(salesTransactions).map(t => toText(asObject(t).module)).filter(Boolean)))], [salesTransactions]);
 
   const stats = useMemo(() => {
-    const total = filteredTransactions.reduce((acc, curr) => acc + curr.total, 0);
-    const cash = filteredTransactions.filter(t => t.paymentMethod.includes('Cash')).reduce((acc, curr) => acc + curr.total, 0);
-    const bank = filteredTransactions.filter(t => t.paymentMethod.includes('Credit Card') || t.paymentMethod.includes('Bank') || t.paymentMethod.includes('Mobile')).reduce((acc, curr) => acc + curr.total, 0);
-    const room = filteredTransactions.filter(t => t.paymentMethod.includes('Room Charge')).reduce((acc, curr) => acc + curr.total, 0);
+    const total = filteredTransactions.reduce((acc, curr) => acc + num(curr.total), 0);
+    const isCashPm = (pm: any) => toText(pm).includes('Cash');
+    const cash = filteredTransactions.filter(t => isCashPm(t.paymentMethod)).reduce((acc, curr) => acc + num(curr.total), 0);
+    const bank = filteredTransactions.filter(t => { const pm = toText(t.paymentMethod); return pm.includes('Credit Card') || pm.includes('Bank') || pm.includes('Mobile'); }).reduce((acc, curr) => acc + num(curr.total), 0);
+    const room = filteredTransactions.filter(t => toText(t.paymentMethod).includes('Room Charge')).reduce((acc, curr) => acc + num(curr.total), 0);
     
     return { total, cash, bank, room };
   }, [filteredTransactions]);
@@ -469,37 +526,41 @@ export default function SalesRegistry() {
                         onClick={() => setSelectedTx(tx)}
                         className="font-mono text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline decoration-indigo-400 underline-offset-2"
                       >
-                        {tx.invoiceNumber}
+                        {toText(tx.invoiceNumber)}
                       </button>
                     </td>
-                    <td className="px-6 py-3 font-mono text-[10px] text-slate-500 whitespace-nowrap">{new Date(tx.date).toLocaleString()}</td>
-                    <td className="px-6 py-3 text-[11px] font-bold text-slate-800 dark:text-slate-200">{tx.customerName}</td>
+                    <td className="px-6 py-3 font-mono text-[10px] text-slate-500 whitespace-nowrap">{fmtDateTime(tx.date)}</td>
+                    <td className="px-6 py-3 text-[11px] font-bold text-slate-800 dark:text-slate-200">{toText(tx.customerName)}</td>
                     <td className="px-6 py-3">
                       <span className="inline-block px-2 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[9px] font-black uppercase tracking-widest rounded">
-                        {tx.module}
+                        {toText(tx.module)}
                       </span>
                     </td>
                     <td className="px-6 py-3 font-mono font-black text-slate-900 dark:text-white text-right">
-                      {formatAmount(tx.total)}
+                      {formatAmount(num(tx.total))}
                     </td>
                     <td className="px-6 py-3 text-center">
-                       {tx.splitPayments && tx.splitPayments.length > 0 ? (
+                       {asArray(tx.splitPayments).length > 0 ? (
                          <div className="flex flex-col items-center gap-1">
-                           {tx.splitPayments.map((sp, idx) => (
+                           {asArray(tx.splitPayments).map((spRaw, idx) => {
+                             const sp = asObject(spRaw);
+                             const spMethod = toText(sp.method);
+                             return (
                              <span key={idx} className={`inline-block px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-tight ${
-                               sp.method.includes('Cash') ? 'bg-emerald-50 text-emerald-600' : 'bg-blue-50 text-blue-600'
+                               spMethod.includes('Cash') ? 'bg-emerald-50 text-emerald-600' : 'bg-blue-50 text-blue-600'
                              }`}>
-                               {sp.method}: {formatAmount(sp.amount)}
+                               {spMethod}: {formatAmount(num(sp.amount))}
                              </span>
-                           ))}
+                             );
+                           })}
                          </div>
                        ) : (
                          <span className={`inline-block px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-widest ${
-                           tx.paymentMethod.includes('Cash') ? 'bg-emerald-50 text-emerald-600' :
-                           tx.paymentMethod.includes('Room Charge') ? 'bg-amber-50 text-amber-600' :
+                           toText(tx.paymentMethod).includes('Cash') ? 'bg-emerald-50 text-emerald-600' :
+                           toText(tx.paymentMethod).includes('Room Charge') ? 'bg-amber-50 text-amber-600' :
                            'bg-blue-50 text-blue-600'
                          }`}>
-                           {tx.paymentMethod}
+                           {toText(tx.paymentMethod)}
                          </span>
                        )}
                     </td>
@@ -508,7 +569,7 @@ export default function SalesRegistry() {
                          <button onClick={() => setSelectedTx(tx)} className="p-1.5 bg-slate-50 dark:bg-slate-850 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 rounded-lg transition" title="View Details">
                            <Eye size={14} />
                          </button>
-                         {!tx.paymentMethod.includes('Room Charge') && (
+                         {!toText(tx.paymentMethod).includes('Room Charge') && (
                            <>
                              <button className="p-1.5 bg-slate-50 dark:bg-slate-850 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 rounded-lg transition" title="Print Receipt">
                                <Printer size={14} />
@@ -518,7 +579,7 @@ export default function SalesRegistry() {
                              </button>
                            </>
                          )}
-                         {tx.paymentMethod.includes('Room Charge') && (
+                         {toText(tx.paymentMethod).includes('Room Charge') && (
                            <div className="flex items-center gap-1 px-2 py-1 bg-amber-50 dark:bg-amber-950/20 text-amber-600 rounded text-[9px] font-black uppercase">
                              <Building size={10} /> Folio Item
                            </div>
@@ -570,19 +631,19 @@ export default function SalesRegistry() {
               <div className="grid grid-cols-2 md:grid-cols-4 gap-6 mb-8 p-6 bg-slate-50 dark:bg-slate-850 rounded-2xl">
                 <div>
                   <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block mb-1">Invoice Number</label>
-                  <p className="text-xs font-mono font-bold text-slate-900 dark:text-white">{selectedTx.invoiceNumber}</p>
+                  <p className="text-xs font-mono font-bold text-slate-900 dark:text-white">{toText(selectedTx.invoiceNumber)}</p>
                 </div>
                 <div>
                   <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block mb-1">Billing Date</label>
-                  <p className="text-xs font-bold text-slate-900 dark:text-white">{new Date(selectedTx.date).toLocaleDateString()}</p>
+                  <p className="text-xs font-bold text-slate-900 dark:text-white">{fmtDate(selectedTx.date)}</p>
                 </div>
                 <div>
                   <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block mb-1">Payment Method</label>
-                  <p className="text-xs font-bold text-slate-900 dark:text-white">{selectedTx.paymentMethod}</p>
+                  <p className="text-xs font-bold text-slate-900 dark:text-white">{toText(selectedTx.paymentMethod)}</p>
                 </div>
                 <div>
                   <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest block mb-1">Origin Module</label>
-                  <p className="text-xs font-bold text-slate-900 dark:text-white">{selectedTx.module}</p>
+                  <p className="text-xs font-bold text-slate-900 dark:text-white">{toText(selectedTx.module)}</p>
                 </div>
               </div>
 
@@ -594,11 +655,11 @@ export default function SalesRegistry() {
                  </div>
                  <div className="flex justify-between items-start">
                    <div>
-                     <p className="text-sm font-black text-slate-900 dark:text-white">{selectedTx.customerName}</p>
+                     <p className="text-sm font-black text-slate-900 dark:text-white">{toText(selectedTx.customerName)}</p>
                      <p className="text-[10px] text-slate-500 mt-0.5 uppercase font-bold">Primary Account Holder</p>
                    </div>
                    <div className="text-right">
-                     <p className="text-xs font-bold text-slate-700 dark:text-slate-300">Served by {selectedTx.cashierName}</p>
+                     <p className="text-xs font-bold text-slate-700 dark:text-slate-300">Served by {toText(selectedTx.cashierName)}</p>
                      <p className="text-[10px] text-slate-400 mt-0.5 uppercase font-bold">Authorized Station Representative</p>
                    </div>
                  </div>
@@ -616,14 +677,17 @@ export default function SalesRegistry() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-50 dark:divide-slate-800">
-                    {selectedTx.items.map((it: any, i: number) => (
+                    {asArray(selectedTx.items).map((itRaw: any, i: number) => {
+                      const it = asObject(itRaw);
+                      return (
                       <tr key={i}>
-                        <td className="py-3 text-[11px] font-bold text-slate-700 dark:text-slate-300">{it.productName}</td>
-                        <td className="py-3 text-[11px] font-mono text-center text-slate-500">{it.quantity}</td>
-                        <td className="py-3 text-[11px] font-mono text-right text-slate-500">{formatAmount(it.price)}</td>
-                        <td className="py-3 text-[11px] font-mono font-bold text-slate-900 dark:text-white text-right">{formatAmount(it.price * it.quantity)}</td>
+                        <td className="py-3 text-[11px] font-bold text-slate-700 dark:text-slate-300">{toText(it.productName)}</td>
+                        <td className="py-3 text-[11px] font-mono text-center text-slate-500">{num(it.quantity)}</td>
+                        <td className="py-3 text-[11px] font-mono text-right text-slate-500">{formatAmount(num(it.price))}</td>
+                        <td className="py-3 text-[11px] font-mono font-bold text-slate-900 dark:text-white text-right">{formatAmount(num(it.price) * num(it.quantity))}</td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -633,37 +697,40 @@ export default function SalesRegistry() {
                 <div className="w-64 space-y-2">
                   <div className="flex justify-between text-[11px]">
                     <span className="text-slate-400 uppercase font-black tracking-widest">Subtotal</span>
-                    <span className="font-mono text-slate-600 font-bold">{formatAmount(selectedTx.subtotal)}</span>
+                    <span className="font-mono text-slate-600 font-bold">{formatAmount(num(selectedTx.subtotal))}</span>
                   </div>
-                  {selectedTx.discount && selectedTx.discount > 0 && (
+                  {num(selectedTx.discount) > 0 && (
                     <div className="flex justify-between text-[11px] text-rose-500">
                       <span className="uppercase font-black tracking-widest">Discount Applied</span>
-                      <span className="font-mono font-bold">-{formatAmount(selectedTx.discount)}</span>
+                      <span className="font-mono font-bold">-{formatAmount(num(selectedTx.discount))}</span>
                     </div>
                   )}
-                  {selectedTx.serviceCharge && selectedTx.serviceCharge > 0 && (
+                  {num(selectedTx.serviceCharge) > 0 && (
                     <div className="flex justify-between text-[11px]">
                       <span className="text-slate-400 uppercase font-black tracking-widest">Service Charge</span>
-                      <span className="font-mono text-slate-600 font-bold">{formatAmount(selectedTx.serviceCharge)}</span>
+                      <span className="font-mono text-slate-600 font-bold">{formatAmount(num(selectedTx.serviceCharge))}</span>
                     </div>
                   )}
                   <div className="flex justify-between text-[11px]">
                     <span className="text-slate-400 uppercase font-black tracking-widest">Tax (VAT 15%)</span>
-                    <span className="font-mono text-slate-600 font-bold">{formatAmount(selectedTx.tax)}</span>
+                    <span className="font-mono text-slate-600 font-bold">{formatAmount(num(selectedTx.tax))}</span>
                   </div>
                   <div className="flex justify-between items-center pt-2 border-t border-slate-100 dark:border-slate-800">
                     <span className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-tight">Invoice Grand Total</span>
-                    <span className="text-xl font-black font-mono text-indigo-600 dark:text-indigo-400">{formatAmount(selectedTx.total)}</span>
+                    <span className="text-xl font-black font-mono text-indigo-600 dark:text-indigo-400">{formatAmount(num(selectedTx.total))}</span>
                   </div>
-                  {selectedTx.splitPayments && selectedTx.splitPayments.length > 0 && (
+                  {asArray(selectedTx.splitPayments).length > 0 && (
                     <div className="pt-2">
                        <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-1">Split Payment Breakdown</p>
-                       {selectedTx.splitPayments.map((sp: any, idx: number) => (
+                       {asArray(selectedTx.splitPayments).map((spRaw: any, idx: number) => {
+                         const sp = asObject(spRaw);
+                         return (
                          <div key={idx} className="flex justify-between text-[10px] font-mono text-slate-500 py-0.5">
-                           <span>{sp.method}</span>
-                           <span className="font-bold">{formatAmount(sp.amount)}</span>
+                           <span>{toText(sp.method)}</span>
+                           <span className="font-bold">{formatAmount(num(sp.amount))}</span>
                          </div>
-                       ))}
+                         );
+                       })}
                     </div>
                   )}
                 </div>
@@ -671,7 +738,7 @@ export default function SalesRegistry() {
             </div>
             
             <div className="p-8 bg-slate-50 dark:bg-slate-850 flex flex-wrap gap-4">
-               {!selectedTx.paymentMethod.includes('Room Charge') ? (
+               {!toText(selectedTx.paymentMethod).includes('Room Charge') ? (
                  <>
                    <button className="flex-1 min-w-[140px] py-3 bg-indigo-600 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest shadow-lg shadow-indigo-200 dark:shadow-none hover:bg-indigo-700 transition flex items-center justify-center gap-2">
                      <Printer size={14} /> Print Hardcopy

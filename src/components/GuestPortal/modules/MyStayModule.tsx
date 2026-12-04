@@ -94,6 +94,126 @@ interface ReservationListItem {
 const IN_HOUSE_STATUSES = new Set(['CheckedIn', 'Checked In', 'InHouse', 'In House']);
 const UPCOMING_STATUSES = new Set(['Reserved', 'Pending', 'Confirmed']);
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reservations', 'charges', 'itinerary', 'amenities', 'features']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const toTextArray = (v: any): string[] =>
+  asArray(v).map(x => toText(x)).filter(Boolean);
+
+const normalizeReservation = (r: any, i: number): StayReservation => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `reservation-${i}`,
+    guestId: toText(o.guestId ?? o.guest_id) || undefined,
+    guestName: toText(o.guestName ?? o.guest_name) || undefined,
+    status: toText(o.status) || undefined,
+    checkInDate: toText(o.checkInDate ?? o.check_in_date ?? o.checkIn ?? o.check_in) || undefined,
+    checkOutDate: toText(o.checkOutDate ?? o.check_out_date ?? o.checkOut ?? o.check_out) || undefined,
+    guests: o.guests == null ? undefined : num(o.guests),
+    roomNumber: toText(o.roomNumber ?? o.room_number) || null,
+    roomType: toText(o.roomType ?? o.room_type ?? o.roomTypeName) || undefined,
+    rate: o.rate == null ? undefined : num(o.rate),
+    paymentStatus: toText(o.paymentStatus ?? o.payment_status) || undefined,
+  } as StayReservation;
+};
+
+const normalizeRoom = (r: any): StayRoom | null => {
+  const o = asObject(r);
+  if (!Object.keys(o).length) return null;
+  return {
+    ...o,
+    number: toText(o.number ?? o.room_number ?? o.roomNumber),
+    floor: o.floor == null ? null : num(o.floor),
+    features: toTextArray(o.features),
+    typeName: toText(o.typeName ?? o.type_name ?? o.type) || undefined,
+    bedConfiguration: toText(o.bedConfiguration ?? o.bed_configuration) || undefined,
+    roomSizeSqft: o.roomSizeSqft ?? o.room_size_sqft ? num(o.roomSizeSqft ?? o.room_size_sqft) : undefined,
+    amenities: toTextArray(o.amenities),
+  } as StayRoom;
+};
+
+const normalizeProperty = (p: any): StayProperty | null => {
+  const o = asObject(p);
+  if (!Object.keys(o).length) return null;
+  return {
+    ...o,
+    name: toText(o.name ?? o.property_name) || undefined,
+    address: o.address ?? null,
+    email: toText(o.email) || undefined,
+    phone: toText(o.phone) || undefined,
+    timezone: toText(o.timezone) || undefined,
+    starRating: o.starRating ?? o.star_rating ? num(o.starRating ?? o.star_rating) : undefined,
+    checkInTime: toText(o.checkInTime ?? o.check_in_time) || undefined,
+    checkOutTime: toText(o.checkOutTime ?? o.check_out_time) || undefined,
+  } as StayProperty;
+};
+
+const normalizeFolio = (f: any): StayFolio | null => {
+  const o = asObject(f);
+  if (!Object.keys(o).length) return null;
+  return {
+    ...o,
+    folioNumber: toText(o.folioNumber ?? o.folio_number) || undefined,
+    status: toText(o.status) || undefined,
+    balance: num(o.balance),
+    totalCharges: num(o.totalCharges ?? o.total_charges),
+    totalPayments: num(o.totalPayments ?? o.total_payments),
+    currency: toText(o.currency) || 'USD',
+  } as StayFolio;
+};
+
+const normalizeCharge = (c: any, i: number): StayCharge => {
+  const o = asObject(c);
+  return {
+    ...o,
+    id: toText(o.id) || `charge-${i}`,
+    description: toText(o.description) || undefined,
+    amount: num(o.amount),
+    quantity: num(o.quantity) || 1,
+    date: toText(o.date) || undefined,
+    category: toText(o.category) || undefined,
+  } as StayCharge;
+};
+
+const normalizeItineraryItem = (it: any, i: number): ItineraryItem => {
+  const o = asObject(it);
+  return {
+    ...o,
+    id: toText(o.id) || `itinerary-${i}`,
+    time: toText(o.time),
+    activity: toText(o.activity ?? o.title ?? o.name),
+    location: toText(o.location ?? o.place),
+    description: toText(o.description) || undefined,
+  } as ItineraryItem;
+};
+
+const normalizeReservationListItem = (r: any): ReservationListItem => {
+  const o = asObject(r);
+  return {
+    id: toText(o.id),
+    status: toText(o.status) || undefined,
+    checkOutDate: toText(o.checkOutDate ?? o.check_out_date ?? o.checkOut ?? o.check_out) || undefined,
+  };
+};
+
 function authHeaders(): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -152,13 +272,13 @@ const MyStayModule: React.FC<MyStayModuleProps> = ({
       const body = await res.json().catch(() => ({}));
       throw new Error(body.error || `Failed to load stay (${res.status})`);
     }
-    const body = await res.json();
-    setReservation(body.reservation || null);
-    setRoom(body.room || null);
-    setProperty(body.property || null);
-    setFolio(body.folio || null);
-    setCharges(body.charges || []);
-    setItinerary(body.itinerary || []);
+    const body = asObject(await res.json());
+    setReservation(body.reservation == null ? null : normalizeReservation(body.reservation, 0));
+    setRoom(normalizeRoom(body.room));
+    setProperty(normalizeProperty(body.property));
+    setFolio(normalizeFolio(body.folio));
+    setCharges(asArray(body.charges).map((c, i) => normalizeCharge(c, i)));
+    setItinerary(asArray(body.itinerary).map((it, i) => normalizeItineraryItem(it, i)));
   }, []);
 
   useEffect(() => {
@@ -177,8 +297,8 @@ const MyStayModule: React.FC<MyStayModuleProps> = ({
             const body = await res.json().catch(() => ({}));
             throw new Error(body.error || `Failed to load reservations (${res.status})`);
           }
-          const body = await res.json();
-          const list: ReservationListItem[] = body.reservations || [];
+          const body = asObject(await res.json());
+          const list: ReservationListItem[] = asArray(body.reservations).map(normalizeReservationListItem);
           const today = new Date().toISOString().slice(0, 10);
           // In-house stay first, then soonest upcoming
           const inHouse = list.find(r => IN_HOUSE_STATUSES.has(String(r.status)));
@@ -205,7 +325,7 @@ const MyStayModule: React.FC<MyStayModuleProps> = ({
   }, [reservationIdProp, guestId, loadStay]);
 
   const currency = folio?.currency || 'USD';
-  const totalCharges = folio ? folio.balance : charges.reduce((sum, c) => sum + c.amount, 0);
+  const totalCharges = folio ? folio.balance : charges.reduce((sum, c) => sum + num(c.amount), 0);
 
   const itineraryIcon = (item: ItineraryItem) => {
     if (item.id.startsWith('spa-')) return <Sparkles size={16} className="text-purple-500" />;

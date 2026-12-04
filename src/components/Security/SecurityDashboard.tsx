@@ -61,9 +61,94 @@ const ALERT_ICON: Record<string, LucideIcon> = {
   'Patrol Missed': MapPin,
 };
 
+// ── Response hardening helpers ────────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'alerts', 'kpis', 'incidentCategories', 'incidentTrend', 'riskByCategory', 'patrolActivity', 'incidents', 'visitors', 'patrols', 'cameras', 'keys', 'evidence', 'investigations', 'risks', 'reports', 'staff', 'shifts', 'events', 'cases', 'messages', 'requests', 'timeline', 'logs']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null ? null : typeof v === 'object' ? null : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const ALERT_PRIORITIES: readonly string[] = ['Critical', 'High', 'Medium', 'Low'];
+const ALERT_STATUSES: readonly string[] = ['Active', 'Acknowledged', 'Snoozed', 'Resolved'];
+
+const normalizeAlert = (a: any, i: number): SecDashboardAlert => {
+  const o = asObject(a);
+  const priority = toText(o.priority);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `alert-${i}`,
+    type: toText(o.type) || 'Alert',
+    message: toText(o.message),
+    priority: (ALERT_PRIORITIES as readonly string[]).includes(priority) ? (priority as SecAlertPriority) : 'Medium',
+    status: (ALERT_STATUSES as readonly string[]).includes(status) ? (status as any) : 'Active',
+    ref_id: nullableText(o.ref_id),
+    location: nullableText(o.location),
+    snoozed_until: nullableText(o.snoozed_until),
+    created_at: toText(o.created_at),
+  } as SecDashboardAlert;
+};
+
+const KPI_NUM_KEYS = [
+  'activeIncidents', 'criticalIncidents', 'openInvestigations', 'highPriorityInvestigations',
+  'patrolCompletion', 'patrolsToday', 'activeAlarms', 'unacknowledgedAlarms',
+  'accessViolations', 'visitorsOnProperty', 'lostFoundOpen', 'lostFoundPendingClaims',
+  'fireIssues', 'fireOverdue', 'cctvOnlinePct', 'cctvTotal',
+  'highCriticalRisks', 'staffOnDuty', 'staffTotal', 'keysIssued',
+] as const;
+
+const normalizeOverview = (raw: any): SecDashboardOverview | null => {
+  const o = asObject(raw);
+  if (!o.kpis && !o.alerts && !o.incidentCategories && !o.incidentTrend) return null;
+  const kpis: any = { ...asObject(o.kpis) };
+  for (const key of KPI_NUM_KEYS) kpis[key] = num(kpis[key], 0);
+  kpis.topRiskLevel = toText(kpis.topRiskLevel) || '—';
+  return {
+    ...o,
+    kpis,
+    incidentCategories: asArray(o.incidentCategories).map((c: any, i: number) => {
+      const r = asObject(c);
+      return { name: toText(r.name) || `Category ${i + 1}`, value: num(r.value) };
+    }),
+    incidentTrend: asArray(o.incidentTrend).map((t: any) => {
+      const r = asObject(t);
+      return { date: toText(r.date), label: toText(r.label), incidents: num(r.incidents), resolved: num(r.resolved) };
+    }),
+    riskByCategory: asArray(o.riskByCategory).map((r: any) => {
+      const o2 = asObject(r);
+      return { name: toText(o2.name), risk: num(o2.risk) };
+    }),
+    patrolActivity: asArray(o.patrolActivity).map((p: any) => {
+      const r = asObject(p);
+      return { name: toText(r.name), patrols: num(r.patrols), completion: num(r.completion) };
+    }),
+    alerts: asArray(o.alerts).map((a: any, i: number) => normalizeAlert(a, i)),
+  } as SecDashboardOverview;
+};
+
 function timeAgo(iso: string | null | undefined): string {
   if (!iso) return '—';
-  const ms = Date.now() - new Date(iso).getTime();
+  const t = new Date(iso).getTime();
+  if (isNaN(t)) return '—';
+  const ms = Date.now() - t;
+  if (ms < 0) return 'just now';
   if (ms < 60000) return 'just now';
   if (ms < 3600000) return `${Math.floor(ms / 60000)}m ago`;
   if (ms < 86400000) return `${Math.floor(ms / 3600000)}h ago`;
@@ -89,7 +174,7 @@ const SecurityDashboard: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setData(await fetchSecDashboardOverview(currentPropertyId));
+      setData(normalizeOverview(await fetchSecDashboardOverview(currentPropertyId)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load security dashboard');
     } finally {
@@ -103,7 +188,8 @@ const SecurityDashboard: React.FC = () => {
     setActingOn(a.id);
     try {
       const updated = await acknowledgeSecAlert(a.id);
-      setData(prev => prev ? { ...prev, alerts: prev.alerts.map(x => (x.id === a.id ? updated : x)) } : prev);
+      const normalized = normalizeAlert(updated, 0);
+      setData(prev => prev ? { ...prev, alerts: (Array.isArray(prev.alerts) ? prev.alerts : []).map(x => (x.id === a.id ? normalized : x)) } : prev);
       addNotification(`Alert acknowledged: ${a.type}`, 'task', 'Security');
     } catch (e: any) {
       addNotification(e?.message || 'Acknowledge failed', 'warning', 'Security');
@@ -116,7 +202,8 @@ const SecurityDashboard: React.FC = () => {
     setActingOn(a.id);
     try {
       const updated = await snoozeSecAlert(a.id, 4);
-      setData(prev => prev ? { ...prev, alerts: prev.alerts.map(x => (x.id === a.id ? updated : x)) } : prev);
+      const normalized = normalizeAlert(updated, 0);
+      setData(prev => prev ? { ...prev, alerts: (Array.isArray(prev.alerts) ? prev.alerts : []).map(x => (x.id === a.id ? normalized : x)) } : prev);
       addNotification(`Alert snoozed for 4h: ${a.type}`, 'task', 'Security');
     } catch (e: any) {
       addNotification(e?.message || 'Snooze failed', 'warning', 'Security');
@@ -268,20 +355,20 @@ const SecurityDashboard: React.FC = () => {
                   const Icon = ALERT_ICON[a.type] || Bell;
                   return (
                     <div key={a.id} className={`flex items-start gap-3 px-6 py-3.5 ${a.status === 'Snoozed' ? 'opacity-60' : ''}`}>
-                      <div className={`p-2 rounded-lg ${PRIORITY_DOT[a.priority]} mt-0.5 shrink-0`}>
+                      <div className={`p-2 rounded-lg ${PRIORITY_DOT[a.priority] || 'bg-slate-400'} mt-0.5 shrink-0`}>
                         <Icon className="w-4 h-4 text-white" />
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <p className="font-bold text-sm text-slate-900 dark:text-white">{a.type}</p>
-                          <Badge tone={PRIORITY_TONE[a.priority]}>{a.priority}</Badge>
+                          <Badge tone={PRIORITY_TONE[a.priority] || 'neutral'}>{a.priority}</Badge>
                           {a.status !== 'Active' && <Badge tone="neutral">{a.status}</Badge>}
                           {a.ref_id && <span className="text-[10px] font-mono text-slate-400">{a.ref_id}</span>}
                         </div>
                         <p className="text-sm text-slate-600 dark:text-slate-400 mt-0.5">{a.message}</p>
                         <p className="text-[10px] text-slate-400 mt-1">
                           {timeAgo(a.created_at)}{a.location ? ` · ${a.location}` : ''}
-                          {a.status === 'Snoozed' && a.snoozed_until ? ` · snoozed until ${new Date(a.snoozed_until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
+                          {a.status === 'Snoozed' && a.snoozed_until && !isNaN(new Date(a.snoozed_until).getTime()) ? ` · snoozed until ${new Date(a.snoozed_until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
                         </p>
                       </div>
                       <div className="flex gap-1.5 shrink-0">

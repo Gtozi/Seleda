@@ -127,6 +127,225 @@ function authHeaders(json = false): Record<string, string> {
   return headers;
 }
 
+// ── Null-safety helpers (malformed API responses) ────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'technicians', 'employees', 'summary', 'attendance', 'work_orders', 'shifts', 'staffing', 'training', 'productivity']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+
+const toText = (v: any): string =>
+  v == null ? '' : (typeof v === 'string' ? v : String(v));
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v).trim();
+  return t ? t : null;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const numOrNull = (v: any): number | null => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const pick = <T extends string>(v: any, allowed: readonly T[], fallback: T): T =>
+  (allowed as readonly string[]).includes(v) ? (v as T) : fallback;
+
+const toTextArray = (v: any): string[] => {
+  if (typeof v === 'string') return v.split(',').map(s => s.trim()).filter(Boolean);
+  return asArray(v).map(toText).filter(Boolean);
+};
+
+// Safe ISO conversion — returns undefined for empty/invalid input.
+const safeIso = (v: any): string | undefined => {
+  const s = toText(v).trim();
+  if (!s) return undefined;
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? undefined : d.toISOString();
+};
+
+const normalizeTechnician = (v: any, i: number): Technician => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as Technician),
+    id: toText(o.id) || `tech-${i}`,
+    property_id: nullableText(o.property_id),
+    name: toText(o.name) || 'Unnamed Technician',
+    avatar: nullableText(o.avatar),
+    role: pick(o.role, ROLES, 'General Technician'),
+    shift: pick(o.shift, SHIFTS, 'Morning'),
+    status: pick(o.status, STATUSES, 'Available'),
+    is_active: o.is_active !== false,
+    zone: nullableText(o.zone),
+    jobs_completed: num(o.jobs_completed, 0),
+    avg_response_min: num(o.avg_response_min, 0),
+    workload: num(o.workload, 0),
+    skills: toTextArray(o.skills).length ? toTextArray(o.skills) : null,
+    phone: nullableText(o.phone),
+    email: nullableText(o.email),
+    employee_id: nullableText(o.employee_id),
+    hire_date: nullableText(o.hire_date),
+    created_by: nullableText(o.created_by),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+    hrEmail: nullableText(o.hrEmail ?? o.hr_email),
+    hrPhone: nullableText(o.hrPhone ?? o.hr_phone),
+    hrHireDate: nullableText(o.hrHireDate ?? o.hr_hire_date),
+    hrSalary: numOrNull(o.hrSalary ?? o.hr_salary),
+    hrDepartment: nullableText(o.hrDepartment ?? o.hr_department),
+    hrPosition: nullableText(o.hrPosition ?? o.hr_position),
+  };
+};
+
+const normalizeTechShiftReq = (v: any, i: number): TechShiftReq => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as TechShiftReq),
+    id: toText(o.id) || `shift-${i}`,
+    property_id: nullableText(o.property_id),
+    name: toText(o.name) || `Shift ${i + 1}`,
+    shift: pick(o.shift, SHIFTS, 'Morning'),
+    start_time: toText(o.start_time ?? o.startTime),
+    end_time: toText(o.end_time ?? o.endTime),
+    assigned_staff: num(o.assigned_staff ?? o.assignedStaff, 0),
+    required_staff: num(o.required_staff ?? o.requiredStaff, 0),
+  };
+};
+
+const normalizeTechStaffingReq = (v: any, i: number): TechStaffingReq => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as TechStaffingReq),
+    id: toText(o.id) || `staff-${i}`,
+    property_id: nullableText(o.property_id),
+    role: toText(o.role) || 'General Technician',
+    zone: nullableText(o.zone),
+    shift: pick(o.shift, SHIFTS, 'Morning'),
+    required_count: num(o.required_count ?? o.requiredCount, 0),
+    assigned_count: num(o.assigned_count ?? o.assignedCount, 0),
+  };
+};
+
+const normalizeTechTraining = (v: any, i: number): TechTraining => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as TechTraining),
+    id: toText(o.id) || `train-${i}`,
+    property_id: nullableText(o.property_id),
+    technician_id: nullableText(o.technician_id ?? o.technicianId),
+    course: toText(o.course) || 'Untitled Course',
+    due_date: nullableText(o.due_date ?? o.dueDate),
+    status: pick(o.status, TRAIN_STATUSES, 'Not Started'),
+    created_at: toText(o.created_at),
+  };
+};
+
+const normalizeTechProductivity = (v: any, i: number): TechProductivity => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as TechProductivity),
+    id: toText(o.id) || `prod-${i}`,
+    property_id: nullableText(o.property_id),
+    technician_id: nullableText(o.technician_id ?? o.technicianId),
+    jobs_completed: num(o.jobs_completed, 0),
+    hours: num(o.hours, 0),
+    avg_response_min: num(o.avg_response_min, 0),
+    productivity_score: num(o.productivity_score, 0),
+    period_date: nullableText(o.period_date),
+    created_at: toText(o.created_at),
+  };
+};
+
+const normalizeAttRecord = (v: any, i: number): TechAttendanceRecord => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as TechAttendanceRecord),
+    id: toText(o.id) || `att-${i}`,
+    staffId: toText(o.staffId ?? o.staff_id),
+    staffName: toText(o.staffName ?? o.staff_name ?? o.name) || '—',
+    departmentScope: toText(o.departmentScope ?? o.department_scope) || 'ENG',
+    employeeId: nullableText(o.employeeId ?? o.employee_id),
+    attendanceDate: toText(o.attendanceDate ?? o.attendance_date),
+    shift: pick(o.shift, SHIFTS, 'Morning'),
+    checkIn: nullableText(o.checkIn ?? o.check_in),
+    checkOut: nullableText(o.checkOut ?? o.check_out),
+    status: pick(o.status, ATT_STATUSES, 'Present'),
+    hoursWorked: num(o.hoursWorked ?? o.hours_worked, 0),
+    overtimeHours: num(o.overtimeHours ?? o.overtime_hours, 0),
+    notes: nullableText(o.notes),
+  };
+};
+
+const normalizeAttSummary = (v: any, i: number): TechAttendanceSummary => {
+  const o = asObject(v) ?? {};
+  const countKeys = ['present', 'late', 'absent', 'onLeave', 'sick', 'halfDay', 'dayOff', 'publicHoliday', 'workFromHome', 'mission', 'trainingDay'] as const;
+  const out: any = {
+    ...(o as TechAttendanceSummary),
+    staffId: toText(o.staffId ?? o.staff_id),
+    staffName: toText(o.staffName ?? o.staff_name ?? o.name) || '—',
+    employeeId: nullableText(o.employeeId ?? o.employee_id),
+    records: asArray(o.records).map(normalizeAttRecord),
+  };
+  for (const k of countKeys) out[k] = num(o[k], 0);
+  out.totalHours = num(o.totalHours ?? o.total_hours, 0);
+  out.totalOvertime = num(o.totalOvertime ?? o.total_overtime, 0);
+  out.totalDays = num(o.totalDays ?? o.total_days, 0);
+  out.attendanceRate = num(o.attendanceRate ?? o.attendance_rate, 0);
+  return out as TechAttendanceSummary;
+};
+
+const normalizeAvailableEmployee = (v: any, i: number): AvailableEmployee => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as AvailableEmployee),
+    id: toText(o.id) || `emp-${i}`,
+    name: toText(o.name) || 'Unnamed Employee',
+    email: nullableText(o.email),
+    phone: nullableText(o.phone),
+    position: nullableText(o.position),
+    hire_date: nullableText(o.hire_date ?? o.hireDate),
+    salary: numOrNull(o.salary),
+    department: nullableText(o.department),
+  };
+};
+
+// Light normalizer for work orders used in task-count/task-modal views.
+const normalizeWorkOrderLite = (v: any, i: number): WorkOrder => {
+  const o = asObject(v) ?? {};
+  const fa = asObject(o.fixed_assets);
+  return {
+    ...(o as WorkOrder),
+    id: toText(o.id) || `wo-${i}`,
+    wo_number: nullableText(o.wo_number),
+    title: toText(o.title) || 'Untitled',
+    description: nullableText(o.description),
+    type: toText(o.type),
+    priority: toText(o.priority) || 'Medium',
+    status: toText(o.status) || 'Open',
+    assigned_to: nullableText(o.assigned_to),
+    room_number: nullableText(o.room_number),
+    labor_hours: num(o.labor_hours, 0),
+    created_date: toText(o.created_date ?? o.created_at),
+    fixed_assets: fa ? {
+      asset_name: toText(fa.asset_name),
+      asset_code: toText(fa.asset_code),
+      location: toText(fa.location),
+    } : null,
+  } as WorkOrder;
+};
+
 // ── UI helpers ───────────────────────────────────────────────────────────
 const inputClass =
   'w-full px-3 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-operations)]';
@@ -293,7 +512,7 @@ const StaffManagement: React.FC = () => {
     setLoading(true); setError(null);
     try {
       const data = await fetchTechnicians({ propertyId: currentPropertyId || undefined });
-      setTechs(data);
+      setTechs(asArray(data).map(normalizeTechnician));
     } catch (e: any) {
       setError(e?.message || 'Failed to load technicians');
     } finally {
@@ -304,7 +523,7 @@ const StaffManagement: React.FC = () => {
   const loadShifts = useCallback(async () => {
     try {
       const data = await fetchTechShifts({ propertyId: currentPropertyId || undefined });
-      setShifts(data);
+      setShifts(asArray(data).map(normalizeTechShiftReq));
     } catch (e: any) {
       addNotification(e?.message || 'Failed to load shifts', 'warning', 'Maintenance');
     }
@@ -313,7 +532,7 @@ const StaffManagement: React.FC = () => {
   const loadStaffing = useCallback(async () => {
     try {
       const data = await fetchTechStaffing({ propertyId: currentPropertyId || undefined });
-      setStaffing(data);
+      setStaffing(asArray(data).map(normalizeTechStaffingReq));
     } catch (e: any) {
       addNotification(e?.message || 'Failed to load staffing', 'warning', 'Maintenance');
     }
@@ -322,7 +541,7 @@ const StaffManagement: React.FC = () => {
   const loadTraining = useCallback(async () => {
     try {
       const data = await fetchTechTraining({ propertyId: currentPropertyId || undefined });
-      setTraining(data);
+      setTraining(asArray(data).map(normalizeTechTraining));
     } catch (e: any) {
       addNotification(e?.message || 'Failed to load training', 'warning', 'Maintenance');
     }
@@ -331,7 +550,7 @@ const StaffManagement: React.FC = () => {
   const loadProductivity = useCallback(async () => {
     try {
       const data = await fetchTechProductivity({ propertyId: currentPropertyId || undefined });
-      setProductivity(data);
+      setProductivity(asArray(data).map(normalizeTechProductivity));
     } catch (e: any) {
       addNotification(e?.message || 'Failed to load productivity', 'warning', 'Maintenance');
     }
@@ -342,7 +561,7 @@ const StaffManagement: React.FC = () => {
     setLoading(true); setError(null);
     try {
       const data = await fetchTechAttendanceSummary(currentPropertyId);
-      setAttSummary(data.summary || []);
+      setAttSummary(asArray(asObject(data)?.summary).map(normalizeAttSummary));
     } catch (e: any) {
       setError(e?.message || 'Failed to load attendance summary');
     } finally {
@@ -353,7 +572,7 @@ const StaffManagement: React.FC = () => {
   const loadAvailableEmployees = useCallback(async () => {
     try {
       const data = await fetchAvailableEmployees(currentPropertyId || undefined);
-      setAvailableEmployees(data.employees || []);
+      setAvailableEmployees(asArray(asObject(data)?.employees).map(normalizeAvailableEmployee));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -363,7 +582,7 @@ const StaffManagement: React.FC = () => {
     try {
       const data = await fetchWorkOrders({ propertyId: currentPropertyId });
       const counts: Record<string, { total: number; pending: number; inProgress: number; completed: number }> = {};
-      data.forEach(wo => {
+      asArray(data).map(normalizeWorkOrderLite).forEach(wo => {
         if (wo.assigned_to) {
           if (!counts[wo.assigned_to]) {
             counts[wo.assigned_to] = { total: 0, pending: 0, inProgress: 0, completed: 0 };
@@ -384,7 +603,7 @@ const StaffManagement: React.FC = () => {
     setLoadingTechTasks(true);
     try {
       const data = await fetchWorkOrders({ propertyId: currentPropertyId });
-      const techWOs = data.filter(wo => wo.assigned_to === techId);
+      const techWOs = asArray(data).map(normalizeWorkOrderLite).filter(wo => wo.assigned_to === techId);
       setTechTasks(techWOs);
     } catch { /* non-fatal */ }
     finally { setLoadingTechTasks(false); }
@@ -502,11 +721,12 @@ const StaffManagement: React.FC = () => {
         payload.salary = parseFloat(techForm.salary) || 0;
       }
       if (editingTech) {
-        const { technician } = await updateTechnician(editingTech.id, payload);
+        const res = await updateTechnician(editingTech.id, payload);
+        const technician = normalizeTechnician(asObject(res)?.technician ?? res, 0);
         setTechs(prev => prev.map(t => (t.id === editingTech.id ? technician : t)));
         addNotification(`${technician.name} updated`, 'task', 'Maintenance');
       } else {
-        const technician = await createTechnician(payload);
+        const technician = normalizeTechnician(await createTechnician(payload), techs.length);
         setTechs(prev => [...prev, technician]);
         addNotification(`${technician.name} added to roster`, 'task', 'Maintenance');
       }
@@ -530,7 +750,8 @@ const StaffManagement: React.FC = () => {
     if (!linkTarget || !linkEmployeeId) return;
     setActingOn(linkTarget.id);
     try {
-      const { technician } = await updateTechnician(linkTarget.id, { employeeId: linkEmployeeId });
+      const res = await updateTechnician(linkTarget.id, { employeeId: linkEmployeeId });
+      const technician = normalizeTechnician(asObject(res)?.technician ?? res, 0);
       setTechs(prev => prev.map(t => (t.id === linkTarget.id ? technician : t)));
       addNotification(`${technician.name} linked to HR employee`, 'task', 'Maintenance');
       setLinkTarget(null);
@@ -546,7 +767,8 @@ const StaffManagement: React.FC = () => {
     setActingOn(t.id);
     setMenuOpen(null);
     try {
-      const { technician } = await updateTechnician(t.id, { employeeId: null });
+      const res = await updateTechnician(t.id, { employeeId: null });
+      const technician = normalizeTechnician(asObject(res)?.technician ?? res, 0);
       setTechs(prev => prev.map(x => (x.id === t.id ? technician : x)));
       addNotification(`${t.name} unlinked from HR`, 'task', 'Maintenance');
     } catch (e: any) {
@@ -560,7 +782,8 @@ const StaffManagement: React.FC = () => {
     setActingOn(t.id);
     setMenuOpen(null);
     try {
-      const { technician } = await updateTechnician(t.id, { status });
+      const res = await updateTechnician(t.id, { status });
+      const technician = normalizeTechnician(asObject(res)?.technician ?? res, 0);
       setTechs(prev => prev.map(x => (x.id === t.id ? technician : x)));
       addNotification(`${t.name} → ${status}`, 'task', 'Maintenance');
     } catch (e: any) {
@@ -590,7 +813,8 @@ const StaffManagement: React.FC = () => {
     setActingOn(id);
     try {
       const body: Record<string, unknown> = { [field]: value };
-      const { technician } = await updateTechnician(id, body);
+      const res = await updateTechnician(id, body);
+      const technician = normalizeTechnician(asObject(res)?.technician ?? res, 0);
       setTechs(prev => prev.map(t => (t.id === id ? technician : t)));
       addNotification(`${technician.name} reassigned (${field})`, 'task', 'Maintenance');
     } catch (e: any) {
@@ -628,11 +852,12 @@ const StaffManagement: React.FC = () => {
         requiredStaff: parseInt(shiftForm.requiredStaff) || 1,
       };
       if (editingShift) {
-        const { shift } = await updateTechShift(editingShift.id, payload);
+        const res = await updateTechShift(editingShift.id, payload);
+        const shift = normalizeTechShiftReq(asObject(res)?.shift ?? res, 0);
         setShifts(prev => prev.map(s => (s.id === editingShift.id ? shift : s)));
         addNotification(`Shift "${shift.name}" updated`, 'task', 'Maintenance');
       } else {
-        const shift = await createTechShift(payload);
+        const shift = normalizeTechShiftReq(await createTechShift(payload), shifts.length);
         setShifts(prev => [...prev, shift]);
         addNotification(`Shift "${shift.name}" created`, 'task', 'Maintenance');
       }
@@ -683,11 +908,12 @@ const StaffManagement: React.FC = () => {
         assignedCount: parseInt(staffingForm.assignedCount) || 0,
       };
       if (editingStaffing) {
-        const { staffing } = await updateTechStaffing(editingStaffing.id, payload);
+        const res = await updateTechStaffing(editingStaffing.id, payload);
+        const staffing = normalizeTechStaffingReq(asObject(res)?.staffing ?? res, 0);
         setStaffing(prev => prev.map(s => (s.id === editingStaffing.id ? staffing : s)));
         addNotification('Staffing requirement updated', 'task', 'Maintenance');
       } else {
-        const staffing = await createTechStaffing(payload);
+        const staffing = normalizeTechStaffingReq(await createTechStaffing(payload), staffing.length);
         setStaffing(prev => [...prev, staffing]);
         addNotification('Staffing requirement created', 'task', 'Maintenance');
       }
@@ -740,11 +966,12 @@ const StaffManagement: React.FC = () => {
         status: trainingForm.status,
       };
       if (editingTraining) {
-        const { training } = await updateTechTraining(editingTraining.id, payload);
+        const res = await updateTechTraining(editingTraining.id, payload);
+        const training = normalizeTechTraining(asObject(res)?.training ?? res, 0);
         setTraining(prev => prev.map(t => (t.id === editingTraining.id ? training : t)));
         addNotification('Training record updated', 'task', 'Maintenance');
       } else {
-        const training = await createTechTraining(payload);
+        const training = normalizeTechTraining(await createTechTraining(payload), training.length);
         setTraining(prev => [...prev, training]);
         addNotification('Training record created', 'task', 'Maintenance');
       }
@@ -802,11 +1029,12 @@ const StaffManagement: React.FC = () => {
         periodDate: prodForm.periodDate || undefined,
       };
       if (editingProd) {
-        const { productivity } = await updateTechProductivity(editingProd.id, payload);
+        const res = await updateTechProductivity(editingProd.id, payload);
+        const productivity = normalizeTechProductivity(asObject(res)?.productivity ?? res, 0);
         setProductivity(prev => prev.map(p => (p.id === editingProd.id ? productivity : p)));
         addNotification('Productivity record updated', 'task', 'Maintenance');
       } else {
-        const productivity = await createTechProductivity(payload);
+        const productivity = normalizeTechProductivity(await createTechProductivity(payload), productivity.length);
         setProductivity(prev => [...prev, productivity]);
         addNotification('Productivity record created', 'task', 'Maintenance');
       }
@@ -861,8 +1089,8 @@ const StaffManagement: React.FC = () => {
       if (editingAtt) {
         await updateTechAttendance(editingAtt.id, {
           status: attForm.status, shift: attForm.shift,
-          checkIn: attForm.checkIn ? new Date(attForm.checkIn).toISOString() : undefined,
-          checkOut: attForm.checkOut ? new Date(attForm.checkOut).toISOString() : undefined,
+          checkIn: safeIso(attForm.checkIn),
+          checkOut: safeIso(attForm.checkOut),
           hoursWorked: parseFloat(attForm.hoursWorked) || 0,
           overtimeHours: parseFloat(attForm.overtimeHours) || 0,
           notes: attForm.notes || undefined,
@@ -873,7 +1101,7 @@ const StaffManagement: React.FC = () => {
           propertyId: currentPropertyId,
           staffId: attForm.staffId, staffName: attForm.staffName,
           shift: attForm.shift, status: attForm.status,
-          checkIn: attForm.checkIn ? new Date(attForm.checkIn).toISOString() : undefined,
+          checkIn: safeIso(attForm.checkIn),
           notes: attForm.notes || undefined,
           attendanceDate: attForm.attendanceDate,
         });
@@ -892,7 +1120,7 @@ const StaffManagement: React.FC = () => {
     setActingOn(rec.id);
     try {
       const checkInTime = rec.checkIn ? new Date(rec.checkIn) : null;
-      const hours = checkInTime ? Math.max(0, (Date.now() - checkInTime.getTime()) / 3600000) : 8;
+      const hours = checkInTime && !isNaN(checkInTime.getTime()) ? Math.max(0, (Date.now() - checkInTime.getTime()) / 3600000) : 8;
       await updateTechAttendance(rec.id, {
         checkOut: new Date().toISOString(),
         hoursWorked: Number(hours.toFixed(2)),
@@ -1016,7 +1244,7 @@ const StaffManagement: React.FC = () => {
                       <div className="font-bold text-slate-900 dark:text-white truncate">{t.name}</div>
                       <div className="text-[10px] text-slate-400 font-mono">{t.id}</div>
                       <div className="flex items-center gap-1.5 mt-0.5">
-                        <Badge tone={ROLE_TONE[t.role]}>{t.role}</Badge>
+                        <Badge tone={ROLE_TONE[t.role] ?? 'neutral'}>{t.role}</Badge>
                         {t.employee_id ? <Badge tone="success" icon={Link2}>HR</Badge> : (
                           <button onClick={() => openLinkModal(t)} className="text-[8px] font-bold text-indigo-500 hover:text-indigo-700 uppercase underline">Link HR</button>
                         )}
@@ -1234,7 +1462,7 @@ const StaffManagement: React.FC = () => {
                   {techName(t.technician_id)} · Due {fmtDate(t.due_date)}
                 </p>
               </div>
-              <Badge tone={TRAIN_TONE[t.status]}>{t.status}</Badge>
+              <Badge tone={TRAIN_TONE[t.status] ?? 'neutral'}>{t.status}</Badge>
               <div className="flex items-center gap-1">
                 <button onClick={() => openEditTraining(t)} className={button.ghost + ' p-1.5'}><Pencil className="w-4 h-4" /></button>
                 <button onClick={() => removeTraining(t.id)} disabled={actingOn === t.id} className={button.ghost + ' p-1.5 text-red-600 disabled:opacity-50'}>
@@ -1390,8 +1618,8 @@ const StaffManagement: React.FC = () => {
         {detailTech && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-2">
-              <Badge tone={STATUS_TONE[detailTech.status]}>{detailTech.status}</Badge>
-              <Badge tone={ROLE_TONE[detailTech.role]}>{detailTech.role}</Badge>
+              <Badge tone={STATUS_TONE[detailTech.status] ?? 'neutral'}>{detailTech.status}</Badge>
+              <Badge tone={ROLE_TONE[detailTech.role] ?? 'neutral'}>{detailTech.role}</Badge>
               <Badge tone="neutral">{detailTech.shift}</Badge>
               {detailTech.zone && <Badge tone="neutral">{detailTech.zone}</Badge>}
             </div>
@@ -1789,12 +2017,12 @@ const StaffManagement: React.FC = () => {
               <div className="space-y-2">
                 {calendarStaff.records.map(r => (
                   <div key={r.id} className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-850 hover:bg-slate-100 dark:hover:bg-slate-800 transition group">
-                    <div className={`w-1 h-10 rounded-full ${ATT_STATUS_DOT[r.status]}`} />
+                    <div className={`w-1 h-10 rounded-full ${ATT_STATUS_DOT[r.status] || 'bg-slate-300'}`} />
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="text-xs font-bold text-slate-900 dark:text-white">{r.attendanceDate}</span>
                         <Badge tone={r.shift === 'Morning' ? 'accent' : r.shift === 'Evening' ? 'info' : 'neutral'}>{r.shift}</Badge>
-                        <Badge tone={ATT_STATUS_TONE[r.status]}>{r.status}</Badge>
+                        <Badge tone={ATT_STATUS_TONE[r.status] ?? 'neutral'}>{r.status}</Badge>
                       </div>
                       <div className="flex items-center gap-3 mt-1 text-[10px] text-slate-500">
                         {r.checkIn && <span className="flex items-center gap-0.5"><LogIn size={10} /> {new Date(r.checkIn).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}

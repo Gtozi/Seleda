@@ -110,6 +110,64 @@ const INSPECTOR_OPTIONS = [
   'General Maintenance Team',
 ] as const;
 
+// ── API response hardening ───────────────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'inspections', 'requests', 'maintenance', 'compliance']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): any | null => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+const toText = (v: any): string => (v === null || v === undefined ? '' : String(v));
+const nullableText = (v: any): string | null => (v === null || v === undefined || v === '' ? null : toText(v));
+const oneOf = <T extends string>(v: any, options: readonly T[], fallback: T): T =>
+  options.includes(v as T) ? (v as T) : fallback;
+
+function normalizeInspection(v: any, index = 0): Inspection {
+  const r = asObject(v) ?? {};
+  return {
+    ...r,
+    id: toText(r.id) || `inspection-${index}`,
+    property_id: nullableText(r.property_id),
+    ins_number: toText(r.ins_number),
+    type: oneOf(r.type, ALL_TYPES, 'Fire Safety'),
+    category: oneOf(r.category, ALL_CATEGORIES, 'Compliance'),
+    location: toText(r.location),
+    room_number: nullableText(r.room_number),
+    description: toText(r.description),
+    status: oneOf(r.status, STATUS_FLOW, 'Scheduled'),
+    priority: oneOf(r.priority, ALL_PRIORITIES, 'Normal'),
+    scheduled_date: toText(r.scheduled_date),
+    completed_date: nullableText(r.completed_date),
+    inspector: nullableText(r.inspector),
+    findings: nullableText(r.findings),
+    next_due_date: nullableText(r.next_due_date),
+    converted_work_order_id: nullableText(r.converted_work_order_id),
+    in_progress_at: nullableText(r.in_progress_at),
+    completed_at: nullableText(r.completed_at),
+    failed_at: nullableText(r.failed_at),
+    created_by: nullableText(r.created_by),
+    created_at: toText(r.created_at),
+    updated_at: toText(r.updated_at),
+  };
+}
+
+const hasInspectionShape = (o: any): boolean =>
+  'ins_number' in o || ('type' in o && 'category' in o && ('location' in o || 'description' in o || 'scheduled_date' in o));
+
+const inspectionPayload = (v: any): any | null => {
+  const obj = asObject(v);
+  if (!obj) return null;
+  for (const key of ['inspection', 'data', 'record', 'result', 'item']) {
+    const nested = asObject(obj[key]);
+    if (nested && hasInspectionShape(nested)) return nested;
+  }
+  return hasInspectionShape(obj) ? obj : null;
+};
+
 // ── Field helper ─────────────────────────────────────────────────────────
 
 const inputClass =
@@ -125,16 +183,18 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 function fmtDate(s: string | null): string {
-  if (!s) return '';
-  const d = new Date(s);
-  if (isNaN(d.getTime())) return s;
+  const text = toText(s);
+  if (!text) return '';
+  const d = new Date(text);
+  if (isNaN(d.getTime())) return text;
   return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 function fmtDay(s: string | null): string {
-  if (!s) return '';
-  const d = new Date(s);
-  if (isNaN(d.getTime())) return s;
+  const text = toText(s);
+  if (!text) return '';
+  const d = new Date(text);
+  if (isNaN(d.getTime())) return text;
   return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
@@ -202,7 +262,7 @@ const Inspections: React.FC = () => {
       const data = await fetchInspections({
         propertyId: currentPropertyId || undefined,
       });
-      setInspections(data);
+      setInspections(asArray(data).map(normalizeInspection));
     } catch (e: any) {
       setError(e?.message || 'Failed to load inspections');
     } finally {
@@ -246,7 +306,7 @@ const Inspections: React.FC = () => {
     if (!form.type || !form.category || !form.location.trim() || !form.description.trim() || !form.scheduledDate) return;
     setSubmitting(true);
     try {
-      const created = await createInspection({
+      const createdResponse = await createInspection({
         propertyId: currentPropertyId || undefined,
         type: form.type,
         category: form.category,
@@ -258,6 +318,7 @@ const Inspections: React.FC = () => {
         inspector: form.inspector.trim() || undefined,
         nextDueDate: form.nextDueDate || undefined,
       });
+      const created = normalizeInspection(inspectionPayload(createdResponse) ?? createdResponse);
       setInspections(prev => [created, ...prev]);
       addNotification(`Inspection ${created.ins_number} scheduled for ${created.location}.`, 'task', 'Maintenance');
       setShowForm(false);
@@ -276,9 +337,11 @@ const Inspections: React.FC = () => {
     setActingOn(id);
     setMenuOpen(null);
     try {
-      const { inspection } = await updateInspection(id, { status });
-      setInspections(prev => prev.map(i => (i.id === id ? inspection : i)));
-      addNotification(`Inspection ${inspection.ins_number} → ${status}.`, 'task', 'Maintenance');
+      const response = await updateInspection(id, { status });
+      const payload = inspectionPayload(response);
+      setInspections(prev => prev.map((i, idx) => (i.id === id ? normalizeInspection({ ...i, ...(payload ?? { status }) }, idx) : i)));
+      const saved = payload ? normalizeInspection(payload) : null;
+      addNotification(`Inspection ${saved?.ins_number || id} → ${status}.`, 'task', 'Maintenance');
     } catch (e: any) {
       addNotification(e?.message || `Failed to update status to ${status}`, 'warning', 'Maintenance');
     } finally {
@@ -290,13 +353,23 @@ const Inspections: React.FC = () => {
     if (!detail) return;
     setSavingDetail(true);
     try {
-      const { inspection } = await updateInspection(detail.id, {
+      const response = await updateInspection(detail.id, {
         inspector: detailForm.inspector.trim() || null,
         findings: detailForm.findings.trim() || null,
         nextDueDate: detailForm.nextDueDate || null,
         completedDate: detailForm.completedDate || null,
       });
-      setInspections(prev => prev.map(i => (i.id === detail.id ? inspection : i)));
+      const payload = inspectionPayload(response);
+      const inspection = normalizeInspection({
+        ...detail,
+        ...(payload ?? {
+          inspector: detailForm.inspector.trim() || null,
+          findings: detailForm.findings.trim() || null,
+          next_due_date: detailForm.nextDueDate || null,
+          completed_date: detailForm.completedDate || null,
+        }),
+      });
+      setInspections(prev => prev.map((i, idx) => (i.id === detail.id ? normalizeInspection({ ...i, ...inspection }, idx) : i)));
       setDetail(inspection);
       setDetailReadOnly(true);
       addNotification(`Inspection ${inspection.ins_number} details updated.`, 'task', 'Maintenance');
@@ -311,14 +384,18 @@ const Inspections: React.FC = () => {
     if (!convertId) return;
     setConverting(true);
     try {
-      const { inspection, workOrder } = await convertInspectionToWO(convertId, {
+      const response = await convertInspectionToWO(convertId, {
         assignedTo: convertForm.assignedTo.trim() || undefined,
         scheduledDate: convertForm.scheduledDate || undefined,
         notes: convertForm.notes.trim() || undefined,
       });
-      setInspections(prev => prev.map(i => (i.id === convertId ? inspection : i)));
+      const payload = inspectionPayload(response);
+      const workOrder = asObject(asObject(response)?.workOrder) ?? asObject(response)?.workOrder;
+      const workOrderNumber = toText(asObject(workOrder)?.wo_number || workOrder?.wo_number || 'created');
+      setInspections(prev => prev.map((i, idx) => (i.id === convertId ? normalizeInspection({ ...i, ...(payload ?? {}) }, idx) : i)));
+      const saved = payload ? normalizeInspection(payload) : null;
       addNotification(
-        `Inspection ${inspection.ins_number} converted to work order ${workOrder.wo_number}.`,
+        `Inspection ${saved?.ins_number || convertId} converted to work order ${workOrderNumber}.`,
         'task', 'Maintenance'
       );
       setConvertId(null);

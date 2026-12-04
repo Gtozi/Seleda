@@ -18,6 +18,7 @@ import { PageHeader, SectionCard, Badge } from '../../FrontOffice/ui';
 import { button, layout } from '../../FrontOffice/brandTheme';
 import { ModalSystem } from '../../Shared/ModalSystem';
 import { adminAuthHeaders } from '../shared/ResourceManager';
+import { asArray, asObject, toText, nullableText, num } from '../shared/apiSafety';
 import {
   exportReportToPDF,
   exportReportToExcel,
@@ -58,10 +59,10 @@ function computeRange(period: Period, customFrom: string, customTo: string): Dat
       break;
     case 'Custom': {
       if (!customFrom || !customTo) return null;
-      return {
-        from: new Date(`${customFrom}T00:00:00`).toISOString(),
-        to: new Date(`${customTo}T23:59:59.999`).toISOString(),
-      };
+      const df = new Date(`${customFrom}T00:00:00`);
+      const dt = new Date(`${customTo}T23:59:59.999`);
+      if (isNaN(df.getTime()) || isNaN(dt.getTime())) return null;
+      return { from: df.toISOString(), to: dt.toISOString() };
     }
   }
   return { from: from.toISOString(), to };
@@ -107,6 +108,49 @@ const FORMAT_TONE: Record<ReportFormat, 'danger' | 'success' | 'info'> = {
 
 const ALL_STATUSES: ReportStatus[] = ['Ready', 'Scheduled', 'Generating', 'Failed'];
 const ALL_FORMATS: ReportFormat[] = ['PDF', 'Excel', 'CSV'];
+
+const normalizeReport = (r: any, i: number): AdminReport => {
+  const o = asObject(r);
+  const status = toText(o.status);
+  const format = toText(o.format).toUpperCase();
+  return {
+    ...o,
+    id: toText(o.id) || `report-${i}`,
+    dataset: toText(o.dataset),
+    datasetLabel: nullableText(o.datasetLabel ?? o.dataset_label) ?? undefined,
+    datasetAvailable: o.datasetAvailable ?? o.dataset_available,
+    dateColumn: nullableText(o.dateColumn ?? o.date_column),
+    category: toText(o.category) || 'Administration',
+    name: toText(o.name) || toText(o.id) || `Report ${i + 1}`,
+    description: toText(o.description),
+    last_run: nullableText(o.last_run ?? o.lastRun),
+    status: (ALL_STATUSES as readonly string[]).includes(status) ? (status as ReportStatus) : 'Ready',
+    format: (ALL_FORMATS as readonly string[]).includes(format) ? (format as ReportFormat) : 'CSV',
+    frequency: toText(o.frequency) || 'Manual',
+    updated_at: nullableText(o.updated_at ?? o.updatedAt) ?? undefined,
+  } as AdminReport;
+};
+
+const optNum = (v: any): number | undefined => {
+  const x = num(v, NaN);
+  return Number.isFinite(x) ? x : undefined;
+};
+
+const normalizeStats = (s: any): ReportStats | null => {
+  const o = asObject(s);
+  if (!Object.keys(o).length) return null;
+  const byCatRaw = asObject(o.byCategory ?? o.by_category);
+  const byCategory: Record<string, number> = {};
+  for (const [k, v] of Object.entries(byCatRaw)) byCategory[k] = num(v, 0);
+  return {
+    total: optNum(o.total) ?? 0,
+    ready: optNum(o.ready) ?? 0,
+    scheduled: optNum(o.scheduled) ?? 0,
+    failed: optNum(o.failed) ?? 0,
+    generating: optNum(o.generating) ?? 0,
+    byCategory,
+  };
+};
 const CATEGORY_ORDER = ['Administration', 'Master data', 'Operations', 'Finance', 'Compliance'];
 
 const API = '/api/admin/reports';
@@ -150,7 +194,7 @@ const AdminReports: React.FC = () => {
   const api = useCallback(async (path: string, opts: RequestInit = {}) => {
     const res = await fetch(`${API}${path}`, { headers: adminAuthHeaders(), ...opts });
     const json = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(json.error || `Request failed (${res.status})`);
+    if (!res.ok) throw new Error(toText(asObject(json).error) || `Request failed (${res.status})`);
     return json;
   }, []);
 
@@ -162,8 +206,8 @@ const AdminReports: React.FC = () => {
         api(''),
         api('/stats').catch(() => null),
       ]);
-      setReports(Array.isArray(list) ? list : []);
-      setStats(s);
+      setReports(asArray(asObject(list).reports ?? list).map(normalizeReport));
+      setStats(normalizeStats(s));
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -183,8 +227,13 @@ const AdminReports: React.FC = () => {
       const qs = new URLSearchParams({ limit: String(limit) });
       if (range) { qs.set('from', range.from); qs.set('to', range.to); }
       const res = await api(`/${encodeURIComponent(r.id)}/run?${qs.toString()}`, { method: 'POST' });
-      setReports(prev => prev.map(x => (x.id === r.id ? { ...x, ...(res.report || {}), status: 'Ready', last_run: res.report?.last_run || new Date().toISOString() } : x)));
-      return { rows: res.rows || [], report: res.report || r };
+      const resObj = asObject(res);
+      const repObj = asObject(resObj.report);
+      const lastRun = nullableText(repObj.last_run ?? repObj.lastRun) || new Date().toISOString();
+      setReports(prev => prev.map(x => (x.id === r.id
+        ? normalizeReport({ ...x, ...repObj, status: 'Ready', last_run: lastRun }, 0)
+        : x)));
+      return { rows: asArray(resObj.rows).map(row => asObject(row)), report: normalizeReport({ ...asObject(r), ...repObj }, 0) };
     } catch (e: any) {
       setError(e.message);
       setReports(prev => prev.map(x => (x.id === r.id ? { ...x, status: 'Failed' } : x)));
@@ -198,7 +247,7 @@ const AdminReports: React.FC = () => {
     setRunningAll(true);
     try {
       const res = await api('/run-all', { method: 'POST' });
-      if (res.reports) setReports(res.reports);
+      if (asObject(res).reports) setReports(asArray(asObject(res).reports).map(normalizeReport));
       fetchAll();
     } catch (e: any) {
       setError(e.message);
@@ -227,7 +276,7 @@ const AdminReports: React.FC = () => {
       const res = await runReport(r, 5000);
       if (!res) return;
       const { rows } = res;
-      const cols = Array.from(new Set(rows.flatMap(row => Object.keys(row)))).slice(0, 12);
+      const cols = Array.from(new Set(rows.flatMap(row => Object.keys(asObject(row))))).slice(0, 12);
       const section: ReportSection = {
         title: `${r.name} — ${r.datasetLabel || r.dataset}`,
         columns: cols,
@@ -307,7 +356,7 @@ const AdminReports: React.FC = () => {
 
   const previewCols = useMemo(() => {
     if (!previewRows?.length) return [] as string[];
-    return Array.from(new Set(previewRows.flatMap(r => Object.keys(r)))).slice(0, 10);
+    return Array.from(new Set(previewRows.flatMap(r => Object.keys(asObject(r))))).slice(0, 10);
   }, [previewRows]);
 
   const totalReports = stats?.total ?? reports.length;

@@ -52,6 +52,105 @@ interface POSOutlet {
   requires_kds: boolean;
 }
 
+// ── Response-shape hardening helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'instances', 'outlets', 'stations', 'pos_connections', 'external_pos_systems']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any, d = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+};
+const fmtDateTime = (v: any): string => {
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? '' : d.toLocaleString();
+};
+const fmtDate = (v: any): string => {
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? '' : d.toLocaleDateString();
+};
+const DEFAULT_DISPLAY_CONFIG = {
+  theme: 'dark',
+  font_scale: 1.0,
+  show_timers: true,
+  show_customer_name: true,
+  auto_bump_seconds: null,
+  sound_enabled: true,
+  columns: 4,
+  sort_by: 'fired_at_asc',
+};
+
+const normalizeConnection = (c: any, i: number): any => {
+  const o = asObject(c);
+  const outlet = asObject(o.outlet);
+  return {
+    ...o,
+    id: toText(o.id) || `conn-${i}`,
+    outlet_id: toText(o.outlet_id ?? outlet.id),
+    prep_station_id: o.prep_station_id ?? null,
+    is_active: o.is_active !== false,
+    outlet: Object.keys(outlet).length
+      ? { ...outlet, id: toText(outlet.id), name: toText(outlet.name) || 'Unknown', outlet_type: toText(outlet.outlet_type), code: toText(outlet.code) }
+      : undefined,
+  };
+};
+
+const normalizeExternalSystem = (e: any, i: number): any => {
+  const o = asObject(e);
+  return {
+    ...o,
+    id: toText(o.id) || `ext-${i}`,
+    system_name: toText(o.system_name) || 'External POS',
+    system_type: toText(o.system_type) || 'generic',
+    total_orders_received: num(o.total_orders_received),
+    last_order_at: toText(o.last_order_at) || null,
+  };
+};
+
+const normalizeInstance = (inst: any, i: number): KDSInstance => {
+  const o = asObject(inst);
+  return {
+    ...o,
+    id: toText(o.id) || `kds-${i}`,
+    name: toText(o.name) || 'KDS',
+    description: toText(o.description) || null,
+    instance_type: toText(o.instance_type) || 'combined',
+    property_id: o.property_id ?? null,
+    display_config: asObject(o.display_config),
+    station_filter: o.station_filter ?? null,
+    is_active: o.is_active !== false,
+    last_seen_at: toText(o.last_seen_at) || null,
+    display_device_id: toText(o.display_device_id) || null,
+    pos_connections: asArray(o.pos_connections).map(normalizeConnection),
+    external_pos_systems: asArray(o.external_pos_systems).map(normalizeExternalSystem),
+  } as KDSInstance;
+};
+
+const normalizeOutlet = (o: any, i: number): POSOutlet => {
+  const obj = asObject(o);
+  return {
+    ...obj,
+    id: toText(obj.id) || `outlet-${i}`,
+    name: toText(obj.name) || 'Outlet',
+    outlet_type: toText(obj.outlet_type),
+    code: toText(obj.code),
+    requires_kds: !!obj.requires_kds,
+  } as POSOutlet;
+};
+
+const normalizePrepStation = (s: any, i: number): any => {
+  const o = asObject(s);
+  return { ...o, id: toText(o.id) || `ps-${i}`, station_name: toText(o.station_name) || 'Station', station_type: toText(o.station_type) };
+};
+
 export default function KDSInstanceManagement() {
   const { addNotification } = useERP();
   const [instances, setInstances] = useState<KDSInstance[]>([]);
@@ -88,8 +187,8 @@ export default function KDSInstanceManagement() {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
-        const data = await res.json();
-        setInstances(data.instances || []);
+        const data = await res.json().catch(() => ({}));
+        setInstances(asArray(data?.instances ?? data).map(normalizeInstance));
       }
     } catch (err) {
       console.error('Failed to fetch KDS instances:', err);
@@ -105,8 +204,8 @@ export default function KDSInstanceManagement() {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
-        const data = await res.json();
-        setOutlets(data.outlets || []);
+        const data = await res.json().catch(() => ({}));
+        setOutlets(asArray(data?.outlets ?? data).map(normalizeOutlet));
       }
     } catch (err) {
       console.error('Failed to fetch outlets:', err);
@@ -124,8 +223,8 @@ export default function KDSInstanceManagement() {
       const url = outletId ? `/api/pos/prep-stations?outlet_id=${outletId}` : '/api/pos/prep-stations';
       const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
       if (res.ok) {
-        const data = await res.json();
-        setPrepStations(data.stations || []);
+        const data = await res.json().catch(() => ({}));
+        setPrepStations(asArray(data?.stations ?? data).map(normalizePrepStation));
       }
     } catch (err) {
       console.error('Failed to fetch prep stations:', err);
@@ -139,18 +238,11 @@ export default function KDSInstanceManagement() {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
-        const data = await res.json();
-        setSelectedInstance(data);
-        setDisplayConfig(data.display_config || {
-          theme: 'dark',
-          font_scale: 1.0,
-          show_timers: true,
-          show_customer_name: true,
-          auto_bump_seconds: null,
-          sound_enabled: true,
-          columns: 4,
-          sort_by: 'fired_at_asc',
-        });
+        const data = await res.json().catch(() => ({}));
+        const inst = normalizeInstance(asObject(data?.instance ?? data), 0);
+        setSelectedInstance(inst);
+        const dc = asObject(inst.display_config);
+        setDisplayConfig(Object.keys(dc).length ? dc : { ...DEFAULT_DISPLAY_CONFIG });
       }
     } catch (err) {
       console.error('Failed to fetch instance details:', err);
@@ -175,8 +267,8 @@ export default function KDSInstanceManagement() {
         setFormData({ name: '', description: '', instance_type: 'combined', display_device_id: '' });
         fetchInstances();
       } else {
-        const err = await res.json();
-        addNotification(err.error || 'Failed to create', 'warning', 'F&B');
+        const err = await res.json().catch(() => ({}));
+        addNotification(toText(asObject(err)?.error) || 'Failed to create', 'warning', 'F&B');
       }
     } catch (err) {
       addNotification('Failed to create KDS instance', 'warning', 'F&B');
@@ -245,8 +337,8 @@ export default function KDSInstanceManagement() {
         setConnectStationId('');
         fetchInstanceDetails(selectedInstance.id);
       } else {
-        const err = await res.json();
-        addNotification(err.error || 'Failed to connect', 'warning', 'F&B');
+        const err = await res.json().catch(() => ({}));
+        addNotification(toText(asObject(err)?.error) || 'Failed to connect', 'warning', 'F&B');
       }
     } catch (err) {
       addNotification('Failed to connect outlet', 'warning', 'F&B');
@@ -280,8 +372,8 @@ export default function KDSInstanceManagement() {
         body: JSON.stringify(externalForm),
       });
       if (res.ok) {
-        const data = await res.json();
-        addNotification(`External POS registered. API key: ${data.api_key}`, 'success', 'F&B');
+        const data = await res.json().catch(() => ({}));
+        addNotification(`External POS registered. API key: ${toText(asObject(data)?.api_key)}`, 'success', 'F&B');
         setShowExternalModal(false);
         setExternalForm({ system_name: '', system_type: 'generic', webhook_url: '' });
         fetchInstanceDetails(selectedInstance.id);
@@ -320,13 +412,13 @@ export default function KDSInstanceManagement() {
         body: JSON.stringify({ display_config: displayConfig }),
       });
       if (res.ok) {
-        const updated = await res.json();
+        const updated = await res.json().catch(() => ({}));
         addNotification('Display configuration saved', 'success', 'F&B');
-        setSelectedInstance(updated);
+        setSelectedInstance(normalizeInstance(asObject(updated?.instance ?? updated), 0));
         fetchInstances();
       } else {
-        const err = await res.json();
-        addNotification(err.error || 'Failed to save config', 'warning', 'F&B');
+        const err = await res.json().catch(() => ({}));
+        addNotification(toText(asObject(err)?.error) || 'Failed to save config', 'warning', 'F&B');
       }
     } catch (err) {
       addNotification('Failed to save display config', 'warning', 'F&B');
@@ -556,7 +648,7 @@ export default function KDSInstanceManagement() {
               <p className="text-xs text-slate-500">
                 {selectedInstance.instance_type} · {selectedInstance.is_active ? 'Active' : 'Inactive'}
                 {selectedInstance.last_seen_at && (
-                  <span className="ml-2">· Last seen: {new Date(selectedInstance.last_seen_at).toLocaleString()}</span>
+                  <span className="ml-2">· Last seen: {fmtDateTime(selectedInstance.last_seen_at)}</span>
                 )}
               </p>
             </div>
@@ -641,7 +733,7 @@ export default function KDSInstanceManagement() {
                         <p className="text-sm font-bold text-slate-900 dark:text-white">{ext.system_name}</p>
                         <p className="text-[10px] text-slate-400">
                           {ext.system_type} · {ext.total_orders_received || 0} orders
-                          {ext.last_order_at && ` · Last: ${new Date(ext.last_order_at).toLocaleDateString()}`}
+                          {ext.last_order_at && ` · Last: ${fmtDate(ext.last_order_at)}`}
                         </p>
                       </div>
                     </div>
@@ -723,14 +815,14 @@ export default function KDSInstanceManagement() {
                 {/* Font Scale */}
                 <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3">
                   <label className="text-[10px] font-bold text-slate-500 uppercase flex items-center gap-1 mb-2">
-                    <Type size={11} /> Font Scale: {displayConfig.font_scale?.toFixed(1)}x
+                    <Type size={11} /> Font Scale: {num(displayConfig.font_scale, 1).toFixed(1)}x
                   </label>
                   <input
                     type="range"
                     min="0.6"
                     max="2.0"
                     step="0.1"
-                    value={displayConfig.font_scale ?? 1.0}
+                    value={num(displayConfig.font_scale, 1)}
                     onChange={e => setDisplayConfig({ ...displayConfig, font_scale: parseFloat(e.target.value) })}
                     className="w-full accent-amber-500"
                   />
@@ -745,7 +837,7 @@ export default function KDSInstanceManagement() {
                     <ArrowUpDown size={11} /> Sort Tickets By
                   </label>
                   <select
-                    value={displayConfig.sort_by || 'fired_at_asc'}
+                    value={toText(displayConfig.sort_by) || 'fired_at_asc'}
                     onChange={e => setDisplayConfig({ ...displayConfig, sort_by: e.target.value })}
                     className="w-full px-3 py-2 bg-white dark:bg-slate-700 rounded-lg text-xs text-slate-900 dark:text-white border-0 focus:ring-2 focus:ring-amber-500"
                   >
@@ -829,7 +921,7 @@ export default function KDSInstanceManagement() {
                     <input
                       type="number"
                       min="0"
-                      value={displayConfig.auto_bump_seconds || ''}
+                      value={displayConfig.auto_bump_seconds ?? ''}
                       onChange={e => setDisplayConfig({ ...displayConfig, auto_bump_seconds: e.target.value ? parseInt(e.target.value) : null })}
                       placeholder="Off"
                       className="flex-1 px-3 py-2 bg-white dark:bg-slate-700 rounded-lg text-xs text-slate-900 dark:text-white border-0 focus:ring-2 focus:ring-amber-500"

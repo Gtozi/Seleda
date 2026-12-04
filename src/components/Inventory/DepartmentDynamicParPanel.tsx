@@ -49,6 +49,89 @@ const LOOKBACK_OPTIONS = [
   { label: '90 days', value: 90 },
 ];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'stats', 'config', 'configs', 'preview']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null || typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const truthy = (v: any): boolean => v === true || v === 'true' || v === 1;
+
+const joinObj = (v: any, keys: string[]): Record<string, any> | undefined => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const out: Record<string, any> = {};
+  for (const k of keys) out[k] = toText(v[k]);
+  return out;
+};
+
+const normalizeStat = (s: any, i: number) => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `stat-${i}`,
+    item_id: toText(o.item_id),
+    item: joinObj(o.item, ['item_name', 'item_code']),
+    store: joinObj(o.store, ['store_name', 'store_code']),
+    avg_daily_consumption: num(o.avg_daily_consumption),
+    peak_daily_consumption: num(o.peak_daily_consumption),
+    consumption_stddev: num(o.consumption_stddev),
+    dynamic_par_level: num(o.dynamic_par_level),
+    dynamic_replenish_min: num(o.dynamic_replenish_min),
+    dynamic_replenish_max: num(o.dynamic_replenish_max),
+  } as ConsumptionStat;
+};
+
+const normalizeConfig = (c: any, i: number) => {
+  const o = asObject(c);
+  return {
+    ...o,
+    id: toText(o.id) || `cfg-${i}`,
+    item: joinObj(o.item, ['item_name', 'item_code']),
+    lookback_days: num(o.lookback_days),
+    lead_time_days: num(o.lead_time_days),
+    safety_stock_days: num(o.safety_stock_days),
+    service_level: num(o.service_level),
+    is_enabled: truthy(o.is_enabled),
+  };
+};
+
+const normalizePreviewItem = (it: any, i: number) => {
+  const o = asObject(it);
+  return {
+    ...o,
+    balanceId: toText(o.balanceId ?? o.balance_id),
+    itemId: toText(o.itemId ?? o.item_id),
+    itemName: toText(o.itemName ?? o.item_name),
+    itemCode: toText(o.itemCode ?? o.item_code),
+    storeName: toText(o.storeName ?? o.store_name),
+    department: toText(o.department),
+    onHand: num(o.onHand ?? o.on_hand),
+    replenishMin: num(o.replenishMin ?? o.replenish_min),
+    replenishMax: num(o.replenishMax ?? o.replenish_max),
+    suggestedQty: num(o.suggestedQty ?? o.suggested_qty),
+  };
+};
+
+const normalizePreview = (p: any) => {
+  if (p == null) return null;
+  const o = asObject(p);
+  return { ...o, items: asArray(o.items).map(normalizePreviewItem) };
+};
+
 const DepartmentDynamicParPanel: React.FC<Props> = ({ department, hideStats, hideHeader, refreshTrigger, recalculateTrigger, autoReplenishTrigger }) => {
   const { currentPropertyId, addNotification } = useERP();
   const [stats, setStats] = useState<ConsumptionStat[]>([]);
@@ -72,9 +155,9 @@ const DepartmentDynamicParPanel: React.FC<Props> = ({ department, hideStats, hid
         fetchDepartmentDynamicParConfig(department).catch(() => []),
         previewAutoReplenish(currentPropertyId || undefined).catch(() => null),
       ]);
-      setStats(statsData);
-      setConfigs(configData);
-      setReplenishPreview(previewData);
+      setStats(asArray(statsData).map(normalizeStat));
+      setConfigs(asArray(configData).map(normalizeConfig));
+      setReplenishPreview(normalizePreview(previewData));
     } catch (e: any) {
       setError(e?.message || 'Failed to load dynamic par data');
     } finally {
@@ -91,8 +174,9 @@ const DepartmentDynamicParPanel: React.FC<Props> = ({ department, hideStats, hid
     setCalculating(true);
     try {
       const result = await calculateDepartmentDynamicPar(department, lookbackDays, currentPropertyId || undefined);
+      const generated = num(asObject(result).generated);
       addNotification(
-        `Dynamic par recalculated: ${result.generated} item(s) for ${department}`,
+        `Dynamic par recalculated: ${generated} item(s) for ${department}`,
         'success',
         department as any,
       );
@@ -108,9 +192,10 @@ const DepartmentDynamicParPanel: React.FC<Props> = ({ department, hideStats, hid
     setReplenishing(true);
     try {
       const result = await triggerAutoReplenish(currentPropertyId || undefined);
+      const generated = num(asObject(result).generated);
       addNotification(
-        `Auto-replenishment: ${result.generated} transfer(s) created from Central Warehouse`,
-        result.generated > 0 ? 'success' : 'warning',
+        `Auto-replenishment: ${generated} transfer(s) created from Central Warehouse`,
+        generated > 0 ? 'success' : 'warning',
         department as any,
       );
       load();

@@ -75,7 +75,74 @@ const LOG_DOT: Record<SecKeyLogAction, string> = {
   Note: 'bg-slate-400',
 };
 
-const isCardType = (t: SecKeyType) => t.includes('Card') || t === 'Mobile Key';
+const isCardType = (t: SecKeyType) => typeof t === 'string' && (t.includes('Card') || t === 'Mobile Key');
+
+// ── Response hardening helpers ────────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'keys', 'logs', 'staff', 'incidents', 'alerts', 'visitors', 'patrols', 'cameras', 'evidence', 'investigations', 'risks', 'reports', 'shifts', 'events', 'cases', 'messages', 'requests', 'timeline', 'audit']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null ? null : typeof v === 'object' ? null : String(v));
+
+const normalizeKey = (row: any, i: number): SecKey => {
+  const o = asObject(row);
+  const keyType = toText(o.key_type ?? o.keyType);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `key-${i}`,
+    key_type: (KEY_TYPES as readonly string[]).includes(keyType) ? (keyType as SecKeyType) : 'Department Key',
+    key_number: toText(o.key_number ?? o.keyNumber),
+    department: nullableText(o.department),
+    access_level: nullableText(o.access_level ?? o.accessLevel),
+    location: nullableText(o.location),
+    assigned_to: nullableText(o.assigned_to ?? o.assignedTo),
+    status: (KEY_STATUSES as readonly string[]).includes(status) ? (status as SecKeyStatus) : 'Available',
+    issued_date: nullableText(o.issued_date ?? o.issuedDate),
+    return_date: nullableText(o.return_date ?? o.returnDate),
+    last_audit_date: nullableText(o.last_audit_date ?? o.lastAuditDate),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SecKey;
+};
+
+const normalizeKeyDetail = (raw: any): SecKeyDetail | null => {
+  const o = asObject(raw);
+  const k = o.key ?? o;
+  if (!k || typeof k !== 'object') return null;
+  return {
+    ...o,
+    key: normalizeKey(k, 0),
+    logs: asArray(o.logs ?? o.audit ?? o.timeline).map((l: any, i: number) => {
+      const x = asObject(l);
+      return {
+        ...x,
+        id: toText(x.id) || `log-${i}`,
+        action: toText(x.action) || 'Note',
+        detail: nullableText(x.detail),
+        actor: nullableText(x.actor),
+        created_at: toText(x.created_at),
+      };
+    }),
+  } as SecKeyDetail;
+};
+
+const normalizeStaffRow = (row: any, i: number): SecStaff => {
+  const o = asObject(row);
+  return { ...o, id: toText(o.id) || `staff-${i}`, name: toText(o.name), role: toText(o.role) } as SecStaff;
+};
 
 // ── UI helpers ───────────────────────────────────────────────────────────
 
@@ -184,7 +251,7 @@ const KeyKeycardManagement: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setKeys(await fetchSecKeys(currentPropertyId));
+      setKeys(asArray(await fetchSecKeys(currentPropertyId)).map((r, i) => normalizeKey(r, i)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load keys');
     } finally {
@@ -194,14 +261,15 @@ const KeyKeycardManagement: React.FC = () => {
 
   const loadStaff = useCallback(async () => {
     try {
-      setStaff(await fetchSecStaff(currentPropertyId));
+      setStaff(asArray(await fetchSecStaff(currentPropertyId)).map((r, i) => normalizeStaffRow(r, i)));
     } catch { /* non-fatal — assignee datalist stays empty */ }
   }, [currentPropertyId]);
 
   const loadDetail = useCallback(async (id: string) => {
     setDetailLoading(true);
     try {
-      setDetail(await fetchSecKey(id));
+      const detail = normalizeKeyDetail(await fetchSecKey(id));
+      if (detail) setDetail(detail);
     } catch (e: any) {
       addNotification(e?.message || 'Failed to load key detail', 'warning', 'Security');
     } finally {
@@ -237,11 +305,11 @@ const KeyKeycardManagement: React.FC = () => {
       const matchesStatus = filterStatus === 'all' || k.status === filterStatus;
       const matchesType = filterType === 'all' || k.key_type === filterType;
       const matchesSearch = !q ||
-        k.id.toLowerCase().includes(q) ||
-        k.key_number.toLowerCase().includes(q) ||
-        (k.assigned_to?.toLowerCase().includes(q) ?? false) ||
-        (k.department?.toLowerCase().includes(q) ?? false) ||
-        (k.location?.toLowerCase().includes(q) ?? false);
+        toText(k.id).toLowerCase().includes(q) ||
+        toText(k.key_number).toLowerCase().includes(q) ||
+        toText(k.assigned_to).toLowerCase().includes(q) ||
+        toText(k.department).toLowerCase().includes(q) ||
+        toText(k.location).toLowerCase().includes(q);
       return matchesStatus && matchesType && matchesSearch;
     });
   }, [keys, filterStatus, filterType, search]);
@@ -257,19 +325,19 @@ const KeyKeycardManagement: React.FC = () => {
   const openEdit = (k: SecKey) => {
     setEditing(k);
     setForm({
-      keyType: k.key_type,
-      keyNumber: k.key_number,
-      department: k.department || 'General',
-      accessLevel: k.access_level || '',
-      location: k.location || '',
-      assignedTo: k.assigned_to || '',
+      keyType: (KEY_TYPES as readonly string[]).includes(toText(k.key_type)) ? k.key_type : 'Department Key',
+      keyNumber: toText(k.key_number),
+      department: toText(k.department) || 'General',
+      accessLevel: toText(k.access_level),
+      location: toText(k.location),
+      assignedTo: toText(k.assigned_to),
       issueNow: false,
     });
     setShowForm(true);
   };
 
   const saveKey = async () => {
-    if (!form.keyNumber.trim()) {
+    if (!toText(form.keyNumber).trim()) {
       addNotification('Key number is required', 'warning', 'Security');
       return;
     }
@@ -278,27 +346,33 @@ const KeyKeycardManagement: React.FC = () => {
       if (editing) {
         const res = await updateSecKey(editing.id, {
           keyType: form.keyType,
-          keyNumber: form.keyNumber.trim(),
-          department: form.department,
-          accessLevel: form.accessLevel || null,
-          location: form.location || null,
+          keyNumber: toText(form.keyNumber).trim(),
+          department: toText(form.department) || 'General',
+          accessLevel: toText(form.accessLevel) || null,
+          location: toText(form.location) || null,
         });
-        setKeys(prev => prev.map(k => (k.id === editing.id ? res.key : k)));
-        if (detail?.key.id === editing.id) loadDetail(editing.id);
+        const updated = res?.key ? normalizeKey(res.key, 0) : null;
+        if (updated) {
+          setKeys(prev => (Array.isArray(prev) ? prev.map(k => (k.id === editing.id ? updated : k)) : prev));
+          if (detail?.key.id === editing.id) loadDetail(editing.id);
+        }
         addNotification(`Key ${editing.key_number} updated`, 'task', 'Security');
       } else {
-        const created = await createSecKey({
+        const createdRaw = await createSecKey({
           propertyId: currentPropertyId,
           keyType: form.keyType,
-          keyNumber: form.keyNumber.trim(),
-          department: form.department,
-          accessLevel: form.accessLevel || null,
-          location: form.location || null,
+          keyNumber: toText(form.keyNumber).trim(),
+          department: toText(form.department) || 'General',
+          accessLevel: toText(form.accessLevel) || null,
+          location: toText(form.location) || null,
           status: form.issueNow ? 'Issued' : 'Available',
-          assignedTo: form.issueNow ? (form.assignedTo || null) : null,
+          assignedTo: form.issueNow ? (toText(form.assignedTo) || null) : null,
         });
-        setKeys(prev => [created, ...prev]);
-        addNotification(`Key ${created.key_number} registered`, 'task', 'Security');
+        const created = createdRaw ? normalizeKey(createdRaw, 0) : null;
+        if (created) {
+          setKeys(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
+          addNotification(`Key ${created.key_number} registered`, 'task', 'Security');
+        }
       }
       setShowForm(false);
       setEditing(null);
@@ -314,7 +388,8 @@ const KeyKeycardManagement: React.FC = () => {
     setActingOn(k.id);
     try {
       const res = await updateSecKey(k.id, { status, ...(extra || {}) });
-      setKeys(prev => prev.map(x => (x.id === k.id ? res.key : x)));
+      const updated = res?.key ? normalizeKey(res.key, 0) : null;
+      if (updated) setKeys(prev => (Array.isArray(prev) ? prev.map(x => (x.id === k.id ? updated : x)) : prev));
       if (detail?.key.id === k.id) loadDetail(k.id);
       addNotification(`Key ${k.key_number} → ${status}`, 'task', 'Security');
     } catch (e: any) {
@@ -326,7 +401,7 @@ const KeyKeycardManagement: React.FC = () => {
 
   const submitIssue = async () => {
     if (!issueTarget) return;
-    if (!issueAssignee.trim()) {
+    if (!toText(issueAssignee).trim()) {
       addNotification('Assignee is required', 'warning', 'Security');
       return;
     }
@@ -334,10 +409,11 @@ const KeyKeycardManagement: React.FC = () => {
     try {
       const res = await updateSecKey(issueTarget.id, {
         status: 'Issued',
-        assignedTo: issueAssignee.trim(),
-        transitionNote: issueNote || undefined,
+        assignedTo: toText(issueAssignee).trim(),
+        transitionNote: toText(issueNote) || undefined,
       });
-      setKeys(prev => prev.map(x => (x.id === issueTarget.id ? res.key : x)));
+      const updated = res?.key ? normalizeKey(res.key, 0) : null;
+      if (updated) setKeys(prev => (Array.isArray(prev) ? prev.map(x => (x.id === issueTarget.id ? updated : x)) : prev));
       if (detail?.key.id === issueTarget.id) loadDetail(issueTarget.id);
       addNotification(`Key ${issueTarget.key_number} issued to ${issueAssignee.trim()}`, 'task', 'Security');
       setIssueTarget(null);
@@ -354,7 +430,8 @@ const KeyKeycardManagement: React.FC = () => {
     setActingOn(k.id);
     try {
       const res = await reportSecKeyFound(k.id);
-      setKeys(prev => prev.map(x => (x.id === k.id ? res.key : x)));
+      const updated = res?.key ? normalizeKey(res.key, 0) : null;
+      if (updated) setKeys(prev => (Array.isArray(prev) ? prev.map(x => (x.id === k.id ? updated : x)) : prev));
       if (detail?.key.id === k.id) loadDetail(k.id);
       addNotification(`Key ${k.key_number} reported found`, 'task', 'Security');
     } catch (e: any) {
@@ -368,7 +445,8 @@ const KeyKeycardManagement: React.FC = () => {
     setActingOn(k.id);
     try {
       const res = await updateSecKey(k.id, { lastAuditDate: new Date().toISOString().slice(0, 10) });
-      setKeys(prev => prev.map(x => (x.id === k.id ? res.key : x)));
+      const updated = res?.key ? normalizeKey(res.key, 0) : null;
+      if (updated) setKeys(prev => (Array.isArray(prev) ? prev.map(x => (x.id === k.id ? updated : x)) : prev));
       if (detail?.key.id === k.id) loadDetail(k.id);
       addNotification(`Key ${k.key_number} audit logged`, 'task', 'Security');
     } catch (e: any) {
@@ -472,16 +550,16 @@ const KeyKeycardManagement: React.FC = () => {
                     : <Key className="w-4 h-4 text-[var(--color-accent-operations)]" />}
                 </div>
                 <div className="min-w-0">
-                  <button onClick={() => openDetail(k)} className="font-mono text-xs font-bold text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{k.key_number}</button>
-                  <div className="text-[10px] text-slate-400 font-mono">{k.id}</div>
+                  <button onClick={() => openDetail(k)} className="font-mono text-xs font-bold text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{toText(k.key_number) || '—'}</button>
+                  <div className="text-[10px] text-slate-400 font-mono">{toText(k.id)}</div>
                 </div>
               </div>,
-              <Badge tone={TYPE_TONE[k.key_type]}>{k.key_type}</Badge>,
-              k.assigned_to || <span className="text-slate-400">Unassigned</span>,
-              k.department || '—',
-              k.access_level || '—',
-              <Badge tone={STATUS_TONE[k.status]}>{k.status}</Badge>,
-              <span className="text-xs text-slate-500 flex items-center gap-1"><MapPin size={11} className="text-slate-400" />{k.location || '—'}</span>,
+              <Badge tone={TYPE_TONE[k.key_type] || 'neutral'}>{k.key_type}</Badge>,
+              toText(k.assigned_to) || <span className="text-slate-400">Unassigned</span>,
+              toText(k.department) || '—',
+              toText(k.access_level) || '—',
+              <Badge tone={STATUS_TONE[k.status] || 'neutral'}>{k.status}</Badge>,
+              <span className="text-xs text-slate-500 flex items-center gap-1"><MapPin size={11} className="text-slate-400" />{toText(k.location) || '—'}</span>,
               <div className="inline-flex items-center gap-2">
                 {k.status === 'Available' && (
                   <button
@@ -528,7 +606,7 @@ const KeyKeycardManagement: React.FC = () => {
         isOpen={showForm}
         onClose={() => { setShowForm(false); setEditing(null); }}
         onConfirm={saveKey}
-        title={editing ? `Edit ${editing.key_number}` : 'Add New Key/Keycard'}
+        title={editing ? `Edit ${toText(editing.key_number)}` : 'Add New Key/Keycard'}
         subtitle={editing ? 'Update key details' : 'Register a key in the inventory'}
         variant="form"
         loading={submitting}
@@ -579,8 +657,8 @@ const KeyKeycardManagement: React.FC = () => {
         isOpen={!!issueTarget}
         onClose={() => setIssueTarget(null)}
         onConfirm={submitIssue}
-        title={`Issue ${issueTarget?.key_number || 'Key'}`}
-        subtitle={issueTarget ? `${issueTarget.key_type} · ${issueTarget.access_level || ''}` : ''}
+        title={`Issue ${issueTarget ? toText(issueTarget.key_number) : 'Key'}`}
+        subtitle={issueTarget ? `${toText(issueTarget.key_type)} · ${toText(issueTarget.access_level)}` : ''}
         variant="form"
         loading={submitting}
         confirmLabel="Issue Key"
@@ -595,15 +673,15 @@ const KeyKeycardManagement: React.FC = () => {
         </div>
       </ModalSystem>
       <datalist id="sec-holder-list">
-        {staff.map(s => <option key={s.id} value={s.name}>{s.role}</option>)}
+        {staff.map(s => <option key={toText(s.id)} value={toText(s.name)}>{toText(s.role)}</option>)}
       </datalist>
 
       {/* Key detail modal */}
       <ModalSystem
         isOpen={!!detail || detailLoading}
         onClose={() => setDetail(null)}
-        title={detail ? `Key ${detail.key.key_number}` : 'Key Detail'}
-        subtitle={detail ? `${detail.key.key_type} · ${detail.key.id}` : ''}
+        title={detail ? `Key ${toText(detail.key?.key_number)}` : 'Key Detail'}
+        subtitle={detail ? `${toText(detail.key?.key_type)} · ${toText(detail.key?.id)}` : ''}
         variant="info"
         size="lg"
         showFooter={false}
@@ -611,26 +689,26 @@ const KeyKeycardManagement: React.FC = () => {
         {detailLoading || !detail ? <LoadingRow /> : (
           <div className="space-y-5">
             <div className="flex items-center gap-2 flex-wrap">
-              <Badge tone={TYPE_TONE[detail.key.key_type]}>{detail.key.key_type}</Badge>
-              <Badge tone={STATUS_TONE[detail.key.status]}>{detail.key.status}</Badge>
+              <Badge tone={TYPE_TONE[detail.key.key_type] || 'neutral'}>{detail.key.key_type}</Badge>
+              <Badge tone={STATUS_TONE[detail.key.status] || 'neutral'}>{detail.key.status}</Badge>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-sm">
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Assigned To</p>
-                <p className="font-medium text-slate-900 dark:text-white">{detail.key.assigned_to || 'Unassigned'}</p>
+                <p className="font-medium text-slate-900 dark:text-white">{toText(detail.key.assigned_to) || 'Unassigned'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Department</p>
-                <p className="font-medium text-slate-900 dark:text-white">{detail.key.department || '—'}</p>
+                <p className="font-medium text-slate-900 dark:text-white">{toText(detail.key.department) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Access Level</p>
-                <p className="font-medium text-slate-900 dark:text-white">{detail.key.access_level || '—'}</p>
+                <p className="font-medium text-slate-900 dark:text-white">{toText(detail.key.access_level) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Location</p>
-                <p className="font-medium text-slate-900 dark:text-white">{detail.key.location || '—'}</p>
+                <p className="font-medium text-slate-900 dark:text-white">{toText(detail.key.location) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Issued Date</p>
@@ -702,10 +780,10 @@ const KeyKeycardManagement: React.FC = () => {
                       {idx < detail.logs.length - 1 && <div className="w-0.5 flex-1 bg-slate-200 dark:bg-slate-700" />}
                     </div>
                     <div className="pb-4 min-w-0">
-                      <p className="text-sm font-medium text-slate-900 dark:text-white">{l.action}</p>
-                      {l.detail && <p className="text-xs text-slate-500">{l.detail}</p>}
+                      <p className="text-sm font-medium text-slate-900 dark:text-white">{toText(l.action)}</p>
+                      {toText(l.detail) && <p className="text-xs text-slate-500">{toText(l.detail)}</p>}
                       <p className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1">
-                        <Clock size={10} />{fmtDateTime(l.created_at)}{l.actor ? ` · ${l.actor}` : ''}
+                        <Clock size={10} />{fmtDateTime(l.created_at)}{l.actor ? ` · ${toText(l.actor)}` : ''}
                       </p>
                     </div>
                   </div>
@@ -723,7 +801,7 @@ const KeyKeycardManagement: React.FC = () => {
         onClose={() => setDeleteTarget(null)}
         onConfirm={removeKey}
         title="Delete Key"
-        subtitle={deleteTarget ? `Permanently delete key ${deleteTarget.key_number} and its audit trail?` : ''}
+        subtitle={deleteTarget ? `Permanently delete key ${toText(deleteTarget.key_number)} and its audit trail?` : ''}
         variant="confirm"
         loading={actingOn === deleteTarget?.id}
         confirmLabel="Delete"

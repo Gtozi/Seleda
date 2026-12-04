@@ -151,6 +151,100 @@ const OP_TONE: Record<Operation, StatusTone> = {
 
 const stockTone = (pct: number): StatusTone => (pct < 40 ? 'danger' : pct < 70 ? 'warning' : 'success');
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'stock', 'log', 'catalog', 'linen']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const pickEnum = <T extends string>(v: any, valid: readonly T[], fallback: T): T => {
+  const s = toText(v);
+  return (valid as readonly string[]).includes(s) ? (s as T) : fallback;
+};
+
+const normalizeLinenStock = (r: any, i: number): LinenStock => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `stock-${i}`,
+    type: toText(o.type ?? o.linen_type ?? o.name ?? o.item_name) || `Linen ${i + 1}`,
+    par: num(o.par ?? o.par_level ?? o.parLevel, 0),
+    inStock: num(o.inStock ?? o.in_stock ?? o.stock ?? o.quantity, 0),
+    inUse: num(o.inUse ?? o.in_use, 0),
+    atLaundry: num(o.atLaundry ?? o.at_laundry ?? o.laundry ?? o.in_laundry, 0),
+    damaged: num(o.damaged, 0),
+    lost: num(o.lost, 0),
+    inventoryItemId: toText(o.inventoryItemId ?? o.inventory_item_id) || null,
+    updatedAt: toText(o.updatedAt ?? o.updated_at),
+  } as LinenStock;
+};
+
+const normalizeLinenLogEntry = (r: any, i: number): LinenLogEntry => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `log-${i}`,
+    operation: pickEnum(o.operation ?? o.op ?? o.action, OPERATION_LIST, 'Linen Count'),
+    type: toText(o.type ?? o.linen_type ?? o.item_name) || 'Unknown',
+    quantity: num(o.quantity ?? o.qty, 0),
+    location: toText(o.location ?? o.room ?? o.area),
+    staff: toText(o.staff ?? o.staff_name ?? o.user ?? o.created_by),
+    notes: toText(o.notes ?? o.note) || undefined,
+    createdAt: toText(o.createdAt ?? o.created_at ?? o.timestamp ?? o.date),
+  } as LinenLogEntry;
+};
+
+const normalizeLinenCatalogItem = (r: any, i: number): LinenCatalogItem => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `cat-${i}`,
+    type: toText(o.type ?? o.linen_type ?? o.name) || `Linen ${i + 1}`,
+    parLevel: num(o.parLevel ?? o.par_level ?? o.par, 0),
+    active: o.active === undefined ? true : Boolean(o.active),
+    updatedAt: toText(o.updatedAt ?? o.updated_at) || undefined,
+  } as LinenCatalogItem;
+};
+
+const normalizeLinenTotals = (t: any): LinenTotals => {
+  const o = asObject(t);
+  return {
+    par: num(o.par, 0),
+    inStock: num(o.inStock ?? o.in_stock, 0),
+    inUse: num(o.inUse ?? o.in_use, 0),
+    atLaundry: num(o.atLaundry ?? o.at_laundry, 0),
+    damaged: num(o.damaged, 0),
+    lost: num(o.lost, 0),
+  };
+};
+
+const normalizeLinenData = (json: any): LinenData => {
+  const o = asObject(json);
+  return {
+    ...o,
+    propertyId: toText(o.propertyId ?? o.property_id),
+    stock: asArray(o.stock ?? o.items ?? o.data ?? json).map(normalizeLinenStock),
+    log: asArray(o.log ?? o.operations ?? o.log_entries ?? o.entries).map(normalizeLinenLogEntry),
+    catalog: asArray(o.catalog ?? o.catalog_items ?? o.par_catalog).map(normalizeLinenCatalogItem),
+    totals: normalizeLinenTotals(o.totals),
+    generatedAt: toText(o.generatedAt ?? o.generated_at),
+  } as LinenData;
+};
+
 // ── Sub-tab definitions ────────────────────────────────────────────────
 
 type SubTab = 'inventory' | 'operations' | 'catalog';
@@ -173,14 +267,16 @@ function authHeaders(json = false): Record<string, string> {
 
 function formatTime(iso: string): string {
   if (!iso) return '—';
-  try { return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
-  catch { return '—'; }
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '—';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
 function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return '—';
-  try { return new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); }
-  catch { return '—'; }
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '—';
+  return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 // ── Operation modal ────────────────────────────────────────────────────
@@ -575,8 +671,11 @@ export default function LinenManagementModule() {
         { headers: authHeaders() }
       );
       if (res.ok) {
-        const json = await res.json();
-        setLinkableItems(json.items || []);
+        const json = await res.json().catch(() => ({}));
+        setLinkableItems(asArray(asObject(json).items ?? json).map((it: any, i: number) => ({
+          id: toText(asObject(it).id) || `item-${i}`,
+          name: toText(asObject(it).name ?? asObject(it).item_name ?? asObject(it).label),
+        })).filter((it: { name: string }) => it.name !== ''));
       }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
@@ -590,8 +689,8 @@ export default function LinenManagementModule() {
     try {
       const res = await fetch(`/api/hk-portal/linen/${currentPropertyId}`, { headers: authHeaders() });
       if (!res.ok) throw new Error(`Failed to load linen data (${res.status})`);
-      const json = (await res.json()) as LinenData;
-      setData(json);
+      const json = await res.json().catch(() => ({}));
+      setData(normalizeLinenData(json));
     } catch (e: any) {
       setError(e?.message || 'Failed to load linen data');
     } finally {
@@ -653,24 +752,27 @@ export default function LinenManagementModule() {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `Failed to apply operation (${res.status})`);
       }
-      const result = (await res.json()) as { stock: LinenStock; log: LinenLogEntry; inventoryWarning?: string };
+      const result = asObject(await res.json().catch(() => ({})));
+      const normStock = normalizeLinenStock(asObject(result.stock), 0);
+      const normLog = normalizeLinenLogEntry(asObject(result.log), 0);
       // Optimistically update local state.
       setData(prev => prev ? {
         ...prev,
-        stock: prev.stock.map(s => s.type === result.stock.type ? result.stock : s),
-        log: [result.log, ...prev.log],
+        stock: prev.stock.map(s => s.type === normStock.type ? normStock : s),
+        log: [normLog, ...prev.log],
         totals: {
           par: prev.totals.par,
-          inStock: prev.stock.reduce((sum, s) => sum + (s.type === result.stock.type ? result.stock.inStock : s.inStock), 0),
-          inUse: prev.stock.reduce((sum, s) => sum + (s.type === result.stock.type ? result.stock.inUse : s.inUse), 0),
-          atLaundry: prev.stock.reduce((sum, s) => sum + (s.type === result.stock.type ? result.stock.atLaundry : s.atLaundry), 0),
-          damaged: prev.stock.reduce((sum, s) => sum + (s.type === result.stock.type ? result.stock.damaged : s.damaged), 0),
-          lost: prev.stock.reduce((sum, s) => sum + (s.type === result.stock.type ? result.stock.lost : s.lost), 0),
+          inStock: prev.stock.reduce((sum, s) => sum + (s.type === normStock.type ? normStock.inStock : s.inStock), 0),
+          inUse: prev.stock.reduce((sum, s) => sum + (s.type === normStock.type ? normStock.inUse : s.inUse), 0),
+          atLaundry: prev.stock.reduce((sum, s) => sum + (s.type === normStock.type ? normStock.atLaundry : s.atLaundry), 0),
+          damaged: prev.stock.reduce((sum, s) => sum + (s.type === normStock.type ? normStock.damaged : s.damaged), 0),
+          lost: prev.stock.reduce((sum, s) => sum + (s.type === normStock.type ? normStock.lost : s.lost), 0),
         },
       } : prev);
       addNotification(`${form.operation}: ${form.quantity} ${form.type} @ ${form.location}`, 'info', 'Housekeeping');
       // Surface the HK-store linkage warning so stock drift is never silent.
-      if (result.inventoryWarning) addNotification(result.inventoryWarning, 'warning', 'Housekeeping');
+      const warn = toText(result.inventoryWarning ?? result.inventory_warning);
+      if (warn) addNotification(warn, 'warning', 'Housekeeping');
       setModalOpen(false);
     } catch (e: any) {
       addNotification(e?.message || 'Failed to apply operation', 'danger', 'Housekeeping');
@@ -872,10 +974,12 @@ export default function LinenManagementModule() {
                           body: JSON.stringify({ inventoryItemId: newVal }),
                         });
                         if (!r.ok) throw new Error(`Failed (${r.status})`);
-                        const result = await r.json();
+                        const result = asObject(await r.json().catch(() => ({})));
+                        const rawStock = asObject(result.stock);
+                        const normStock = normalizeLinenStock(rawStock, 0);
                         setData(prev => prev ? {
                           ...prev,
-                          stock: prev.stock.map(x => x.id === s.id ? result.stock : x),
+                          stock: prev.stock.map(x => x.id === s.id ? { ...x, ...normStock, id: x.id, type: toText(rawStock.type ?? rawStock.linen_type ?? rawStock.name) || x.type } : x),
                         } : prev);
                         addNotification(`${s.type} ${newVal ? 'linked to inventory item' : 'unlinked'}`, 'info', 'Housekeeping');
                       } catch (err: any) {

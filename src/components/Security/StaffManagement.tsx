@@ -81,6 +81,161 @@ const TRAINING_TONE: Record<SecTrainingStatus, StatusTone> = {
   Scheduled: 'info', 'In Progress': 'warning', Completed: 'success', Expired: 'danger',
 };
 
+// ── Response hardening helpers ────────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'inspections', 'hazards', 'staff', 'incidents', 'alerts', 'visitors', 'patrols', 'cameras', 'keys', 'evidence', 'investigations', 'risks', 'reports', 'shifts', 'events', 'cases', 'messages', 'requests', 'timeline', 'logs', 'attendance', 'training', 'performance', 'coverage']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null ? null : typeof v === 'object' ? null : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const pickEnum = <T extends string>(v: any, list: readonly T[], fallback: T): T => {
+  const t = toText(v);
+  return (list as readonly string[]).includes(t) ? (t as T) : fallback;
+};
+
+const normalizeStaffRef = (v: any): { id: string; name: string; role: SecRole } | null => {
+  const o = asObject(v);
+  if (!o.id && !o.name) return null;
+  return { id: toText(o.id), name: toText(o.name), role: pickEnum(o.role, ROLES, 'Security Officer') };
+};
+
+const normalizeStaffMember = (row: any, i: number): SecStaff => {
+  const o = asObject(row);
+  return {
+    ...o,
+    id: toText(o.id) || `staff-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    name: toText(o.name),
+    avatar: nullableText(o.avatar),
+    role: pickEnum(o.role, ROLES, 'Security Officer'),
+    status: pickEnum(o.status, STATUSES, 'Off Duty'),
+    is_active: o.is_active !== false,
+    location: nullableText(o.location),
+    shift: pickEnum(o.shift, SHIFTS, 'Day'),
+    radio_channel: nullableText(o.radio_channel ?? o.radioChannel),
+    phone: nullableText(o.phone),
+    email: nullableText(o.email),
+    employee_id: nullableText(o.employee_id ?? o.employeeId),
+    hire_date: nullableText(o.hire_date ?? o.hireDate),
+    created_by: nullableText(o.created_by ?? o.createdBy),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SecStaff;
+};
+
+const normalizeShiftDef = (row: any, i: number): SecShiftDef => {
+  const o = asObject(row);
+  return {
+    ...o,
+    id: toText(o.id) || `shift-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    name: toText(o.name),
+    start_time: toText(o.start_time ?? o.startTime) || '00:00',
+    end_time: toText(o.end_time ?? o.endTime) || '00:00',
+    required_staff: num(o.required_staff ?? o.requiredStaff),
+    assigned_staff: numOrNull(o.assigned_staff ?? o.assignedStaff) ?? undefined,
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at),
+  } as SecShiftDef;
+};
+
+const normalizeCoverageReq = (row: any, i: number): SecStaffingReq => {
+  const o = asObject(row);
+  return {
+    ...o,
+    id: toText(o.id) || `cov-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    post: toText(o.post),
+    role: pickEnum(o.role, ROLES, 'Security Officer'),
+    shift: pickEnum(o.shift, SHIFTS, 'Day'),
+    required_count: num(o.required_count ?? o.requiredCount),
+    assigned_count: numOrNull(o.assigned_count ?? o.assignedCount) ?? undefined,
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at),
+  } as SecStaffingReq;
+};
+
+const normalizeTraining = (row: any, i: number): SecTraining => {
+  const o = asObject(row);
+  return {
+    ...o,
+    id: toText(o.id) || `train-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    staff_id: toText(o.staff_id ?? o.staffId),
+    course: toText(o.course),
+    provider: nullableText(o.provider),
+    completed_at: nullableText(o.completed_at ?? o.completedAt),
+    expires_at: nullableText(o.expires_at ?? o.expiresAt),
+    status: pickEnum(o.status, TRAINING_STATUSES, 'Scheduled'),
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at),
+    sec_staff: normalizeStaffRef(o.sec_staff ?? o.staff),
+  } as SecTraining;
+};
+
+const normalizeAttendance = (row: any, i: number): SecAttendance => {
+  const o = asObject(row);
+  return {
+    ...o,
+    id: toText(o.id) || `att-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    staff_id: toText(o.staff_id ?? o.staffId),
+    attendance_date: toText(o.attendance_date ?? o.attendanceDate ?? o.date),
+    shift: pickEnum(o.shift, SHIFTS, 'Day'),
+    check_in: nullableText(o.check_in ?? o.checkIn),
+    check_out: nullableText(o.check_out ?? o.checkOut),
+    status: pickEnum(o.status, ATT_STATUSES, 'Present'),
+    hours_worked: num(o.hours_worked ?? o.hoursWorked),
+    overtime_hours: num(o.overtime_hours ?? o.overtimeHours),
+    notes: nullableText(o.notes),
+    created_by: nullableText(o.created_by ?? o.createdBy),
+    created_at: toText(o.created_at),
+    sec_staff: normalizeStaffRef(o.sec_staff ?? o.staff),
+  } as SecAttendance;
+};
+
+const normalizePerformance = (row: any, i: number): SecPerformance => {
+  const o = asObject(row);
+  return {
+    ...o,
+    id: toText(o.id) || `perf-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    staff_id: toText(o.staff_id ?? o.staffId),
+    period_date: toText(o.period_date ?? o.periodDate),
+    patrols_completed: num(o.patrols_completed ?? o.patrolsCompleted),
+    incidents_responded: num(o.incidents_responded ?? o.incidentsResponded),
+    reports_filed: num(o.reports_filed ?? o.reportsFiled),
+    hours: num(o.hours),
+    score: num(o.score),
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at),
+    sec_staff: normalizeStaffRef(o.sec_staff ?? o.staff),
+  } as SecPerformance;
+};
+
 function fmtDate(iso: string | null | undefined): string {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -214,7 +369,7 @@ const StaffManagement: React.FC = () => {
     setError(null);
     try {
       const data = await fetchSecStaff(currentPropertyId);
-      setStaff(data);
+      setStaff(asArray(data).map((x, idx) => normalizeStaffMember(x, idx)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load security staff');
     } finally {
@@ -226,11 +381,11 @@ const StaffManagement: React.FC = () => {
     if (tab === 'roster') return;
     setLoading(true);
     try {
-      if (tab === 'shifts') setShiftDefs(await fetchSecShiftDefs(currentPropertyId));
-      else if (tab === 'coverage') setCoverage(await fetchSecCoverage(currentPropertyId));
-      else if (tab === 'training') setTraining(await fetchSecTraining(currentPropertyId));
-      else if (tab === 'attendance') setAttendance(await fetchSecAttendance(currentPropertyId, attDate ? { date: attDate } : undefined));
-      else if (tab === 'performance') setPerformance(await fetchSecPerformance(currentPropertyId));
+      if (tab === 'shifts') setShiftDefs(asArray(await fetchSecShiftDefs(currentPropertyId)).map((x, idx) => normalizeShiftDef(x, idx)));
+      else if (tab === 'coverage') setCoverage(asArray(await fetchSecCoverage(currentPropertyId)).map((x, idx) => normalizeCoverageReq(x, idx)));
+      else if (tab === 'training') setTraining(asArray(await fetchSecTraining(currentPropertyId)).map((x, idx) => normalizeTraining(x, idx)));
+      else if (tab === 'attendance') setAttendance(asArray(await fetchSecAttendance(currentPropertyId, attDate ? { date: attDate } : undefined)).map((x, idx) => normalizeAttendance(x, idx)));
+      else if (tab === 'performance') setPerformance(asArray(await fetchSecPerformance(currentPropertyId)).map((x, idx) => normalizePerformance(x, idx)));
     } catch (e: any) {
       addNotification(e?.message || 'Failed to load data', 'warning', 'Security');
     } finally {
@@ -245,6 +400,19 @@ const StaffManagement: React.FC = () => {
     await Promise.all([loadStaff(), loadSubModule(subTab)]);
     addNotification('Staff data refreshed', 'task', 'Security');
   };
+
+  // ── Normalized sub-module reloaders ────────────────────────────────────
+
+  const reloadShifts = async () =>
+    setShiftDefs(asArray(await fetchSecShiftDefs(currentPropertyId)).map((x, idx) => normalizeShiftDef(x, idx)));
+  const reloadCoverage = async () =>
+    setCoverage(asArray(await fetchSecCoverage(currentPropertyId)).map((x, idx) => normalizeCoverageReq(x, idx)));
+  const reloadTraining = async () =>
+    setTraining(asArray(await fetchSecTraining(currentPropertyId)).map((x, idx) => normalizeTraining(x, idx)));
+  const reloadAttendance = async () =>
+    setAttendance(asArray(await fetchSecAttendance(currentPropertyId, attDate ? { date: attDate } : undefined)).map((x, idx) => normalizeAttendance(x, idx)));
+  const reloadPerformance = async () =>
+    setPerformance(asArray(await fetchSecPerformance(currentPropertyId)).map((x, idx) => normalizePerformance(x, idx)));
 
   // ── Derived data ───────────────────────────────────────────────────────
 
@@ -262,10 +430,10 @@ const StaffManagement: React.FC = () => {
       const matchesShift = shiftFilter === 'All' || s.shift === shiftFilter;
       const matchesStatus = statusFilter === 'All' || s.status === statusFilter;
       const matchesSearch = !q ||
-        s.name.toLowerCase().includes(q) ||
-        s.role.toLowerCase().includes(q) ||
-        (s.location?.toLowerCase().includes(q) ?? false) ||
-        (s.email?.toLowerCase().includes(q) ?? false);
+        toText(s.name).toLowerCase().includes(q) ||
+        toText(s.role).toLowerCase().includes(q) ||
+        toText(s.location).toLowerCase().includes(q) ||
+        toText(s.email).toLowerCase().includes(q);
       return matchesRole && matchesShift && matchesStatus && matchesSearch;
     });
   }, [staff, roleFilter, shiftFilter, statusFilter, search]);
@@ -301,16 +469,18 @@ const StaffManagement: React.FC = () => {
           location: form.location || null, radioChannel: form.radioChannel || null,
           phone: form.phone || null, email: form.email || null,
         });
-        setStaff(prev => prev.map(s => (s.id === editingStaff.id ? res.staff : s)));
-        addNotification(`${res.staff.name} updated`, 'task', 'Security');
+        const updated = normalizeStaffMember(asObject(res).staff ?? res, 0);
+        setStaff(prev => (Array.isArray(prev) ? prev.map(s => (s.id === editingStaff.id ? updated : s)) : [updated]));
+        addNotification(`${updated.name} updated`, 'task', 'Security');
       } else {
-        const created = await createSecStaff({
+        const createdRaw = await createSecStaff({
           propertyId: currentPropertyId,
           name: form.name.trim(), role: form.role, shift: form.shift, status: form.status,
           location: form.location || null, radioChannel: form.radioChannel || null,
           phone: form.phone || null, email: form.email || null,
         });
-        setStaff(prev => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
+        const created = normalizeStaffMember(asObject(createdRaw).staff ?? createdRaw, 0);
+        setStaff(prev => [...(Array.isArray(prev) ? prev : []), created].sort((a, b) => toText(a.name).localeCompare(toText(b.name))));
         addNotification(`${created.name} added to roster`, 'task', 'Security');
       }
       setShowStaffModal(false);
@@ -327,8 +497,9 @@ const StaffManagement: React.FC = () => {
     setActingOn(id);
     try {
       const res = await updateSecStaff(id, { [field]: value } as any);
-      setStaff(prev => prev.map(s => (s.id === id ? res.staff : s)));
-      addNotification(`${res.staff.name} → ${value}`, 'task', 'Security');
+      const updated = normalizeStaffMember(asObject(res).staff ?? res, 0);
+      setStaff(prev => (Array.isArray(prev) ? prev.map(s => (s.id === id ? updated : s)) : [updated]));
+      addNotification(`${updated.name} → ${value}`, 'task', 'Security');
     } catch (e: any) {
       addNotification(e?.message || 'Update failed', 'warning', 'Security');
     } finally {
@@ -341,7 +512,7 @@ const StaffManagement: React.FC = () => {
     setActingOn(deleteTarget.id);
     try {
       await deleteSecStaff(deleteTarget.id);
-      setStaff(prev => prev.filter(s => s.id !== deleteTarget.id));
+      setStaff(prev => (Array.isArray(prev) ? prev.filter(s => s.id !== deleteTarget.id) : []));
       addNotification(`${deleteTarget.name} removed from roster`, 'task', 'Security');
       setDeleteTarget(null);
     } catch (e: any) {
@@ -361,7 +532,7 @@ const StaffManagement: React.FC = () => {
       if (editingShift) await updateSecShiftDef(editingShift.id, payload);
       else await createSecShiftDef({ propertyId: currentPropertyId, ...payload });
       setShiftFormOpen(false); setEditingShift(null);
-      setShiftDefs(await fetchSecShiftDefs(currentPropertyId));
+      await reloadShifts();
       addNotification(editingShift ? 'Shift updated' : 'Shift created', 'task', 'Security');
     } catch (e: any) { addNotification(e?.message || 'Save failed', 'warning', 'Security'); }
     finally { setSubmitting(false); }
@@ -375,7 +546,7 @@ const StaffManagement: React.FC = () => {
       if (editingCov) await updateSecCoverage(editingCov.id, payload);
       else await createSecCoverage({ propertyId: currentPropertyId, ...payload });
       setCovFormOpen(false); setEditingCov(null);
-      setCoverage(await fetchSecCoverage(currentPropertyId));
+      await reloadCoverage();
       addNotification(editingCov ? 'Requirement updated' : 'Coverage requirement added', 'task', 'Security');
     } catch (e: any) { addNotification(e?.message || 'Save failed', 'warning', 'Security'); }
     finally { setSubmitting(false); }
@@ -389,7 +560,7 @@ const StaffManagement: React.FC = () => {
       if (editingTrain) await updateSecTraining(editingTrain.id, payload);
       else await createSecTraining({ propertyId: currentPropertyId, ...payload });
       setTrainFormOpen(false); setEditingTrain(null);
-      setTraining(await fetchSecTraining(currentPropertyId));
+      await reloadTraining();
       addNotification(editingTrain ? 'Training record updated' : 'Training record added', 'task', 'Security');
     } catch (e: any) { addNotification(e?.message || 'Save failed', 'warning', 'Security'); }
     finally { setSubmitting(false); }
@@ -416,7 +587,7 @@ const StaffManagement: React.FC = () => {
         addNotification('Attendance recorded', 'task', 'Security');
       }
       setAttFormOpen(false); setEditingAtt(null);
-      setAttendance(await fetchSecAttendance(currentPropertyId, attDate ? { date: attDate } : undefined));
+      await reloadAttendance();
     } catch (e: any) { addNotification(e?.message || 'Save failed', 'warning', 'Security'); }
     finally { setSubmitting(false); }
   };
@@ -425,10 +596,11 @@ const StaffManagement: React.FC = () => {
     setActingOn(rec.id);
     try {
       const now = new Date().toISOString();
-      const hours = rec.check_in ? Math.max(0, (Date.now() - new Date(rec.check_in).getTime()) / 3600000) : 8;
+      const checkInMs = rec.check_in ? new Date(rec.check_in).getTime() : NaN;
+      const hours = rec.check_in && !isNaN(checkInMs) ? Math.max(0, (Date.now() - checkInMs) / 3600000) : 8;
       await updateSecAttendance(rec.id, { checkOut: now, hoursWorked: Number(hours.toFixed(2)) });
-      setAttendance(await fetchSecAttendance(currentPropertyId, attDate ? { date: attDate } : undefined));
-      addNotification(`${rec.sec_staff?.name || rec.staff_id} checked out`, 'task', 'Security');
+      await reloadAttendance();
+      addNotification(`${toText(asObject(rec.sec_staff).name) || toText(rec.staff_id)} checked out`, 'task', 'Security');
     } catch (e: any) { addNotification(e?.message || 'Check-out failed', 'warning', 'Security'); }
     finally { setActingOn(null); }
   };
@@ -449,7 +621,7 @@ const StaffManagement: React.FC = () => {
       if (editingPerf) await updateSecPerformance(editingPerf.id, payload);
       else await createSecPerformance({ propertyId: currentPropertyId, staffId: perfForm.staffId, ...payload });
       setPerfFormOpen(false); setEditingPerf(null);
-      setPerformance(await fetchSecPerformance(currentPropertyId));
+      await reloadPerformance();
       addNotification(editingPerf ? 'Performance record updated' : 'Performance record added', 'task', 'Security');
     } catch (e: any) { addNotification(e?.message || 'Save failed', 'warning', 'Security'); }
     finally { setSubmitting(false); }
@@ -459,11 +631,11 @@ const StaffManagement: React.FC = () => {
     if (!subDelete) return;
     setActingOn(subDelete.id);
     try {
-      if (subDelete.kind === 'shift') { await deleteSecShiftDef(subDelete.id); setShiftDefs(await fetchSecShiftDefs(currentPropertyId)); }
-      else if (subDelete.kind === 'coverage') { await deleteSecCoverage(subDelete.id); setCoverage(await fetchSecCoverage(currentPropertyId)); }
-      else if (subDelete.kind === 'training') { await deleteSecTraining(subDelete.id); setTraining(await fetchSecTraining(currentPropertyId)); }
-      else if (subDelete.kind === 'attendance') { await deleteSecAttendance(subDelete.id); setAttendance(await fetchSecAttendance(currentPropertyId, attDate ? { date: attDate } : undefined)); }
-      else if (subDelete.kind === 'performance') { await deleteSecPerformance(subDelete.id); setPerformance(await fetchSecPerformance(currentPropertyId)); }
+      if (subDelete.kind === 'shift') { await deleteSecShiftDef(subDelete.id); await reloadShifts(); }
+      else if (subDelete.kind === 'coverage') { await deleteSecCoverage(subDelete.id); await reloadCoverage(); }
+      else if (subDelete.kind === 'training') { await deleteSecTraining(subDelete.id); await reloadTraining(); }
+      else if (subDelete.kind === 'attendance') { await deleteSecAttendance(subDelete.id); await reloadAttendance(); }
+      else if (subDelete.kind === 'performance') { await deleteSecPerformance(subDelete.id); await reloadPerformance(); }
       addNotification(`${subDelete.label} removed`, 'task', 'Security');
       setSubDelete(null);
     } catch (e: any) { addNotification(e?.message || 'Delete failed', 'warning', 'Security'); }
@@ -600,14 +772,14 @@ const StaffManagement: React.FC = () => {
               <div className="flex items-center gap-3">
                 <div className="relative shrink-0">
                   <div className="w-9 h-9 rounded-full bg-indigo-100 dark:bg-indigo-900 flex items-center justify-center text-[11px] font-black text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800">
-                    {s.avatar || s.name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase()}
+                    {toText(s.avatar) || toText(s.name).split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase()}
                   </div>
-                  <span className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-white dark:border-slate-800 ${STATUS_DOT[s.status]}`} />
+                  <span className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-white dark:border-slate-800 ${STATUS_DOT[s.status] || 'bg-slate-400'}`} />
                 </div>
                 <div className="min-w-0">
-                  <div className="font-bold text-slate-900 dark:text-white truncate">{s.name}</div>
-                  <div className="text-[10px] text-slate-400 font-mono">{s.id}</div>
-                  <div className="mt-0.5"><Badge tone={ROLE_TONE[s.role]}>{s.role}</Badge></div>
+                  <div className="font-bold text-slate-900 dark:text-white truncate">{toText(s.name)}</div>
+                  <div className="text-[10px] text-slate-400 font-mono">{toText(s.id)}</div>
+                  <div className="mt-0.5"><Badge tone={ROLE_TONE[s.role] || 'neutral'}>{toText(s.role)}</Badge></div>
                 </div>
               </div>,
               <select value={s.role} onChange={e => quickUpdate(s.id, 'role', e.target.value)} disabled={actingOn === s.id} className="bg-slate-50 dark:bg-slate-850 border border-transparent dark:border-slate-800 rounded-lg px-2 py-1 text-[9px] font-bold text-slate-600 dark:text-slate-300 outline-none cursor-pointer disabled:opacity-50">
@@ -619,11 +791,11 @@ const StaffManagement: React.FC = () => {
               <select value={s.status} onChange={e => quickUpdate(s.id, 'status', e.target.value)} disabled={actingOn === s.id} className="bg-slate-50 dark:bg-slate-850 border border-transparent dark:border-slate-800 rounded-lg px-2 py-1 text-[9px] font-bold text-slate-600 dark:text-slate-300 outline-none cursor-pointer disabled:opacity-50">
                 {STATUSES.map(st => <option key={st} value={st}>{st}</option>)}
               </select>,
-              <span className="flex items-center gap-1.5"><MapPin size={12} className="text-slate-400" />{s.location || '—'}</span>,
-              <span className="flex items-center gap-1.5"><Radio size={12} className="text-slate-400" />{s.radio_channel || '—'}</span>,
+              <span className="flex items-center gap-1.5"><MapPin size={12} className="text-slate-400" />{toText(s.location) || '—'}</span>,
+              <span className="flex items-center gap-1.5"><Radio size={12} className="text-slate-400" />{toText(s.radio_channel) || '—'}</span>,
               <div className="space-y-0.5">
-                {s.email && <div className="flex items-center gap-1 text-[10px]"><Mail size={10} className="text-slate-400" /> {s.email}</div>}
-                {s.phone && <div className="flex items-center gap-1 text-[10px]"><Phone size={10} className="text-slate-400" /> {s.phone}</div>}
+                {toText(s.email) && <div className="flex items-center gap-1 text-[10px]"><Mail size={10} className="text-slate-400" /> {toText(s.email)}</div>}
+                {toText(s.phone) && <div className="flex items-center gap-1 text-[10px]"><Phone size={10} className="text-slate-400" /> {toText(s.phone)}</div>}
                 {!s.email && !s.phone && <span className="text-xs text-slate-400">—</span>}
               </div>,
               <div className="inline-flex gap-2">
@@ -665,11 +837,11 @@ const StaffManagement: React.FC = () => {
               rows={attendance.map(r => [
                 <div className="flex items-center gap-2">
                   <div className="w-7 h-7 rounded-full bg-indigo-100 dark:bg-indigo-900 flex items-center justify-center text-[10px] font-black text-indigo-600 dark:text-indigo-400">
-                    {(r.sec_staff?.name || '?').split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase()}
+                    {toText(r.sec_staff?.name || '?').split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase()}
                   </div>
                   <div>
-                    <div className="font-medium text-slate-900 dark:text-white text-xs">{r.sec_staff?.name || r.staff_id}</div>
-                    <div className="text-[10px] text-slate-400">{r.sec_staff?.role}</div>
+                    <div className="font-medium text-slate-900 dark:text-white text-xs">{toText(r.sec_staff?.name) || toText(r.staff_id)}</div>
+                    <div className="text-[10px] text-slate-400">{toText(r.sec_staff?.role)}</div>
                   </div>
                 </div>,
                 <span className="text-xs">{fmtDate(r.attendance_date)}</span>,
@@ -682,10 +854,10 @@ const StaffManagement: React.FC = () => {
                         {actingOn === r.id ? <Loader2 size={11} className="animate-spin" /> : <LogOut size={11} />} Check Out
                       </button>
                     : <span className="text-xs text-slate-400">—</span>,
-                <span className="text-xs font-mono">{r.hours_worked}h</span>,
-                <span className={`text-xs font-mono ${r.overtime_hours > 0 ? 'text-amber-600 font-bold' : ''}`}>{r.overtime_hours}h</span>,
-                <Badge tone={ATT_TONE[r.status]}>{r.status}</Badge>,
-                <span className="text-xs text-slate-400 max-w-[160px] truncate block">{r.notes || '—'}</span>,
+                <span className="text-xs font-mono">{num(r.hours_worked)}h</span>,
+                <span className={`text-xs font-mono ${num(r.overtime_hours) > 0 ? 'text-amber-600 font-bold' : ''}`}>{num(r.overtime_hours)}h</span>,
+                <Badge tone={ATT_TONE[r.status] || 'neutral'}>{toText(r.status)}</Badge>,
+                <span className="text-xs text-slate-400 max-w-[160px] truncate block">{toText(r.notes) || '—'}</span>,
                 <div className="inline-flex gap-2">
                   <button
                     onClick={() => {
@@ -723,16 +895,16 @@ const StaffManagement: React.FC = () => {
               rows={shiftDefs.map(d => {
                 const gap = d.required_staff - (d.assigned_staff ?? 0);
                 return [
-                  <div className="font-medium text-slate-900 dark:text-white">{d.name}<div className="text-[10px] text-slate-400 font-mono">{d.id}</div></div>,
-                  <span className="text-xs font-mono">{d.start_time} – {d.end_time}</span>,
-                  <span className="font-mono text-sm font-bold">{d.required_staff}</span>,
+                  <div className="font-medium text-slate-900 dark:text-white">{toText(d.name)}<div className="text-[10px] text-slate-400 font-mono">{toText(d.id)}</div></div>,
+                  <span className="text-xs font-mono">{toText(d.start_time)} – {toText(d.end_time)}</span>,
+                  <span className="font-mono text-sm font-bold">{num(d.required_staff)}</span>,
                   <span className="font-mono text-sm">{d.assigned_staff ?? 0}</span>,
                   gap > 0
                     ? <Badge tone="danger">-{gap} short</Badge>
                     : gap < 0
                       ? <Badge tone="info">+{-gap} over</Badge>
                       : <Badge tone="success">Covered</Badge>,
-                  <span className="text-xs text-slate-400">{d.notes || '—'}</span>,
+                  <span className="text-xs text-slate-400">{toText(d.notes) || '—'}</span>,
                   <div className="inline-flex gap-2">
                     <button onClick={() => { setEditingShift(d); setShiftForm({ name: d.name, startTime: d.start_time, endTime: d.end_time, requiredStaff: String(d.required_staff), notes: d.notes || '' }); setShiftFormOpen(true); }} disabled={actingOn === d.id} className="p-1 text-slate-400 hover:text-[var(--color-accent-operations)]" title="Edit"><Pencil className="w-4 h-4" /></button>
                     <button onClick={() => setSubDelete({ kind: 'shift', id: d.id, label: `shift ${d.name}` })} disabled={actingOn === d.id} className="p-1 text-slate-400 hover:text-[var(--color-danger)]" title="Delete"><Trash2 className="w-4 h-4" /></button>
@@ -757,18 +929,18 @@ const StaffManagement: React.FC = () => {
                 return [
                   <div className="flex items-center gap-2">
                     <MapPin size={14} className="text-slate-400 shrink-0" />
-                    <span className="font-medium text-slate-900 dark:text-white">{r.post}</span>
+                    <span className="font-medium text-slate-900 dark:text-white">{toText(r.post)}</span>
                   </div>,
-                  <Badge tone={ROLE_TONE[r.role]}>{r.role}</Badge>,
-                  <Badge tone="neutral">{r.shift}</Badge>,
-                  <span className="font-mono text-sm font-bold">{r.required_count}</span>,
+                  <Badge tone={ROLE_TONE[r.role] || 'neutral'}>{toText(r.role)}</Badge>,
+                  <Badge tone="neutral">{toText(r.shift)}</Badge>,
+                  <span className="font-mono text-sm font-bold">{num(r.required_count)}</span>,
                   <span className="font-mono text-sm">{r.assigned_count ?? 0}</span>,
                   gap > 0
                     ? <Badge tone="danger">-{gap} short</Badge>
                     : gap < 0
                       ? <Badge tone="info">+{-gap} over</Badge>
                       : <Badge tone="success">Covered</Badge>,
-                  <span className="text-xs text-slate-400">{r.notes || '—'}</span>,
+                  <span className="text-xs text-slate-400">{toText(r.notes) || '—'}</span>,
                   <div className="inline-flex gap-2">
                     <button onClick={() => { setEditingCov(r); setCovForm({ post: r.post, role: r.role, shift: r.shift, requiredCount: String(r.required_count), notes: r.notes || '' }); setCovFormOpen(true); }} disabled={actingOn === r.id} className="p-1 text-slate-400 hover:text-[var(--color-accent-operations)]" title="Edit"><Pencil className="w-4 h-4" /></button>
                     <button onClick={() => setSubDelete({ kind: 'coverage', id: r.id, label: `requirement ${r.id}` })} disabled={actingOn === r.id} className="p-1 text-slate-400 hover:text-[var(--color-danger)]" title="Delete"><Trash2 className="w-4 h-4" /></button>
@@ -790,15 +962,15 @@ const StaffManagement: React.FC = () => {
               headers={['Course', 'Staff Member', 'Provider', 'Completed', 'Expires', 'Status', 'Notes', '']}
               rows={training.map(t => [
                 <div className="min-w-0">
-                  <div className="font-medium text-slate-900 dark:text-white">{t.course}</div>
-                  <div className="text-[10px] text-slate-400 font-mono">{t.id}</div>
+                  <div className="font-medium text-slate-900 dark:text-white">{toText(t.course)}</div>
+                  <div className="text-[10px] text-slate-400 font-mono">{toText(t.id)}</div>
                 </div>,
-                <span className="text-xs flex items-center gap-1"><User size={11} className="text-slate-400" />{t.sec_staff?.name || staffName(t.staff_id)}</span>,
-                <span className="text-xs text-slate-500">{t.provider || '—'}</span>,
+                <span className="text-xs flex items-center gap-1"><User size={11} className="text-slate-400" />{toText(t.sec_staff?.name) || staffName(t.staff_id)}</span>,
+                <span className="text-xs text-slate-500">{toText(t.provider) || '—'}</span>,
                 <span className="text-xs">{fmtDate(t.completed_at)}</span>,
                 <span className={`text-xs ${t.status === 'Expired' ? 'text-red-600 font-semibold' : ''}`}>{fmtDate(t.expires_at)}</span>,
-                <Badge tone={TRAINING_TONE[t.status]}>{t.status}</Badge>,
-                <span className="text-xs text-slate-400 max-w-[160px] truncate block">{t.notes || '—'}</span>,
+                <Badge tone={TRAINING_TONE[t.status] || 'neutral'}>{toText(t.status)}</Badge>,
+                <span className="text-xs text-slate-400 max-w-[160px] truncate block">{toText(t.notes) || '—'}</span>,
                 <div className="inline-flex gap-2">
                   {t.status !== 'Completed' && (
                     <button
@@ -806,7 +978,7 @@ const StaffManagement: React.FC = () => {
                         setActingOn(t.id);
                         try {
                           await updateSecTraining(t.id, { status: 'Completed', completedAt: new Date().toISOString().slice(0, 10) });
-                          setTraining(await fetchSecTraining(currentPropertyId));
+                          await reloadTraining();
                           addNotification(`${t.course} marked complete`, 'task', 'Security');
                         } catch (e: any) { addNotification(e?.message || 'Update failed', 'warning', 'Security'); }
                         finally { setActingOn(null); }
@@ -847,20 +1019,20 @@ const StaffManagement: React.FC = () => {
               rows={performance.map(p => [
                 <div className="flex items-center gap-2">
                   <div className="w-7 h-7 rounded-full bg-indigo-100 dark:bg-indigo-900 flex items-center justify-center text-[10px] font-black text-indigo-600 dark:text-indigo-400">
-                    {(p.sec_staff?.name || '?').split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase()}
+                    {toText(p.sec_staff?.name || '?').split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase()}
                   </div>
                   <div>
-                    <div className="font-medium text-slate-900 dark:text-white text-xs">{p.sec_staff?.name || p.staff_id}</div>
-                    <div className="text-[10px] text-slate-400">{p.sec_staff?.role}</div>
+                    <div className="font-medium text-slate-900 dark:text-white text-xs">{toText(p.sec_staff?.name) || toText(p.staff_id)}</div>
+                    <div className="text-[10px] text-slate-400">{toText(p.sec_staff?.role)}</div>
                   </div>
                 </div>,
                 <span className="text-xs">{fmtDate(p.period_date)}</span>,
-                <span className="font-mono text-sm">{p.patrols_completed}</span>,
-                <span className="font-mono text-sm">{p.incidents_responded}</span>,
-                <span className="font-mono text-sm">{p.reports_filed}</span>,
-                <span className="font-mono text-sm">{p.hours}h</span>,
-                <Badge tone={scoreTone(p.score)}>{p.score}</Badge>,
-                <span className="text-xs text-slate-400 max-w-[160px] truncate block">{p.notes || '—'}</span>,
+                <span className="font-mono text-sm">{num(p.patrols_completed)}</span>,
+                <span className="font-mono text-sm">{num(p.incidents_responded)}</span>,
+                <span className="font-mono text-sm">{num(p.reports_filed)}</span>,
+                <span className="font-mono text-sm">{num(p.hours)}h</span>,
+                <Badge tone={scoreTone(num(p.score))}>{num(p.score)}</Badge>,
+                <span className="text-xs text-slate-400 max-w-[160px] truncate block">{toText(p.notes) || '—'}</span>,
                 <div className="inline-flex gap-2">
                   <button
                     onClick={() => {
@@ -891,7 +1063,7 @@ const StaffManagement: React.FC = () => {
         isOpen={showStaffModal}
         onClose={() => { setShowStaffModal(false); setEditingStaff(null); }}
         onConfirm={saveStaff}
-        title={editingStaff ? `Edit ${editingStaff.name}` : 'Add Security Staff'}
+        title={editingStaff ? `Edit ${toText(editingStaff.name)}` : 'Add Security Staff'}
         subtitle={editingStaff ? 'Update roster details' : 'Add a new member to the security roster'}
         variant="form"
         loading={submitting}
@@ -1017,7 +1189,7 @@ const StaffManagement: React.FC = () => {
               <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-1">Staff Member *</label>
               <select className={inputClass} value={trainForm.staffId} onChange={e => setTrainForm({ ...trainForm, staffId: e.target.value })}>
                 <option value="">Select staff…</option>
-                {staff.map(s => <option key={s.id} value={s.id}>{s.name} — {s.role}</option>)}
+                {staff.map(s => <option key={toText(s.id)} value={toText(s.id)}>{toText(s.name)} — {toText(s.role)}</option>)}
               </select>
             </div>
             <div>
@@ -1064,7 +1236,7 @@ const StaffManagement: React.FC = () => {
               <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-1">Staff Member *</label>
               <select className={inputClass} value={attForm.staffId} onChange={e => setAttForm({ ...attForm, staffId: e.target.value })} disabled={!!editingAtt}>
                 <option value="">Select staff…</option>
-                {staff.map(s => <option key={s.id} value={s.id}>{s.name} — {s.role}</option>)}
+                {staff.map(s => <option key={toText(s.id)} value={toText(s.id)}>{toText(s.name)} — {toText(s.role)}</option>)}
               </select>
             </div>
             <div>
@@ -1127,7 +1299,7 @@ const StaffManagement: React.FC = () => {
               <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block mb-1">Staff Member *</label>
               <select className={inputClass} value={perfForm.staffId} onChange={e => setPerfForm({ ...perfForm, staffId: e.target.value })} disabled={!!editingPerf}>
                 <option value="">Select staff…</option>
-                {staff.map(s => <option key={s.id} value={s.id}>{s.name} — {s.role}</option>)}
+                {staff.map(s => <option key={toText(s.id)} value={toText(s.id)}>{toText(s.name)} — {toText(s.role)}</option>)}
               </select>
             </div>
             <div>
@@ -1187,7 +1359,7 @@ const StaffManagement: React.FC = () => {
         onClose={() => setDeleteTarget(null)}
         onConfirm={removeStaff}
         title="Remove Staff Member"
-        subtitle={deleteTarget ? `Remove ${deleteTarget.name} from the security roster?` : ''}
+        subtitle={deleteTarget ? `Remove ${toText(deleteTarget.name)} from the security roster?` : ''}
         variant="confirm"
         loading={actingOn === deleteTarget?.id}
         confirmLabel="Remove"

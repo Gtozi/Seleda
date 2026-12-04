@@ -40,6 +40,101 @@ interface DeptNotification {
 const inputClass =
   'w-full px-3 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-operations)]';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'issues', 'notifications', 'requisitions']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null || typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const fmtDT = (v: any): string => {
+  const t = toText(v);
+  if (!t) return '—';
+  const d = new Date(t);
+  return isNaN(d.getTime()) ? '—' : d.toLocaleString();
+};
+
+const normalizeIssueLine = (l: any, i: number) => {
+  const o = asObject(l);
+  return {
+    ...o,
+    itemId: toText(o.itemId ?? o.item_id),
+    itemName: toText(o.itemName ?? o.item_name),
+    requestedQty: num(o.requestedQty ?? o.requested_qty),
+    approvedQty: num(o.approvedQty ?? o.approved_qty),
+    issuedQty: num(o.issuedQty ?? o.issued_qty),
+    unit: toText(o.unit) || 'PCS',
+  };
+};
+
+const normalizeIssue = (iss: any, i: number) => {
+  const o = asObject(iss);
+  const status = toText(o.approval_status);
+  return {
+    ...o,
+    id: toText(o.id) || `iss-${i}`,
+    issue_number: toText(o.issue_number),
+    approval_status: status || 'Pending',
+    priority: toText(o.priority) || 'Normal',
+    purpose: toText(o.purpose),
+    requester: toText(o.requester),
+    required_date: toText(o.required_date) || null,
+    created_at: toText(o.created_at),
+    notes: toText(o.notes),
+    lines: asArray(o.lines).map(normalizeIssueLine),
+  } as UinvIssue;
+};
+
+const normalizeItem = (it: any, i: number) => {
+  const o = asObject(it);
+  return {
+    ...o,
+    id: toText(o.id) || `item-${i}`,
+    item_code: toText(o.item_code),
+    item_name: toText(o.item_name),
+    unit_of_measure: toText(o.unit_of_measure) || 'PCS',
+  } as UinvItem;
+};
+
+const normalizeStore = (s: any, i: number) => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `store-${i}`,
+    store_code: toText(o.store_code),
+    store_name: toText(o.store_name),
+    department: toText(o.department) || null,
+  } as UinvStore;
+};
+
+const normalizeNotification = (n: any, i: number): DeptNotification => {
+  const o = asObject(n);
+  return {
+    ...o,
+    id: toText(o.id) || `notif-${i}`,
+    department: toText(o.department),
+    issue_id: toText(o.issue_id) || null,
+    issue_number: toText(o.issue_number) || null,
+    notification_type: toText(o.notification_type) || 'Update',
+    message: toText(o.message),
+    is_read: o.is_read === true || o.is_read === 'true' || o.is_read === 1,
+    created_at: toText(o.created_at),
+  } as DeptNotification;
+};
+
 function statusToneFor(status: string): 'warning' | 'info' | 'success' | 'danger' | 'neutral' {
   switch (status) {
     case 'Pending': return 'warning';
@@ -95,9 +190,13 @@ const DepartmentRequisitionForm: React.FC<Props> = ({ department, hideStats, hid
         fetchStores({ propertyId: currentPropertyId || undefined }).catch(() => [] as UinvStore[]),
       ]);
 
+      const issuesArr = asArray(issueData).map(normalizeIssue);
+      const itemArr = asArray(itemData).map(normalizeItem);
+      const storeArr = asArray(storeData).map(normalizeStore);
+
       // Detect status changes since last load and surface local toasts
       const newStatusMap: Record<string, string> = {};
-      issueData.forEach((iss) => {
+      issuesArr.forEach((iss) => {
         newStatusMap[iss.id] = iss.approval_status || '';
         const prev = prevIssueStatuses.current[iss.id];
         if (prev && prev !== iss.approval_status) {
@@ -108,9 +207,9 @@ const DepartmentRequisitionForm: React.FC<Props> = ({ department, hideStats, hid
       });
       prevIssueStatuses.current = newStatusMap;
 
-      setIssues(issueData);
-      setItems(itemData);
-      setStores(storeData);
+      setIssues(issuesArr);
+      setItems(itemArr);
+      setStores(storeArr);
     } catch (e: any) {
       setError(e?.message || 'Failed to load requisitions');
     } finally {
@@ -131,7 +230,7 @@ const DepartmentRequisitionForm: React.FC<Props> = ({ department, hideStats, hid
       const res = await fetch(`/api/uinv-portal/notifications?${params.toString()}`);
       if (res.ok) {
         const data = await res.json();
-        setNotifications(data || []);
+        setNotifications(asArray(data).map(normalizeNotification));
       }
     } catch { /* ignore */ }
   }, [department, currentPropertyId]);
@@ -232,7 +331,7 @@ const DepartmentRequisitionForm: React.FC<Props> = ({ department, hideStats, hid
         approval_status: 'Pending',
         source: 'Requisition',
       });
-      addNotification(`${department} requisition ${created.issue_number} created. The inventory team will review it.`, 'success', department as any);
+      addNotification(`${department} requisition ${toText(asObject(created).issue_number) || 'created'}. The inventory team will review it.`, 'success', department as any);
       setShowForm(false);
       load();
     } catch (e: any) {
@@ -276,7 +375,7 @@ const DepartmentRequisitionForm: React.FC<Props> = ({ department, hideStats, hid
                     <div key={n.id} className="px-3 py-2 border-b border-gray-50 dark:border-slate-700/50 text-sm">
                       <p className="font-medium text-slate-700 dark:text-slate-200">{n.notification_type}</p>
                       <p className="text-xs text-slate-500 dark:text-slate-400">{n.message}</p>
-                      <p className="text-[10px] text-slate-400 mt-1">{new Date(n.created_at).toLocaleString()}</p>
+                      <p className="text-[10px] text-slate-400 mt-1">{fmtDT(n.created_at)}</p>
                     </div>
                   ))}
                 </div>

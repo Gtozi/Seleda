@@ -48,6 +48,40 @@ const CHANNEL_META: Record<Channel, { icon: LucideIcon; tone: StatusTone }> = {
 
 const ALL_CHANNELS = Object.keys(CHANNEL_META) as Channel[];
 
+// ── Response normalization helpers ─────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'messages', 'notifications']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const normalizeChannel = (v: any, fallback: Channel = 'Internal Chat'): Channel => {
+  const t = toText(v);
+  return (ALL_CHANNELS as readonly string[]).includes(t) ? (t as Channel) : fallback;
+};
+
+const normalizeMessage = (m: any, i: number, channelFallback: Channel = 'Internal Chat'): Message => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `msg-${i}`,
+    channel: normalizeChannel(o.channel, channelFallback),
+    from: toText(o.from) || 'Unknown',
+    text: toText(o.text ?? o.body ?? o.message),
+    timestamp: toText(o.timestamp ?? o.created_at ?? o.createdAt),
+    unread: o.unread === true || o.unread === 1,
+  } as Message;
+};
+
 // ── Auth headers ───────────────────────────────────────────────────────
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
@@ -82,17 +116,8 @@ export default function CommunicationCenterModule() {
         headers: authHeaders(),
       });
       if (!res.ok) throw new Error(`Failed to load messages (${res.status})`);
-      const data = (await res.json()) as { messages: Message[] };
-      // Normalize messages to ensure required fields exist
-      setMessages((data.messages || []).map(m => ({
-        ...m,
-        id: m.id || '',
-        channel: m.channel || 'general',
-        from: m.from || 'Unknown',
-        text: m.text || '',
-        timestamp: m.timestamp || '',
-        unread: m.unread || false,
-      })));
+      const data = await res.json().catch(() => ({}));
+      setMessages(asArray(data?.messages ?? data).map(normalizeMessage));
     } catch (e: any) {
       setError(e?.message || 'Failed to load messages');
     } finally {
@@ -141,17 +166,9 @@ export default function CommunicationCenterModule() {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.error || `Failed to send message (${res.status})`);
       }
-      const created = (await res.json()) as Message;
-      // Normalize created message
-      setMessages(prev => [{
-        ...created,
-        id: created.id || '',
-        channel: created.channel || activeChannel,
-        from: created.from || 'You',
-        text: created.text || '',
-        timestamp: created.timestamp || '',
-        unread: created.unread || false,
-      }, ...prev]);
+      const created = await res.json().catch(() => ({}));
+      const msg = normalizeMessage(created, 0, activeChannel);
+      setMessages(prev => [msg, ...prev]);
       addNotification(`Message sent to ${activeChannel}.`, 'task', 'Housekeeping');
       setDraft('');
     } catch (e: any) {

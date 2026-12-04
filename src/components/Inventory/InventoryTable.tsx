@@ -46,6 +46,8 @@ interface InventoryTableProps<T> {
   canExpand?: (row: T, index: number) => boolean;
 }
 
+const toTextSafe = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
 const alignClass = (align?: 'left' | 'right' | 'center') => {
   if (align === 'right') return 'text-right';
   if (align === 'center') return 'text-center';
@@ -141,7 +143,12 @@ function InventoryTable<T>({
               </tr>
             )}
             {!loading && !error && safeRows.map((row, index) => {
-              const key = rowKey(row, index);
+              let key: string;
+              try {
+                key = toTextSafe(rowKey(row, index)) || `row-${index}`;
+              } catch {
+                key = `row-${index}`;
+              }
               const showToggle = isExpandable && (!canExpand || canExpand(row, index));
               const isExpanded = expandedKeys.has(key);
               return (
@@ -162,7 +169,7 @@ function InventoryTable<T>({
                         )}
                       </td>
                     )}
-                    {columns.map(col => (
+                    {safeColumns.map(col => (
                       <td
                         key={col.key}
                         className={`px-4 py-3 ${alignClass(col.align)} ${col.widthClass || ''}`}
@@ -325,7 +332,7 @@ export function IconButton({
       onClick={onClick}
       title={title}
       disabled={disabled}
-      className={`p-1 transition-colors ${colors[variant]} disabled:opacity-50`}
+      className={`p-1 transition-colors ${(colors[variant] || colors.neutral)} disabled:opacity-50`}
     >
       {children}
     </button>

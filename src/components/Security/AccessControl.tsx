@@ -68,6 +68,65 @@ const STATUS_TONE: Record<SecAccessGrantStatus, StatusTone> = {
   Revoked: 'danger',
 };
 
+// ── Response hardening helpers ────────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'accessGrants', 'grants', 'staff', 'accessEvents', 'events', 'incidents', 'alerts', 'visitors', 'patrols', 'cameras', 'keys', 'evidence', 'investigations', 'risks', 'reports', 'shifts', 'cases', 'messages', 'requests', 'timeline', 'logs']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null ? null : typeof v === 'object' ? null : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const toTextArray = (v: any): string[] => {
+  const arr = Array.isArray(v) ? v : (v && typeof v === 'object' ? asArray(v) : []);
+  return arr.map(toText).filter(Boolean);
+};
+
+const SCHEDULE_VALUES: readonly string[] = SCHEDULES.map(s => s.value);
+
+const normalizeGrant = (row: any, i: number): SecAccessGrant => {
+  const o = asObject(row);
+  const accessType = toText(o.access_type ?? o.accessType);
+  const status = toText(o.status);
+  const schedule = toText(o.schedule);
+  return {
+    ...o,
+    id: toText(o.id) || `grant-${i}`,
+    user_ref: nullableText(o.user_ref ?? o.userRef),
+    user_name: toText(o.user_name ?? o.userName),
+    access_type: (ACCESS_TYPES as readonly string[]).includes(accessType) ? (accessType as SecAccessType) : 'Employee Access',
+    role: nullableText(o.role),
+    zones: toTextArray(o.zones),
+    schedule: (SCHEDULE_VALUES as readonly string[]).includes(schedule) ? (schedule as SecAccessSchedule) : '24-7',
+    status: (GRANT_STATUSES as readonly string[]).includes(status) ? (status as SecAccessGrantStatus) : 'Inactive',
+    valid_from: nullableText(o.valid_from ?? o.validFrom),
+    valid_until: nullableText(o.valid_until ?? o.validUntil),
+    door_count: num(o.door_count ?? o.doorCount, 0),
+    access_count: num(o.access_count ?? o.accessCount, 0),
+    last_access_at: nullableText(o.last_access_at ?? o.lastAccessAt),
+  } as SecAccessGrant;
+};
+
+const normalizeStaffRow = (row: any, i: number): SecStaff => {
+  const o = asObject(row);
+  return { ...o, id: toText(o.id) || `staff-${i}`, name: toText(o.name), role: toText(o.role), employee_id: nullableText(o.employee_id) } as SecStaff;
+};
+
 // ── UI helpers ───────────────────────────────────────────────────────────
 
 const inputClass =
@@ -178,7 +237,7 @@ const AccessControl: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setGrants(await fetchSecAccessGrants(currentPropertyId));
+      setGrants(asArray(await fetchSecAccessGrants(currentPropertyId)).map((r, i) => normalizeGrant(r, i)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load access grants');
     } finally {
@@ -192,8 +251,8 @@ const AccessControl: React.FC = () => {
         fetchSecStaff(currentPropertyId),
         fetchSecAccessEvents(currentPropertyId),
       ]);
-      setStaff(stf);
-      setFlaggedEvents(events.filter(e => e.status === 'Flagged').length);
+      setStaff(asArray(stf).map((r, i) => normalizeStaffRow(r, i)));
+      setFlaggedEvents(asArray(events).filter(e => asObject(e).status === 'Flagged').length);
     } catch { /* non-fatal — datalist/KPI fall back */ }
   }, [currentPropertyId]);
 
@@ -208,7 +267,7 @@ const AccessControl: React.FC = () => {
 
   const stats = useMemo(() => ({
     active: grants.filter(g => g.status === 'Active').length,
-    doors: grants.filter(g => g.status === 'Active').reduce((sum, g) => sum + g.door_count, 0),
+    doors: grants.filter(g => g.status === 'Active').reduce((sum, g) => sum + num(g.door_count, 0), 0),
     suspended: grants.filter(g => g.status === 'Suspended' || g.status === 'Revoked').length,
   }), [grants]);
 
@@ -218,11 +277,11 @@ const AccessControl: React.FC = () => {
       const matchesStatus = filterStatus === 'all' || g.status === filterStatus;
       const matchesType = filterType === 'all' || g.access_type === filterType;
       const matchesSearch = !q ||
-        g.id.toLowerCase().includes(q) ||
-        g.user_name.toLowerCase().includes(q) ||
-        (g.user_ref?.toLowerCase().includes(q) ?? false) ||
-        (g.role?.toLowerCase().includes(q) ?? false) ||
-        g.zones.some(z => z.toLowerCase().includes(q));
+        toText(g.id).toLowerCase().includes(q) ||
+        toText(g.user_name).toLowerCase().includes(q) ||
+        toText(g.user_ref).toLowerCase().includes(q) ||
+        toText(g.role).toLowerCase().includes(q) ||
+        (Array.isArray(g.zones) ? g.zones : []).some(z => toText(z).toLowerCase().includes(q));
       return matchesStatus && matchesType && matchesSearch;
     });
   }, [grants, filterStatus, filterType, search]);
@@ -238,14 +297,14 @@ const AccessControl: React.FC = () => {
   const openEdit = (g: SecAccessGrant) => {
     setEditing(g);
     setForm({
-      userRef: g.user_ref || '',
-      userName: g.user_name,
-      accessType: g.access_type,
-      role: g.role || '',
-      zones: [...g.zones],
-      schedule: g.schedule,
-      validFrom: g.valid_from ? g.valid_from.slice(0, 10) : '',
-      validUntil: g.valid_until ? g.valid_until.slice(0, 10) : '',
+      userRef: toText(g.user_ref),
+      userName: toText(g.user_name),
+      accessType: (ACCESS_TYPES as readonly string[]).includes(toText(g.access_type)) ? g.access_type : 'Employee Access',
+      role: toText(g.role),
+      zones: Array.isArray(g.zones) ? g.zones.map(toText) : [],
+      schedule: (SCHEDULE_VALUES as readonly string[]).includes(toText(g.schedule)) ? g.schedule : '24-7',
+      validFrom: typeof g.valid_from === 'string' ? g.valid_from.slice(0, 10) : '',
+      validUntil: typeof g.valid_until === 'string' ? g.valid_until.slice(0, 10) : '',
     });
     setShowForm(true);
   };
@@ -258,7 +317,7 @@ const AccessControl: React.FC = () => {
   };
 
   const saveGrant = async () => {
-    if (!form.userName.trim()) {
+    if (!toText(form.userName).trim()) {
       addNotification('User name is required', 'warning', 'Security');
       return;
     }
@@ -266,7 +325,7 @@ const AccessControl: React.FC = () => {
     try {
       const payload = {
         userRef: form.userRef || null,
-        userName: form.userName.trim(),
+        userName: toText(form.userName).trim(),
         accessType: form.accessType,
         role: form.role || null,
         zones: form.zones,
@@ -276,13 +335,19 @@ const AccessControl: React.FC = () => {
       };
       if (editing) {
         const res = await updateSecAccessGrant(editing.id, payload);
-        setGrants(prev => prev.map(g => (g.id === editing.id ? res.grant : g)));
-        if (detail?.id === editing.id) setDetail(res.grant);
+        const updated = res?.grant ? normalizeGrant(res.grant, 0) : null;
+        if (updated) {
+          setGrants(prev => (Array.isArray(prev) ? prev.map(g => (g.id === editing.id ? updated : g)) : prev));
+          if (detail?.id === editing.id) setDetail(updated);
+        }
         addNotification(`Access grant ${editing.id} updated`, 'task', 'Security');
       } else {
-        const created = await createSecAccessGrant({ propertyId: currentPropertyId, ...payload });
-        setGrants(prev => [created, ...prev]);
-        addNotification(`Access granted to ${created.user_name} (${created.id})`, 'task', 'Security');
+        const createdRaw = await createSecAccessGrant({ propertyId: currentPropertyId, ...payload });
+        const created = createdRaw ? normalizeGrant(createdRaw, 0) : null;
+        if (created) {
+          setGrants(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
+          addNotification(`Access granted to ${created.user_name} (${created.id})`, 'task', 'Security');
+        }
       }
       setShowForm(false);
       setEditing(null);
@@ -298,8 +363,11 @@ const AccessControl: React.FC = () => {
     setActingOn(g.id);
     try {
       const res = await updateSecAccessGrant(g.id, { status });
-      setGrants(prev => prev.map(x => (x.id === g.id ? res.grant : x)));
-      if (detail?.id === g.id) setDetail(res.grant);
+      const updated = res?.grant ? normalizeGrant(res.grant, 0) : null;
+      if (updated) {
+        setGrants(prev => (Array.isArray(prev) ? prev.map(x => (x.id === g.id ? updated : x)) : prev));
+        if (detail?.id === g.id) setDetail(updated);
+      }
       addNotification(`${g.user_name} access → ${status}`, 'task', 'Security');
     } catch (e: any) {
       addNotification(e?.message || 'Status update failed', 'warning', 'Security');
@@ -398,18 +466,18 @@ const AccessControl: React.FC = () => {
               <div className="flex items-center gap-3">
                 <div className="w-8 h-8 rounded-lg bg-[var(--color-accent-operations)]/10 flex items-center justify-center shrink-0">
                   <span className="text-[10px] font-black text-[var(--color-accent-operations)]">
-                    {g.user_name.split(' ').map(p => p[0]).join('').slice(0, 2).toUpperCase()}
+                    {toText(g.user_name).split(' ').map(p => p[0] || '').join('').slice(0, 2).toUpperCase()}
                   </span>
                 </div>
                 <div className="min-w-0">
-                  <button onClick={() => setDetail(g)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{g.user_name}</button>
-                  <div className="text-[10px] text-slate-400 font-mono">{g.id}{g.user_ref ? ` · ${g.user_ref}` : ''}</div>
+                  <button onClick={() => setDetail(g)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{toText(g.user_name) || '—'}</button>
+                  <div className="text-[10px] text-slate-400 font-mono">{toText(g.id)}{g.user_ref ? ` · ${toText(g.user_ref)}` : ''}</div>
                 </div>
               </div>,
-              <Badge tone={TYPE_TONE[g.access_type]}>{g.access_type}</Badge>,
-              g.role || <span className="text-slate-400">—</span>,
-              <span title={g.zones.join(', ')}>{g.zones.length} zone{g.zones.length === 1 ? '' : 's'}</span>,
-              <span className="flex items-center gap-1"><DoorOpen size={11} className="text-slate-400" />{g.door_count}</span>,
+              <Badge tone={TYPE_TONE[g.access_type] || 'neutral'}>{g.access_type}</Badge>,
+              toText(g.role) || <span className="text-slate-400">—</span>,
+              <span title={(Array.isArray(g.zones) ? g.zones : []).map(toText).join(', ')}>{(Array.isArray(g.zones) ? g.zones.length : 0)} zone{(Array.isArray(g.zones) ? g.zones.length : 0) === 1 ? '' : 's'}</span>,
+              <span className="flex items-center gap-1"><DoorOpen size={11} className="text-slate-400" />{num(g.door_count, 0)}</span>,
               <span className="text-xs text-slate-500">{fmtDate(g.valid_until)}</span>,
               <select
                 value={g.status}
@@ -453,7 +521,7 @@ const AccessControl: React.FC = () => {
                 setForm(f => ({ ...f, userName: name, userRef: match?.employee_id || f.userRef, role: match?.role || f.role }));
               }} placeholder="Name or company" />
               <datalist id="sec-user-list">
-                {staff.map(s => <option key={s.id} value={s.name}>{s.role}</option>)}
+                {staff.map(s => <option key={toText(s.id)} value={toText(s.name)}>{toText(s.role)}</option>)}
               </datalist>
             </Field>
             <Field label="User Ref">
@@ -500,37 +568,37 @@ const AccessControl: React.FC = () => {
       <ModalSystem
         isOpen={!!detail}
         onClose={() => setDetail(null)}
-        title={detail ? `Access Grant ${detail.id}` : ''}
-        subtitle={detail ? `${detail.user_name} · ${detail.access_type}` : ''}
+        title={detail ? `Access Grant ${toText(detail.id)}` : ''}
+        subtitle={detail ? `${toText(detail.user_name)} · ${toText(detail.access_type)}` : ''}
         variant="info"
         showFooter={false}
       >
         {detail && (
           <div className="space-y-4">
             <div className="flex items-center gap-2 flex-wrap">
-              <Badge tone={TYPE_TONE[detail.access_type]}>{detail.access_type}</Badge>
-              <Badge tone={STATUS_TONE[detail.status]}>{detail.status}</Badge>
+              <Badge tone={TYPE_TONE[detail.access_type] || 'neutral'}>{detail.access_type}</Badge>
+              <Badge tone={STATUS_TONE[detail.status] || 'neutral'}>{detail.status}</Badge>
               <Badge tone="neutral">{scheduleLabel(detail.schedule)}</Badge>
             </div>
 
             <div>
               <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-2">Access Zones</p>
               <div className="flex flex-wrap gap-2">
-                {detail.zones.map((zone, i) => (
-                  <Badge key={i} tone="neutral">{zone}</Badge>
+                {(Array.isArray(detail.zones) ? detail.zones : []).map((zone, i) => (
+                  <Badge key={i} tone="neutral">{toText(zone)}</Badge>
                 ))}
-                {detail.zones.length === 0 && <span className="text-sm text-slate-400">No zones assigned</span>}
+                {(!Array.isArray(detail.zones) || detail.zones.length === 0) && <span className="text-sm text-slate-400">No zones assigned</span>}
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-4 text-sm">
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Role</p>
-                <p className="font-medium text-slate-900 dark:text-white">{detail.role || '—'}</p>
+                <p className="font-medium text-slate-900 dark:text-white">{toText(detail.role) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">User Ref</p>
-                <p className="font-medium text-slate-900 dark:text-white font-mono">{detail.user_ref || '—'}</p>
+                <p className="font-medium text-slate-900 dark:text-white font-mono">{toText(detail.user_ref) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Valid From</p>
@@ -542,11 +610,11 @@ const AccessControl: React.FC = () => {
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Doors Accessible</p>
-                <p className="font-medium text-slate-900 dark:text-white">{detail.door_count}</p>
+                <p className="font-medium text-slate-900 dark:text-white">{num(detail.door_count, 0)}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Total Access Count</p>
-                <p className="font-medium text-slate-900 dark:text-white">{detail.access_count}</p>
+                <p className="font-medium text-slate-900 dark:text-white">{num(detail.access_count, 0)}</p>
               </div>
               <div className="col-span-2">
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Last Access</p>
@@ -587,7 +655,7 @@ const AccessControl: React.FC = () => {
         onClose={() => setDeleteTarget(null)}
         onConfirm={removeGrant}
         title="Delete Access Grant"
-        subtitle={deleteTarget ? `Permanently delete access grant ${deleteTarget.id} for ${deleteTarget.user_name}?` : ''}
+        subtitle={deleteTarget ? `Permanently delete access grant ${toText(deleteTarget.id)} for ${toText(deleteTarget.user_name)}?` : ''}
         variant="confirm"
         loading={actingOn === deleteTarget?.id}
         confirmLabel="Delete"

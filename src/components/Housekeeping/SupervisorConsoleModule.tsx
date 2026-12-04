@@ -274,7 +274,7 @@ const TRAIN_TONE: Record<string, StatusTone> = {
 };
 
 function statusToTone(status: string): StatusTone {
-  const s = (status || '').toLowerCase();
+  const s = (typeof status === 'string' ? status : '').toLowerCase();
   if (['pending', 'acknowledged', 'in progress', 'not started', 'stored', 'found', 'sleep-out', 'dirty'].includes(s)) return 'warning';
   if (['completed', 'verified', 'pass', 'passed', 'inspected', 'clean', 'present', 'resolved', 'active'].includes(s)) return 'success';
   if (['fail', 'failed', 'absent', 'overdue', 'cancelled', 'rejected', 'critical', 'open'].includes(s)) return 'danger';
@@ -306,7 +306,8 @@ function formatDateTime(iso: string | null | undefined): string {
 }
 
 function initials(name: string): string {
-  return name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase() || '?';
+  const s = typeof name === 'string' ? name : '';
+  return s.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase() || '?';
 }
 
 // Progress bar — color based on percentage.
@@ -370,6 +371,276 @@ function SectionLabel({ icon: Icon, label }: { icon: LucideIcon; label: string }
 // Avatar with gradient.
 const AVATAR_GRADIENT = 'bg-gradient-to-br from-[var(--color-accent-operations)] to-[var(--color-accent-finance)]';
 
+// ── Response normalization helpers ────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'liveRooms', 'escalations', 'approvals', 'staffPerf', 'shiftGaps', 'staffingGaps', 'trainingAlerts', 'lostFound', 'priorityQueue', 'productivity', 'guestRequests', 'today', 'all', 'dndRooms']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => toText(v) || null;
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableNum = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const pickEnum = <T extends string>(v: any, valid: readonly T[], fallback: T): T => {
+  const s = toText(v);
+  return (valid as readonly string[]).includes(s) ? (s as T) : fallback;
+};
+
+const normalizeLiveRoom = (r: any, i: number): LiveRoom => {
+  const o = asObject(r);
+  return {
+    ...o,
+    taskId: toText(o.taskId ?? o.task_id ?? o.id) || `task-${i}`,
+    room: toText(o.room ?? o.roomNumber ?? o.room_number ?? o.room_no),
+    floor: o.floor != null ? (typeof o.floor === 'number' ? o.floor : toText(o.floor)) : '',
+    status: toText(o.status ?? o.hk_status) || 'In Progress',
+    attendant: nullableText(o.attendant ?? o.attendantName ?? o.assignedTo ?? o.assigned_to),
+    priority: pickEnum(o.priority, PRIORITY_LEVELS, 'Medium'),
+    eta: toText(o.eta ?? o.estimatedCompletion ?? o.estimated_completion ?? o.due),
+  } as LiveRoom;
+};
+
+const normalizeEscalation = (r: any, i: number): Escalation => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `esc-${i}`,
+    room: toText(o.room ?? o.roomNumber ?? o.room_number),
+    issue: toText(o.issue ?? o.description ?? o.title),
+    level: pickEnum(o.level ?? o.severity, ['Low', 'Medium', 'High', 'Critical'] as const, 'Medium'),
+    raisedAt: toText(o.raisedAt ?? o.raised_at ?? o.createdAt ?? o.created_at ?? o.timestamp),
+  } as Escalation;
+};
+
+const normalizeApproval = (r: any, i: number): Approval => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `appr-${i}`,
+    room: toText(o.room ?? o.roomNumber ?? o.room_number),
+    inspector: toText(o.inspector ?? o.inspectorName ?? o.inspector_name ?? o.staffName ?? o.staff_name),
+    score: num(o.score ?? o.inspection_score ?? o.rating, 0),
+    status: 'Pending Approval',
+  } as Approval;
+};
+
+const normalizeStaffPerf = (r: any, i: number): StaffPerf => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id ?? o.staffId ?? o.staff_id ?? o.employeeId ?? o.employee_id) || `staff-${i}`,
+    name: toText(o.name ?? o.staffName ?? o.staff_name ?? o.employeeName ?? o.employee_name ?? o.attendant),
+    role: nullableText(o.role ?? o.position) ?? undefined,
+    rooms: num(o.rooms ?? o.roomsCleaned ?? o.rooms_cleaned, 0),
+    score: num(o.score ?? o.inspectionScore ?? o.inspection_score ?? o.productivityScore ?? o.productivity_score, 0),
+    trend: toText(o.trend ?? o.trend_pct ?? o.delta) || '0%',
+  } as StaffPerf;
+};
+
+const normalizeShiftSummary = (v: any): ShiftSummary => {
+  const o = asObject(v);
+  return {
+    roomsCompleted: num(o.roomsCompleted ?? o.rooms_completed, 0),
+    roomsInspected: num(o.roomsInspected ?? o.rooms_inspected, 0),
+    failedInspections: num(o.failedInspections ?? o.failed_inspections, 0),
+    avgCleanTime: toText(o.avgCleanTime ?? o.avg_clean_time ?? o.average_clean_time) || 'N/A',
+    guestRequests: num(o.guestRequests ?? o.guest_requests, 0),
+    escalations: num(o.escalations ?? o.openEscalations, 0),
+  };
+};
+
+const normalizeAttendanceRecord = (r: any, i: number): AttendanceRecord => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `att-${i}`,
+    staffId: toText(o.staffId ?? o.staff_id ?? o.employeeId ?? o.employee_id),
+    staffName: toText(o.staffName ?? o.staff_name ?? o.name ?? o.employeeName ?? o.employee_name),
+    status: toText(o.status ?? o.attendance_status) || 'Present',
+    shift: toText(o.shift ?? o.shift_name) || 'Morning',
+    checkIn: nullableText(o.checkIn ?? o.check_in ?? o.clock_in),
+    checkOut: nullableText(o.checkOut ?? o.check_out ?? o.clock_out),
+    hoursWorked: num(o.hoursWorked ?? o.hours_worked ?? o.hours, 0),
+    overtimeHours: num(o.overtimeHours ?? o.overtime_hours ?? o.overtime, 0),
+  } as AttendanceRecord;
+};
+
+const normalizeAttendanceData = (v: any): AttendanceData => {
+  const o = asObject(v);
+  return {
+    today: asArray(o.today ?? o.records ?? o.attendance ?? o).map(normalizeAttendanceRecord),
+    present: num(o.present, 0),
+    absent: num(o.absent, 0),
+    onLeave: num(o.onLeave ?? o.on_leave ?? o.leave, 0),
+    total: num(o.total, 0),
+  };
+};
+
+const normalizeShiftGap = (r: any, i: number): ShiftGap => {
+  const o = asObject(r);
+  const assigned = num(o.assigned ?? o.assignedStaff ?? o.assigned_staff, 0);
+  const required = num(o.required ?? o.requiredStaff ?? o.required_staff, 0);
+  return {
+    ...o,
+    id: toText(o.id ?? o.shiftId ?? o.shift_id ?? o.name) || `shift-${i}`,
+    name: toText(o.name ?? o.shift_name ?? o.shift ?? o.title),
+    startTime: toText(o.startTime ?? o.start_time ?? o.start),
+    endTime: toText(o.endTime ?? o.end_time ?? o.end),
+    assigned, required,
+    gap: num(o.gap, required - assigned),
+  } as ShiftGap;
+};
+
+const normalizeStaffingGap = (r: any, i: number): StaffingGap => {
+  const o = asObject(r);
+  const required = num(o.required ?? o.required_count ?? o.requiredCount, 0);
+  const assigned = num(o.assigned ?? o.assigned_count ?? o.assignedCount, 0);
+  return {
+    ...o,
+    id: toText(o.id) || `staffing-${i}`,
+    floor: nullableNum(o.floor),
+    zone: nullableText(o.zone ?? o.area),
+    role: toText(o.role ?? o.position) || 'Staff',
+    required, assigned,
+    gap: num(o.gap, required - assigned),
+    shift: toText(o.shift ?? o.shift_name) || 'Morning',
+  } as StaffingGap;
+};
+
+const normalizeTrainingAlert = (r: any, i: number): TrainingAlert => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `train-${i}`,
+    course: toText(o.course ?? o.course_name ?? o.title ?? o.name),
+    staffId: toText(o.staffId ?? o.staff_id ?? o.employeeId ?? o.employee_id ?? o.staff),
+    dueDate: toText(o.dueDate ?? o.due_date ?? o.due),
+    status: toText(o.status) || 'Not Started',
+  } as TrainingAlert;
+};
+
+const normalizeLostFound = (r: any, i: number): LostFoundItem => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `lf-${i}`,
+    itemName: toText(o.itemName ?? o.item_name ?? o.name ?? o.description),
+    category: toText(o.category ?? o.type),
+    status: toText(o.status) || 'Found',
+    roomNumber: toText(o.roomNumber ?? o.room_number ?? o.room),
+    foundDate: toText(o.foundDate ?? o.found_date ?? o.date),
+    storageLocation: toText(o.storageLocation ?? o.storage_location ?? o.location),
+    followUpRequired: !!(o.followUpRequired ?? o.follow_up_required ?? o.requiresFollowUp),
+  } as LostFoundItem;
+};
+
+const normalizeRoomExtra = (r: any, i: number): RoomExtra => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id ?? o.roomId ?? o.room_id ?? o.roomNumber ?? o.room_number) || `room-${i}`,
+    roomNumber: toText(o.roomNumber ?? o.room_number ?? o.room ?? o.room_no),
+    dnd: !!(o.dnd ?? o.doNotDisturb ?? o.do_not_disturb),
+    hkStatus: toText(o.hkStatus ?? o.hk_status ?? o.status ?? o.housekeeping_status) || 'Clean',
+    lastCleaned: toText(o.lastCleaned ?? o.last_cleaned ?? o.cleaned_at),
+    lastInspected: toText(o.lastInspected ?? o.last_inspected ?? o.inspected_at),
+    housekeeperId: toText(o.housekeeperId ?? o.housekeeper_id ?? o.housekeeper ?? o.attendant),
+  } as RoomExtra;
+};
+
+const normalizeRoomExtrasData = (v: any): RoomExtrasData => {
+  const o = asObject(v);
+  const all = asArray(o.all ?? o.rooms ?? o.items ?? o).map(normalizeRoomExtra);
+  return {
+    all,
+    dndCount: num(o.dndCount ?? o.dnd_count, all.filter(r => r.dnd).length),
+    dndRooms: asArray(o.dndRooms ?? o.dnd_rooms).map(normalizeRoomExtra),
+  };
+};
+
+const normalizePriorityQueueItem = (r: any, i: number): PriorityQueueItem => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `pq-${i}`,
+    roomNumber: toText(o.roomNumber ?? o.room_number ?? o.room),
+    createdAt: toText(o.createdAt ?? o.created_at ?? o.timestamp ?? o.queued_at),
+  } as PriorityQueueItem;
+};
+
+const normalizeProductivity = (r: any, i: number): ProductivityRecord => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `prod-${i}`,
+    employeeId: nullableText(o.employeeId ?? o.employee_id) ?? '',
+    staffId: toText(o.staffId ?? o.staff_id ?? o.employeeId ?? o.employee_id),
+    roomsCleaned: num(o.roomsCleaned ?? o.rooms_cleaned, 0),
+    hours: num(o.hours ?? o.total_hours ?? o.hours_worked, 0),
+    inspectionScore: num(o.inspectionScore ?? o.inspection_score, 0),
+    productivityScore: num(o.productivityScore ?? o.productivity_score ?? o.score, 0),
+    periodDate: toText(o.periodDate ?? o.period_date ?? o.date),
+  } as ProductivityRecord;
+};
+
+const normalizeGuestRequest = (r: any, i: number): GuestRequest => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `gr-${i}`,
+    requestNumber: toText(o.requestNumber ?? o.request_number ?? o.number ?? o.id),
+    roomNumber: toText(o.roomNumber ?? o.room_number ?? o.room),
+    guestName: toText(o.guestName ?? o.guest_name ?? o.name),
+    requestType: toText(o.requestType ?? o.request_type ?? o.type ?? o.category),
+    priority: toText(o.priority) || 'Medium',
+    status: toText(o.status) || 'Pending',
+    assignedTo: toText(o.assignedTo ?? o.assigned_to ?? o.assignee),
+    submittedAt: toText(o.submittedAt ?? o.submitted_at ?? o.createdAt ?? o.created_at),
+  } as GuestRequest;
+};
+
+const normalizeConsoleData = (v: any): ConsoleData => {
+  const o = asObject(v);
+  const pick = (k: string) => asArray(o[k] ?? o[k.replace(/[A-Z]/g, c => `_${c.toLowerCase()}`)]);
+  return {
+    propertyId: toText(o.propertyId ?? o.property_id),
+    liveRooms: pick('liveRooms').map(normalizeLiveRoom),
+    escalations: pick('escalations').map(normalizeEscalation),
+    approvals: pick('approvals').map(normalizeApproval),
+    staffPerf: pick('staffPerf').map(normalizeStaffPerf),
+    shiftSummary: normalizeShiftSummary(o.shiftSummary ?? o.shift_summary ?? o.summary),
+    attendance: normalizeAttendanceData(o.attendance),
+    shiftGaps: pick('shiftGaps').map(normalizeShiftGap),
+    staffingGaps: pick('staffingGaps').map(normalizeStaffingGap),
+    trainingAlerts: pick('trainingAlerts').map(normalizeTrainingAlert),
+    lostFound: pick('lostFound').map(normalizeLostFound),
+    roomExtras: normalizeRoomExtrasData(o.roomExtras ?? o.room_extras),
+    priorityQueue: pick('priorityQueue').map(normalizePriorityQueueItem),
+    productivity: pick('productivity').map(normalizeProductivity),
+    guestRequests: pick('guestRequests').map(normalizeGuestRequest),
+    generatedAt: toText(o.generatedAt ?? o.generated_at ?? o.timestamp),
+  };
+};
+
 // ── Component ──────────────────────────────────────────────────────────
 
 export default function SupervisorConsoleModule() {
@@ -390,8 +661,8 @@ export default function SupervisorConsoleModule() {
     try {
       const res = await fetch(`/api/hk-portal/supervisor/console/${currentPropertyId}`, { headers: authHeaders() });
       if (!res.ok) throw new Error(`Failed to load supervisor console (${res.status})`);
-      const json = (await res.json()) as ConsoleData;
-      setData(json);
+      const json = await res.json().catch(() => ({}));
+      setData(normalizeConsoleData(json));
     } catch (e: any) {
       if (!silent) setError(e?.message || 'Failed to load supervisor console');
     } finally {
@@ -460,7 +731,7 @@ export default function SupervisorConsoleModule() {
         body: JSON.stringify({ propertyId: currentPropertyId, room: form.room, issue: form.issue, level: form.level }),
       });
       if (!res.ok) throw new Error('Failed to create escalation');
-      const created = await res.json();
+      const created = normalizeEscalation(await res.json().catch(() => ({})), 0);
       addNotification(`Escalation raised${form.room ? ` for Room ${form.room}` : ''}`, 'warning', 'Housekeeping');
       setData(prev => prev ? {
         ...prev,

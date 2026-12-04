@@ -30,7 +30,7 @@ import {
   ackSecMessage, deleteSecMessage, fetchSecStaff,
   type SecMessage, type SecMessageDetail, type SecMessageType,
   type SecMessagePriority, type SecMessageChannel, type SecMessageAudience,
-  type SecMessageStatus, type SecStaff,
+  type SecMessageStatus, type SecStaff, type SecMessageAck,
 } from '../../services/securityService';
 
 // ── Static registries ────────────────────────────────────────────────────
@@ -65,6 +65,87 @@ const TYPE_ICON: Record<SecMessageType, typeof MessageSquare> = {
   Emergency: Siren,
 };
 
+// ── Response hardening helpers ────────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'messages', 'acks', 'staff', 'incidents', 'alerts', 'visitors', 'patrols', 'cameras', 'keys', 'evidence', 'investigations', 'risks', 'reports', 'shifts', 'events', 'cases', 'communications', 'crises', 'emergencies', 'requests', 'timeline', 'logs']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null ? null : typeof v === 'object' ? null : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const normalizeMessage = (row: any, i: number): SecMessage => {
+  const o = asObject(row);
+  const msgType = toText(o.msg_type ?? o.msgType);
+  const priority = toText(o.priority);
+  const channel = toText(o.channel);
+  const audience = toText(o.audience);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `msg-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    msg_type: (MSG_TYPES as readonly string[]).includes(msgType) ? (msgType as SecMessageType) : 'Internal',
+    priority: (PRIORITIES as readonly string[]).includes(priority) ? (priority as SecMessagePriority) : 'Routine',
+    channel: (CHANNELS as readonly string[]).includes(channel) ? (channel as SecMessageChannel) : 'App',
+    audience: (AUDIENCES as readonly string[]).includes(audience) ? (audience as SecMessageAudience) : 'All Security',
+    recipient: nullableText(o.recipient),
+    subject: toText(o.subject),
+    body: nullableText(o.body),
+    sender: nullableText(o.sender),
+    status: (STATUSES as readonly string[]).includes(status) ? (status as SecMessageStatus) : 'Sent',
+    sent_at: toText(o.sent_at ?? o.sentAt),
+    expires_at: nullableText(o.expires_at ?? o.expiresAt),
+    created_by: nullableText(o.created_by ?? o.createdBy),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+    ack_count: num(o.ack_count ?? o.ackCount, 0),
+  } as SecMessage;
+};
+
+const normalizeMessageAck = (row: any, i: number): SecMessageAck => {
+  const o = asObject(row);
+  return {
+    ...o,
+    id: num(o.id, i + 1),
+    message_id: toText(o.message_id ?? o.messageId),
+    acked_by: toText(o.acked_by ?? o.ackedBy),
+    note: nullableText(o.note),
+    created_at: toText(o.created_at),
+  } as SecMessageAck;
+};
+
+const normalizeMessageDetail = (raw: any): SecMessageDetail | null => {
+  const o = asObject(raw);
+  const m = o.message ?? o;
+  if (!m || typeof m !== 'object') return null;
+  return {
+    ...o,
+    message: normalizeMessage(m, 0),
+    acks: asArray(o.acks).map((a, i) => normalizeMessageAck(a, i)),
+  } as SecMessageDetail;
+};
+
+const normalizeStaffRow = (row: any, i: number): SecStaff => {
+  const o = asObject(row);
+  return { ...o, id: toText(o.id) || `staff-${i}`, name: toText(o.name), role: toText(o.role) } as SecStaff;
+};
+
 // ── UI helpers ───────────────────────────────────────────────────────────
 
 const inputClass =
@@ -93,7 +174,9 @@ function fmtDateTime(iso: string | null | undefined): string {
 }
 
 function isExpired(m: SecMessage): boolean {
-  return !!m.expires_at && new Date(m.expires_at) < new Date();
+  if (!m.expires_at) return false;
+  const t = new Date(m.expires_at).getTime();
+  return !isNaN(t) && t < Date.now();
 }
 
 function DataTable({ headers, rows, empty, emptyColSpan }: {
@@ -179,8 +262,8 @@ const CommunicationCenter: React.FC = () => {
         fetchSecMessages(currentPropertyId),
         fetchSecStaff(currentPropertyId).catch(() => [] as SecStaff[]),
       ]);
-      setMessages(m);
-      setStaff(s);
+      setMessages(asArray(m).map((x, i) => normalizeMessage(x, i)));
+      setStaff(asArray(s).map((x, i) => normalizeStaffRow(x, i)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load messages');
     } finally {
@@ -191,7 +274,8 @@ const CommunicationCenter: React.FC = () => {
   const loadDetail = useCallback(async (id: string) => {
     setDetailLoading(true);
     try {
-      setDetail(await fetchSecMessage(id));
+      const detail = normalizeMessageDetail(await fetchSecMessage(id));
+      if (detail) setDetail(detail);
     } catch (e: any) {
       addNotification(e?.message || 'Failed to load message', 'warning', 'Security');
     } finally {
@@ -230,11 +314,11 @@ const CommunicationCenter: React.FC = () => {
       const matchesType = filterType === 'all' || m.msg_type === filterType;
       const matchesPriority = filterPriority === 'all' || m.priority === filterPriority;
       const matchesSearch = !q ||
-        m.id.toLowerCase().includes(q) ||
-        m.subject.toLowerCase().includes(q) ||
-        (m.body?.toLowerCase().includes(q) ?? false) ||
-        (m.sender?.toLowerCase().includes(q) ?? false) ||
-        (m.recipient?.toLowerCase().includes(q) ?? false);
+        toText(m.id).toLowerCase().includes(q) ||
+        toText(m.subject).toLowerCase().includes(q) ||
+        toText(m.body).toLowerCase().includes(q) ||
+        toText(m.sender).toLowerCase().includes(q) ||
+        toText(m.recipient).toLowerCase().includes(q);
       return matchesStatus && matchesType && matchesPriority && matchesSearch;
     });
   }, [messages, filterStatus, filterType, filterPriority, search]);
@@ -282,17 +366,23 @@ const CommunicationCenter: React.FC = () => {
       };
       if (editing) {
         const res = await updateSecMessage(editing.id, payload);
-        setMessages(prev => prev.map(m => (m.id === editing.id ? { ...res.message, ack_count: m.ack_count } : m)));
-        if (detail?.message.id === editing.id) loadDetail(editing.id);
-        addNotification(`Message ${editing.id} updated`, 'task', 'Security');
+        const updated = res?.message ? normalizeMessage(res.message, 0) : null;
+        if (updated) {
+          setMessages(prev => (Array.isArray(prev) ? prev.map(m => (m.id === editing.id ? { ...updated, ack_count: m.ack_count } : m)) : prev));
+          if (detail?.message.id === editing.id) loadDetail(editing.id);
+          addNotification(`Message ${toText(editing.id)} updated`, 'task', 'Security');
+        }
       } else {
-        const created = await createSecMessage({
+        const createdRaw = await createSecMessage({
           propertyId: currentPropertyId,
           sender: form.sender || null,
           ...payload,
         });
-        setMessages(prev => [{ ...created, ack_count: 0 }, ...prev]);
-        addNotification(`Message sent — ${created.id}`, 'task', 'Security');
+        const created = createdRaw ? normalizeMessage(createdRaw, 0) : null;
+        if (created) {
+          setMessages(prev => (Array.isArray(prev) ? [{ ...created, ack_count: 0 }, ...prev] : [created]));
+          addNotification(`Message sent — ${toText(created.id)}`, 'task', 'Security');
+        }
       }
       setShowForm(false);
       setEditing(null);
@@ -307,9 +397,12 @@ const CommunicationCenter: React.FC = () => {
     setActingOn(m.id);
     try {
       const res = await updateSecMessage(m.id, patch);
-      setMessages(prev => prev.map(x => (x.id === m.id ? { ...res.message, ack_count: x.ack_count } : x)));
+      const updated = res?.message ? normalizeMessage(res.message, 0) : null;
+      if (updated) {
+        setMessages(prev => (Array.isArray(prev) ? prev.map(x => (x.id === m.id ? { ...updated, ack_count: x.ack_count } : x)) : prev));
+      }
       if (detail?.message.id === m.id) loadDetail(m.id);
-      addNotification(toast || `Message ${m.id} updated`, 'task', 'Security');
+      addNotification(toast || `Message ${toText(m.id)} updated`, 'task', 'Security');
     } catch (e: any) {
       addNotification(e?.message || 'Update failed', 'warning', 'Security');
     } finally {
@@ -431,26 +524,26 @@ const CommunicationCenter: React.FC = () => {
           <DataTable
             headers={['Message', 'Type', 'Priority', 'Channel', 'Audience', 'Status', 'Acks', 'Sent', '']}
             rows={filtered.map(m => {
-              const TypeIcon = TYPE_ICON[m.msg_type];
+              const TypeIcon = TYPE_ICON[m.msg_type] || MessageSquare;
               return [
                 <div className="flex items-center gap-3">
                   <div className={`p-2 rounded-lg shrink-0 ${m.priority === 'Emergency' ? 'bg-red-500/10' : 'bg-[var(--color-accent-operations)]/10'}`}>
                     <TypeIcon className={`w-4 h-4 ${m.priority === 'Emergency' ? 'text-red-500' : 'text-[var(--color-accent-operations)]'}`} />
                   </div>
                   <div className="min-w-0">
-                    <button onClick={() => openDetail(m)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{m.subject}</button>
+                    <button onClick={() => openDetail(m)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{toText(m.subject)}</button>
                     <div className="text-[10px] text-slate-400 font-mono">
-                      {m.id} · {m.sender || 'System'}{m.recipient ? ` → ${m.recipient}` : ''}
+                      {toText(m.id)} · {toText(m.sender) || 'System'}{m.recipient ? ` → ${toText(m.recipient)}` : ''}
                     </div>
                   </div>
                 </div>,
-                <Badge tone={TYPE_TONE[m.msg_type]}>{m.msg_type}</Badge>,
-                <Badge tone={PRIORITY_TONE[m.priority]}>{m.priority}</Badge>,
-                <span className="text-xs text-slate-500">{m.channel}</span>,
-                <span className="text-xs text-slate-500 flex items-center gap-1"><Users size={11} className="text-slate-400" />{m.recipient || m.audience}</span>,
+                <Badge tone={TYPE_TONE[m.msg_type] || 'neutral'}>{toText(m.msg_type)}</Badge>,
+                <Badge tone={PRIORITY_TONE[m.priority] || 'neutral'}>{toText(m.priority)}</Badge>,
+                <span className="text-xs text-slate-500">{toText(m.channel)}</span>,
+                <span className="text-xs text-slate-500 flex items-center gap-1"><Users size={11} className="text-slate-400" />{toText(m.recipient) || toText(m.audience)}</span>,
                 <select
                   value={m.status}
-                  onChange={e => patchMessage(m, { status: e.target.value as SecMessageStatus }, `Message ${m.id} → ${e.target.value}`)}
+                  onChange={e => patchMessage(m, { status: e.target.value as SecMessageStatus }, `Message ${toText(m.id)} → ${e.target.value}`)}
                   disabled={actingOn === m.id}
                   className={inlineStatusSelect}
                 >
@@ -483,8 +576,8 @@ const CommunicationCenter: React.FC = () => {
         isOpen={showForm}
         onClose={() => { setShowForm(false); setEditing(null); }}
         onConfirm={saveMessage}
-        title={editing ? `Edit ${editing.id}` : 'New Message'}
-        subtitle={editing ? editing.subject : 'Dispatch a message or broadcast to the security team'}
+        title={editing ? `Edit ${toText(editing.id)}` : 'New Message'}
+        subtitle={editing ? toText(editing.subject) : 'Dispatch a message or broadcast to the security team'}
         variant="form"
         size="lg"
         loading={submitting}
@@ -531,7 +624,7 @@ const CommunicationCenter: React.FC = () => {
                 placeholder="e.g., Patrol Unit 2"
               />
               <datalist id="sec-msg-recipients">
-                {staff.map(s => <option key={s.id} value={s.name}>{s.role}</option>)}
+                {staff.map(s => <option key={toText(s.id)} value={toText(s.name)}>{toText(s.role)}</option>)}
               </datalist>
             </Field>
             <Field label="Sender">
@@ -548,8 +641,8 @@ const CommunicationCenter: React.FC = () => {
       <ModalSystem
         isOpen={!!detail || detailLoading}
         onClose={() => setDetail(null)}
-        title={detail ? `Message ${detail.message.id}` : 'Message Detail'}
-        subtitle={detail ? `${detail.message.subject} · ${detail.message.msg_type}` : ''}
+        title={detail ? `Message ${toText(detail.message.id)}` : 'Message Detail'}
+        subtitle={detail ? `${toText(detail.message.subject)} · ${toText(detail.message.msg_type)}` : ''}
         variant="info"
         size="lg"
         showFooter={false}
@@ -559,23 +652,23 @@ const CommunicationCenter: React.FC = () => {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Status</p>
-                <Badge tone={STATUS_TONE[detail.message.status]}>{detail.message.status}</Badge>
+                <Badge tone={STATUS_TONE[detail.message.status] || 'neutral'}>{toText(detail.message.status)}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Priority</p>
-                <Badge tone={PRIORITY_TONE[detail.message.priority]}>{detail.message.priority}</Badge>
+                <Badge tone={PRIORITY_TONE[detail.message.priority] || 'neutral'}>{toText(detail.message.priority)}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Channel</p>
-                <p className="text-slate-600 dark:text-slate-300">{detail.message.channel}</p>
+                <p className="text-slate-600 dark:text-slate-300">{toText(detail.message.channel)}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Audience</p>
-                <p className="text-slate-600 dark:text-slate-300">{detail.message.recipient || detail.message.audience}</p>
+                <p className="text-slate-600 dark:text-slate-300">{toText(detail.message.recipient) || toText(detail.message.audience)}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Sender</p>
-                <p className="font-medium text-slate-900 dark:text-white flex items-center gap-1"><User size={11} />{detail.message.sender || '—'}</p>
+                <p className="font-medium text-slate-900 dark:text-white flex items-center gap-1"><User size={11} />{toText(detail.message.sender) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Sent</p>
@@ -594,7 +687,7 @@ const CommunicationCenter: React.FC = () => {
               {detail.message.body && (
                 <div className="col-span-2 sm:col-span-4">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Message</p>
-                  <p className="text-sm text-slate-600 dark:text-slate-300 whitespace-pre-wrap">{detail.message.body}</p>
+                  <p className="text-sm text-slate-600 dark:text-slate-300 whitespace-pre-wrap">{toText(detail.message.body)}</p>
                 </div>
               )}
             </div>
@@ -602,12 +695,12 @@ const CommunicationCenter: React.FC = () => {
             {/* Actions */}
             <div className="flex flex-wrap gap-2">
               {detail.message.status !== 'Recalled' && (
-                <button onClick={() => patchMessage(detail.message, { status: 'Recalled' }, `Message ${detail.message.id} recalled`)} disabled={actingOn === detail.message.id} className={button.secondary + ' !text-[var(--color-danger)] disabled:opacity-50'}>
+                <button onClick={() => patchMessage(detail.message, { status: 'Recalled' }, `Message ${toText(detail.message.id)} recalled`)} disabled={actingOn === detail.message.id} className={button.secondary + ' !text-[var(--color-danger)] disabled:opacity-50'}>
                   <Ban className="w-4 h-4" /> Recall
                 </button>
               )}
               {detail.message.status === 'Recalled' && (
-                <button onClick={() => patchMessage(detail.message, { status: 'Sent' }, `Message ${detail.message.id} re-sent`)} disabled={actingOn === detail.message.id} className={button.secondary + ' disabled:opacity-50'}>
+                <button onClick={() => patchMessage(detail.message, { status: 'Sent' }, `Message ${toText(detail.message.id)} re-sent`)} disabled={actingOn === detail.message.id} className={button.secondary + ' disabled:opacity-50'}>
                   <Send className="w-4 h-4" /> Re-send
                 </button>
               )}
@@ -633,7 +726,7 @@ const CommunicationCenter: React.FC = () => {
                   placeholder="Acknowledged by"
                 />
                 <datalist id="sec-msg-ackers">
-                  {staff.map(s => <option key={s.id} value={s.name}>{s.role}</option>)}
+                  {staff.map(s => <option key={toText(s.id)} value={toText(s.name)}>{toText(s.role)}</option>)}
                 </datalist>
                 <input
                   className={inputClass + ' flex-1 min-w-[200px]'}
@@ -653,14 +746,14 @@ const CommunicationCenter: React.FC = () => {
                 <Users className="w-4 h-4 text-[var(--color-accent-operations)]" /> Acknowledgements ({detail.acks.length})
               </h4>
               <div className="space-y-0 max-h-56 overflow-y-auto">
-                {detail.acks.map((a, idx) => (
+                {asArray(detail.acks).map((a, idx) => (
                   <div key={a.id} className="flex gap-3">
                     <div className="flex flex-col items-center">
                       <span className="mt-1.5 inline-block w-2.5 h-2.5 rounded-full shrink-0 bg-emerald-500" />
                       {idx < detail.acks.length - 1 && <div className="w-0.5 flex-1 bg-slate-200 dark:bg-slate-700" />}
                     </div>
                     <div className="pb-3 min-w-0 flex-1">
-                      <p className="text-sm text-slate-900 dark:text-white">{a.acked_by}{a.note ? ` — ${a.note}` : ''}</p>
+                      <p className="text-sm text-slate-900 dark:text-white">{toText(a.acked_by)}{a.note ? ` — ${toText(a.note)}` : ''}</p>
                       <p className="text-[10px] text-slate-400 mt-0.5">{fmtDateTime(a.created_at)}</p>
                     </div>
                   </div>
@@ -678,7 +771,7 @@ const CommunicationCenter: React.FC = () => {
         onClose={() => setDeleteTarget(null)}
         onConfirm={removeMessage}
         title="Delete Message"
-        subtitle={deleteTarget ? `Permanently delete message ${deleteTarget.id} (${deleteTarget.subject}) and its acknowledgements?` : ''}
+        subtitle={deleteTarget ? `Permanently delete message ${toText(deleteTarget.id)} (${toText(deleteTarget.subject)}) and its acknowledgements?` : ''}
         variant="confirm"
         loading={actingOn === deleteTarget?.id}
         confirmLabel="Delete"

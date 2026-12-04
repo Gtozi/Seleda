@@ -115,6 +115,76 @@ const SUB_TABS: { id: SubTab; label: string; icon: LucideIcon }[] = [
 
 // ── Helpers ────────────────────────────────────────────────────────────
 
+// ── Response normalization helpers ─────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'stock', 'log', 'amenities']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const normalizeAmenityType = (v: any): AmenityType => {
+  const t = toText(v);
+  return (AMENITY_LIST as readonly string[]).includes(t) ? (t as AmenityType) : 'Soap';
+};
+
+const normalizeStock = (s: any, i: number): AmenityStock => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `amenity-${i}`,
+    type: normalizeAmenityType(o.type ?? o.name ?? o.amenity_type),
+    par: num(o.par ?? o.par_level ?? o.parLevel),
+    inStock: num(o.inStock ?? o.in_stock ?? o.current_stock ?? o.stock),
+    consumedToday: num(o.consumedToday ?? o.consumed_today),
+    inventoryItemId: o.inventoryItemId ?? o.inventory_item_id ?? null,
+    updatedAt: toText(o.updatedAt ?? o.updated_at),
+  } as AmenityStock;
+};
+
+const normalizeLogEntry = (e: any, i: number): AmenityLogEntry => {
+  const o = asObject(e);
+  const action = toText(o.action);
+  return {
+    ...o,
+    id: toText(o.id) || `amenity-log-${i}`,
+    action: action === 'Replenishment' ? 'Replenishment' : 'Consumption',
+    type: normalizeAmenityType(o.type ?? o.amenity_type),
+    quantity: num(o.quantity ?? o.qty),
+    room: toText(o.room ?? o.room_number),
+    staff: toText(o.staff ?? o.staff_name ?? o.user),
+    createdAt: toText(o.createdAt ?? o.created_at),
+  } as AmenityLogEntry;
+};
+
+const normalizeAmenityData = (raw: any): AmenityData => {
+  const d = asObject(raw);
+  const t = asObject(d.totals);
+  return {
+    propertyId: toText(d.propertyId ?? d.property_id),
+    stock: asArray(d.stock ?? d.amenities ?? d.items).map(normalizeStock),
+    log: asArray(d.log ?? d.log_entries ?? d.entries).map(normalizeLogEntry),
+    totals: {
+      par: num(t.par), inStock: num(t.inStock ?? t.in_stock), consumedToday: num(t.consumedToday ?? t.consumed_today),
+    },
+    shortages: num(d.shortages),
+    generatedAt: toText(d.generatedAt ?? d.generated_at),
+  } as AmenityData;
+};
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -282,8 +352,11 @@ export default function GuestAmenitiesModule() {
         { headers: authHeaders() }
       );
       if (res.ok) {
-        const json = await res.json();
-        setLinkableItems(json.items || []);
+        const json = await res.json().catch(() => ({}));
+        setLinkableItems(asArray(asObject(json).items ?? json).map((it, i) => {
+          const o = asObject(it);
+          return { id: toText(o.id) || `item-${i}`, name: toText(o.name ?? o.item_name) || 'Unnamed item' };
+        }));
       }
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
@@ -297,8 +370,8 @@ export default function GuestAmenitiesModule() {
     try {
       const res = await fetch(`/api/hk-portal/amenities/${currentPropertyId}`, { headers: authHeaders() });
       if (!res.ok) throw new Error(`Failed to load amenities data (${res.status})`);
-      const json = (await res.json()) as AmenityData;
-      setData(json);
+      const json = await res.json().catch(() => ({}));
+      setData(normalizeAmenityData(json));
     } catch (e: any) {
       setError(e?.message || 'Failed to load amenities data');
     } finally {
@@ -341,21 +414,23 @@ export default function GuestAmenitiesModule() {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `Failed to record consumption (${res.status})`);
       }
-      const result = (await res.json()) as { stock: AmenityStock; log: AmenityLogEntry; inventoryWarning?: string };
+      const result = asObject(await res.json().catch(() => ({})));
+      const newStock = normalizeStock(asObject(result.stock ?? result), stock.length);
+      const newLog = normalizeLogEntry(asObject(result.log ?? result), log.length);
       setData(prev => prev ? {
         ...prev,
-        stock: prev.stock.map(s => s.type === result.stock.type ? result.stock : s),
-        log: [result.log, ...prev.log],
+        stock: prev.stock.map(s => s.type === newStock.type ? newStock : s),
+        log: [newLog, ...prev.log],
         totals: {
-          par: prev.totals.par,
-          inStock: prev.stock.reduce((sum, s) => sum + (s.type === result.stock.type ? result.stock.inStock : s.inStock), 0),
-          consumedToday: prev.stock.reduce((sum, s) => sum + (s.type === result.stock.type ? result.stock.consumedToday : s.consumedToday), 0),
+          par: num(prev.totals.par),
+          inStock: prev.stock.reduce((sum, s) => sum + (s.type === newStock.type ? newStock.inStock : s.inStock), 0),
+          consumedToday: prev.stock.reduce((sum, s) => sum + (s.type === newStock.type ? newStock.consumedToday : s.consumedToday), 0),
         },
-        shortages: prev.stock.filter(s => s.par > 0 && (s.type === result.stock.type ? result.stock.inStock : s.inStock) < s.par * 0.5).length,
+        shortages: prev.stock.filter(s => num(s.par) > 0 && (s.type === newStock.type ? newStock.inStock : s.inStock) < s.par * 0.5).length,
       } : prev);
       addNotification(`Consumption recorded: ${form.quantity}× ${form.type}`, 'info', 'Housekeeping');
       // Surface the HK-store linkage warning so stock drift is never silent.
-      if (result.inventoryWarning) addNotification(result.inventoryWarning, 'warning', 'Housekeeping');
+      if (toText(result.inventoryWarning)) addNotification(toText(result.inventoryWarning), 'warning', 'Housekeeping');
       setModalOpen(false);
     } catch (e: any) {
       addNotification(e?.message || 'Failed to record consumption', 'danger', 'Housekeeping');
@@ -377,21 +452,23 @@ export default function GuestAmenitiesModule() {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `Failed to replenish (${res.status})`);
       }
-      const result = (await res.json()) as { stock: AmenityStock; log: AmenityLogEntry; inventoryWarning?: string };
+      const result = asObject(await res.json().catch(() => ({})));
+      const newStock = normalizeStock({ ...asObject(result.stock ?? result), type }, stock.length);
+      const newLog = normalizeLogEntry(asObject(result.log ?? result), log.length);
       setData(prev => prev ? {
         ...prev,
-        stock: prev.stock.map(s => s.type === type ? result.stock : s),
-        log: [result.log, ...prev.log],
+        stock: prev.stock.map(s => s.type === type ? newStock : s),
+        log: [newLog, ...prev.log],
         totals: {
-          par: prev.totals.par,
-          inStock: prev.stock.reduce((sum, s) => sum + (s.type === type ? result.stock.inStock : s.inStock), 0),
-          consumedToday: prev.totals.consumedToday,
+          par: num(prev.totals.par),
+          inStock: prev.stock.reduce((sum, s) => sum + (s.type === type ? newStock.inStock : s.inStock), 0),
+          consumedToday: num(prev.totals.consumedToday),
         },
-        shortages: prev.stock.filter(s => s.par > 0 && (s.type === type ? result.stock.inStock : s.inStock) < s.par * 0.5).length,
+        shortages: prev.stock.filter(s => num(s.par) > 0 && (s.type === type ? newStock.inStock : s.inStock) < s.par * 0.5).length,
       } : prev);
       addNotification(`${type} replenished to par level`, 'success', 'Housekeeping');
       // Surface the HK-store linkage warning so stock drift is never silent.
-      if (result.inventoryWarning) addNotification(result.inventoryWarning, 'warning', 'Housekeeping');
+      if (toText(result.inventoryWarning)) addNotification(toText(result.inventoryWarning), 'warning', 'Housekeeping');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to replenish', 'danger', 'Housekeeping');
     } finally {
@@ -569,10 +646,11 @@ export default function GuestAmenitiesModule() {
                               body: JSON.stringify({ inventoryItemId: newVal }),
                             });
                             if (!r.ok) throw new Error(`Failed (${r.status})`);
-                            const result = await r.json();
+                            const result = asObject(await r.json().catch(() => ({})));
+                            const linkedStock = normalizeStock(asObject(result.stock ?? result), 0);
                             setData(prev => prev ? {
                               ...prev,
-                              stock: prev.stock.map(x => x.id === s.id ? result.stock : x),
+                              stock: prev.stock.map(x => x.id === s.id ? { ...x, ...linkedStock, id: x.id, inventoryItemId: linkedStock.inventoryItemId ?? x.inventoryItemId } : x),
                             } : prev);
                             addNotification(`${s.type} ${newVal ? 'linked to inventory item' : 'unlinked'}`, 'info', 'Housekeeping');
                           } catch (err: any) {

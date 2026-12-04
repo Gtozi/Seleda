@@ -14,6 +14,39 @@ const ICONS: Record<string, React.ElementType> = { Users, Briefcase, Building, P
 type ViewMode = 'revenue' | 'adr' | 'revpar' | 'occupancy' | 'profitability';
 type Segment = { id: string; code: string; name: string; icon_name: string | null; revenue: number; adr: number; revpar: number; occupancy: number; profitability: number; growth: number; color: string; active: boolean };
 
+// ── API normalization helpers (malformed/null-safe) ──
+const ARR_KEYS = ['data', 'items', 'records', 'rows', 'results', 'list', 'payload', 'segments', 'channels', 'rates', 'forecasts', 'competitors', 'restrictions', 'recommendations', 'scenarios', 'pickup', 'pace'];
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') for (const k of ARR_KEYS) if (Array.isArray(v[k])) return v[k];
+  return [];
+};
+const asObject = (v: any): Record<string, any> => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const nullableText = (v: any): string | null => { const t = toText(v).trim(); return t === '' ? null : t; };
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const boolVal = (v: any, dflt = false): boolean => (v == null ? dflt : typeof v === 'boolean' ? v : v === 'true' || v === 1 || v === '1');
+const COLORS = ['blue', 'green', 'purple', 'orange', 'red', 'amber', 'cyan', 'emerald', 'yellow'] as const;
+
+const normalizeSegment = (s: any, i: number): Segment => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `segment-${i}`,
+    code: toText(o.code ?? o.id),
+    name: toText(o.name ?? o.code),
+    icon_name: nullableText(o.icon_name),
+    revenue: num(o.revenue),
+    adr: num(o.adr),
+    revpar: num(o.revpar),
+    occupancy: num(o.occupancy),
+    profitability: num(o.profitability),
+    growth: num(o.growth),
+    color: (COLORS as readonly string[]).includes(toText(o.color)) ? toText(o.color) : 'blue',
+    active: boolVal(o.active, true),
+  } as Segment;
+};
+
 const colorClasses: Record<string, string> = {
   blue: 'bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400',
   green: 'bg-green-100 dark:bg-green-900/30 text-green-600 dark:text-green-400',
@@ -40,7 +73,7 @@ export default function MarketSegmentation() {
     setLoading(true); setError(null);
     try {
       const json = await rmsGet(API, { propertyId: currentPropertyId });
-      setSegments(json.segments || []);
+      setSegments(asArray(json?.segments ?? json).map(normalizeSegment));
     } catch (e: any) { setError(e.message || 'Failed to load market segmentation'); }
     finally { setLoading(false); }
   }, [currentPropertyId]);
@@ -77,7 +110,7 @@ export default function MarketSegmentation() {
 
     <SectionCard title="Market Segments" icon={Users} pad="md">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {activeSegments.map(segment => { const Icon = (segment.icon_name && ICONS[segment.icon_name]) || Users; const primary = getValue(segment, viewMode); return <div key={segment.code} onClick={() => setSelectedSegment(segment.id)} className={`p-4 rounded-lg border-2 cursor-pointer transition-all ${selectedSegment === segment.id ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20' : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'}`}>
+        {activeSegments.map(segment => { const Icon = (segment.icon_name && ICONS[segment.icon_name]) || Users; const primary = getValue(segment, viewMode); return <div key={segment.code || segment.id} onClick={() => setSelectedSegment(segment.id)} className={`p-4 rounded-lg border-2 cursor-pointer transition-all ${selectedSegment === segment.id ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20' : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'}`}>
           <div className="flex items-center gap-3 mb-3"><div className={`p-2 rounded-lg ${colorClasses[segment.color] || 'bg-slate-100 dark:bg-slate-700'}`}><Icon className="w-5 h-5"/></div><div className="flex-1"><h4 className="font-semibold text-slate-900 dark:text-white">{segment.name}</h4><p className={`text-sm ${segment.growth >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>{segment.growth >= 0 ? '+' : ''}{segment.growth}% growth</p></div></div>
           <div className="text-2xl font-bold text-slate-900 dark:text-white mb-2">{primary}</div>
           <div className="grid grid-cols-2 gap-2 text-sm"><div><p className="text-slate-600 dark:text-slate-400">Revenue</p><p className="font-medium text-slate-900 dark:text-white">${Number(segment.revenue).toLocaleString()}</p></div><div><p className="text-slate-600 dark:text-slate-400">ADR</p><p className="font-medium text-slate-900 dark:text-white">${segment.adr}</p></div><div><p className="text-slate-600 dark:text-slate-400">RevPAR</p><p className="font-medium text-slate-900 dark:text-white">${segment.revpar}</p></div><div><p className="text-slate-600 dark:text-slate-400">Profitability</p><p className="font-medium text-slate-900 dark:text-white">{segment.profitability}%</p></div></div>

@@ -22,6 +22,13 @@ interface BanquetEvent {
   contactPhone: string;
 }
 
+// Null/malformed-safe display helpers (event props may come from API data)
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
 interface BEOSheetModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -44,7 +51,7 @@ export function BEOSheetModal({ isOpen, onClose, event }: BEOSheetModalProps) {
       isOpen={isOpen}
       onClose={onClose}
       title="BEO Function Sheet"
-      subtitle={`${event.name} • ${event.date}`}
+      subtitle={`${toText(event.name)} • ${toText(event.date)}`}
       icon={<ClipboardList size={20} className="text-indigo-600" />}
       variant="form"
       size="lg"
@@ -75,19 +82,19 @@ export function BEOSheetModal({ isOpen, onClose, event }: BEOSheetModalProps) {
           <div className="grid grid-cols-2 gap-2 text-xs">
             <div>
               <span className="text-slate-500">Venue:</span>
-              <span className="font-bold ml-2">{event.venue}</span>
+              <span className="font-bold ml-2">{toText(event.venue)}</span>
             </div>
             <div>
               <span className="text-slate-500">Guests:</span>
-              <span className="font-bold ml-2">{event.guests}</span>
+              <span className="font-bold ml-2">{num(event.guests, 0)}</span>
             </div>
             <div>
               <span className="text-slate-500">Time:</span>
-              <span className="font-bold ml-2">{event.time}</span>
+              <span className="font-bold ml-2">{toText(event.time)}</span>
             </div>
             <div>
               <span className="text-slate-500">Contact:</span>
-              <span className="font-bold ml-2">{event.contactPerson}</span>
+              <span className="font-bold ml-2">{toText(event.contactPerson)}</span>
             </div>
           </div>
         </div>
@@ -146,7 +153,7 @@ export function ForecastRequisitionModal({ isOpen, onClose, event }: ForecastReq
       isOpen={isOpen}
       onClose={onClose}
       title="Forecasted Requisition"
-      subtitle={`${event.name} • ${event.date}`}
+      subtitle={`${toText(event.name)} • ${toText(event.date)}`}
       icon={<TrendingUp size={20} className="text-amber-600" />}
       variant="form"
       size="lg"

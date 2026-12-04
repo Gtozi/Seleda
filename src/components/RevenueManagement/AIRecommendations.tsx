@@ -13,6 +13,56 @@ type Category = 'all' | 'pricing' | 'inventory' | 'distribution' | 'promotional'
 type Rec = { id: string; rec_type: string; priority: 'high' | 'medium' | 'low'; title: string; description: string | null; room_type: string | null; channel: string | null; details: Record<string, any>; potential_revenue: number; confidence: number; timeframe: string | null; status: 'pending' | 'applied' | 'dismissed'; reason: string | null };
 type Insight = { id: string; title: string; description: string | null; icon: string; color: 'green' | 'amber' | 'blue' | 'purple' };
 
+// ── API normalization helpers (malformed/null-safe) ──
+const ARR_KEYS = ['data', 'items', 'records', 'rows', 'results', 'list', 'payload', 'recommendations', 'insights', 'channels', 'rates', 'forecasts', 'competitors', 'segments', 'restrictions', 'scenarios', 'pickup', 'pace'];
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') for (const k of ARR_KEYS) if (Array.isArray(v[k])) return v[k];
+  return [];
+};
+const asObject = (v: any): Record<string, any> => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const nullableText = (v: any): string | null => { const t = toText(v).trim(); return t === '' ? null : t; };
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const enumVal = (v: any, allowed: readonly string[], dflt: string): string => { const t = toText(v); return (allowed as readonly string[]).includes(t) ? t : dflt; };
+
+const REC_TYPES = ['pricing', 'inventory', 'distribution', 'promotional'] as const;
+const PRIORITIES = ['high', 'medium', 'low'] as const;
+const REC_STATUSES = ['pending', 'applied', 'dismissed'] as const;
+const INSIGHT_COLORS = ['green', 'amber', 'blue', 'purple'] as const;
+
+const normalizeRec = (r: any, i: number): Rec => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `rec-${i}`,
+    rec_type: enumVal(o.rec_type, REC_TYPES, 'pricing'),
+    priority: enumVal(o.priority, PRIORITIES, 'medium') as Rec['priority'],
+    title: toText(o.title ?? o.name),
+    description: nullableText(o.description),
+    room_type: nullableText(o.room_type ?? o.roomType),
+    channel: nullableText(o.channel),
+    details: asObject(o.details),
+    potential_revenue: num(o.potential_revenue),
+    confidence: num(o.confidence),
+    timeframe: nullableText(o.timeframe),
+    status: enumVal(o.status, REC_STATUSES, 'pending') as Rec['status'],
+    reason: nullableText(o.reason),
+  } as Rec;
+};
+
+const normalizeInsight = (i2: any, i: number): Insight => {
+  const o = asObject(i2);
+  return {
+    ...o,
+    id: toText(o.id) || `insight-${i}`,
+    title: toText(o.title ?? o.name),
+    description: nullableText(o.description),
+    icon: toText(o.icon) || 'zap',
+    color: enumVal(o.color, INSIGHT_COLORS, 'blue') as Insight['color'],
+  } as Insight;
+};
+
 const categoryIcons: Record<string, React.ElementType> = { pricing: DollarSign, inventory: Bed, distribution: Globe, promotional: Tag };
 const priorityTone: Record<string, 'danger' | 'warning' | 'success'> = { high: 'danger', medium: 'warning', low: 'success' };
 const insightIcons: Record<string, React.ElementType> = { trending_up: TrendingUp, alert: AlertTriangle, globe: Globe, zap: Zap };
@@ -25,12 +75,12 @@ const insightColors: Record<string, string> = {
 
 const detailLabel = (r: Rec) => {
   const d = r.details || {};
-  if (d.currentRate !== undefined) return `Rate: $${d.currentRate} → $${d.recommendedRate}`;
-  if (d.currentAllocation !== undefined) return `Allocation: ${d.currentAllocation} → ${d.recommendedAllocation}`;
-  if (d.currentStatus !== undefined) return `Status: ${d.currentStatus} → ${d.recommendedStatus}`;
-  if (d.currentOccupancy !== undefined) return `Occupancy: ${d.currentOccupancy}% → ${d.targetOccupancy}%`;
-  if (d.currentWeekendRate !== undefined) return `Weekend: $${d.currentWeekendRate} → $${d.recommendedWeekendRate}`;
-  if (d.currentLimit !== undefined) return `Limit: ${d.currentLimit} → ${d.recommendedLimit}`;
+  if (d.currentRate !== undefined) return `Rate: $${toText(d.currentRate)} → $${toText(d.recommendedRate)}`;
+  if (d.currentAllocation !== undefined) return `Allocation: ${toText(d.currentAllocation)} → ${toText(d.recommendedAllocation)}`;
+  if (d.currentStatus !== undefined) return `Status: ${toText(d.currentStatus)} → ${toText(d.recommendedStatus)}`;
+  if (d.currentOccupancy !== undefined) return `Occupancy: ${toText(d.currentOccupancy)}% → ${toText(d.targetOccupancy)}%`;
+  if (d.currentWeekendRate !== undefined) return `Weekend: $${toText(d.currentWeekendRate)} → $${toText(d.recommendedWeekendRate)}`;
+  if (d.currentLimit !== undefined) return `Limit: ${toText(d.currentLimit)} → ${toText(d.recommendedLimit)}`;
   return null;
 };
 
@@ -49,7 +99,7 @@ export default function AIRecommendations() {
     setLoading(true); setError(null);
     try {
       const json = await rmsGet(API, { propertyId: currentPropertyId });
-      setRecommendations(json.recommendations || []); setInsights(json.insights || []);
+      setRecommendations(asArray(json?.recommendations ?? json).map(normalizeRec)); setInsights(asArray(json?.insights ?? json).map(normalizeInsight));
     } catch (e: any) { setError(e.message || 'Failed to load recommendations'); }
     finally { setLoading(false); }
   }, [currentPropertyId]);

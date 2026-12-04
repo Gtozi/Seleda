@@ -90,8 +90,258 @@ function conditionTone(condition: AssetCondition) {
 
 function currencyFmt(n?: number | null) {
   if (n == null) return '—';
-  return `ETB ${Number(n).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const v = Number(n);
+  if (!Number.isFinite(v)) return '—';
+  return `ETB ${v.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
+
+const fmtDate = (v: any): string => {
+  const t = toText(v);
+  if (!t) return '—';
+  const d = new Date(t);
+  return isNaN(d.getTime()) ? '—' : d.toLocaleDateString();
+};
+
+// ── API response hardening helpers ──────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'assets', 'classes', 'assignments', 'transfers', 'campaigns', 'verifications', 'warranties', 'insurance', 'disposals', 'documents', 'claims', 'components']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null || typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const numOrNull = (v: any): number | null =>
+  v == null || v === '' ? null : (Number.isFinite(Number(v)) ? Number(v) : null);
+
+const truthy = (v: any): boolean => v === true || v === 'true' || v === 1;
+
+const joinObj = (v: any, keys: string[]): Record<string, any> | undefined => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const out: Record<string, any> = {};
+  for (const k of keys) out[k] = toText(v[k]);
+  return out;
+};
+
+const ASSET_JOIN = ['asset_name', 'asset_number', 'asset_tag'];
+
+const normalizeAsset = (x: any, i: number) => {
+  const o = asObject(x);
+  return {
+    ...o,
+    id: toText(o.id) || `asset-${i}`,
+    asset_number: toText(o.asset_number),
+    asset_name: toText(o.asset_name),
+    asset_tag: toText(o.asset_tag),
+    serial_number: toText(o.serial_number),
+    department: toText(o.department),
+    location: toText(o.location),
+    custodian: toText(o.custodian),
+    status: toText(o.status) || 'Received',
+    condition: toText(o.condition) || 'Good',
+    class: toText(o.class) || null,
+    class_ref: joinObj(o.class_ref, ['class_name', 'class_code']),
+    acquisition_cost: numOrNull(o.acquisition_cost),
+    currency: toText(o.currency) || 'ETB',
+    purchase_date: toText(o.purchase_date) || null,
+    in_service_date: toText(o.in_service_date) || null,
+    notes: toText(o.notes),
+    is_active: o.is_active == null ? true : truthy(o.is_active),
+  } as UinvAsset;
+};
+
+const normalizeAssetClass = (x: any, i: number) => {
+  const o = asObject(x);
+  return {
+    ...o,
+    id: toText(o.id) || `class-${i}`,
+    class_code: toText(o.class_code),
+    class_name: toText(o.class_name),
+    description: toText(o.description),
+    capitalization_threshold: numOrNull(o.capitalization_threshold),
+    default_useful_life_years: numOrNull(o.default_useful_life_years),
+    is_active: o.is_active == null ? true : truthy(o.is_active),
+  } as UinvAssetClass;
+};
+
+const normalizeAssignment = (x: any, i: number) => {
+  const o = asObject(x);
+  return {
+    ...o,
+    id: toText(o.id) || `asg-${i}`,
+    asset_id: toText(o.asset_id),
+    employee: toText(o.employee),
+    department: toText(o.department),
+    location: toText(o.location),
+    issue_date: toText(o.issue_date),
+    return_date: toText(o.return_date) || null,
+    expected_return_date: toText(o.expected_return_date) || null,
+    condition_at_issue: toText(o.condition_at_issue) || 'Good',
+    condition_at_return: toText(o.condition_at_return) || null,
+    status: toText(o.status) || 'Active',
+    notes: toText(o.notes),
+    asset: joinObj(o.asset, ASSET_JOIN),
+  } as UinvAssetAssignment;
+};
+
+const normalizeTransfer = (x: any, i: number) => {
+  const o = asObject(x);
+  return {
+    ...o,
+    id: toText(o.id) || `trf-${i}`,
+    asset_id: toText(o.asset_id),
+    transfer_number: toText(o.transfer_number),
+    transfer_type: toText(o.transfer_type) || 'Location',
+    from_location: toText(o.from_location),
+    to_location: toText(o.to_location),
+    from_custodian: toText(o.from_custodian),
+    to_custodian: toText(o.to_custodian),
+    from_department: toText(o.from_department),
+    to_department: toText(o.to_department),
+    reason: toText(o.reason),
+    status: toText(o.status) || 'Pending',
+    asset: joinObj(o.asset, ASSET_JOIN),
+  } as UinvAssetTransfer;
+};
+
+const normalizeCampaign = (x: any, i: number) => {
+  const o = asObject(x);
+  return {
+    ...o,
+    id: toText(o.id) || `camp-${i}`,
+    campaign_number: toText(o.campaign_number),
+    campaign_name: toText(o.campaign_name),
+    scope: toText(o.scope) || 'Full',
+    start_date: toText(o.start_date),
+    end_date: toText(o.end_date) || null,
+    status: toText(o.status) || 'Open',
+    notes: toText(o.notes),
+  } as UinvVerificationCampaign;
+};
+
+const normalizeVerification = (x: any, i: number) => {
+  const o = asObject(x);
+  return {
+    ...o,
+    id: toText(o.id) || `ver-${i}`,
+    asset_id: toText(o.asset_id),
+    campaign_id: toText(o.campaign_id) || null,
+    expected_location: toText(o.expected_location),
+    expected_custodian: toText(o.expected_custodian),
+    confirmed_location: toText(o.confirmed_location),
+    confirmed_custodian: toText(o.confirmed_custodian),
+    result: toText(o.result) || 'Pending',
+    status: toText(o.status) || 'Pending',
+    asset: joinObj(o.asset, ASSET_JOIN),
+  } as UinvAssetVerification;
+};
+
+const normalizeWarranty = (x: any, i: number) => {
+  const o = asObject(x);
+  return {
+    ...o,
+    id: toText(o.id) || `war-${i}`,
+    asset_id: toText(o.asset_id),
+    warranty_number: toText(o.warranty_number),
+    provider: toText(o.provider),
+    start_date: toText(o.start_date),
+    end_date: toText(o.end_date) || null,
+    coverage: toText(o.coverage),
+    notes: toText(o.notes),
+    asset: joinObj(o.asset, ASSET_JOIN),
+  } as UinvAssetWarranty;
+};
+
+const normalizeInsurance = (x: any, i: number) => {
+  const o = asObject(x);
+  return {
+    ...o,
+    id: toText(o.id) || `ins-${i}`,
+    asset_id: toText(o.asset_id),
+    insurer: toText(o.insurer),
+    policy_number: toText(o.policy_number),
+    coverage: toText(o.coverage),
+    insured_value: numOrNull(o.insured_value),
+    start_date: toText(o.start_date),
+    expiry_date: toText(o.expiry_date) || null,
+    asset: joinObj(o.asset, ASSET_JOIN),
+  } as UinvAssetInsurance;
+};
+
+const normalizeDisposal = (x: any, i: number) => {
+  const o = asObject(x);
+  return {
+    ...o,
+    id: toText(o.id) || `disp-${i}`,
+    asset_id: toText(o.asset_id),
+    disposal_number: toText(o.disposal_number),
+    disposal_method: toText(o.disposal_method) || 'Scrap',
+    condition_assessment: toText(o.condition_assessment),
+    disposal_value: numOrNull(o.disposal_value),
+    status: toText(o.status) || 'Requested',
+    notes: toText(o.notes),
+    asset: joinObj(o.asset, ASSET_JOIN),
+  } as UinvAssetDisposal;
+};
+
+const normalizeDocument = (x: any, i: number) => {
+  const o = asObject(x);
+  return {
+    ...o,
+    id: toText(o.id) || `doc-${i}`,
+    asset_id: toText(o.asset_id),
+    document_type: toText(o.document_type) || 'Other',
+    file_name: toText(o.file_name),
+    file_url: toText(o.file_url),
+    notes: toText(o.notes),
+  } as UinvAssetDocument;
+};
+
+const normalizeWarrantyClaim = (x: any, i: number) => {
+  const o = asObject(x);
+  return {
+    ...o,
+    id: toText(o.id) || `wcl-${i}`,
+    asset_id: toText(o.asset_id),
+    warranty_id: toText(o.warranty_id) || null,
+    claim_number: toText(o.claim_number),
+    claim_date: toText(o.claim_date),
+    issue_description: toText(o.issue_description),
+    estimated_cost: numOrNull(o.estimated_cost),
+    status: toText(o.status) || 'Open',
+    notes: toText(o.notes),
+    asset: joinObj(o.asset, ASSET_JOIN),
+  } as UinvWarrantyClaim;
+};
+
+const normalizeInsuranceClaim = (x: any, i: number) => {
+  const o = asObject(x);
+  return {
+    ...o,
+    id: toText(o.id) || `icl-${i}`,
+    asset_id: toText(o.asset_id),
+    insurance_id: toText(o.insurance_id) || null,
+    claim_number: toText(o.claim_number),
+    incident_date: toText(o.incident_date),
+    description: toText(o.description),
+    claim_amount: numOrNull(o.claim_amount),
+    status: toText(o.status) || 'Open',
+    notes: toText(o.notes),
+    asset: joinObj(o.asset, ASSET_JOIN),
+  } as UinvInsuranceClaim;
+};
 
 const ASSET_TABS = [
   { id: 'register', label: 'Asset Register', icon: Boxes },
@@ -186,22 +436,23 @@ const FixedAssetsModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBa
         fetchWarrantyClaims({ propertyId }).catch(() => [] as UinvWarrantyClaim[]),
         fetchInsuranceClaims({ propertyId }).catch(() => [] as UinvInsuranceClaim[]),
       ]);
-      setAssets(a);
-      setClasses(c);
-      setAssignments(as);
-      setTransfers(t);
-      setCampaigns(cam);
-      setVerifications(ver);
-      setWarranties(w);
-      setInsurance(i);
-      setDisposals(d);
+      setAssets(asArray(a).map(normalizeAsset));
+      setClasses(asArray(c).map(normalizeAssetClass));
+      setAssignments(asArray(as).map(normalizeAssignment));
+      setTransfers(asArray(t).map(normalizeTransfer));
+      setCampaigns(asArray(cam).map(normalizeCampaign));
+      setVerifications(asArray(ver).map(normalizeVerification));
+      setWarranties(asArray(w).map(normalizeWarranty));
+      setInsurance(asArray(i).map(normalizeInsurance));
+      setDisposals(asArray(d).map(normalizeDisposal));
       // components list not rendered as a standalone view; comp fetch kept for future use
-      setWarrantyClaims(wc);
-      setInsuranceClaims(ic);
+      setWarrantyClaims(asArray(wc).map(normalizeWarrantyClaim));
+      setInsuranceClaims(asArray(ic).map(normalizeInsuranceClaim));
       if (selectedAsset) {
         const fresh = await fetchAsset(selectedAsset.id);
-        setSelectedAsset(fresh);
-        setDocuments(fresh.documents || []);
+        const freshObj = asObject(fresh);
+        setSelectedAsset(normalizeAsset(freshObj, 0));
+        setDocuments(asArray(freshObj.documents).map(normalizeDocument));
       }
     } catch (e: any) {
       setError(e?.message || 'Failed to load fixed assets data');
@@ -217,8 +468,9 @@ const FixedAssetsModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBa
     setLoading(true);
     try {
       const fresh = await fetchAsset(asset.id);
-      setSelectedAsset(fresh);
-      setDocuments(fresh.documents || []);
+      const freshObj = asObject(fresh);
+      setSelectedAsset(normalizeAsset(freshObj, 0));
+      setDocuments(asArray(freshObj.documents).map(normalizeDocument));
     } catch (e: any) {
       addNotification(e?.message || 'Failed to load asset detail', 'warning', 'Inventory');
     } finally {
@@ -553,14 +805,14 @@ const FixedAssetsModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBa
       addNotification('Document added.', 'success', 'Inventory');
       setShowDocumentForm(false);
       setDocumentForm({});
-      openAssetDetail(selectedAsset!);
+      if (selectedAsset) openAssetDetail(selectedAsset);
     } catch (e: any) { addNotification(e?.message || 'Failed to add document', 'warning', 'Inventory'); }
     finally { setSubmitting(false); }
   };
 
   const removeDocument = async (id: string) => {
     setActingOn(id);
-    try { await deleteAssetDocument(id); addNotification('Document deleted.', 'warning', 'Inventory'); openAssetDetail(selectedAsset!); }
+    try { await deleteAssetDocument(id); addNotification('Document deleted.', 'warning', 'Inventory'); if (selectedAsset) openAssetDetail(selectedAsset); }
     catch (e: any) { addNotification(e?.message || 'Failed to delete document', 'warning', 'Inventory'); }
     finally { setActingOn(null); setMenuOpen(null); }
   };
@@ -582,7 +834,7 @@ const FixedAssetsModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBa
       addNotification('Component linked.', 'success', 'Inventory');
       setShowComponentForm(false);
       setComponentForm({});
-      openAssetDetail(selectedAsset!);
+      if (selectedAsset) openAssetDetail(selectedAsset);
     } catch (e: any) { addNotification(e?.message || 'Failed to link component', 'warning', 'Inventory'); }
     finally { setSubmitting(false); }
   };
@@ -1146,7 +1398,7 @@ const FixedAssetsModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBa
             { key: 'number', header: 'Asset #', widthClass: 'md:w-40 shrink-0', render: a => <span className="font-medium text-slate-900 dark:text-white">{a.asset_number}</span> },
             { key: 'asset', header: 'Asset Name', widthClass: 'md:w-56 shrink-0', render: a => <span className="text-sm text-slate-700 dark:text-slate-300">{a.asset_name}</span> },
             { key: 'reason', header: 'Retirement Reason', render: a => <span className="text-sm text-slate-600">{(a as any).retirement_reason || '—'}</span> },
-            { key: 'date', header: 'Retired At', widthClass: 'md:w-40 shrink-0', render: a => <span className="text-sm text-slate-600">{(a as any).retired_at ? new Date((a as any).retired_at).toLocaleDateString() : '—'}</span> },
+            { key: 'date', header: 'Retired At', widthClass: 'md:w-40 shrink-0', render: a => <span className="text-sm text-slate-600">{fmtDate((a as any).retired_at)}</span> },
             { key: 'status', header: 'Status', widthClass: 'md:w-24 shrink-0', render: a => <Badge tone="neutral" variant="solid">Retired</Badge> },
           ]}
         />

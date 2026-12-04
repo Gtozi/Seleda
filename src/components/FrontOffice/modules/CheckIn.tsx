@@ -71,6 +71,114 @@ const isIdOnFile = (idCardData: any): boolean => {
   );
 };
 
+const asArray = <T = any>(v: any): T[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'checkIns', 'check_ins', 'reservations', 'groups', 'rooms']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const asText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const fmtDate = (v: any): string => {
+  const s = asText(v);
+  if (!s) return 'N/A';
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? s : d.toLocaleDateString();
+};
+
+const CHECKIN_STATUSES = ['pending', 'in-progress', 'completed', 'failed'] as const;
+
+const normalizeCheckInRequest = (c: any, i: number): CheckInRequest => {
+  const o = asObject(c);
+  const statusRaw = asText(o.status).toLowerCase();
+  return {
+    ...o,
+    id: asText(o.id) || `ci-${i}`,
+    guestName: asText(o.guestName ?? o.guest_name) || 'Guest',
+    guestId: o.guestId ?? o.guest_id ?? null,
+    reservationId: asText(o.reservationId ?? o.reservation_id ?? o.id) || `res-${i}`,
+    roomNumber: asText(o.roomNumber ?? o.room_number) || 'Unassigned',
+    roomType: asText(o.roomType ?? o.room_type) || 'Standard',
+    checkInTime: asText(o.checkInTime ?? o.check_in_date ?? o.check_in) || '',
+    checkOutTime: asText(o.checkOutTime ?? o.check_out_date ?? o.check_out) || '',
+    nights: num(o.nights, 1),
+    adults: num(o.adults, 1),
+    children: num(o.children, 0),
+    status: (CHECKIN_STATUSES as readonly string[]).includes(statusRaw) ? (statusRaw as CheckInRequest['status']) : 'pending',
+    identityVerified: !!o.identityVerified,
+    registrationSigned: !!o.registrationSigned,
+    depositCollected: !!o.depositCollected,
+    paymentAuthorized: !!o.paymentAuthorized,
+    keyEncoded: !!o.keyEncoded,
+    balance: num(o.balance),
+    groupBookingId: o.groupBookingId ?? o.group_booking_id ?? null,
+    bookingGroupId: o.bookingGroupId ?? o.booking_group_id ?? null,
+  } as CheckInRequest;
+};
+
+const normalizeGroupReservation = (r: any, i: number): any => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: asText(o.id) || `gres-${i}`,
+    guest_id: asText(o.guest_id) || null,
+    guest_name: asText(o.guest_name ?? o.guestName) || 'Guest',
+    guest_email: asText(o.guest_email ?? o.guestEmail) || null,
+    guest_phone: asText(o.guest_phone ?? o.guestPhone) || null,
+    room_type: asText(o.room_type ?? o.roomType) || 'Standard',
+    room_number: asText(o.room_number ?? o.roomNumber) || null,
+    status: asText(o.status),
+    group_booking_id: asText(o.group_booking_id ?? o.groupBookingId) || null,
+    booking_group_id: asText(o.booking_group_id ?? o.bookingGroupId) || null,
+    check_in_date: asText(o.check_in_date ?? o.checkInDate) || null,
+    check_out_date: asText(o.check_out_date ?? o.checkOutDate) || null,
+    adults: num(o.adults, 1),
+    children: num(o.children, 0),
+    total_amount: num(o.total_amount ?? o.totalAmount),
+    deposit_amount: num(o.deposit_amount ?? o.depositAmount),
+    is_deposit_paid: !!(o.is_deposit_paid ?? o.isDepositPaid),
+    payment_status: asText(o.payment_status ?? o.paymentStatus),
+  };
+};
+
+const normalizeGroupBooking = (g: any, i: number): any => {
+  const o = asObject(g);
+  return {
+    ...o,
+    id: asText(o.id) || `grp-${i}`,
+    group_name: asText(o.group_name ?? o.groupName ?? o.name) || `Group ${i + 1}`,
+    name: asText(o.name ?? o.group_name),
+    status: asText(o.status),
+    contact_name: asText(o.contact_name ?? o.contactName) || null,
+    contact_email: asText(o.contact_email ?? o.contactEmail) || null,
+    contact_phone: asText(o.contact_phone ?? o.contactPhone) || null,
+    contact_company: asText(o.contact_company ?? o.contactCompany) || null,
+  };
+};
+
+const normalizeCheckInStep = (s: any): CheckInStep => {
+  const o = asObject(s);
+  return {
+    identityVerified: !!o.identityVerified,
+    registrationSigned: !!o.registrationSigned,
+    depositCollected: !!o.depositCollected,
+    paymentAuthorized: !!o.paymentAuthorized,
+    keyEncoded: !!o.keyEncoded,
+  };
+};
+
 const CheckIn = () => {
   const { formatAmount, globalHotelSettings, currentPropertyId } = useERP();
   const [searchParams] = useSearchParams();
@@ -138,20 +246,21 @@ const CheckIn = () => {
       try {
         let data;
         if (searchTerm) {
-          data = await searchCheckIns(searchTerm);
+          data = asArray(await searchCheckIns(searchTerm)).map((c: any, i: number) => normalizeCheckInRequest(c, i));
         } else {
-          data = await getPendingCheckIns();
+          data = asArray(await getPendingCheckIns()).map((c: any, i: number) => normalizeCheckInRequest(c, i));
         }
-        
+
         // If a specific reservation is selected, filter for it
         if (selectedReservationId) {
           data = data.filter(checkIn => checkIn.reservationId === selectedReservationId);
         }
-        
+
         // Load check-in step status for each reservation
         const checkInsWithStatus = await Promise.all(
           data.map(async (checkIn) => {
-            const status = await getCheckInStatus(checkIn.reservationId);
+            const statusRaw = await getCheckInStatus(checkIn.reservationId);
+            const status = statusRaw && typeof statusRaw === 'object' ? normalizeCheckInStep(statusRaw) : null;
             if (status) {
               // If identity not yet verified, check if the guest profile
               // already has an ID document on file — if so, auto-recognize
@@ -219,14 +328,16 @@ const CheckIn = () => {
           .eq('status', 'Confirmed');
         if (resError) throw resError;
 
-        setGroupBookings(groups || []);
-        setGroupReservations(groupRes || []);
+        const groupResRows = asArray(groupRes).map(normalizeGroupReservation);
+        setGroupBookings(asArray(groups).map(normalizeGroupBooking));
+        setGroupReservations(groupResRows);
 
         // Load check-in step status for each group member (same as individual check-ins)
         const stepsMap: Record<string, CheckInStep> = {};
         await Promise.all(
-          (groupRes || []).map(async (res: any) => {
-            const status = await getCheckInStatus(res.id);
+          groupResRows.map(async (res: any) => {
+            const statusRaw = await getCheckInStatus(res.id);
+            const status = statusRaw && typeof statusRaw === 'object' ? normalizeCheckInStep(statusRaw) : null;
             if (status) {
               // Auto-recognize ID from guest profile — mark identity verified if ID on file
               let autoVerified = status.identityVerified;
@@ -444,43 +555,47 @@ const CheckIn = () => {
         .select('id, room_number, status, room_type')
         .in('status', ['Confirmed', 'CheckedIn']);
 
+      const freshRoomRows = asArray(freshRooms);
+      const activeResRows = asArray(activeRes);
+
       const occupiedRooms = new Set(
-        (activeRes || []).filter((r: any) => r.room_number).map((r: any) => r.room_number)
+        activeResRows.map((r: any) => asText(r?.room_number)).filter((n: string) => n !== '')
       );
       const assignedInThisBatch = new Set<string>();
       let successCount = 0;
       const errors: string[] = [];
 
       for (const res of groupRes) {
-        let roomNumber = res.room_number;
+        let roomNumber = asText(res?.room_number);
+        const resGuestName = asText(res?.guest_name) || 'Guest';
 
         if (!roomNumber || roomNumber === 'Unassigned') {
-          const matchType = res.room_type;
-          const candidates = (freshRooms || []).filter((r: any) =>
-            r.type === matchType &&
-            r.status !== 'Out of Order' &&
-            !occupiedRooms.has(r.number) &&
-            !assignedInThisBatch.has(r.number)
+          const matchType = asText(res?.room_type);
+          const candidates = freshRoomRows.filter((r: any) =>
+            asText(r?.type) === matchType &&
+            asText(r?.status) !== 'Out of Order' &&
+            !occupiedRooms.has(asText(r?.number)) &&
+            !assignedInThisBatch.has(asText(r?.number))
           );
 
-          const best = candidates.find((r: any) => r.status === 'Vacant Clean') || candidates[0];
+          const best = candidates.find((r: any) => asText(r?.status) === 'Vacant Clean') || candidates[0];
           if (best) {
-            roomNumber = best.number;
+            roomNumber = asText(best?.number);
             assignedInThisBatch.add(roomNumber);
             occupiedRooms.add(roomNumber);
           }
         }
 
         if (!roomNumber || roomNumber === 'Unassigned') {
-          errors.push(`${res.guest_name}: no available room`);
+          errors.push(`${resGuestName}: no available room`);
           continue;
         }
 
-        const result = await completeCheckIn(res.id, roomNumber, policy);
+        const result = await completeCheckIn(asText(res?.id), roomNumber, policy);
         if (result.success) {
           successCount++;
         } else {
-          errors.push(`${res.guest_name}: check-in API failed`);
+          errors.push(`${resGuestName}: check-in API failed`);
         }
       }
 
@@ -576,8 +691,8 @@ const CheckIn = () => {
     for (const res of groupRes) {
       const steps = groupMemberSteps[res.id];
       if (steps && !steps.paymentAuthorized) {
-        const balance = (res.total_amount || 0) - (res.deposit_amount || 0);
-        await handleGroupMemberProcessPayment(res.id, balance);
+        const balance = num(res?.total_amount) - num(res?.deposit_amount);
+        await handleGroupMemberProcessPayment(asText(res?.id), balance);
       }
     }
   };
@@ -714,13 +829,13 @@ const CheckIn = () => {
       if (reservation?.guest_id) {
         const idCardData = await getGuestIdCard(reservation.guest_id);
         if (isIdOnFile(idCardData)) {
-          setDocType(idCardData.type || 'Passport');
-          setDocNumber(idCardData.number || '');
-          setExpiryDate(idCardData.expiryDate || '');
-          setIssueDate(idCardData.issueDate || '');
-          setIssuingCountry(idCardData.issuingCountry || '');
-          setFrontPreview(idCardData.frontImageUrl || null);
-          setBackPreview(idCardData.backImageUrl || null);
+          setDocType(asText(idCardData.type) || 'Passport');
+          setDocNumber(asText(idCardData.number));
+          setExpiryDate(asText(idCardData.expiryDate ?? idCardData.expiry_date));
+          setIssueDate(asText(idCardData.issueDate ?? idCardData.issue_date));
+          setIssuingCountry(asText(idCardData.issuingCountry ?? idCardData.issuing_country));
+          setFrontPreview(asText(idCardData.frontImageUrl ?? idCardData.front_image_url) || null);
+          setBackPreview(asText(idCardData.backImageUrl ?? idCardData.back_image_url) || null);
           // Recognize that an ID is already on file in the guest profile
           setExistingIdOnFile(true);
 
@@ -1067,13 +1182,13 @@ const CheckIn = () => {
                             <div>
                               <div className="text-xs text-gray-500 dark:text-gray-400">Check-In / Check-Out</div>
                               <div className="font-medium text-gray-900 dark:text-white">
-                                {groupRes[0]?.check_in_date ? new Date(groupRes[0].check_in_date).toLocaleDateString() : 'N/A'} → {groupRes[0]?.check_out_date ? new Date(groupRes[0].check_out_date).toLocaleDateString() : 'N/A'}
+                                {fmtDate(groupRes[0]?.check_in_date)} → {fmtDate(groupRes[0]?.check_out_date)}
                               </div>
                             </div>
                             <div>
                               <div className="text-xs text-gray-500 dark:text-gray-400">Total Amount</div>
                               <div className="font-medium text-gray-900 dark:text-white">
-                                ${groupRes.reduce((sum: number, r: any) => sum + (r.total_amount || 0), 0).toFixed(2)}
+                                ${groupRes.reduce((sum: number, r: any) => sum + num(r?.total_amount), 0).toFixed(2)}
                               </div>
                             </div>
                           </div>
@@ -1224,8 +1339,8 @@ const CheckIn = () => {
                             paymentAuthorized: false,
                             keyEncoded: false,
                           };
-                          const balance = (res.total_amount || 0) - (res.deposit_amount || 0);
-                          const roomNumber = res.room_number || 'Unassigned';
+                          const balance = num(res?.total_amount) - num(res?.deposit_amount);
+                          const roomNumber = asText(res?.room_number) || 'Unassigned';
                           const allRequiredDone = steps.identityVerified && steps.registrationSigned && steps.keyEncoded;
 
                           return (
@@ -1426,8 +1541,8 @@ const CheckIn = () => {
                   <div className="flex-1">
                     <div className="flex items-center gap-3 mb-2">
                       <h3 className="text-xl font-bold text-gray-900 dark:text-white">{checkIn.guestName}</h3>
-                      <span className={`px-3 py-1 text-sm font-medium rounded-full ${statusColors[checkIn.status]}`}>
-                        {checkIn.status.replace('-', ' ')}
+                      <span className={`px-3 py-1 text-sm font-medium rounded-full ${statusColors[checkIn.status] || statusColors.pending}`}>
+                        {asText(checkIn.status).replace('-', ' ')}
                       </span>
                     </div>
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">

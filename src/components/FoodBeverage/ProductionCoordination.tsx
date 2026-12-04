@@ -139,6 +139,204 @@ const PREP_TONE: Record<PrepItem['status'], 'warning' | 'info' | 'success'> = {
   Ready: 'success',
 };
 
+// ── API response normalization helpers ──────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'stations', 'tickets', 'plans', 'prep_items', 'prepItems', 'batches', 'messages', 'outlets', 'sub_recipes', 'subRecipes', 'recipes', 'history', 'production_history']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const coerceEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const t = toText(v);
+  return (allowed as readonly string[]).includes(t) ? (t as T) : fallback;
+};
+
+const STATION_STATUSES = ['Online', 'Offline', 'Maintenance'] as const;
+const TICKET_STATUSES = ['Queued', 'In Progress', 'Ready', 'Served'] as const;
+const PLAN_STATUSES = ['Planned', 'In Progress', 'Completed'] as const;
+const MEAL_PERIODS = ['Breakfast', 'Lunch', 'Dinner', 'All Day'] as const;
+const PREP_STATUSES = ['Pending', 'In Progress', 'Ready'] as const;
+const BATCH_TYPES = ['Soup', 'Sauce', 'Stock', 'Dough', 'Marinade', 'Dessert Base'] as const;
+const BATCH_STATUSES = ['Scheduled', 'Cooking', 'Ready', 'Used'] as const;
+const MSG_PRIORITIES = ['Info', 'Urgent'] as const;
+
+const normalizeKdsStation = (s: any, i: number): KdsStation => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `station-${i}`,
+    name: toText(o.name),
+    outlet_id: toText(o.outlet_id),
+    outlet_name: toText(o.outlet_name),
+    status: coerceEnum(o.status, STATION_STATUSES, 'Offline'),
+    open_tickets: num(o.open_tickets),
+    avg_ticket_time: toText(o.avg_ticket_time),
+    load: num(o.load),
+  } as KdsStation;
+};
+
+const normalizeKdsTicket = (t: any, i: number): KdsTicket => {
+  const o = asObject(t);
+  return {
+    ...o,
+    id: toText(o.id) || `ticket-${i}`,
+    order_id: toText(o.order_id),
+    outlet_id: toText(o.outlet_id),
+    outlet_name: toText(o.outlet_name),
+    station_id: toText(o.station_id),
+    items: num(o.items),
+    status: coerceEnum(o.status, TICKET_STATUSES, 'Queued'),
+    age: toText(o.age),
+  } as KdsTicket;
+};
+
+const normalizeProductionPlan = (p: any, i: number): ProductionPlan => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `plan-${i}`,
+    outlet_id: toText(o.outlet_id),
+    outlet_name: toText(o.outlet_name),
+    plan_date: toText(o.plan_date),
+    meal_period: coerceEnum(o.meal_period, MEAL_PERIODS, 'All Day'),
+    forecast_covers: num(o.forecast_covers),
+    status: coerceEnum(o.status, PLAN_STATUSES, 'Planned'),
+    prep_count: num(o.prep_count),
+  } as ProductionPlan;
+};
+
+const normalizePrepItem = (p: any, i: number): PrepItem => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `prep-${i}`,
+    name: toText(o.name),
+    outlet_id: toText(o.outlet_id),
+    outlet_name: toText(o.outlet_name),
+    station: toText(o.station),
+    qty: num(o.qty),
+    unit: toText(o.unit),
+    assignee: toText(o.assignee),
+    due_by: toText(o.due_by),
+    status: coerceEnum(o.status, PREP_STATUSES, 'Pending'),
+    plan_id: nullableText(o.plan_id),
+    plan_name: nullableText(o.plan_name),
+    batch_id: nullableText(o.batch_id),
+    batch_name: nullableText(o.batch_name),
+  } as PrepItem;
+};
+
+const normalizeBatch = (b: any, i: number): Batch => {
+  const o = asObject(b);
+  return {
+    ...o,
+    id: toText(o.id) || `batch-${i}`,
+    name: toText(o.name),
+    outlet_id: toText(o.outlet_id),
+    outlet_name: toText(o.outlet_name),
+    batch_type: coerceEnum(o.batch_type, BATCH_TYPES, 'Soup'),
+    yield_qty: num(o.yield_qty),
+    yield_unit: toText(o.yield_unit),
+    prepared_by: toText(o.prepared_by),
+    status: coerceEnum(o.status, BATCH_STATUSES, 'Scheduled'),
+    prep_count: num(o.prep_count),
+  } as Batch;
+};
+
+const normalizeKitchenMessage = (m: any, i: number): KitchenMessage => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `msg-${i}`,
+    from_station: toText(o.from_station),
+    to_station: toText(o.to_station),
+    message: toText(o.message),
+    priority: coerceEnum(o.priority, MSG_PRIORITIES, 'Info'),
+    message_time: toText(o.message_time),
+  } as KitchenMessage;
+};
+
+const normalizeOutletRef = (o: any, i: number) => {
+  const r = asObject(o);
+  return { id: toText(r.id) || `outlet-${i}`, name: toText(r.name) };
+};
+
+const normalizeRecipeLine = (l: any) => {
+  const o = asObject(l);
+  return {
+    ...o,
+    type: toText(o.type),
+    ingredient_name: toText(o.ingredient_name),
+    sub_recipe_name: toText(o.sub_recipe_name),
+    quantity_per_batch: num(o.quantity_per_batch),
+    quantity_per_portion: num(o.quantity_per_portion),
+    unit: toText(o.unit),
+  };
+};
+
+const normalizeRecipeOrSub = (x: any) => {
+  const o = asObject(x);
+  return {
+    ...o,
+    id: toText(o.id),
+    name: toText(o.name),
+    category: toText(o.category),
+    yield_qty: num(o.yield_qty),
+    yield_unit: toText(o.yield_unit),
+    portions: num(o.portions),
+    yield: toText(o.yield),
+    shelf_life_hours: o.shelf_life_hours == null ? null : num(o.shelf_life_hours),
+    unit_cost: num(o.unit_cost),
+    current_stock: num(o.current_stock),
+    inventory_item_id: nullableText(o.inventory_item_id),
+    lines: asArray(o.lines).map(normalizeRecipeLine),
+    used_by: asArray(o.used_by).map(u => asObject(u)),
+  };
+};
+
+const normalizeHistoryRow = (h: any, i: number) => {
+  const o = asObject(h);
+  const itemRaw = o.item;
+  const outletRaw = o.to_outlet;
+  return {
+    ...o,
+    id: toText(o.id) || `hist-${i}`,
+    transaction_date: toText(o.transaction_date),
+    quantity: num(o.quantity),
+    unit_cost: num(o.unit_cost),
+    total_cost: num(o.total_cost),
+    item_id: nullableText(o.item_id),
+    performed_by: nullableText(o.performed_by),
+    reason: nullableText(o.reason),
+    item: Array.isArray(itemRaw) ? asObject(itemRaw[0]) : asObject(itemRaw),
+    to_outlet: Array.isArray(outletRaw) ? asObject(outletRaw[0]) : asObject(outletRaw),
+  };
+};
+
+const fmtDateTime = (v: any): string => {
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? toText(v) : d.toLocaleString();
+};
+
 export default function ProductionCoordination() {
   const { addNotification } = useERP();
   const [subTab, setSubTab] = useState<SubTab>('kds');
@@ -189,28 +387,23 @@ export default function ProductionCoordination() {
       ]);
       const toArray = async (res: Response) => {
         if (!res.ok || !res.headers.get('content-type')?.includes('json')) return [];
-        const data = await res.json();
-        return Array.isArray(data) ? data : [];
+        const data = await res.json().catch(() => null);
+        return asArray(data);
       };
-      const withLines = (arr: any[]) => arr.map(x => ({
-        ...x,
-        lines: Array.isArray(x?.lines) ? x.lines : [],
-        used_by: Array.isArray(x?.used_by) ? x.used_by : [],
-      }));
       const [stationsData, ticketsData, plansData, prepData, batchesData, messagesData, outletsData, subRecipesData, recipesData, historyData] = await Promise.all([
         toArray(stationsRes), toArray(ticketsRes), toArray(plansRes), toArray(prepRes), toArray(batchesRes),
         toArray(messagesRes), toArray(outletsRes), toArray(subRecipesRes), toArray(recipesRes), toArray(historyRes),
       ]);
-      setStations(stationsData);
-      setTickets(ticketsData);
-      setProductionPlans(plansData);
-      setPrepItems(prepData);
-      setBatches(batchesData);
-      setMessages(messagesData);
-      setOutlets(outletsData.map((x: any) => ({ id: x?.id, name: x?.name })));
-      setSubRecipes(withLines(subRecipesData));
-      setRecipes(withLines(recipesData));
-      setProductionHistory(historyData);
+      setStations(stationsData.map(normalizeKdsStation));
+      setTickets(ticketsData.map(normalizeKdsTicket));
+      setProductionPlans(plansData.map(normalizeProductionPlan));
+      setPrepItems(prepData.map(normalizePrepItem));
+      setBatches(batchesData.map(normalizeBatch));
+      setMessages(messagesData.map(normalizeKitchenMessage));
+      setOutlets(outletsData.map(normalizeOutletRef));
+      setSubRecipes(subRecipesData.map(normalizeRecipeOrSub));
+      setRecipes(recipesData.map(normalizeRecipeOrSub));
+      setProductionHistory(historyData.map(normalizeHistoryRow));
     } catch (err) {
       console.error('Failed to fetch production coordination data:', err);
       addNotification('Failed to load production coordination data', 'warning', 'F&B');
@@ -438,8 +631,9 @@ export default function ProductionCoordination() {
         throw new Error(err.error || 'Failed to produce batch');
       }
       const result = await res.json();
-      const unmatched = result.unmatched_ingredients?.length > 0
-        ? ` (${result.unmatched_ingredients.length} unmatched)`
+      const unmatchedList = asArray(result?.unmatched_ingredients);
+      const unmatched = unmatchedList.length > 0
+        ? ` (${unmatchedList.length} unmatched)`
         : '';
       if (batchMode === 'sub-recipe') {
         addNotification(
@@ -448,7 +642,7 @@ export default function ProductionCoordination() {
         );
       } else {
         addNotification(
-          `Recipe batch produced: ${result.batch_count}× ${result.recipe_name}. Stock: ${result.finished_product_stock_after}. Cost: $${result.total_raw_cost.toFixed(2)}${unmatched}`,
+          `Recipe batch produced: ${result.batch_count}× ${result.recipe_name}. Stock: ${result.finished_product_stock_after}. Cost: $${num(result.total_raw_cost).toFixed(2)}${unmatched}`,
           'success', 'F&B'
         );
       }
@@ -566,7 +760,7 @@ export default function ProductionCoordination() {
                   <Monitor className="w-5 h-5 text-[var(--color-accent-operations)]" />
                   <h3 className="font-semibold text-gray-900 dark:text-white">{s.name}</h3>
                 </div>
-                <Badge tone={STATION_TONE[s.status]}>{s.status}</Badge>
+                <Badge tone={STATION_TONE[s.status] || 'neutral'}>{s.status}</Badge>
               </div>
               <p className="text-xs text-slate-500 mb-3">{s.outlet_name || s.outlet_id}</p>
               <div className="grid grid-cols-2 gap-3 text-sm mb-3">
@@ -620,7 +814,7 @@ export default function ProductionCoordination() {
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{station?.name || (t.station_id || '').substring(0, 8)}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{t.items}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{t.age}</td>
-                    <td className="px-6 py-3"><Badge tone={TICKET_TONE[t.status]}>{t.status}</Badge></td>
+                    <td className="px-6 py-3"><Badge tone={TICKET_TONE[t.status] || 'neutral'}>{t.status}</Badge></td>
                     <td className="px-6 py-3 text-right">
                       <div className="inline-flex gap-2">
                         {t.status !== 'Served' && (
@@ -674,7 +868,7 @@ export default function ProductionCoordination() {
                         {p.prep_count || 0} {p.prep_count === 1 ? 'item' : 'items'}
                       </button>
                     </td>
-                    <td className="px-6 py-3"><Badge tone={PLAN_TONE[p.status]}>{p.status}</Badge></td>
+                    <td className="px-6 py-3"><Badge tone={PLAN_TONE[p.status] || 'neutral'}>{p.status}</Badge></td>
                     <td className="px-6 py-3 text-right">
                       <div className="inline-flex gap-2">
                         <button onClick={() => viewPrepForPlan(p.id)} className="px-2 py-1 text-xs rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-600" title="View prep items">View Prep</button>
@@ -732,7 +926,7 @@ export default function ProductionCoordination() {
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{p.due_by}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400 text-xs">{p.plan_name || <span className="text-slate-400">—</span>}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400 text-xs">{p.batch_name || <span className="text-slate-400">—</span>}</td>
-                    <td className="px-6 py-3"><Badge tone={PREP_TONE[p.status]}>{p.status}</Badge></td>
+                    <td className="px-6 py-3"><Badge tone={PREP_TONE[p.status] || 'neutral'}>{p.status}</Badge></td>
                     <td className="px-6 py-3 text-right">
                       <div className="inline-flex gap-2">
                         {p.status !== 'Ready' && (
@@ -856,7 +1050,7 @@ export default function ProductionCoordination() {
                                           <tbody className="divide-y divide-gray-100 dark:divide-slate-700">
                                             {itemHistory.slice(0, 10).map((h: any) => (
                                               <tr key={h.id}>
-                                                <td className="px-3 py-2 text-slate-600 dark:text-slate-400">{new Date(h.transaction_date).toLocaleString()}</td>
+                                                <td className="px-3 py-2 text-slate-600 dark:text-slate-400">{fmtDateTime(h.transaction_date)}</td>
                                                 <td className="px-3 py-2 text-slate-700 dark:text-slate-300 font-medium">{h.quantity} {sr.yield_unit}</td>
                                                 <td className="px-3 py-2 text-slate-600 dark:text-slate-400">${Number(h.unit_cost || 0).toFixed(2)}</td>
                                                 <td className="px-3 py-2 text-slate-600 dark:text-slate-400">${Number(h.total_cost || 0).toFixed(2)}</td>
@@ -978,7 +1172,7 @@ export default function ProductionCoordination() {
                                           <tbody className="divide-y divide-gray-100 dark:divide-slate-700">
                                             {itemHistory.slice(0, 10).map((h: any) => (
                                               <tr key={h.id}>
-                                                <td className="px-3 py-2 text-slate-600 dark:text-slate-400">{new Date(h.transaction_date).toLocaleString()}</td>
+                                                <td className="px-3 py-2 text-slate-600 dark:text-slate-400">{fmtDateTime(h.transaction_date)}</td>
                                                 <td className="px-3 py-2 text-slate-700 dark:text-slate-300 font-medium">{h.quantity} pcs</td>
                                                 <td className="px-3 py-2 text-slate-600 dark:text-slate-400">${Number(h.unit_cost || 0).toFixed(2)}</td>
                                                 <td className="px-3 py-2 text-slate-600 dark:text-slate-400">${Number(h.total_cost || 0).toFixed(2)}</td>
@@ -1029,7 +1223,7 @@ export default function ProductionCoordination() {
                       const outlet = Array.isArray(h.to_outlet) ? h.to_outlet[0] : h.to_outlet;
                       return (
                         <tr key={h.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
-                          <td className="px-4 py-3 text-slate-600 dark:text-slate-400 text-xs">{new Date(h.transaction_date).toLocaleString()}</td>
+                          <td className="px-4 py-3 text-slate-600 dark:text-slate-400 text-xs">{fmtDateTime(h.transaction_date)}</td>
                           <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">
                             <div className="flex items-center gap-2">
                               <ChefHat className="w-4 h-4 text-[var(--color-accent-operations)]" />

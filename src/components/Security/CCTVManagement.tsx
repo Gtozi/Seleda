@@ -60,6 +60,64 @@ const EVENT_DOT: Record<SecCctvEventType, string> = {
   Note: 'bg-slate-400',
 };
 
+// ── Response hardening helpers ────────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'cameras', 'events', 'incidents', 'alerts', 'visitors', 'patrols', 'keys', 'evidence', 'investigations', 'risks', 'reports', 'staff', 'shifts', 'cases', 'messages', 'requests', 'timeline', 'logs']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null ? null : typeof v === 'object' ? null : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const normalizeCamera = (row: any, i: number): SecCamera => {
+  const o = asObject(row);
+  const status = toText(o.status);
+  const health = toText(o.health);
+  return {
+    ...o,
+    id: toText(o.id) || `camera-${i}`,
+    name: toText(o.name),
+    location: toText(o.location),
+    status: (CAMERA_STATUSES as readonly string[]).includes(status) ? (status as SecCameraStatus) : 'Offline',
+    health: (HEALTHS as readonly string[]).includes(health) ? (health as SecCameraHealth) : 'Fair',
+    recording: o.recording === true || o.recording === 'true' || o.recording === 1,
+    ip_address: nullableText(o.ip_address ?? o.ipAddress),
+    model: nullableText(o.model),
+    resolution: toText(o.resolution) || '1080p',
+    retention_days: num(o.retention_days ?? o.retentionDays, 30),
+    last_motion_at: nullableText(o.last_motion_at ?? o.lastMotionAt),
+  } as SecCamera;
+};
+
+const normalizeCameraDetail = (raw: any): SecCameraDetail | null => {
+  const o = asObject(raw);
+  const cam = o.camera ?? o;
+  if (!cam || typeof cam !== 'object') return null;
+  return {
+    ...o,
+    camera: normalizeCamera(cam, 0),
+    events: asArray(o.events).map((e: any, i: number) => {
+      const ev = asObject(e);
+      return { ...ev, id: toText(ev.id) || `evt-${i}`, event_type: toText(ev.event_type ?? ev.eventType), detail: nullableText(ev.detail), actor: nullableText(ev.actor), created_at: toText(ev.created_at) };
+    }),
+  } as SecCameraDetail;
+};
+
 // ── UI helpers ───────────────────────────────────────────────────────────
 
 const inputClass =
@@ -157,7 +215,7 @@ const CCTVManagement: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setCameras(await fetchSecCameras(currentPropertyId));
+      setCameras(asArray(await fetchSecCameras(currentPropertyId)).map((r, i) => normalizeCamera(r, i)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load cameras');
     } finally {
@@ -168,7 +226,8 @@ const CCTVManagement: React.FC = () => {
   const loadDetail = useCallback(async (id: string) => {
     setDetailLoading(true);
     try {
-      setDetail(await fetchSecCamera(id));
+      const detail = normalizeCameraDetail(await fetchSecCamera(id));
+      if (detail) setDetail(detail);
     } catch (e: any) {
       addNotification(e?.message || 'Failed to load camera detail', 'warning', 'Security');
     } finally {
@@ -204,15 +263,15 @@ const CCTVManagement: React.FC = () => {
       const matchesStatus = filterStatus === 'all' || c.status === filterStatus;
       const matchesLocation = filterLocation === 'all' || c.location === filterLocation;
       const matchesSearch = !q ||
-        c.id.toLowerCase().includes(q) ||
-        c.name.toLowerCase().includes(q) ||
-        (c.ip_address?.includes(q) ?? false) ||
-        (c.model?.toLowerCase().includes(q) ?? false);
+        toText(c.id).toLowerCase().includes(q) ||
+        toText(c.name).toLowerCase().includes(q) ||
+        toText(c.ip_address).toLowerCase().includes(q) ||
+        toText(c.model).toLowerCase().includes(q);
       return matchesStatus && matchesLocation && matchesSearch;
     });
   }, [cameras, filterStatus, filterLocation, search]);
 
-  const locationsInUse = useMemo(() => [...new Set(cameras.map(c => c.location))], [cameras]);
+  const locationsInUse = useMemo(() => [...new Set(cameras.map(c => toText(c.location)).filter(Boolean))], [cameras]);
 
   // ── Mutations ──────────────────────────────────────────────────────────
 
@@ -225,26 +284,26 @@ const CCTVManagement: React.FC = () => {
   const openEdit = (c: SecCamera) => {
     setEditing(c);
     setForm({
-      name: c.name,
-      location: c.location,
-      ipAddress: c.ip_address || '',
-      model: c.model || '',
-      resolution: c.resolution,
-      retentionDays: c.retention_days,
-      health: c.health,
+      name: toText(c.name),
+      location: toText(c.location) || 'Main Building',
+      ipAddress: toText(c.ip_address),
+      model: toText(c.model),
+      resolution: toText(c.resolution) || '1080p',
+      retentionDays: num(c.retention_days, 30),
+      health: (HEALTHS as readonly string[]).includes(toText(c.health)) ? c.health : 'Fair',
     });
     setShowForm(true);
   };
 
   const saveCamera = async () => {
-    if (!form.name.trim()) {
+    if (!toText(form.name).trim()) {
       addNotification('Camera name is required', 'warning', 'Security');
       return;
     }
     setSubmitting(true);
     try {
       const payload = {
-        name: form.name.trim(),
+        name: toText(form.name).trim(),
         location: form.location,
         ipAddress: form.ipAddress || null,
         model: form.model || null,
@@ -254,13 +313,19 @@ const CCTVManagement: React.FC = () => {
       };
       if (editing) {
         const res = await updateSecCamera(editing.id, payload);
-        setCameras(prev => prev.map(c => (c.id === editing.id ? res.camera : c)));
-        if (detail?.camera.id === editing.id) loadDetail(editing.id);
+        const updated = res?.camera ? normalizeCamera(res.camera, 0) : null;
+        if (updated) {
+          setCameras(prev => (Array.isArray(prev) ? prev.map(c => (c.id === editing.id ? updated : c)) : prev));
+          if (detail?.camera.id === editing.id) loadDetail(editing.id);
+        }
         addNotification(`Camera ${editing.id} updated`, 'task', 'Security');
       } else {
-        const created = await createSecCamera({ propertyId: currentPropertyId, ...payload });
-        setCameras(prev => [created, ...prev]);
-        addNotification(`Camera ${created.name} added (${created.id})`, 'task', 'Security');
+        const createdRaw = await createSecCamera({ propertyId: currentPropertyId, ...payload });
+        const created = createdRaw ? normalizeCamera(createdRaw, 0) : null;
+        if (created) {
+          setCameras(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
+          addNotification(`Camera ${created.name} added (${created.id})`, 'task', 'Security');
+        }
       }
       setShowForm(false);
       setEditing(null);
@@ -276,7 +341,8 @@ const CCTVManagement: React.FC = () => {
     setActingOn(c.id);
     try {
       const res = await updateSecCamera(c.id, patch);
-      setCameras(prev => prev.map(x => (x.id === c.id ? res.camera : x)));
+      const updated = res?.camera ? normalizeCamera(res.camera, 0) : null;
+      if (updated) setCameras(prev => (Array.isArray(prev) ? prev.map(x => (x.id === c.id ? updated : x)) : prev));
       if (detail?.camera.id === c.id) loadDetail(c.id);
       addNotification(toast || `Camera ${c.id} updated`, 'task', 'Security');
     } catch (e: any) {
@@ -392,22 +458,22 @@ const CCTVManagement: React.FC = () => {
                   <Camera className="w-4 h-4 text-[var(--color-accent-operations)]" />
                 </div>
                 <div className="min-w-0">
-                  <button onClick={() => openDetail(c)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{c.name}</button>
-                  <div className="text-[10px] text-slate-400 font-mono">{c.id}{c.ip_address ? ` · ${c.ip_address}` : ''}</div>
+                  <button onClick={() => openDetail(c)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{toText(c.name) || '—'}</button>
+                  <div className="text-[10px] text-slate-400 font-mono">{toText(c.id)}{c.ip_address ? ` · ${toText(c.ip_address)}` : ''}</div>
                 </div>
               </div>,
-              <span className="flex items-center gap-1"><MapPin size={11} className="text-slate-400" />{c.location}</span>,
+              <span className="flex items-center gap-1"><MapPin size={11} className="text-slate-400" />{toText(c.location) || '—'}</span>,
               <select
                 value={c.status}
-                onChange={e => patchCamera(c, { status: e.target.value as SecCameraStatus }, `${c.name} → ${e.target.value}`)}
+                onChange={e => patchCamera(c, { status: e.target.value as SecCameraStatus }, `${toText(c.name)} → ${e.target.value}`)}
                 disabled={actingOn === c.id}
                 className={inlineStatusSelect}
               >
                 {CAMERA_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
               </select>,
-              <Badge tone={HEALTH_TONE[c.health]}>{c.health}</Badge>,
+              <Badge tone={HEALTH_TONE[c.health] || 'neutral'}>{c.health}</Badge>,
               <button
-                onClick={() => patchCamera(c, { recording: !c.recording }, `${c.name} recording ${c.recording ? 'stopped' : 'started'}`)}
+                onClick={() => patchCamera(c, { recording: !c.recording }, `${toText(c.name)} recording ${c.recording ? 'stopped' : 'started'}`)}
                 disabled={actingOn === c.id}
                 className="flex items-center gap-1.5 text-xs font-semibold"
                 title={c.recording ? 'Stop recording' : 'Start recording'}
@@ -482,8 +548,8 @@ const CCTVManagement: React.FC = () => {
       <ModalSystem
         isOpen={!!detail || detailLoading}
         onClose={() => setDetail(null)}
-        title={detail ? `Camera ${detail.camera.id}` : 'Camera Detail'}
-        subtitle={detail ? `${detail.camera.name} · ${detail.camera.location}` : ''}
+        title={detail ? `Camera ${toText(detail.camera?.id)}` : 'Camera Detail'}
+        subtitle={detail ? `${toText(detail.camera?.name)} · ${toText(detail.camera?.location)}` : ''}
         variant="info"
         size="lg"
         showFooter={false}
@@ -494,8 +560,8 @@ const CCTVManagement: React.FC = () => {
             <div className="rounded-xl bg-slate-900 aspect-video flex items-center justify-center relative overflow-hidden">
               <div className="text-center">
                 <Monitor className="w-10 h-10 text-slate-600 mx-auto mb-2" />
-                <p className="text-slate-400 text-sm font-medium">{detail.camera.name}</p>
-                <p className="text-slate-500 text-xs">{detail.camera.ip_address || 'No IP configured'} · {detail.camera.resolution}</p>
+                <p className="text-slate-400 text-sm font-medium">{toText(detail.camera.name)}</p>
+                <p className="text-slate-500 text-xs">{toText(detail.camera.ip_address) || 'No IP configured'} · {toText(detail.camera.resolution)}</p>
               </div>
               {detail.camera.recording && (
                 <div className="absolute top-3 right-3 flex items-center gap-1.5 px-2 py-1 rounded bg-red-600/90 text-white text-[10px] font-bold">
@@ -503,26 +569,26 @@ const CCTVManagement: React.FC = () => {
                 </div>
               )}
               <div className="absolute top-3 left-3 px-2 py-1 rounded bg-slate-800/90 text-[10px] font-bold">
-                <Badge tone={STATUS_TONE[detail.camera.status]}>{detail.camera.status}</Badge>
+                <Badge tone={STATUS_TONE[detail.camera.status] || 'neutral'}>{detail.camera.status}</Badge>
               </div>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Status</p>
-                <Badge tone={STATUS_TONE[detail.camera.status]}>{detail.camera.status}</Badge>
+                <Badge tone={STATUS_TONE[detail.camera.status] || 'neutral'}>{detail.camera.status}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Health</p>
-                <Badge tone={HEALTH_TONE[detail.camera.health]}>{detail.camera.health}</Badge>
+                <Badge tone={HEALTH_TONE[detail.camera.health] || 'neutral'}>{detail.camera.health}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Model</p>
-                <p className="font-medium text-slate-900 dark:text-white">{detail.camera.model || '—'}</p>
+                <p className="font-medium text-slate-900 dark:text-white">{toText(detail.camera.model) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Retention</p>
-                <p className="font-medium text-slate-900 dark:text-white flex items-center gap-1"><HardDrive size={11} />{detail.camera.retention_days} days</p>
+                <p className="font-medium text-slate-900 dark:text-white flex items-center gap-1"><HardDrive size={11} />{num(detail.camera.retention_days, 30)} days</p>
               </div>
               <div className="col-span-2">
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Last Motion</p>
@@ -575,10 +641,10 @@ const CCTVManagement: React.FC = () => {
                       {idx < detail.events.length - 1 && <div className="w-0.5 flex-1 bg-slate-200 dark:bg-slate-700" />}
                     </div>
                     <div className="pb-3 min-w-0">
-                      <p className="text-sm font-medium text-slate-900 dark:text-white">{ev.event_type}</p>
-                      {ev.detail && <p className="text-xs text-slate-500">{ev.detail}</p>}
+                      <p className="text-sm font-medium text-slate-900 dark:text-white">{toText(ev.event_type)}</p>
+                      {toText(ev.detail) && <p className="text-xs text-slate-500">{toText(ev.detail)}</p>}
                       <p className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1">
-                        <Clock size={10} />{fmtDateTime(ev.created_at)}{ev.actor ? ` · ${ev.actor}` : ''}
+                        <Clock size={10} />{fmtDateTime(ev.created_at)}{ev.actor ? ` · ${toText(ev.actor)}` : ''}
                       </p>
                     </div>
                   </div>
@@ -596,7 +662,7 @@ const CCTVManagement: React.FC = () => {
         onClose={() => setDeleteTarget(null)}
         onConfirm={removeCamera}
         title="Remove Camera"
-        subtitle={deleteTarget ? `Permanently remove camera ${deleteTarget.id} (${deleteTarget.name}) and its event log?` : ''}
+        subtitle={deleteTarget ? `Permanently remove camera ${toText(deleteTarget.id)} (${toText(deleteTarget.name)}) and its event log?` : ''}
         variant="confirm"
         loading={actingOn === deleteTarget?.id}
         confirmLabel="Remove"

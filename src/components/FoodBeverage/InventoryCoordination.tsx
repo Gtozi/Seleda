@@ -56,6 +56,49 @@ import {
   type UinvStockBalance,
 } from '../../services/inventoryService';
 
+// ── Response-shape hardening helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'balances', 'issues', 'transfers', 'waste', 'ledger', 'menu_items', 'outlets', 'lines']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any, d = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+};
+const date10 = (v: any): string => toText(v).slice(0, 10);
+const WASTE_TYPES: WasteType[] = ['waste', 'spoilage', 'breakage', 'preparation', 'expired', 'overproduction', 'plate', 'complimentary'];
+const normalizeMenuItem = (m: any, i: number): any => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id ?? o.item_id ?? o.menu_item_id) || `mi-${i}`,
+    name: toText(o.name ?? o.item_name ?? o.title) || 'Item',
+    portions: num(o.portions, 1) || 1,
+    recipe_lines: asArray(o.recipe_lines ?? o.recipeLines).map((rl: any) => {
+      const r = asObject(rl);
+      return {
+        ...r,
+        ingredient_id: toText(r.ingredient_id ?? r.item_id ?? r.inventory_item_id),
+        ingredient_name: toText(r.ingredient_name ?? r.item_name ?? r.name) || '—',
+        quantity_per_portion: num(r.quantity_per_portion ?? r.quantity ?? r.qty),
+        unit: toText(r.unit ?? r.unit_of_measure) || 'PCS',
+      };
+    }),
+  };
+};
+const normalizeOutletRow = (o: any, i: number): { id: string; name: string } => {
+  const obj = asObject(o);
+  return { ...obj, id: toText(obj.id) || `outlet-${i}`, name: toText(obj.name) || 'Outlet' };
+};
+
 interface ConsumptionRecord {
   id: string;
   date: string;
@@ -242,127 +285,185 @@ export default function InventoryCoordination() {
       const stockBalances = await fetchStockByDepartment('Food & Beverage', currentPropertyId || undefined).catch(() => [] as UinvStockBalance[]);
 
       // Map unified stock balances to component shape
-      const mappedItems: InventoryItem[] = stockBalances.map((b: UinvStockBalance) => ({
-        id: b.item_id,
-        name: b.item?.item_name || 'Unknown',
-        category: b.item?.category || 'Uncategorized',
-        category_id: b.item?.category || '',
-        item_type: b.item?.item_type || 'non-perishable',
-        type: (b.item?.item_type === 'Spare Part') ? 'non-consumable' : 'consumable',
-        unit_of_measure: b.item?.unit_of_measure || 'PCS',
-        current_quantity: Number(b.on_hand || 0),
-        minimum_stock: Number(b.item?.min_stock || 0),
-        maximum_stock: b.item?.max_stock ? Number(b.item?.max_stock) : null,
-        reorder_point: Number(b.item?.reorder_point || 0),
-        unit_cost: Number(b.unit_cost || 0),
-        location: b.store?.store_name || b.location?.location_name || 'Unassigned',
-        last_updated: b.updated_at ? b.updated_at.slice(0, 10) : '',
-        main_store_stock: Number(b.on_hand || 0),
-      }));
+      const stockArr = asArray(stockBalances);
+      const mappedItems: InventoryItem[] = stockArr.map((b: any, idx: number) => {
+        const bal = asObject(b);
+        const it = asObject(bal.item);
+        const st = asObject(bal.store);
+        const loc = asObject(bal.location);
+        const itemType = toText(it.item_type);
+        return {
+          id: toText(bal.item_id) || toText(it.id) || `item-${idx}`,
+          name: toText(it.item_name) || 'Unknown',
+          category: toText(it.category) || 'Uncategorized',
+          category_id: toText(it.category),
+          item_type: itemType || 'non-perishable',
+          type: (itemType === 'Spare Part') ? 'non-consumable' : 'consumable',
+          unit_of_measure: toText(it.unit_of_measure) || 'PCS',
+          current_quantity: num(bal.on_hand),
+          minimum_stock: num(it.min_stock),
+          maximum_stock: it.max_stock != null ? num(it.max_stock) : null,
+          reorder_point: num(it.reorder_point),
+          unit_cost: num(bal.unit_cost),
+          location: toText(st.store_name) || toText(loc.location_name) || 'Unassigned',
+          last_updated: date10(bal.updated_at),
+          main_store_stock: num(bal.on_hand),
+        } as InventoryItem;
+      });
       setInventoryItems(mappedItems);
 
       // Derive categories from unified items (replaces /api/inventory/categories)
-      const categorySet = new Set(stockBalances.map(b => b.item?.category).filter(Boolean) as string[]);
+      const categorySet = new Set(stockArr.map(b => toText(asObject(b).item?.category)).filter(Boolean));
       setCategories(Array.from(categorySet).map(c => ({ id: c, name: c, code: c, sub_categories: [] })));
 
       // Fetch unified issues (requisitions) for F&B department
       try {
         const issues = await fetchIssues({ propertyId: currentPropertyId || undefined, department: 'Food & Beverage' }).catch(() => []);
-        const mappedReqs: Requisition[] = (issues as any[]).map((iss: any) => ({
-          id: iss.id,
-          requisition_number: iss.issue_number,
-          requested_by: iss.requester || '—',
-          request_date: iss.created_at ? iss.created_at.slice(0, 10) : '',
-          from_location: iss.store?.store_name || 'Main Store',
-          to_location: iss.department || 'Food & Beverage',
-          status: (iss.approval_status?.toLowerCase() === 'pending' ? 'pending'
-            : iss.approval_status?.toLowerCase() === 'approved' ? 'approved'
-            : iss.approval_status?.toLowerCase() === 'rejected' ? 'rejected'
-            : iss.approval_status?.toLowerCase() === 'partially issued' ? 'partially issued'
+        const mappedReqs: Requisition[] = asArray(issues).map((iss: any, idx: number) => {
+          const io = asObject(iss);
+          const issStore = asObject(io.store);
+          const statusText = toText(io.approval_status).toLowerCase();
+          const lines = asArray(io.lines);
+          return {
+          id: toText(io.id) || `req-${idx}`,
+          requisition_number: toText(io.issue_number) || '—',
+          requested_by: toText(io.requester) || '—',
+          request_date: date10(io.created_at),
+          from_location: toText(issStore.store_name) || 'Main Store',
+          to_location: toText(io.department) || 'Food & Beverage',
+          status: (statusText === 'pending' ? 'pending'
+            : statusText === 'approved' ? 'approved'
+            : statusText === 'rejected' ? 'rejected'
+            : statusText === 'partially issued' ? 'partially issued'
             : 'completed') as 'pending' | 'approved' | 'rejected' | 'completed' | 'partially issued',
-          items: (iss.lines || []).map((line: any) => ({
-            id: line.itemId,
-            item_id: line.itemId,
-            item_name: line.itemName || '—',
-            requested_quantity: Number(line.requestedQty || 0),
-            issued_quantity: Number(line.issuedQty || 0),
-            unit: line.unit || 'PCS',
-            unit_cost: Number(line.unitCost || 0),
-            approved_quantity: line.approvedQty != null ? Number(line.approvedQty) : null,
-            reason: iss.purpose || '',
-          })),
-          total_cost: (iss.lines || []).reduce((s: number, l: any) => s + Number(l.issuedQty || l.requestedQty || 0) * Number(l.unitCost || 0), 0),
-        }));
+          items: lines.map((line: any) => {
+            const l = asObject(line);
+            return {
+            id: toText(l.itemId ?? l.item_id ?? l.id),
+            item_id: toText(l.itemId ?? l.item_id ?? l.id),
+            item_name: toText(l.itemName ?? l.item_name ?? l.name) || '—',
+            requested_quantity: num(l.requestedQty ?? l.requested_quantity ?? l.qty),
+            issued_quantity: num(l.issuedQty ?? l.issued_quantity),
+            unit: toText(l.unit) || 'PCS',
+            unit_cost: num(l.unitCost ?? l.unit_cost),
+            approved_quantity: (l.approvedQty ?? l.approved_quantity) != null ? num(l.approvedQty ?? l.approved_quantity) : null,
+            reason: toText(io.purpose),
+            };
+          }),
+          total_cost: lines.reduce((s: number, l: any) => s + num(asObject(l).issuedQty ?? asObject(l).issued_quantity ?? asObject(l).requestedQty ?? asObject(l).requested_quantity) * num(asObject(l).unitCost ?? asObject(l).unit_cost), 0),
+          } as Requisition;
+        });
         setRequisitions(mappedReqs);
       } catch (e) { console.error('Error fetching issues:', e); }
 
       // Fetch unified transfers
       try {
         const transfers = await fetchTransfers({ propertyId: currentPropertyId || undefined }).catch(() => []);
-        const mappedTransfers: TransferRecord[] = (transfers as any[]).flatMap((t: any) =>
-          (t.lines || []).map((line: any) => ({
-            id: t.id,
-            date: t.created_at ? t.created_at.slice(0, 10) : '',
-            from_outlet_id: t.from_store_id || '',
-            from_outlet_name: t.from_store?.store_name || '—',
-            to_outlet_id: t.to_store_id || '',
-            to_outlet_name: t.to_store?.store_name || '—',
-            item_id: line.itemId,
-            item_name: line.itemName || '—',
-            quantity: Number(line.quantity || 0),
-            unit: line.unit || 'PCS',
-            reason: t.reason || 'Transfer',
-            status: (t.status?.toLowerCase() === 'received' || t.status?.toLowerCase() === 'completed') ? 'completed' as const
-              : (t.status?.toLowerCase() === 'pending' ? 'pending' as const : 'approved' as const),
-          }))
-        );
+        const mappedTransfers: TransferRecord[] = asArray(transfers).flatMap((t: any, tIdx: number) => {
+          const to = asObject(t);
+          const tStatus = toText(to.status).toLowerCase();
+          return asArray(to.lines).map((line: any, lIdx: number) => {
+            const l = asObject(line);
+            const fromStore = asObject(to.from_store);
+            const toStore = asObject(to.to_store);
+            return {
+            id: `${toText(to.id) || `tr-${tIdx}`}-${lIdx}`,
+            date: date10(to.created_at),
+            from_outlet_id: toText(to.from_store_id),
+            from_outlet_name: toText(fromStore.store_name) || '—',
+            to_outlet_id: toText(to.to_store_id),
+            to_outlet_name: toText(toStore.store_name) || '—',
+            item_id: toText(l.itemId ?? l.item_id),
+            item_name: toText(l.itemName ?? l.item_name ?? l.name) || '—',
+            quantity: num(l.quantity),
+            unit: toText(l.unit) || 'PCS',
+            reason: toText(to.reason) || 'Transfer',
+            status: (tStatus === 'received' || tStatus === 'completed' || tStatus === 'done') ? 'completed' as const
+              : (tStatus === 'pending' ? 'pending' as const : 'approved' as const),
+            } as TransferRecord;
+          });
+        });
         setTransfers(mappedTransfers);
       } catch (e) { console.error('Error fetching transfers:', e); }
 
       // Fetch unified waste records
       try {
         const wasteRecords = await fetchWaste({ propertyId: currentPropertyId || undefined }).catch(() => []);
-        const mappedWaste: WasteRecord[] = (wasteRecords as any[]).map((w: any) => ({
-          id: w.id,
-          date: w.created_at ? w.created_at.slice(0, 10) : '',
-          outlet_id: w.store_id || '',
-          outlet_name: w.store?.store_name || '—',
-          item_id: w.item_id,
-          item_name: w.item?.item_name || '—',
-          waste_type: (w.waste_type || 'waste').toLowerCase() as WasteType,
-          quantity: Number(w.quantity || 0),
-          unit: w.item?.unit_of_measure || 'PCS',
-          reason: w.reason || 'Not specified',
-          cost: Number(w.total_cost || 0),
-          reported_by: w.created_by || 'System',
-        }));
+        const mappedWaste: WasteRecord[] = asArray(wasteRecords).map((w: any, idx: number) => {
+          const wo = asObject(w);
+          const wItem = asObject(wo.item);
+          const wStore = asObject(wo.store);
+          const wt = toText(wo.waste_type).toLowerCase();
+          return {
+          id: toText(wo.id) || `waste-${idx}`,
+          date: date10(wo.created_at),
+          outlet_id: toText(wo.store_id),
+          outlet_name: toText(wStore.store_name) || '—',
+          item_id: toText(wo.item_id ?? wItem.id),
+          item_name: toText(wItem.item_name) || '—',
+          waste_type: (WASTE_TYPES.includes(wt as WasteType) ? wt : 'waste') as WasteType,
+          quantity: num(wo.quantity),
+          unit: toText(wItem.unit_of_measure) || 'PCS',
+          reason: toText(wo.reason) || 'Not specified',
+          cost: num(wo.total_cost),
+          reported_by: toText(wo.created_by) || 'System',
+          } as WasteRecord;
+        });
         setWaste(mappedWaste);
       } catch (e) { console.error('Error fetching waste:', e); }
 
       // Fetch unified stock ledger for consumption/variance data
       let ledger: any[] = [];
       try {
-        ledger = await fetchLedger({ propertyId: currentPropertyId || undefined }).catch(() => []) as any[];
-        setAllTransactions(ledger || []);
+        ledger = asArray(await fetchLedger({ propertyId: currentPropertyId || undefined }).catch(() => []));
+        setAllTransactions(ledger.map((l: any) => {
+          const lo = asObject(l);
+          const lItem = asObject(lo.item);
+          const lFrom = asObject(lo.from_outlet);
+          const lTo = asObject(lo.to_outlet);
+          return {
+            ...lo,
+            transaction_type: toText(lo.transaction_type),
+            id: toText(lo.id),
+            item_id: toText(lo.item_id),
+            store_id: toText(lo.store_id),
+            transaction_date: toText(lo.transaction_date),
+            quantity: num(lo.quantity ?? lo.quantity_out ?? lo.quantity_in),
+            quantity_in: num(lo.quantity_in),
+            quantity_out: num(lo.quantity_out),
+            value: num(lo.value),
+            total_cost: num(lo.total_cost ?? lo.value),
+            reason: toText(lo.reason),
+            item: { ...lItem, name: toText(lItem.name ?? lItem.item_name) || '—', unit_of_measure: toText(lItem.unit_of_measure) || 'PCS', item_name: toText(lItem.item_name ?? lItem.name) || '—', category: toText(lItem.category) },
+            store: asObject(lo.store),
+            from_outlet: { ...lFrom, name: toText(lFrom.name ?? lFrom.store_name) || '—' },
+            to_outlet: { ...lTo, name: toText(lTo.name ?? lTo.store_name) || '—' },
+          };
+        }));
         // Map ledger entries to consumption records
-        const consumptionRecords: ConsumptionRecord[] = (ledger as any[])
-          .filter((l: any) => l.transaction_type === 'Department Issue' || l.transaction_type === 'Consumption')
+        const consumptionRecords: ConsumptionRecord[] = ledger
+          .filter((l: any) => { const lt = toText(asObject(l).transaction_type); return lt === 'Department Issue' || lt === 'Consumption'; })
           .slice(0, 50)
-          .map((l: any) => ({
-            id: l.id,
-            date: l.transaction_date ? l.transaction_date.slice(0, 10) : '',
-            outlet_id: l.store_id || '',
-            outlet_name: l.store?.store_name || '—',
+          .map((l: any, idx: number) => {
+            const lo = asObject(l);
+            const lItem = asObject(lo.item);
+            const lStore = asObject(lo.store);
+            return {
+            id: toText(lo.id) || `cons-${idx}`,
+            date: date10(lo.transaction_date),
+            outlet_id: toText(lo.store_id),
+            outlet_name: toText(lStore.store_name) || '—',
             menu_item_id: null,
             recipe_id: null,
-            item_name: l.item?.item_name || '—',
+            item_name: toText(lItem.item_name) || '—',
             theoretical_qty: 0,
-            actual_qty: Number(l.quantity_out || 0),
+            actual_qty: num(lo.quantity_out),
             variance_qty: 0,
             variance_percent: 0,
-            unit: l.item?.unit_of_measure || 'PCS',
-            cost: Number(l.value || 0),
-          }));
+            unit: toText(lItem.unit_of_measure) || 'PCS',
+            cost: num(lo.value),
+            } as ConsumptionRecord;
+          });
         setConsumption(consumptionRecords);
       } catch (e) { console.error('Error fetching ledger:', e); }
 
@@ -371,7 +472,7 @@ export default function InventoryCoordination() {
         const miRes = await fetch('/api/inventory/menu-items', { headers });
         if (miRes.ok) {
           const miData = await miRes.json();
-          setMenuItems(miData || []);
+          setMenuItems(asArray(miData).map(normalizeMenuItem));
         }
       } catch (miErr) {
         console.error('Error fetching menu items:', miErr);
@@ -382,8 +483,7 @@ export default function InventoryCoordination() {
         const outRes = await fetch('/api/inventory/outlets', { headers });
         if (outRes.ok) {
           const outData = await outRes.json();
-          const fetchedOutlets = outData || [];
-          setOutlets(fetchedOutlets);
+          setOutlets(asArray(outData).map(normalizeOutletRow));
         }
       } catch (outErr) {
         console.error('Error fetching outlets:', outErr);
@@ -393,33 +493,36 @@ export default function InventoryCoordination() {
       // Filter ledger for F&B stores + variance-related transaction types
       const FB_STORE_IDS = ['UINV-ST-FOOD', 'UINV-ST-BEV'];
       const VARIANCE_TX_TYPES = ['Cycle Count', 'Stock Count', 'Adjustment', 'Waste', 'Consumption', 'Count Adjustment'];
-      const varianceLedger = (ledger as any[]).filter((l: any) =>
-        l.store_id && FB_STORE_IDS.includes(l.store_id) &&
-        VARIANCE_TX_TYPES.includes(l.transaction_type)
-      );
+      const varianceLedger = ledger.filter((l: any) => {
+        const lo = asObject(l);
+        return toText(lo.store_id) && FB_STORE_IDS.includes(toText(lo.store_id)) &&
+        VARIANCE_TX_TYPES.includes(toText(lo.transaction_type));
+      });
 
       const varianceRecords = varianceLedger.map((t: any) => {
-        const qtyIn = Number(t.quantity_in || 0);
-        const qtyOut = Number(t.quantity_out || 0);
-        const balance = Number(t.balance || 0);
+        const to = asObject(t);
+        const tItem = asObject(to.item);
+        const qtyIn = num(to.quantity_in);
+        const qtyOut = num(to.quantity_out);
+        const balance = num(to.balance);
         const reconstructedVariance = qtyIn - qtyOut;
-        const hasExplicit = t.theoretical_qty != null || t.actual_qty != null;
-        const theoreticalQty = hasExplicit ? Number(t.theoretical_qty ?? 0) : balance + reconstructedVariance;
-        const actualQty = hasExplicit ? Number(t.actual_qty ?? 0) : balance;
+        const hasExplicit = to.theoretical_qty != null || to.actual_qty != null;
+        const theoreticalQty = hasExplicit ? num(to.theoretical_qty) : balance + reconstructedVariance;
+        const actualQty = hasExplicit ? num(to.actual_qty) : balance;
         const varianceQty = hasExplicit ? (actualQty - theoreticalQty) : reconstructedVariance;
         return {
-          id: t.id,
-          date: t.transaction_date ? String(t.transaction_date).slice(0, 10) : '',
-          item_id: t.item_id,
-          item_name: t.item?.item_name || '—',
-          category: t.item?.category || t.item?.subcategory || 'Uncategorized',
+          id: toText(to.id),
+          date: date10(to.transaction_date),
+          item_id: toText(to.item_id ?? tItem.id),
+          item_name: toText(tItem.item_name) || '—',
+          category: toText(tItem.category) || toText(tItem.subcategory) || 'Uncategorized',
           theoretical_qty: theoreticalQty,
           actual_qty: actualQty,
           variance_qty: varianceQty,
           variance_percent: theoreticalQty !== 0 ? (varianceQty / theoreticalQty) * 100 : 0,
-          unit: t.item?.unit_of_measure || 'PCS',
-          cost: Number(t.value || 0),
-          transaction_type: t.transaction_type,
+          unit: toText(tItem.unit_of_measure) || 'PCS',
+          cost: num(to.value),
+          transaction_type: toText(to.transaction_type),
         };
       });
 
@@ -482,19 +585,24 @@ export default function InventoryCoordination() {
   // When a menu item is selected, pre-calculate theoretical quantities from recipe lines
   const onConsumptionMenuItemChange = (menuItemId: string) => {
     const mi = menuItems.find(m => m.id === menuItemId);
-    if (!mi || !mi.recipe_lines || mi.recipe_lines.length === 0) {
+    const recipeLines = mi ? asArray(mi.recipe_lines) : [];
+    if (!mi || recipeLines.length === 0) {
       setConsumptionForm(prev => ({ ...prev, menu_item_id: menuItemId, actual_quantities: [] }));
       return;
     }
-    const portions = mi.portions || 1;
+    const portions = num(mi.portions, 1) || 1;
     const multiplier = consumptionForm.servings_sold / portions;
-    const actualQuantities = mi.recipe_lines.map((rl: any) => ({
-      ingredient_id: rl.ingredient_id,
-      ingredient_name: rl.ingredient_name,
-      theoretical_qty: Number((rl.quantity_per_portion * multiplier).toFixed(4)),
-      actual_qty: Number((rl.quantity_per_portion * multiplier).toFixed(4)), // default: same as theoretical
-      unit: rl.unit,
-    }));
+    const actualQuantities = recipeLines.map((rl: any) => {
+      const r = asObject(rl);
+      const qty = num(r.quantity_per_portion) * multiplier;
+      return {
+      ingredient_id: toText(r.ingredient_id),
+      ingredient_name: toText(r.ingredient_name) || '—',
+      theoretical_qty: Number(qty.toFixed(4)),
+      actual_qty: Number(qty.toFixed(4)), // default: same as theoretical
+      unit: toText(r.unit) || 'PCS',
+      };
+    });
     setConsumptionForm(prev => ({ ...prev, menu_item_id: menuItemId, actual_quantities: actualQuantities }));
   };
 
@@ -505,11 +613,12 @@ export default function InventoryCoordination() {
       setConsumptionForm(prev => ({ ...prev, servings_sold: servings }));
       return;
     }
-    const portions = mi.portions || 1;
+    const portions = num(mi.portions, 1) || 1;
     const multiplier = servings / portions;
+    const recipeLines = asArray(mi.recipe_lines);
     const actualQuantities = consumptionForm.actual_quantities.map(aq => ({
       ...aq,
-      theoretical_qty: Number(((mi.recipe_lines.find((rl: any) => rl.ingredient_id === aq.ingredient_id)?.quantity_per_portion || 0) * multiplier).toFixed(4)),
+      theoretical_qty: Number(((num(asObject(recipeLines.find((rl: any) => asObject(rl).ingredient_id === aq.ingredient_id)).quantity_per_portion) || 0) * multiplier).toFixed(4)),
     }));
     setConsumptionForm(prev => ({ ...prev, servings_sold: servings, actual_quantities: actualQuantities }));
   };
@@ -560,16 +669,17 @@ export default function InventoryCoordination() {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || 'Failed to record consumption');
       }
-      const result = await res.json();
-      const unmatched = result.unmatched_ingredients?.length > 0
-        ? ` (${result.unmatched_ingredients.length} ingredients unmatched)`
+      const result = asObject(await res.json());
+      const unmatchedCount = Array.isArray(result.unmatched_ingredients) ? result.unmatched_ingredients.length : 0;
+      const unmatched = unmatchedCount > 0
+        ? ` (${unmatchedCount} ingredients unmatched)`
         : '';
-      addNotification(`Consumption recorded: ${result.transactions_created} transactions${unmatched}`, 'success', 'F&B');
+      addNotification(`Consumption recorded: ${num(result.transactions_created)} transactions${unmatched}`, 'success', 'F&B');
       setShowConsumptionModal(false);
       setConsumptionForm({ menu_item_id: '', servings_sold: 1, outlet_id: '', actual_quantities: [] });
       fetchData();
     } catch (err: any) {
-      addNotification(err.message || 'Failed to record consumption', 'warning', 'F&B');
+      addNotification(err?.message || 'Failed to record consumption', 'warning', 'F&B');
     }
   };
 
@@ -597,7 +707,7 @@ export default function InventoryCoordination() {
       setWasteForm({ item_id: '', outlet_id: '', waste_type: 'waste', quantity: 0, reason: '' });
       fetchData();
     } catch (err: any) {
-      addNotification(err.message || 'Failed to record waste', 'warning', 'F&B');
+      addNotification(err?.message || 'Failed to record waste', 'warning', 'F&B');
     }
   };
 
@@ -631,7 +741,7 @@ export default function InventoryCoordination() {
       setTransferForm({ item_id: '', from_outlet_id: '', to_outlet_id: '', quantity: 0, reason: '' });
       fetchData();
     } catch (err: any) {
-      addNotification(err.message || 'Failed to record transfer', 'warning', 'F&B');
+      addNotification(err?.message || 'Failed to record transfer', 'warning', 'F&B');
     }
   };
 
@@ -661,7 +771,7 @@ export default function InventoryCoordination() {
       setMovementForm({ item_id: '', transaction_type: 'goods_receipt', quantity: 0, outlet_id: '', reason: '' });
       fetchData();
     } catch (err: any) {
-      addNotification(err.message || 'Failed to record stock movement', 'warning', 'F&B');
+      addNotification(err?.message || 'Failed to record stock movement', 'warning', 'F&B');
     }
   };
 
@@ -683,7 +793,7 @@ export default function InventoryCoordination() {
       addNotification('Record deleted', 'success', 'F&B');
       fetchData();
     } catch (err: any) {
-      addNotification(err.message || 'Failed to delete record', 'warning', 'F&B');
+      addNotification(err?.message || 'Failed to delete record', 'warning', 'F&B');
     }
   };
 

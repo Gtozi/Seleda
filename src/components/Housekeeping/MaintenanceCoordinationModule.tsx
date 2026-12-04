@@ -71,6 +71,41 @@ const ISSUE_TYPES: IssueType[] = [
 
 const STAGE_FLOW: WorkflowStage[] = ['Reported', 'Assigned to Engineering', 'In Progress', 'Completed', 'Verified', 'Room Released'];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'issues', 'maintenance']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const ISSUE_TYPE_VALUES = ISSUE_TYPES;
+const WORKFLOW_STAGE_VALUES = STAGE_FLOW;
+
+const normalizeMaintenanceIssue = (r: any, i: number): MaintenanceIssue => {
+  const o = asObject(r);
+  const type = toText(o.type ?? o.issue_type ?? o.issueType);
+  const stage = toText(o.stage ?? o.status ?? o.workflow_stage);
+  return {
+    ...o,
+    id: toText(o.id) || `issue-${i}`,
+    type: (ISSUE_TYPE_VALUES as string[]).includes(type) ? (type as IssueType) : 'General',
+    room: toText(o.room ?? o.room_number ?? o.roomNumber ?? o.location),
+    reportedBy: toText(o.reportedBy ?? o.reported_by ?? o.reporter ?? o.reporter_name),
+    reportedAt: toText(o.reportedAt ?? o.reported_at ?? o.created_at ?? o.createdAt),
+    stage: (WORKFLOW_STAGE_VALUES as string[]).includes(stage) ? (stage as WorkflowStage) : 'Reported',
+    assignedTo: toText(o.assignedTo ?? o.assigned_to ?? o.assigned_engineer ?? o.assignee) || undefined,
+    notes: toText(o.notes ?? o.description ?? o.details) || undefined,
+  } as MaintenanceIssue;
+};
+
 const STAGE_TONE: Record<WorkflowStage, StatusTone> = {
   'Reported': 'warning',
   'Assigned to Engineering': 'info',
@@ -131,8 +166,8 @@ export default function MaintenanceCoordinationModule() {
         headers: authHeaders(),
       });
       if (!res.ok) throw new Error(`Failed to load maintenance issues (${res.status})`);
-      const data = (await res.json()) as { issues: MaintenanceIssue[] };
-      setIssues(data.issues || []);
+      const data = await res.json().catch(() => ({}));
+      setIssues(asArray(asObject(data).issues ?? data).map(normalizeMaintenanceIssue));
     } catch (e: any) {
       setError(e?.message || 'Failed to load maintenance issues');
     } finally {
@@ -170,9 +205,10 @@ export default function MaintenanceCoordinationModule() {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.error || `Failed to advance issue (${res.status})`);
       }
-      const updated = (await res.json()) as MaintenanceIssue;
-      setIssues(prev => prev.map(i => (i.id === id ? updated : i)));
-      addNotification(`Maintenance issue ${id} advanced to ${updated.stage || 'next stage'}.`, 'task', 'Housekeeping');
+      const updated = await res.json().catch(() => ({}));
+      const norm = normalizeMaintenanceIssue({ ...asObject(updated), id: toText(asObject(updated).id) || id }, 0);
+      setIssues(prev => prev.map(i => (i.id === id ? norm : i)));
+      addNotification(`Maintenance issue ${id} advanced to ${norm.stage || 'next stage'}.`, 'task', 'Housekeeping');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to advance issue', 'error', 'Housekeeping');
     } finally {
@@ -200,9 +236,10 @@ export default function MaintenanceCoordinationModule() {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.error || `Failed to report issue (${res.status})`);
       }
-      const created = (await res.json()) as MaintenanceIssue;
-      setIssues(prev => [created, ...prev]);
-      addNotification(`Maintenance issue ${created.id || 'new'} reported for Room ${created.room || 'N/A'}.`, 'task', 'Housekeeping');
+      const created = await res.json().catch(() => ({}));
+      const norm = normalizeMaintenanceIssue(asObject(created), 0);
+      setIssues(prev => [norm, ...prev]);
+      addNotification(`Maintenance issue ${norm.id || 'new'} reported for Room ${norm.room || 'N/A'}.`, 'task', 'Housekeeping');
       setShowForm(false);
       setForm({ type: 'Plumbing', room: '', reportedBy: '', notes: '' });
     } catch (e: any) {

@@ -21,6 +21,138 @@ const fmt = (n: number) => Number(n || 0).toLocaleString('en-US', { minimumFract
 const fmtPct = (n: number) => `${Number(n || 0).toFixed(1)}%`;
 const fmtSigned = (n: number) => `${n >= 0 ? '+' : ''}${fmt(n)}`;
 
+// ── API response hardening helpers ──────────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'costCenters', 'cost_centers', 'departments', 'profitCenters', 'profit_centers', 'analysis', 'rules']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s || null;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const normalizeCostCenter = (c: any, i: number): CostCenter => {
+  const o = asObject(c);
+  return {
+    ...o,
+    id: toText(o.id) || `cost-center-${i}`,
+    code: toText(o.code),
+    name: toText(o.name),
+    department: toText(o.department),
+    manager: toText(o.manager),
+    budget: num(o.budget, 0),
+    actual_expense: num(o.actual_expense, 0),
+    actual_revenue: num(o.actual_revenue, 0),
+    variance: num(o.variance, 0),
+    status: toText(o.status) === 'Inactive' ? 'Inactive' : 'Active',
+    property_id: nullableText(o.property_id),
+    property_name: nullableText(o.property_name),
+  } as CostCenter;
+};
+
+const normalizeDepartmentPL = (d: any, i: number): DepartmentPL => {
+  const o = asObject(d);
+  return {
+    ...o,
+    id: toText(o.id) || `dept-pl-${i}`,
+    department: toText(o.department),
+    revenue: num(o.revenue, 0),
+    cost_of_sales: num(o.cost_of_sales, 0),
+    gross_profit: num(o.gross_profit, 0),
+    operating_expenses: num(o.operating_expenses, 0),
+    operating_profit: num(o.operating_profit, 0),
+    net_profit: num(o.net_profit, 0),
+    period: nullableText(o.period),
+    property_id: nullableText(o.property_id),
+    property_name: nullableText(o.property_name),
+  } as DepartmentPL;
+};
+
+const normalizeProfitCenter = (p: any, i: number): ProfitCenter => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `profit-center-${i}`,
+    code: toText(o.code),
+    name: toText(o.name),
+    department: toText(o.department),
+    revenue: num(o.revenue, 0),
+    direct_costs: num(o.direct_costs, 0),
+    allocated_costs: num(o.allocated_costs, 0),
+    net_profit: num(o.net_profit, 0),
+    margin_pct: num(o.margin_pct, 0),
+    status: toText(o.status) === 'Inactive' ? 'Inactive' : 'Active',
+    property_id: nullableText(o.property_id),
+    property_name: nullableText(o.property_name),
+  } as ProfitCenter;
+};
+
+const PROFITABILITY_RATINGS = ['Excellent', 'Good', 'Fair', 'Poor', 'Loss'] as const;
+
+const normalizeProfitabilityAnalysis = (a: any, i: number): ProfitabilityAnalysis => {
+  const o = asObject(a);
+  const rating = toText(o.rating);
+  return {
+    ...o,
+    id: toText(o.id) || `analysis-${i}`,
+    department: toText(o.department),
+    revenue: num(o.revenue, 0),
+    total_costs: num(o.total_costs, 0),
+    net_profit: num(o.net_profit, 0),
+    margin_pct: num(o.margin_pct, 0),
+    revenue_share: num(o.revenue_share, 0),
+    cost_share: num(o.cost_share, 0),
+    rating: (PROFITABILITY_RATINGS as readonly string[]).includes(rating) ? rating as ProfitabilityAnalysis['rating'] : 'Poor',
+    period: nullableText(o.period),
+    property_id: nullableText(o.property_id),
+    property_name: nullableText(o.property_name),
+  } as ProfitabilityAnalysis;
+};
+
+type RevAllocRuleShape = {
+  id: string;
+  cost_center: string;
+  revenue_source: string;
+  allocation_pct: number;
+  allocated_amount: number;
+  period: string;
+  status: 'Active' | 'Inactive';
+  property_id?: string | null;
+  property_name?: string | null;
+};
+
+const normalizeRevAllocRule = (r: any, i: number): RevAllocRuleShape => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `alloc-rule-${i}`,
+    cost_center: toText(o.cost_center) || toText(o.costCenter),
+    revenue_source: toText(o.revenue_source) || toText(o.revenueSource),
+    allocation_pct: num(o.allocation_pct ?? o.allocationPct, 0),
+    allocated_amount: num(o.allocated_amount ?? o.allocatedAmount, 0),
+    period: toText(o.period),
+    status: toText(o.status) === 'Inactive' ? 'Inactive' : 'Active',
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    property_name: nullableText(o.property_name),
+  } as RevAllocRuleShape;
+};
+
 const DEPT_ICON: Record<string, React.ComponentType<{ size?: number }>> = {
   'Front Office': Building2,
   'F&B': PieChart,
@@ -67,7 +199,7 @@ const CostCenterAccounting = () => {
     const load = async () => {
       try {
         const rules = await fetchRevenueAllocationRules(currentPropertyId || undefined);
-        setAllocationRules(rules);
+        setAllocationRules(asArray(rules).map(normalizeRevAllocRule));
       } catch (err: any) {
         // Backend may not have the table yet; keep empty state
         console.warn('Failed to load revenue allocation rules:', err?.message);
@@ -93,10 +225,10 @@ const CostCenterAccounting = () => {
         fetchProfitCenters(pid),
         fetchProfitabilityAnalysis(pid),
       ]);
-      setCostCenters(cc);
-      setDepartmentPL(dpl);
-      setProfitCenters(pc);
-      setAnalysis(pa);
+      setCostCenters(asArray(cc).map(normalizeCostCenter));
+      setDepartmentPL(asArray(dpl).map(normalizeDepartmentPL));
+      setProfitCenters(asArray(pc).map(normalizeProfitCenter));
+      setAnalysis(asArray(pa).map(normalizeProfitabilityAnalysis));
     } catch (err: any) {
       console.error('Error loading cost center data:', err);
       setError(err.message || 'Failed to load cost center data');
@@ -515,7 +647,7 @@ const CostCenterAccounting = () => {
                         status: 'Active',
                         propertyId: currentPropertyId || undefined,
                       } as any);
-                      setAllocationRules(prev => [...prev, created]);
+                      setAllocationRules(prev => [...prev, normalizeRevAllocRule(created, prev.length)]);
                       addNotification?.('Allocation rule created. Edit details in the table.', 'success', 'Finance');
                     } catch (err: any) {
                       addNotification?.(err?.message || 'Failed to create allocation rule', 'warning', 'Finance');

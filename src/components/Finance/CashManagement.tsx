@@ -22,6 +22,49 @@ import { ModalSystem } from '../Shared/ModalSystem';
 import { DataTable, Column } from '../Shared/DataTable';
 import { motion, AnimatePresence } from 'motion/react';
 
+// ── API/context response hardening helpers ──────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'accounts', 'chartOfAccounts', 'journals', 'lines']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const fmtSettlementDate = (v: any): string => {
+  if (v == null || v === '') return '—';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? toText(v) || '—' : d.toLocaleDateString('en-US', { day: '2-digit', month: 'short', year: 'numeric' });
+};
+
+const normalizeCoaAccount = (a: any): any => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id),
+    code: toText(o.code),
+    name: toText(o.name),
+    category: toText(o.category),
+    subCategory: toText(o.subCategory),
+    balance: num(o.balance, 0),
+    currency: toText(o.currency),
+    isActive: o.isActive !== false,
+    status: toText(o.status),
+  };
+};
+
 const CashManagement = () => {
   const { journals, chartOfAccounts, formatAmount, addAccount, deleteAccount } = useERP();
   const [showAddModal, setShowAddModal] = useState(false);
@@ -32,10 +75,14 @@ const CashManagement = () => {
     balance: 0
   });
 
+  // Normalize context data defensively (it originates from API responses)
+  const normalizedCoa = useMemo(() => asArray(chartOfAccounts).map(normalizeCoaAccount), [chartOfAccounts]);
+  const normalizedJournals = useMemo(() => asArray(journals).map(asObject), [journals]);
+
   // Find all Cash and Bank accounts from COA
-  const treasuryAccounts = useMemo(() => chartOfAccounts.filter(a => a.subCategory === 'Cash' || a.subCategory === 'Bank'), [chartOfAccounts]);
-  const cashAccounts = useMemo(() => chartOfAccounts.filter(a => a.subCategory === 'Cash'), [chartOfAccounts]);
-  const bankAccounts = useMemo(() => chartOfAccounts.filter(a => a.subCategory === 'Bank'), [chartOfAccounts]);
+  const treasuryAccounts = useMemo(() => normalizedCoa.filter(a => a.subCategory === 'Cash' || a.subCategory === 'Bank'), [normalizedCoa]);
+  const cashAccounts = useMemo(() => normalizedCoa.filter(a => a.subCategory === 'Cash'), [normalizedCoa]);
+  const bankAccounts = useMemo(() => normalizedCoa.filter(a => a.subCategory === 'Bank'), [normalizedCoa]);
 
   const [isConnecting, setIsConnecting] = useState(false);
 
@@ -43,7 +90,7 @@ const CashManagement = () => {
     e.preventDefault();
     if (!newAcc.name || !newAcc.code) return;
 
-    if (chartOfAccounts.some(a => a.code === newAcc.code)) {
+    if (normalizedCoa.some(a => a.code === newAcc.code)) {
       alert(`Account code ${newAcc.code} already exists in the Chart of Accounts.`);
       return;
     }
@@ -72,19 +119,22 @@ const CashManagement = () => {
   const treasuryTransactions = useMemo(() => {
     const txs: any[] = [];
     const treasuryCodeMap = new Map(treasuryAccounts.map(a => [a.code, a.name]));
-    
-    journals.forEach(j => {
-      j.lines?.forEach(line => {
+
+    normalizedJournals.forEach(j => {
+      asArray(j.lines).forEach((rawLine: any) => {
+        const line = asObject(rawLine);
         if (treasuryCodeMap.has(line.accountId)) {
+          const debit = num(line.debit, 0);
+          const credit = num(line.credit, 0);
           txs.push({
-            id: j.id,
+            id: toText(j.id),
             date: j.date,
-            description: line.description || j.description,
-            reference: j.reference,
+            description: toText(line.description) || toText(j.description),
+            reference: toText(j.reference),
             account: treasuryCodeMap.get(line.accountId),
-            isBank: chartOfAccounts.find(a => a.code === line.accountId)?.subCategory === 'Bank',
-            type: line.debit > 0 ? 'Credit' : 'Debit',
-            amount: line.debit > 0 ? line.debit : line.credit,
+            isBank: normalizedCoa.find(a => a.code === line.accountId)?.subCategory === 'Bank',
+            type: debit > 0 ? 'Credit' : 'Debit',
+            amount: debit > 0 ? debit : credit,
             source: j.createdBy === 'SYSTEM_SALES_AUTO' ? 'Sales Registry' : 'Journal Voucher'
           });
         }
@@ -92,11 +142,11 @@ const CashManagement = () => {
     });
 
     return txs.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [journals, treasuryAccounts, chartOfAccounts]);
+  }, [normalizedJournals, treasuryAccounts, normalizedCoa]);
 
-  const totalLiquidity = treasuryAccounts.reduce((sum, acc) => sum + (acc.balance || 0), 0);
-  const totalCash = cashAccounts.reduce((sum, acc) => sum + (acc.balance || 0), 0);
-  const totalBank = bankAccounts.reduce((sum, acc) => sum + (acc.balance || 0), 0);
+  const totalLiquidity = treasuryAccounts.reduce((sum, acc) => sum + num(acc.balance, 0), 0);
+  const totalCash = cashAccounts.reduce((sum, acc) => sum + num(acc.balance, 0), 0);
+  const totalBank = bankAccounts.reduce((sum, acc) => sum + num(acc.balance, 0), 0);
 
   return (
     <div className="space-y-6">
@@ -292,7 +342,7 @@ const CashManagement = () => {
                   label: 'Settlement Date',
                   render: (tx: any) => (
                     <span className="text-[10px] font-bold text-slate-500 uppercase">
-                      {new Date(tx.date).toLocaleDateString('en-US', { day: '2-digit', month: 'short', year: 'numeric' })}
+                      {fmtSettlementDate(tx.date)}
                     </span>
                   ),
                 },

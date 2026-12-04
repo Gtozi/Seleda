@@ -4,7 +4,7 @@
  */
 
 import { Star, Quote } from 'lucide-react';
-import { EmptyState, ErrorState, LoadingGrid, ModuleHeader, Reveal, SectionHead, usePublicData, HERO } from '../shared';
+import { asArray, asObject, EmptyState, ErrorState, LoadingGrid, ModuleHeader, num, Reveal, SectionHead, toText, usePublicData, HERO } from '../shared';
 
 interface Review {
   id: string;
@@ -16,8 +16,21 @@ interface Review {
   comment: string;
 }
 
+const normReview = (r: any, i: number): Review => {
+  const x = asObject(r);
+  return {
+    id: toText(x.id) || `review-${i}`,
+    name: toText(x.name ?? x.guest_name) || 'Guest',
+    location: toText(x.location),
+    rating: Math.min(5, Math.max(0, num(x.rating))),
+    date: toText(x.date ?? x.stay_date ?? x.created_at ?? x.createdAt).slice(0, 10),
+    roomType: toText(x.roomType ?? x.room_type),
+    comment: toText(x.comment),
+  };
+};
+
 const ReviewsTestimonialsModule: React.FC = () => {
-  const { data: reviews, loading, error, retry } = usePublicData<Review[]>('/api/public/reviews', j => j.reviews || [], []);
+  const { data: reviews, loading, error, retry } = usePublicData<Review[]>('/api/public/reviews', j => asArray(asObject(j).reviews ?? j).map(normReview), []);
   const average = reviews.length ? reviews.reduce((s, r) => s + (r.rating || 0), 0) / reviews.length : 0;
 
   return (

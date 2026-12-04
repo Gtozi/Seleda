@@ -103,6 +103,78 @@ const SUB_TABS: { id: SubTab; label: string; icon: LucideIcon }[] = [
   { id: 'actions', label: 'Status Actions', icon: ToggleRight },
 ];
 
+// ── Null-safety helpers (malformed API responses) ────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'issues', 'rooms', 'room_issues']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+
+const toText = (v: any): string =>
+  v == null ? '' : (typeof v === 'string' ? v : String(v));
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v).trim();
+  return t ? t : null;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const pick = <T extends string>(v: any, allowed: readonly T[], fallback: T): T =>
+  (allowed as readonly string[]).includes(v) ? (v as T) : fallback;
+
+const normalizeRoomIssue = (v: any, i: number): RoomIssue => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as RoomIssue),
+    id: toText(o.id) || `issue-${i}`,
+    property_id: nullableText(o.property_id),
+    ri_number: toText(o.ri_number ?? o.riNumber) || `RI-${i + 1}`,
+    room_number: toText(o.room_number ?? o.roomNumber) || '—',
+    category: pick(o.category, CATEGORY_OPTIONS, 'Other'),
+    description: toText(o.description),
+    status: pick(o.status, STATUS_OPTIONS, 'Open'),
+    priority: pick(o.priority, PRIORITY_OPTIONS, 'Normal'),
+    blocks_room: o.blocks_room === true || o.blocksRoom === true,
+    reported_by: nullableText(o.reported_by ?? o.reportedBy),
+    assigned_to: nullableText(o.assigned_to ?? o.assignedTo),
+    resolved_at: nullableText(o.resolved_at),
+    notes: nullableText(o.notes),
+    converted_work_order_id: nullableText(o.converted_work_order_id),
+    converted_at: nullableText(o.converted_at),
+    created_by: nullableText(o.created_by),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  };
+};
+
+const normalizeEngRoom = (v: any, i: number): EngRoom => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as EngRoom),
+    id: toText(o.id) || `room-${i}`,
+    number: toText(o.number ?? o.room_number ?? o.roomNumber) || '—',
+    type: nullableText(o.type),
+    floor: o.floor == null ? null : num(o.floor, 0),
+    status: toText(o.status) || 'Vacant Clean',
+    rate: o.rate == null ? null : num(o.rate, 0),
+    room_type_id: nullableText(o.room_type_id),
+    property_id: nullableText(o.property_id),
+    activeIssueCount: num(o.activeIssueCount ?? o.active_issue_count, 0),
+    hasBlockingIssue: o.hasBlockingIssue === true || o.has_blocking_issue === true,
+  };
+};
+
 // ── Field helper ─────────────────────────────────────────────────────────
 const inputClass =
   'w-full px-3 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-operations)]';
@@ -190,8 +262,8 @@ const RoomMaintenanceModule: React.FC = () => {
         fetchRoomIssues({ propertyId: currentPropertyId || undefined }),
         fetchEngRooms({ propertyId: currentPropertyId || undefined }),
       ]);
-      setIssues(issueData);
-      setRooms(roomData);
+      setIssues(asArray(issueData).map(normalizeRoomIssue));
+      setRooms(asArray(roomData).map(normalizeEngRoom));
     } catch (e: any) {
       setError(e?.message || 'Failed to load room maintenance data');
     } finally {
@@ -268,10 +340,11 @@ const RoomMaintenanceModule: React.FC = () => {
     setMenuOpen(null);
     try {
       const { issue } = await updateRoomIssue(id, { status });
-      setIssues(prev => prev.map(i => (i.id === id ? issue : i)));
+      const normalizedIssue = normalizeRoomIssue(issue, 0);
+      setIssues(prev => prev.map(i => (i.id === id ? normalizedIssue : i)));
       // Room status may have changed server-side (block/restore) — refresh rooms.
       fetchEngRooms({ propertyId: currentPropertyId || undefined })
-        .then(setRooms)
+        .then(d => setRooms(asArray(d).map(normalizeEngRoom)))
         .catch(() => {});
       addNotification(`Room issue → ${status}.`, 'task', 'Maintenance');
     } catch (e: any) {
@@ -305,9 +378,11 @@ const RoomMaintenanceModule: React.FC = () => {
         scheduledDate: convertForm.scheduledDate || undefined,
         notes: convertForm.notes || undefined,
       });
-      setIssues(prev => prev.map(i => (i.id === convertIssue.id ? issue : i)));
+      const normalizedIssue = normalizeRoomIssue(issue, 0);
+      setIssues(prev => prev.map(i => (i.id === convertIssue.id ? normalizedIssue : i)));
+      const woNumber = toText(asObject(workOrder)?.wo_number ?? asObject(workOrder)?.woNumber);
       addNotification(
-        `Room issue converted to work order ${workOrder.wo_number}.`,
+        `Room issue converted to work order ${woNumber || 'created'}.`,
         'task', 'Maintenance',
       );
       setConvertId(null);
@@ -325,7 +400,8 @@ const RoomMaintenanceModule: React.FC = () => {
     setActingOn(detailIssue.id);
     try {
       const { issue } = await updateRoomIssue(detailIssue.id, patch);
-      setIssues(prev => prev.map(i => (i.id === detailIssue.id ? issue : i)));
+      const normalizedIssue = normalizeRoomIssue(issue, 0);
+      setIssues(prev => prev.map(i => (i.id === detailIssue.id ? normalizedIssue : i)));
       addNotification(`Room issue "${detailIssue.ri_number}" updated.`, 'task', 'Maintenance');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to update issue', 'warning', 'Maintenance');
@@ -843,8 +919,8 @@ const RoomMaintenanceModule: React.FC = () => {
           <div className="space-y-5">
             {/* Status + priority + category */}
             <div className="flex flex-wrap items-center gap-2">
-              <Badge tone={STATUS_TONE[detailIssue.status]}>{detailIssue.status}</Badge>
-              <Badge tone={PRIORITY_TONE[detailIssue.priority]} variant="solid">{detailIssue.priority}</Badge>
+              <Badge tone={STATUS_TONE[detailIssue.status] ?? 'neutral'}>{detailIssue.status}</Badge>
+              <Badge tone={PRIORITY_TONE[detailIssue.priority] ?? 'neutral'} variant="solid">{detailIssue.priority}</Badge>
               <Badge tone="info">{detailIssue.category}</Badge>
               {detailIssue.blocks_room && (
                 <Badge tone="danger" variant="solid" icon={ShieldAlert}>Blocks Room</Badge>

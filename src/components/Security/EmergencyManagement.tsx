@@ -29,7 +29,7 @@ import {
   fetchSecStaff,
   type SecEmergency, type SecEmergencyDetail, type SecEmergencyStatus,
   type SecEvacuationStatus, type SecEmergencyResponseAction,
-  type SecPriority, type SecStaff,
+  type SecPriority, type SecStaff, type SecEmergencyResponse,
 } from '../../services/securityService';
 
 // ── Static registries ────────────────────────────────────────────────────
@@ -83,6 +83,79 @@ const RESPONSE_DOT: Record<SecEmergencyResponseAction, string> = {
   'All Clear': 'bg-emerald-500',
   Resolved: 'bg-emerald-600',
   Note: 'bg-slate-400',
+};
+
+// ── Response hardening helpers ────────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'responses', 'emergencies', 'staff', 'incidents', 'alerts', 'visitors', 'patrols', 'cameras', 'keys', 'evidence', 'investigations', 'risks', 'reports', 'shifts', 'events', 'cases', 'messages', 'requests', 'timeline', 'logs']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null ? null : typeof v === 'object' ? null : String(v));
+
+const normalizeEmergency = (row: any, i: number): SecEmergency => {
+  const o = asObject(row);
+  const status = toText(o.status);
+  const priority = toText(o.priority);
+  const evacuation = toText(o.evacuation);
+  return {
+    ...o,
+    id: toText(o.id) || `emg-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    emergency_type: toText(o.emergency_type ?? o.emergencyType),
+    location: toText(o.location),
+    status: (STATUSES as readonly string[]).includes(status) ? (status as SecEmergencyStatus) : 'Active',
+    priority: (PRIORITIES as readonly string[]).includes(priority) ? (priority as SecPriority) : 'High',
+    description: nullableText(o.description),
+    commander: nullableText(o.commander),
+    response_team: nullableText(o.response_team ?? o.responseTeam),
+    evacuation: (EVACUATIONS as readonly string[]).includes(evacuation) ? (evacuation as SecEvacuationStatus) : 'Not Required',
+    resolved_at: nullableText(o.resolved_at ?? o.resolvedAt),
+    occurred_at: toText(o.occurred_at ?? o.occurredAt),
+    created_by: nullableText(o.created_by ?? o.createdBy),
+    created_at: toText(o.created_at),
+  } as SecEmergency;
+};
+
+const normalizeEmergencyResponse = (row: any, i: number): SecEmergencyResponse => {
+  const o = asObject(row);
+  const action = toText(o.action);
+  return {
+    ...o,
+    id: toText(o.id) || `resp-${i}`,
+    emergency_id: toText(o.emergency_id ?? o.emergencyId),
+    action: action in RESPONSE_DOT ? (action as SecEmergencyResponseAction) : 'Note',
+    detail: nullableText(o.detail),
+    actor: nullableText(o.actor),
+    created_at: toText(o.created_at),
+  } as SecEmergencyResponse;
+};
+
+const normalizeEmergencyDetail = (raw: any): SecEmergencyDetail | null => {
+  const o = asObject(raw);
+  const e = o.emergency ?? o;
+  if (!e || typeof e !== 'object') return null;
+  return {
+    ...o,
+    emergency: normalizeEmergency(e, 0),
+    responses: asArray(o.responses).map((r, i) => normalizeEmergencyResponse(r, i)),
+  } as SecEmergencyDetail;
+};
+
+const normalizeStaffRow = (row: any, i: number): SecStaff => {
+  const o = asObject(row);
+  return { ...o, id: toText(o.id) || `staff-${i}`, name: toText(o.name), role: toText(o.role) } as SecStaff;
 };
 
 // ── UI helpers ───────────────────────────────────────────────────────────
@@ -192,8 +265,8 @@ const EmergencyManagement: React.FC = () => {
         fetchSecEmergencies(currentPropertyId),
         fetchSecStaff(currentPropertyId),
       ]);
-      setEmergencies(e);
-      setStaff(s);
+      setEmergencies(asArray(e).map((x, i) => normalizeEmergency(x, i)));
+      setStaff(asArray(s).map((x, i) => normalizeStaffRow(x, i)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load emergencies');
     } finally {
@@ -204,7 +277,8 @@ const EmergencyManagement: React.FC = () => {
   const loadDetail = useCallback(async (id: string) => {
     setDetailLoading(true);
     try {
-      setDetail(await fetchSecEmergency(id));
+      const detail = normalizeEmergencyDetail(await fetchSecEmergency(id));
+      if (detail) setDetail(detail);
     } catch (e: any) {
       addNotification(e?.message || 'Failed to load emergency detail', 'warning', 'Security');
     } finally {
@@ -242,10 +316,10 @@ const EmergencyManagement: React.FC = () => {
       const matchesStatus = filterStatus === 'all' || e.status === filterStatus;
       const matchesPriority = filterPriority === 'all' || e.priority === filterPriority;
       const matchesSearch = !q ||
-        e.id.toLowerCase().includes(q) ||
-        e.emergency_type.toLowerCase().includes(q) ||
-        e.location.toLowerCase().includes(q) ||
-        (e.commander?.toLowerCase().includes(q) ?? false);
+        toText(e.id).toLowerCase().includes(q) ||
+        toText(e.emergency_type).toLowerCase().includes(q) ||
+        toText(e.location).toLowerCase().includes(q) ||
+        toText(e.commander).toLowerCase().includes(q);
       return matchesStatus && matchesPriority && matchesSearch;
     });
   }, [emergencies, filterStatus, filterPriority, search]);
@@ -290,13 +364,19 @@ const EmergencyManagement: React.FC = () => {
       };
       if (editing) {
         const res = await updateSecEmergency(editing.id, payload);
-        setEmergencies(prev => prev.map(e => (e.id === editing.id ? res.emergency : e)));
-        if (detail?.emergency.id === editing.id) loadDetail(editing.id);
-        addNotification(`Emergency ${editing.id} updated`, 'task', 'Security');
+        const updated = res?.emergency ? normalizeEmergency(res.emergency, 0) : null;
+        if (updated) {
+          setEmergencies(prev => (Array.isArray(prev) ? prev.map(e => (e.id === editing.id ? updated : e)) : prev));
+          if (detail?.emergency.id === editing.id) loadDetail(editing.id);
+          addNotification(`Emergency ${toText(editing.id)} updated`, 'task', 'Security');
+        }
       } else {
-        const created = await createSecEmergency({ propertyId: currentPropertyId, ...payload });
-        setEmergencies(prev => [created, ...prev]);
-        addNotification(`Emergency alert raised — ${created.emergency_type} at ${created.location} (${created.id})`, 'warning', 'Security');
+        const createdRaw = await createSecEmergency({ propertyId: currentPropertyId, ...payload });
+        const created = createdRaw ? normalizeEmergency(createdRaw, 0) : null;
+        if (created) {
+          setEmergencies(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
+          addNotification(`Emergency alert raised — ${toText(created.emergency_type)} at ${toText(created.location)} (${toText(created.id)})`, 'warning', 'Security');
+        }
       }
       setShowForm(false);
       setEditing(null);
@@ -312,9 +392,12 @@ const EmergencyManagement: React.FC = () => {
     setActingOn(e.id);
     try {
       const res = await updateSecEmergency(e.id, patch);
-      setEmergencies(prev => prev.map(x => (x.id === e.id ? res.emergency : x)));
+      const updated = res?.emergency ? normalizeEmergency(res.emergency, 0) : null;
+      if (updated) {
+        setEmergencies(prev => (Array.isArray(prev) ? prev.map(x => (x.id === e.id ? updated : x)) : prev));
+      }
       if (detail?.emergency.id === e.id) loadDetail(e.id);
-      addNotification(toast || `Emergency ${e.id} updated`, 'task', 'Security');
+      addNotification(toast || `Emergency ${toText(e.id)} updated`, 'task', 'Security');
     } catch (err: any) {
       addNotification(err?.message || 'Update failed', 'warning', 'Security');
     } finally {
@@ -329,7 +412,7 @@ const EmergencyManagement: React.FC = () => {
       await addSecEmergencyResponse(detail.emergency.id, { action: respAction, detail: respDetail || null });
       await loadDetail(detail.emergency.id);
       setRespDetail('');
-      addNotification(`${respAction} logged on ${detail.emergency.id}`, 'task', 'Security');
+      addNotification(`${toText(respAction)} logged on ${toText(detail.emergency.id)}`, 'task', 'Security');
     } catch (e: any) {
       addNotification(e?.message || 'Response log failed', 'warning', 'Security');
     } finally {
@@ -344,7 +427,7 @@ const EmergencyManagement: React.FC = () => {
       await deleteSecEmergency(deleteTarget.id);
       setEmergencies(prev => prev.filter(e => e.id !== deleteTarget.id));
       if (detail?.emergency.id === deleteTarget.id) setDetail(null);
-      addNotification(`Emergency ${deleteTarget.id} removed`, 'task', 'Security');
+      addNotification(`Emergency ${toText(deleteTarget.id)} removed`, 'task', 'Security');
       setDeleteTarget(null);
     } catch (e: any) {
       addNotification(e?.message || 'Delete failed', 'warning', 'Security');
@@ -431,22 +514,22 @@ const EmergencyManagement: React.FC = () => {
                     <Icon className={`w-4 h-4 ${e.status === 'Active' ? 'text-red-500' : 'text-[var(--color-accent-operations)]'}`} />
                   </div>
                   <div className="min-w-0">
-                    <button onClick={() => openDetail(e)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{e.emergency_type}</button>
-                    <div className="text-[10px] text-slate-400 font-mono">{e.id}</div>
+                    <button onClick={() => openDetail(e)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{toText(e.emergency_type)}</button>
+                    <div className="text-[10px] text-slate-400 font-mono">{toText(e.id)}</div>
                   </div>
                 </div>,
-                <span className="flex items-center gap-1 text-xs"><MapPin size={11} className="text-slate-400" />{e.location}</span>,
-                <Badge tone={PRIORITY_TONE[e.priority]}>{e.priority}</Badge>,
+                <span className="flex items-center gap-1 text-xs"><MapPin size={11} className="text-slate-400" />{toText(e.location)}</span>,
+                <Badge tone={PRIORITY_TONE[e.priority] || 'neutral'}>{toText(e.priority)}</Badge>,
                 <select
                   value={e.status}
-                  onChange={ev => patchEmergency(e, { status: ev.target.value as SecEmergencyStatus }, `Emergency ${e.id} → ${ev.target.value}`)}
+                  onChange={ev => patchEmergency(e, { status: ev.target.value as SecEmergencyStatus }, `Emergency ${toText(e.id)} → ${ev.target.value}`)}
                   disabled={actingOn === e.id}
                   className={inlineStatusSelect}
                 >
                   {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
                 </select>,
-                <Badge tone={EVAC_TONE[e.evacuation]}>{e.evacuation}</Badge>,
-                <span className="text-xs">{e.commander || '—'}</span>,
+                <Badge tone={EVAC_TONE[e.evacuation] || 'neutral'}>{toText(e.evacuation)}</Badge>,
+                <span className="text-xs">{toText(e.commander) || '—'}</span>,
                 <span className="text-xs text-slate-500">{fmtDateTime(e.occurred_at)}</span>,
                 <div className="inline-flex gap-2">
                   <button onClick={() => openDetail(e)} className="p-1 text-slate-400 hover:text-[var(--color-accent-operations)]" title="View"><Eye className="w-4 h-4" /></button>
@@ -468,8 +551,8 @@ const EmergencyManagement: React.FC = () => {
         isOpen={showForm}
         onClose={() => { setShowForm(false); setEditing(null); }}
         onConfirm={saveEmergency}
-        title={editing ? `Edit ${editing.id}` : 'Raise Emergency Alert'}
-        subtitle={editing ? editing.emergency_type : 'Declare an emergency and assign incident command'}
+        title={editing ? `Edit ${toText(editing.id)}` : 'Raise Emergency Alert'}
+        subtitle={editing ? toText(editing.emergency_type) : 'Declare an emergency and assign incident command'}
         variant="form"
         loading={submitting}
         confirmLabel={editing ? 'Save Changes' : 'Raise Alert'}
@@ -511,7 +594,7 @@ const EmergencyManagement: React.FC = () => {
                 placeholder="Select or type commander"
               />
               <datalist id="sec-emg-commanders">
-                {staff.map(s => <option key={s.id} value={s.name}>{s.role}</option>)}
+                {staff.map(s => <option key={toText(s.id)} value={toText(s.name)}>{toText(s.role)}</option>)}
               </datalist>
             </Field>
             <Field label="Response Team">
@@ -525,8 +608,8 @@ const EmergencyManagement: React.FC = () => {
       <ModalSystem
         isOpen={!!detail || detailLoading}
         onClose={() => setDetail(null)}
-        title={detail ? `Emergency ${detail.emergency.id}` : 'Emergency Detail'}
-        subtitle={detail ? `${detail.emergency.emergency_type} · ${detail.emergency.location}` : ''}
+        title={detail ? `Emergency ${toText(detail.emergency.id)}` : 'Emergency Detail'}
+        subtitle={detail ? `${toText(detail.emergency.emergency_type)} · ${toText(detail.emergency.location)}` : ''}
         variant="info"
         size="lg"
         showFooter={false}
@@ -543,23 +626,23 @@ const EmergencyManagement: React.FC = () => {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Status</p>
-                <Badge tone={STATUS_TONE[detail.emergency.status]}>{detail.emergency.status}</Badge>
+                <Badge tone={STATUS_TONE[detail.emergency.status] || 'neutral'}>{toText(detail.emergency.status)}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Priority</p>
-                <Badge tone={PRIORITY_TONE[detail.emergency.priority]}>{detail.emergency.priority}</Badge>
+                <Badge tone={PRIORITY_TONE[detail.emergency.priority] || 'neutral'}>{toText(detail.emergency.priority)}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Evacuation</p>
-                <Badge tone={EVAC_TONE[detail.emergency.evacuation]}>{detail.emergency.evacuation}</Badge>
+                <Badge tone={EVAC_TONE[detail.emergency.evacuation] || 'neutral'}>{toText(detail.emergency.evacuation)}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Commander</p>
-                <p className="font-medium text-slate-900 dark:text-white">{detail.emergency.commander || '—'}</p>
+                <p className="font-medium text-slate-900 dark:text-white">{toText(detail.emergency.commander) || '—'}</p>
               </div>
               <div className="col-span-2">
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Response Team</p>
-                <p className="text-slate-600 dark:text-slate-300">{detail.emergency.response_team || '—'}</p>
+                <p className="text-slate-600 dark:text-slate-300">{toText(detail.emergency.response_team) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Occurred</p>
@@ -569,10 +652,10 @@ const EmergencyManagement: React.FC = () => {
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Resolved</p>
                 <p className="text-slate-600 dark:text-slate-300">{fmtDateTime(detail.emergency.resolved_at)}</p>
               </div>
-              {detail.emergency.description && (
+              {toText(detail.emergency.description) && (
                 <div className="col-span-2 sm:col-span-4">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Situation Report</p>
-                  <p className="text-sm text-slate-600 dark:text-slate-300">{detail.emergency.description}</p>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">{toText(detail.emergency.description)}</p>
                 </div>
               )}
             </div>
@@ -580,7 +663,7 @@ const EmergencyManagement: React.FC = () => {
             {/* Command actions */}
             <div className="flex flex-wrap gap-2">
               {detail.emergency.status === 'Active' && (
-                <button onClick={() => patchEmergency(detail.emergency, { status: 'In Progress' }, `Response started — ${detail.emergency.id}`)} disabled={actingOn === detail.emergency.id} className={button.primary + ' disabled:opacity-50'}>
+                <button onClick={() => patchEmergency(detail.emergency, { status: 'In Progress' }, `Response started — ${toText(detail.emergency.id)}`)} disabled={actingOn === detail.emergency.id} className={button.primary + ' disabled:opacity-50'}>
                   <Play className="w-4 h-4" /> Begin Response
                 </button>
               )}
@@ -594,7 +677,7 @@ const EmergencyManagement: React.FC = () => {
                 </button>
               )}
               {detail.emergency.status !== 'Resolved' && (
-                <button onClick={() => patchEmergency(detail.emergency, { status: 'Resolved' }, `Emergency ${detail.emergency.id} resolved`)} disabled={actingOn === detail.emergency.id} className={button.primary + ' disabled:opacity-50'}>
+                <button onClick={() => patchEmergency(detail.emergency, { status: 'Resolved' }, `Emergency ${toText(detail.emergency.id)} resolved`)} disabled={actingOn === detail.emergency.id} className={button.primary + ' disabled:opacity-50'}>
                   <Flag className="w-4 h-4" /> Resolve
                 </button>
               )}
@@ -628,17 +711,17 @@ const EmergencyManagement: React.FC = () => {
                 <History className="w-4 h-4 text-[var(--color-accent-operations)]" /> Response Timeline
               </h4>
               <div className="space-y-0 max-h-56 overflow-y-auto">
-                {detail.responses.map((ev, idx) => (
+                {asArray(detail.responses).map((ev, idx) => (
                   <div key={ev.id} className="flex gap-3">
                     <div className="flex flex-col items-center">
                       <div className={`w-2.5 h-2.5 rounded-full mt-1 ${RESPONSE_DOT[ev.action] || 'bg-slate-400'}`} />
                       {idx < detail.responses.length - 1 && <div className="w-0.5 flex-1 bg-slate-200 dark:bg-slate-700" />}
                     </div>
                     <div className="pb-3 min-w-0">
-                      <p className="text-sm font-medium text-slate-900 dark:text-white">{ev.action}</p>
-                      {ev.detail && <p className="text-xs text-slate-500">{ev.detail}</p>}
+                      <p className="text-sm font-medium text-slate-900 dark:text-white">{toText(ev.action)}</p>
+                      {ev.detail && <p className="text-xs text-slate-500">{toText(ev.detail)}</p>}
                       <p className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1">
-                        <Clock size={10} />{fmtDateTime(ev.created_at)}{ev.actor ? ` · ${ev.actor}` : ''}
+                        <Clock size={10} />{fmtDateTime(ev.created_at)}{ev.actor ? ` · ${toText(ev.actor)}` : ''}
                       </p>
                     </div>
                   </div>
@@ -656,7 +739,7 @@ const EmergencyManagement: React.FC = () => {
         onClose={() => setDeleteTarget(null)}
         onConfirm={removeEmergency}
         title="Remove Emergency"
-        subtitle={deleteTarget ? `Permanently remove emergency ${deleteTarget.id} (${deleteTarget.emergency_type}) and its response log?` : ''}
+        subtitle={deleteTarget ? `Permanently remove emergency ${toText(deleteTarget.id)} (${toText(deleteTarget.emergency_type)}) and its response log?` : ''}
         variant="confirm"
         loading={actingOn === deleteTarget?.id}
         confirmLabel="Remove"

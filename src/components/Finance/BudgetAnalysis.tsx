@@ -22,6 +22,121 @@ import {
 const fmt = (n: number) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 const fmtSigned = (n: number) => `${n >= 0 ? '+' : ''}${fmt(n)}`;
 
+// ── API response hardening helpers ──────────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'entries', 'budgets', 'types', 'forecasts', 'transfers', 'approvals']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s || null;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const toTextArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(toText).filter(Boolean);
+  if (typeof v === 'string' && v.trim()) return v.split(',').map((s) => s.trim()).filter(Boolean);
+  return [];
+};
+
+const fmtDate = (v: any): string => {
+  if (v == null || v === '') return '—';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? toText(v) || '—' : d.toLocaleDateString();
+};
+
+const fmtDateTime = (v: any): string => {
+  if (v == null || v === '') return '—';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? toText(v) || '—' : d.toLocaleString();
+};
+
+const BUDGET_VERSIONS = ['Draft', 'Pending Approval', 'Approved', 'Rejected'];
+const BUDGET_TRENDS = ['Up', 'Stable', 'Down'];
+const TRANSFER_STATUSES = ['Pending', 'Approved', 'Rejected'];
+const TYPE_STATUSES = ['Active', 'Inactive'];
+
+const normalizeBudgetEntry = (b: any, i: number): BudgetEntry => {
+  const o = asObject(b);
+  const version = toText(o.version);
+  return {
+    ...o,
+    id: toText(o.id) || `budget-${i}`,
+    budget_name: toText(o.budget_name),
+    period: toText(o.period),
+    account_code: toText(o.account_code),
+    department: toText(o.department),
+    budgeted_amount: num(o.budgeted_amount, 0),
+    actual_amount: num(o.actual_amount, 0),
+    variance: num(o.variance, 0),
+    variance_percent: num(o.variance_percent, 0),
+    version: (BUDGET_VERSIONS as string[]).includes(version) ? (version as BudgetEntry['version']) : 'Draft',
+    approved_by: nullableText(o.approved_by),
+  } as BudgetEntry;
+};
+
+const normalizeBudgetType = (t: any, i: number): BudgetType => {
+  const o = asObject(t);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `budgettype-${i}`,
+    code: toText(o.code),
+    name: toText(o.name),
+    description: toText(o.description),
+    entry_count: num(o.entry_count, 0),
+    status: (TYPE_STATUSES as string[]).includes(status) ? (status as BudgetType['status']) : 'Active',
+  } as BudgetType;
+};
+
+const normalizeForecast = (f: any, i: number): BudgetForecast => {
+  const o = asObject(f);
+  const trend = toText(o.trend);
+  return {
+    ...o,
+    id: toText(o.id) || `forecast-${i}`,
+    department: toText(o.department),
+    q3_forecast: num(o.q3_forecast, 0),
+    q4_forecast: num(o.q4_forecast, 0),
+    fy_total: num(o.fy_total, 0),
+    trend: (BUDGET_TRENDS as string[]).includes(trend) ? (trend as BudgetForecast['trend']) : 'Stable',
+    confidence: num(o.confidence, 0),
+    period: toText(o.period),
+  } as BudgetForecast;
+};
+
+const normalizeTransfer = (t: any, i: number): BudgetTransfer => {
+  const o = asObject(t);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `transfer-${i}`,
+    transfer_number: toText(o.transfer_number),
+    from_department: toText(o.from_department),
+    to_department: toText(o.to_department),
+    amount: num(o.amount, 0),
+    transfer_date: toText(o.transfer_date),
+    reason: toText(o.reason),
+    status: (TRANSFER_STATUSES as string[]).includes(status) ? (status as BudgetTransfer['status']) : 'Pending',
+    approved_by: nullableText(o.approved_by),
+  } as BudgetTransfer;
+};
+
 const DEPT_ICON: Record<string, React.ComponentType<{ size?: number }>> = {
   'Front Office': Building2,
   'F&B': PiggyBank,
@@ -72,11 +187,11 @@ const BudgetAnalysis = () => {
         fetchBudgetTransfers(pid),
         fetchPendingApprovals(pid),
       ]);
-      setBudgets(b);
-      setTypes(t);
-      setForecasts(f);
-      setTransfers(tr);
-      setApprovals(ap);
+      setBudgets(asArray(b).map(normalizeBudgetEntry));
+      setTypes(asArray(t).map(normalizeBudgetType));
+      setForecasts(asArray(f).map(normalizeForecast));
+      setTransfers(asArray(tr).map(normalizeTransfer));
+      setApprovals(asArray(ap).map(normalizeBudgetEntry));
     } catch (err: any) {
       console.error('Error loading budget data:', err);
       setError(err.message || 'Failed to load budget data');
@@ -159,30 +274,30 @@ const BudgetAnalysis = () => {
   };
 
   // ── Derived KPIs ────────────────────────────────────────────────────────
-  const totalBudget = budgets.reduce((s, b) => s + b.budgeted_amount, 0);
-  const totalActual = budgets.reduce((s, b) => s + b.actual_amount, 0);
+  const totalBudget = budgets.reduce((s, b) => s + num(b.budgeted_amount, 0), 0);
+  const totalActual = budgets.reduce((s, b) => s + num(b.actual_amount, 0), 0);
   const totalVariance = totalActual - totalBudget;
   const utilization = totalBudget > 0 ? (totalActual / totalBudget) * 100 : 0;
 
   const chartData = budgets
-    .filter(b => b.actual_amount > 0 || b.budgeted_amount > 0)
+    .filter(b => num(b.actual_amount, 0) > 0 || num(b.budgeted_amount, 0) > 0)
     .map(b => ({
-      name: b.department || b.budget_name || b.account_code,
-      budget: b.budgeted_amount,
-      actual: b.actual_amount,
-      var: b.actual_amount - b.budgeted_amount,
+      name: toText(b.department) || toText(b.budget_name) || toText(b.account_code) || '—',
+      budget: num(b.budgeted_amount, 0),
+      actual: num(b.actual_amount, 0),
+      var: num(b.actual_amount, 0) - num(b.budgeted_amount, 0),
     }));
 
-  const totalForecastQ3 = forecasts.reduce((s, f) => s + f.q3_forecast, 0);
-  const totalForecastQ4 = forecasts.reduce((s, f) => s + f.q4_forecast, 0);
-  const totalForecastFY = forecasts.reduce((s, f) => s + f.fy_total, 0);
-  const avgConfidence = forecasts.length ? forecasts.reduce((s, f) => s + f.confidence, 0) / forecasts.length : 0;
+  const totalForecastQ3 = forecasts.reduce((s, f) => s + num(f.q3_forecast, 0), 0);
+  const totalForecastQ4 = forecasts.reduce((s, f) => s + num(f.q4_forecast, 0), 0);
+  const totalForecastFY = forecasts.reduce((s, f) => s + num(f.fy_total, 0), 0);
+  const avgConfidence = forecasts.length ? forecasts.reduce((s, f) => s + num(f.confidence, 0), 0) / forecasts.length : 0;
 
   const pendingTransfers = transfers.filter(t => t.status === 'Pending').length;
   const approvedTransfers = transfers.filter(t => t.status === 'Approved').length;
-  const totalTransferAmount = transfers.filter(t => t.status === 'Approved').reduce((s, t) => s + t.amount, 0);
+  const totalTransferAmount = transfers.filter(t => t.status === 'Approved').reduce((s, t) => s + num(t.amount, 0), 0);
 
-  const totalTypesEntries = types.reduce((s, t) => s + t.entry_count, 0);
+  const totalTypesEntries = types.reduce((s, t) => s + num(t.entry_count, 0), 0);
 
   return (
     <div className={`${layout.sectionStack} animate-fade-in`}>
@@ -346,7 +461,7 @@ const BudgetAnalysis = () => {
                     { key: 'budget_name', label: 'Budget Name', render: (b: BudgetEntry) => (
                       <div className="flex flex-col">
                         <span className="text-xs font-bold text-slate-900 dark:text-white">{b.budget_name || '—'}</span>
-                        <span className="text-[10px] font-mono text-slate-400">{b.id.slice(0, 8)}</span>
+                        <span className="text-[10px] font-mono text-slate-400">{toText(b.id).slice(0, 8)}</span>
                       </div>
                     ) },
                     { key: 'period', label: 'Period', render: (b: BudgetEntry) => (
@@ -461,9 +576,9 @@ const BudgetAnalysis = () => {
                   { key: 'confidence', label: 'Confidence', align: 'right' as const, render: (f: BudgetForecast) => (
                     <div className="flex items-center justify-end gap-1.5">
                       <div className="w-16 h-1.5 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden">
-                        <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${Math.min(f.confidence, 100)}%` }} />
+                        <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${Math.min(num(f.confidence, 0), 100)}%` }} />
                       </div>
-                      <span className="text-xs font-medium text-slate-600 dark:text-slate-300">{f.confidence.toFixed(0)}%</span>
+                      <span className="text-xs font-medium text-slate-600 dark:text-slate-300">{num(f.confidence, 0).toFixed(0)}%</span>
                     </div>
                   ) },
                   { key: 'property_name', label: 'Property', render: (f: BudgetForecast) => <span className="text-xs font-medium text-slate-500">{f.property_name || propertyName(f.property_id)}</span> },
@@ -605,9 +720,9 @@ const BudgetAnalysis = () => {
                   { key: 'confidence', label: 'Confidence', align: 'right' as const, render: (f: BudgetForecast) => (
                     <div className="flex items-center justify-end gap-1.5">
                       <div className="w-16 h-1.5 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden">
-                        <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${Math.min(f.confidence, 100)}%` }} />
+                        <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${Math.min(num(f.confidence, 0), 100)}%` }} />
                       </div>
-                      <span className="text-xs font-medium text-slate-600 dark:text-slate-300">{f.confidence.toFixed(0)}%</span>
+                      <span className="text-xs font-medium text-slate-600 dark:text-slate-300">{num(f.confidence, 0).toFixed(0)}%</span>
                     </div>
                   ) },
                   { key: 'property_name', label: 'Property', render: (f: BudgetForecast) => <span className="text-xs font-medium text-slate-500">{f.property_name || propertyName(f.property_id)}</span> },
@@ -638,7 +753,7 @@ const BudgetAnalysis = () => {
                   { key: 'budget_name', label: 'Budget Name', render: (b: BudgetEntry) => (
                     <div className="flex flex-col">
                       <span className="text-xs font-bold text-slate-900 dark:text-white">{b.budget_name || '—'}</span>
-                      <span className="text-[10px] font-mono text-slate-400">{b.id.slice(0, 8)}</span>
+                      <span className="text-[10px] font-mono text-slate-400">{toText(b.id).slice(0, 8)}</span>
                     </div>
                   ) },
                   { key: 'department', label: 'Department', render: (b: BudgetEntry) => {

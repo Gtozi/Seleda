@@ -26,6 +26,73 @@ import InventoryTable, { type InventoryColumn } from './InventoryTable';
 const inputClass =
   'w-full px-3 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-operations)]';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'stores', 'overrides', 'par_overrides']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null || typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const truthy = (v: any): boolean => v === true || v === 'true' || v === 1;
+
+const fmtDate = (v: any): string => {
+  const t = toText(v);
+  if (!t) return '—';
+  const d = new Date(t);
+  return isNaN(d.getTime()) ? '—' : d.toLocaleDateString();
+};
+
+const normalizeStore = (s: any, i: number) => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `store-${i}`,
+    store_code: toText(o.store_code),
+    store_name: toText(o.store_name),
+    department: toText(o.department) || null,
+  } as UinvStore;
+};
+
+const normalizeItem = (it: any, i: number) => {
+  const o = asObject(it);
+  return {
+    ...o,
+    id: toText(o.id) || `item-${i}`,
+    item_code: toText(o.item_code),
+    item_name: toText(o.item_name),
+    unit_of_measure: toText(o.unit_of_measure) || 'PCS',
+  } as UinvItem;
+};
+
+const normalizeOverride = (r: any, i: number) => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `ovr-${i}`,
+    store_id: toText(o.store_id),
+    item_id: toText(o.item_id),
+    manual_par_level: num(o.manual_par_level),
+    manual_replenish_min: o.manual_replenish_min == null || o.manual_replenish_min === '' ? null : num(o.manual_replenish_min),
+    manual_replenish_max: o.manual_replenish_max == null || o.manual_replenish_max === '' ? null : num(o.manual_replenish_max),
+    reason: toText(o.reason),
+    effective_until: toText(o.effective_until) || null,
+    is_active: truthy(o.is_active),
+  } as ManualParOverride;
+};
+
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="block">
@@ -100,19 +167,21 @@ const DepartmentParOverridesPanel: React.FC<Props> = ({ department, hideHeader }
     setLoading(true);
     setError(null);
     try {
-      const [allStores, allItems] = await Promise.all([
+      const [allStoresRaw, allItemsRaw] = await Promise.all([
         fetchStores({ propertyId: currentPropertyId || undefined, active: 'true' }),
         fetchItems({ propertyId: currentPropertyId || undefined, active: 'true' }),
       ]);
+      const allStores = asArray(allStoresRaw).map(normalizeStore);
+      const allItems = asArray(allItemsRaw).map(normalizeItem);
 
       // Filter stores to this department
       const matcher = STORE_MATCHERS[department];
       const deptStores = matcher
-        ? (allStores || []).filter(matcher)
-        : (allStores || []).filter(s => s.department === department);
+        ? allStores.filter(matcher)
+        : allStores.filter(s => s.department === department);
       setStores(deptStores);
       // Filter items to only those belonging to this department's categories
-      setItems(filterItemsForDepartment(allItems || [], department));
+      setItems(filterItemsForDepartment(allItems, department));
 
       // Fetch overrides for each department store
       const deptStoreIds = deptStores.map(s => s.id);
@@ -124,7 +193,7 @@ const DepartmentParOverridesPanel: React.FC<Props> = ({ department, hideHeader }
           propertyId: currentPropertyId || undefined,
           activeOnly: 'true',
         });
-        setRecords((allOverrides || []).filter(r => deptStoreIds.includes(r.store_id)));
+        setRecords(asArray(allOverrides).map(normalizeOverride).filter(r => deptStoreIds.includes(r.store_id)));
       }
     } catch (e: any) {
       setError(e?.message || 'Failed to load par overrides');
@@ -175,7 +244,14 @@ const DepartmentParOverridesPanel: React.FC<Props> = ({ department, hideHeader }
     if (!parLookup.itemId || !parLookup.storeId) { notify('Select item and store', 'error'); return; }
     try {
       const result = await resolveEffectivePar(parLookup.itemId, parLookup.storeId);
-      setEffectivePar(result);
+      const o = asObject(result);
+      setEffectivePar({
+        ...o,
+        par_level: num(o.par_level),
+        replenish_min: num(o.replenish_min),
+        replenish_max: num(o.replenish_max),
+        source: toText(o.source) || 'standard',
+      } as EffectiveParResult);
     } catch (e: any) { notify(e.message, 'error'); }
   };
 
@@ -189,7 +265,7 @@ const DepartmentParOverridesPanel: React.FC<Props> = ({ department, hideHeader }
     { key: 'min', header: 'Min', align: 'right', render: r => <span className="text-sm">{r.manual_replenish_min ?? '-'}</span> },
     { key: 'max', header: 'Max', align: 'right', render: r => <span className="text-sm">{r.manual_replenish_max ?? '-'}</span> },
     { key: 'reason', header: 'Reason', render: r => <span className="text-sm text-slate-500">{r.reason || '-'}</span> },
-    { key: 'until', header: 'Effective Until', render: r => <span className="text-sm">{r.effective_until ? new Date(r.effective_until).toLocaleDateString() : 'No expiry'}</span> },
+    { key: 'until', header: 'Effective Until', render: r => <span className="text-sm">{r.effective_until ? fmtDate(r.effective_until) : 'No expiry'}</span> },
     { key: 'status', header: 'Status', render: r => <Badge tone={r.is_active ? 'success' : 'neutral'}>{r.is_active ? 'Active' : 'Inactive'}</Badge> },
     { key: 'actions', header: 'Actions', align: 'right', render: r => (
       <div className="flex gap-1 justify-end">

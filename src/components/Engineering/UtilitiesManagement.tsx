@@ -93,6 +93,123 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+// ── Null-safety helpers (malformed API responses) ────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+
+const toText = (v: any): string =>
+  v == null ? '' : (typeof v === 'string' ? v : String(v));
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v).trim();
+  return t ? t : null;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const pick = <T extends string>(v: any, allowed: readonly T[], fallback: T): T =>
+  (allowed as readonly string[]).includes(v) ? (v as T) : fallback;
+
+const UTILITY_TYPES: readonly UtilityType[] = ['electricity', 'water', 'fuel'];
+const GENERATOR_STATUSES: readonly GeneratorStatus[] = ['Running', 'Standby', 'Maintenance', 'Offline'];
+const GENERATOR_EVENT_TYPES: readonly GeneratorEventType[] = [
+  'Cold Start', 'Load Test', 'Refuel', 'Service',
+  'Manual Start', 'Emergency Stop', 'Alert', 'Other',
+];
+const ALERT_TYPES: readonly UtilityAlertType[] = ['Flow', 'Voltage', 'Draw', 'Leak', 'Temperature', 'Other'];
+const ALERT_SEVERITIES: readonly UtilityAlertSeverity[] = ['Info', 'Warning', 'Critical'];
+const ALERT_STATUSES: readonly UtilityAlertStatus[] = ['Active', 'Resolved'];
+
+const normalizeUtilityReading = (v: any, i: number): UtilityReading => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as UtilityReading),
+    id: toText(o.id) || `ur-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    reading_date: toText(o.reading_date ?? o.readingDate ?? o.date),
+    utility_type: pick(o.utility_type ?? o.utilityType, UTILITY_TYPES, 'electricity'),
+    value: num(o.value, 0),
+    unit: toText(o.unit) || '—',
+    reading_by: nullableText(o.reading_by ?? o.readingBy),
+    notes: nullableText(o.notes),
+    created_by: nullableText(o.created_by ?? o.createdBy),
+    created_at: toText(o.created_at ?? o.createdAt),
+    updated_at: toText(o.updated_at ?? o.updatedAt),
+  };
+};
+
+const normalizeGenerator = (v: any, i: number): Generator => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as Generator),
+    id: toText(o.id) || `gen-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    name: toText(o.name) || 'Unnamed Generator',
+    code: nullableText(o.code),
+    status: pick(o.status, GENERATOR_STATUSES, 'Standby'),
+    running_hours: num(o.running_hours ?? o.runningHours, 0),
+    fuel_level_pct: num(o.fuel_level_pct ?? o.fuelLevelPct, 0),
+    battery_health_pct: num(o.battery_health_pct ?? o.batteryHealthPct, 0),
+    last_service_date: nullableText(o.last_service_date ?? o.lastServiceDate),
+    next_service_date: nullableText(o.next_service_date ?? o.nextServiceDate),
+    output_kva: o.output_kva == null && o.outputKva == null ? null : num(o.output_kva ?? o.outputKva, 0),
+    engine_type: nullableText(o.engine_type ?? o.engineType),
+    control_unit: nullableText(o.control_unit ?? o.controlUnit),
+    location: nullableText(o.location),
+    notes: nullableText(o.notes),
+    created_by: nullableText(o.created_by ?? o.createdBy),
+    created_at: toText(o.created_at ?? o.createdAt),
+    updated_at: toText(o.updated_at ?? o.updatedAt),
+  };
+};
+
+const normalizeGeneratorEvent = (v: any, i: number): GeneratorEvent => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as GeneratorEvent),
+    id: toText(o.id) || `ge-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    generator_id: nullableText(o.generator_id ?? o.generatorId),
+    event_type: pick(o.event_type ?? o.eventType, GENERATOR_EVENT_TYPES, 'Other'),
+    event_time: toText(o.event_time ?? o.eventTime ?? o.created_at),
+    description: nullableText(o.description),
+    created_by: nullableText(o.created_by ?? o.createdBy),
+    created_at: toText(o.created_at ?? o.createdAt),
+  };
+};
+
+const normalizeUtilityAlert = (v: any, i: number): UtilityAlert => {
+  const o = asObject(v) ?? {};
+  return {
+    ...(o as UtilityAlert),
+    id: toText(o.id) || `al-${i}`,
+    property_id: nullableText(o.property_id ?? o.propertyId),
+    alert_type: pick(o.alert_type ?? o.alertType, ALERT_TYPES, 'Other'),
+    severity: pick(o.severity, ALERT_SEVERITIES, 'Info'),
+    sector: nullableText(o.sector),
+    description: toText(o.description) || '—',
+    status: pick(o.status, ALERT_STATUSES, 'Active'),
+    detected_at: toText(o.detected_at ?? o.detectedAt ?? o.created_at),
+    resolved_at: nullableText(o.resolved_at ?? o.resolvedAt),
+    created_by: nullableText(o.created_by ?? o.createdBy),
+    created_at: toText(o.created_at ?? o.createdAt),
+    updated_at: toText(o.updated_at ?? o.updatedAt),
+  };
+};
+
 function fmtDate(s: string | null): string {
   if (!s) return '—';
   const d = new Date(s);
@@ -172,10 +289,10 @@ const UtilitiesManagement: React.FC = () => {
         fetchGeneratorEvents({ propertyId: currentPropertyId || undefined }),
         fetchUtilityAlerts({ propertyId: currentPropertyId || undefined }),
       ]);
-      setReadings(r);
-      setGenerators(g);
-      setGenEvents(ge);
-      setAlerts(a);
+      setReadings(asArray(r).map(normalizeUtilityReading));
+      setGenerators(asArray(g).map(normalizeGenerator));
+      setGenEvents(asArray(ge).map(normalizeGeneratorEvent));
+      setAlerts(asArray(a).map(normalizeUtilityAlert));
     } catch (e: any) {
       setError(e?.message || 'Failed to load utilities data');
     } finally {
@@ -307,7 +424,8 @@ const UtilitiesManagement: React.FC = () => {
   const updateGen = async (id: string, patch: any) => {
     setActingOn(id);
     try {
-      const { generator } = await updateGenerator(id, patch);
+      const res = await updateGenerator(id, patch);
+      const generator = normalizeGenerator(asObject(res)?.generator, 0);
       setGenerators(prev => prev.map(g => (g.id === id ? generator : g)));
       addNotification(`Generator updated.`, 'task', 'Maintenance');
     } catch (e: any) {
@@ -390,7 +508,8 @@ const UtilitiesManagement: React.FC = () => {
   const resolveAlert = async (id: string) => {
     setActingOn(id);
     try {
-      const { alert } = await updateUtilityAlert(id, { status: 'Resolved' });
+      const res = await updateUtilityAlert(id, { status: 'Resolved' });
+      const alert = normalizeUtilityAlert(asObject(res)?.alert, 0);
       setAlerts(prev => prev.map(a => (a.id === id ? alert : a)));
       addNotification('Alert resolved.', 'task', 'Maintenance');
     } catch (e: any) {

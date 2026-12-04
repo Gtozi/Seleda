@@ -47,6 +47,80 @@ const SHIFT_TONE: Record<SecShift, StatusTone> = {
   Day: 'warning', Evening: 'info', Night: 'accent',
 };
 
+// ── Response hardening helpers ────────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'patrols', 'checkpoints', 'staff', 'incidents', 'alerts', 'visitors', 'cameras', 'keys', 'evidence', 'investigations', 'risks', 'reports', 'shifts', 'events', 'cases', 'messages', 'requests', 'timeline', 'logs']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null ? null : typeof v === 'object' ? null : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const normalizePatrol = (row: any, i: number): SecPatrol => {
+  const o = asObject(row);
+  const status = toText(o.status);
+  const shift = toText(o.shift);
+  return {
+    ...o,
+    id: toText(o.id) || `patrol-${i}`,
+    officer: toText(o.officer),
+    route: toText(o.route),
+    status: (PATROL_STATUSES as readonly string[]).includes(status) ? (status as SecPatrolStatus) : 'Scheduled',
+    shift: (SHIFTS as readonly string[]).includes(shift) ? (shift as SecShift) : null,
+    progress: num(o.progress, 0),
+    checkpoint_total: num(o.checkpoint_total, 0),
+    checkpoint_done: num(o.checkpoint_done, 0),
+    last_checkpoint: nullableText(o.last_checkpoint),
+    started_at: nullableText(o.started_at),
+    ended_at: nullableText(o.ended_at),
+    scheduled_start: nullableText(o.scheduled_start),
+    scheduled_end: nullableText(o.scheduled_end),
+    notes: nullableText(o.notes),
+  } as SecPatrol;
+};
+
+const normalizePatrolDetail = (raw: any): SecPatrolDetail | null => {
+  const o = asObject(raw);
+  const p = o.patrol ?? o;
+  if (!p || typeof p !== 'object') return null;
+  return {
+    ...o,
+    patrol: normalizePatrol(p, 0),
+    checkpoints: asArray(o.checkpoints).map((c: any, i: number) => {
+      const cp = asObject(c);
+      return {
+        ...cp,
+        id: toText(cp.id) || `cp-${i}`,
+        name: toText(cp.name),
+        location: toText(cp.location),
+        order_no: num(cp.order_no, i + 1),
+        scanned_at: nullableText(cp.scanned_at),
+        scanned_by: nullableText(cp.scanned_by),
+      };
+    }),
+  } as SecPatrolDetail;
+};
+
+const normalizeStaffRow = (row: any, i: number): SecStaff => {
+  const o = asObject(row);
+  return { ...o, id: toText(o.id) || `staff-${i}`, name: toText(o.name), role: toText(o.role) } as SecStaff;
+};
+
 // ── UI helpers ───────────────────────────────────────────────────────────
 
 const inputClass =
@@ -118,12 +192,14 @@ function LoadingRow() {
 }
 
 function ProgressBar({ done, total }: { done: number; total: number }) {
-  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+  const doneN = num(done, 0);
+  const totalN = num(total, 0);
+  const pct = totalN > 0 ? Math.min(100, Math.max(0, Math.round((doneN / totalN) * 100))) : 0;
   return (
     <div className="min-w-[110px]">
       <div className="flex items-center justify-between text-[10px] text-slate-500 mb-1">
-        <span>{done}/{total || '—'} checkpoints</span>
-        <span className="font-bold">{total > 0 ? `${pct}%` : '—'}</span>
+        <span>{doneN}/{totalN > 0 ? totalN : '—'} checkpoints</span>
+        <span className="font-bold">{totalN > 0 ? `${pct}%` : '—'}</span>
       </div>
       <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
         <div
@@ -176,8 +252,8 @@ const PatrolManagement: React.FC = () => {
         fetchSecPatrols(currentPropertyId),
         fetchSecStaff(currentPropertyId),
       ]);
-      setPatrols(p);
-      setStaff(s);
+      setPatrols(asArray(p).map((r, i) => normalizePatrol(r, i)));
+      setStaff(asArray(s).map((r, i) => normalizeStaffRow(r, i)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load patrols');
     } finally {
@@ -188,7 +264,8 @@ const PatrolManagement: React.FC = () => {
   const loadDetail = useCallback(async (id: string) => {
     setDetailLoading(true);
     try {
-      setDetail(await fetchSecPatrol(id));
+      const detail = normalizePatrolDetail(await fetchSecPatrol(id));
+      if (detail) setDetail(detail);
     } catch (e: any) {
       addNotification(e?.message || 'Failed to load patrol detail', 'warning', 'Security');
     } finally {
@@ -224,9 +301,9 @@ const PatrolManagement: React.FC = () => {
       const matchesStatus = filterStatus === 'all' || p.status === filterStatus;
       const matchesShift = filterShift === 'all' || p.shift === filterShift;
       const matchesSearch = !q ||
-        p.id.toLowerCase().includes(q) ||
-        p.officer.toLowerCase().includes(q) ||
-        p.route.toLowerCase().includes(q);
+        toText(p.id).toLowerCase().includes(q) ||
+        toText(p.officer).toLowerCase().includes(q) ||
+        toText(p.route).toLowerCase().includes(q);
       return matchesStatus && matchesShift && matchesSearch;
     });
   }, [patrols, filterStatus, filterShift, search]);
@@ -242,47 +319,58 @@ const PatrolManagement: React.FC = () => {
   const openEdit = (p: SecPatrol) => {
     setEditing(p);
     setForm({
-      officer: p.officer,
-      route: p.route,
-      shift: p.shift || 'Day',
+      officer: toText(p.officer),
+      route: toText(p.route) || 'Guest Floors',
+      shift: (SHIFTS as readonly string[]).includes(toText(p.shift)) ? p.shift : 'Day',
       scheduledStart: toLocalInput(p.scheduled_start),
       scheduledEnd: toLocalInput(p.scheduled_end),
-      notes: p.notes || '',
+      notes: toText(p.notes),
       checkpoints: [''],
     });
     setShowForm(true);
   };
 
   const savePatrol = async () => {
-    if (!form.officer.trim()) {
+    if (!toText(form.officer).trim()) {
       addNotification('Officer is required', 'warning', 'Security');
       return;
     }
     setSubmitting(true);
     try {
+      const dtIso = (s: string) => {
+        if (!s) return null;
+        const d = new Date(s);
+        return isNaN(d.getTime()) ? null : d.toISOString();
+      };
       const payload = {
-        officer: form.officer.trim(),
-        route: form.route,
+        officer: toText(form.officer).trim(),
+        route: toText(form.route) || 'Guest Floors',
         shift: form.shift,
-        scheduledStart: form.scheduledStart ? new Date(form.scheduledStart).toISOString() : null,
-        scheduledEnd: form.scheduledEnd ? new Date(form.scheduledEnd).toISOString() : null,
-        notes: form.notes || null,
+        scheduledStart: dtIso(form.scheduledStart),
+        scheduledEnd: dtIso(form.scheduledEnd),
+        notes: toText(form.notes) || null,
       };
       if (editing) {
         const res = await updateSecPatrol(editing.id, payload);
-        setPatrols(prev => prev.map(p => (p.id === editing.id ? res.patrol : p)));
-        if (detail?.patrol.id === editing.id) loadDetail(editing.id);
+        const updated = res?.patrol ? normalizePatrol(res.patrol, 0) : null;
+        if (updated) {
+          setPatrols(prev => (Array.isArray(prev) ? prev.map(p => (p.id === editing.id ? updated : p)) : prev));
+          if (detail?.patrol.id === editing.id) loadDetail(editing.id);
+        }
         addNotification(`Patrol ${editing.id} updated`, 'task', 'Security');
       } else {
-        const created = await createSecPatrol({
+        const createdRaw = await createSecPatrol({
           propertyId: currentPropertyId,
           ...payload,
-          checkpoints: form.checkpoints
-            .filter(n => n.trim())
-            .map(n => ({ name: n.trim(), location: form.route })),
+          checkpoints: (Array.isArray(form.checkpoints) ? form.checkpoints : [])
+            .filter(n => toText(n).trim())
+            .map(n => ({ name: toText(n).trim(), location: payload.route })),
         });
-        setPatrols(prev => [created, ...prev]);
-        addNotification(`Patrol ${created.route} scheduled for ${created.officer} (${created.id})`, 'task', 'Security');
+        const created = createdRaw ? normalizePatrol(createdRaw, 0) : null;
+        if (created) {
+          setPatrols(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
+          addNotification(`Patrol ${created.route} scheduled for ${created.officer} (${created.id})`, 'task', 'Security');
+        }
       }
       setShowForm(false);
       setEditing(null);
@@ -298,7 +386,8 @@ const PatrolManagement: React.FC = () => {
     setActingOn(p.id);
     try {
       const res = await updateSecPatrol(p.id, patch);
-      setPatrols(prev => prev.map(x => (x.id === p.id ? res.patrol : x)));
+      const updated = res?.patrol ? normalizePatrol(res.patrol, 0) : null;
+      if (updated) setPatrols(prev => (Array.isArray(prev) ? prev.map(x => (x.id === p.id ? updated : x)) : prev));
       if (detail?.patrol.id === p.id) loadDetail(p.id);
       addNotification(toast || `Patrol ${p.id} updated`, 'task', 'Security');
     } catch (e: any) {
@@ -312,7 +401,8 @@ const PatrolManagement: React.FC = () => {
     setActingOn(checkpointId);
     try {
       const res = await scanSecPatrolCheckpoint(patrolId, checkpointId);
-      setPatrols(prev => prev.map(p => (p.id === patrolId ? res.patrol : p)));
+      const updated = res?.patrol ? normalizePatrol(res.patrol, 0) : null;
+      if (updated) setPatrols(prev => (Array.isArray(prev) ? prev.map(p => (p.id === patrolId ? updated : p)) : prev));
       await loadDetail(patrolId);
       addNotification(`Checkpoint "${cpName}" scanned`, 'task', 'Security');
     } catch (e: any) {
@@ -422,14 +512,14 @@ const PatrolManagement: React.FC = () => {
                   <RouteIcon className="w-4 h-4 text-[var(--color-accent-operations)]" />
                 </div>
                 <div className="min-w-0">
-                  <button onClick={() => openDetail(p)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{p.route}</button>
-                  <div className="text-[10px] text-slate-400 font-mono">{p.id}</div>
+                  <button onClick={() => openDetail(p)} className="font-medium text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{toText(p.route) || '—'}</button>
+                  <div className="text-[10px] text-slate-400 font-mono">{toText(p.id)}</div>
                 </div>
               </div>,
-              <span className="flex items-center gap-1"><User size={11} className="text-slate-400" />{p.officer}</span>,
+              <span className="flex items-center gap-1"><User size={11} className="text-slate-400" />{toText(p.officer)}</span>,
               <div>
                 <div className="text-xs">{fmtTime(p.scheduled_start)}{p.scheduled_end ? ` – ${fmtTime(p.scheduled_end)}` : ''}</div>
-                {p.shift && <Badge tone={SHIFT_TONE[p.shift]}>{p.shift} shift</Badge>}
+                {p.shift && <Badge tone={SHIFT_TONE[p.shift] || 'neutral'}>{p.shift} shift</Badge>}
               </div>,
               <ProgressBar done={p.checkpoint_done} total={p.checkpoint_total} />,
               <select
@@ -440,7 +530,7 @@ const PatrolManagement: React.FC = () => {
               >
                 {PATROL_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
               </select>,
-              <span className="text-xs text-slate-500">{p.last_checkpoint || '—'}</span>,
+              <span className="text-xs text-slate-500">{toText(p.last_checkpoint) || '—'}</span>,
               <div className="inline-flex gap-2">
                 <button onClick={() => openDetail(p)} className="p-1 text-slate-400 hover:text-[var(--color-accent-operations)]" title="View"><Eye className="w-4 h-4" /></button>
                 <button onClick={() => openEdit(p)} disabled={actingOn === p.id} className="p-1 text-slate-400 hover:text-[var(--color-accent-operations)]" title="Edit"><Pencil className="w-4 h-4" /></button>
@@ -477,7 +567,7 @@ const PatrolManagement: React.FC = () => {
                 placeholder="Select or type officer name"
               />
               <datalist id="sec-patrol-officers">
-                {staff.map(s => <option key={s.id} value={s.name}>{s.role}</option>)}
+                {staff.map(s => <option key={toText(s.id)} value={toText(s.name)}>{toText(s.role)}</option>)}
               </datalist>
             </Field>
             <Field label="Route">
@@ -541,8 +631,8 @@ const PatrolManagement: React.FC = () => {
       <ModalSystem
         isOpen={!!detail || detailLoading}
         onClose={() => setDetail(null)}
-        title={detail ? `Patrol ${detail.patrol.id}` : 'Patrol Detail'}
-        subtitle={detail ? `${detail.patrol.route} · ${detail.patrol.officer}` : ''}
+        title={detail ? `Patrol ${toText(detail.patrol?.id)}` : 'Patrol Detail'}
+        subtitle={detail ? `${toText(detail.patrol?.route)} · ${toText(detail.patrol?.officer)}` : ''}
         variant="info"
         size="lg"
         showFooter={false}
@@ -552,19 +642,19 @@ const PatrolManagement: React.FC = () => {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Status</p>
-                <Badge tone={STATUS_TONE[detail.patrol.status]}>{detail.patrol.status}</Badge>
+                <Badge tone={STATUS_TONE[detail.patrol.status] || 'neutral'}>{detail.patrol.status}</Badge>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Officer</p>
-                <p className="font-medium text-slate-900 dark:text-white flex items-center gap-1"><User size={11} />{detail.patrol.officer}</p>
+                <p className="font-medium text-slate-900 dark:text-white flex items-center gap-1"><User size={11} />{toText(detail.patrol.officer)}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Shift</p>
-                {detail.patrol.shift ? <Badge tone={SHIFT_TONE[detail.patrol.shift]}>{detail.patrol.shift}</Badge> : <p className="text-slate-400">—</p>}
+                {detail.patrol.shift ? <Badge tone={SHIFT_TONE[detail.patrol.shift] || 'neutral'}>{detail.patrol.shift}</Badge> : <p className="text-slate-400">—</p>}
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Route</p>
-                <p className="font-medium text-slate-900 dark:text-white">{detail.patrol.route}</p>
+                <p className="font-medium text-slate-900 dark:text-white">{toText(detail.patrol.route) || '—'}</p>
               </div>
               <div className="col-span-2">
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Schedule</p>
@@ -585,7 +675,7 @@ const PatrolManagement: React.FC = () => {
               {detail.patrol.notes && (
                 <div className="col-span-2 sm:col-span-4">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Notes</p>
-                  <p className="text-sm text-slate-600 dark:text-slate-300">{detail.patrol.notes}</p>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">{toText(detail.patrol.notes)}</p>
                 </div>
               )}
             </div>
@@ -646,11 +736,11 @@ const PatrolManagement: React.FC = () => {
                     </div>
                     <div className="pb-3 min-w-0 flex-1 flex items-start justify-between gap-2">
                       <div>
-                        <p className={`text-sm font-medium ${cp.scanned_at ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400'}`}>{cp.name}</p>
-                        <p className="text-xs text-slate-500 flex items-center gap-1"><MapPin size={10} />{cp.location}</p>
+                        <p className={`text-sm font-medium ${cp.scanned_at ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400'}`}>{toText(cp.name)}</p>
+                        <p className="text-xs text-slate-500 flex items-center gap-1"><MapPin size={10} />{toText(cp.location)}</p>
                         {cp.scanned_at && (
                           <p className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1">
-                            <Clock size={10} />{fmtTime(cp.scanned_at)}{cp.scanned_by ? ` · ${cp.scanned_by}` : ''}
+                            <Clock size={10} />{fmtTime(cp.scanned_at)}{cp.scanned_by ? ` · ${toText(cp.scanned_by)}` : ''}
                           </p>
                         )}
                       </div>
@@ -681,7 +771,7 @@ const PatrolManagement: React.FC = () => {
         onClose={() => setDeleteTarget(null)}
         onConfirm={removePatrol}
         title="Remove Patrol"
-        subtitle={deleteTarget ? `Permanently remove patrol ${deleteTarget.id} (${deleteTarget.route}) and its checkpoints?` : ''}
+        subtitle={deleteTarget ? `Permanently remove patrol ${toText(deleteTarget.id)} (${toText(deleteTarget.route)}) and its checkpoints?` : ''}
         variant="confirm"
         loading={actingOn === deleteTarget?.id}
         confirmLabel="Remove"

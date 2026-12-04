@@ -42,6 +42,96 @@ const DEPARTMENTS = [
   'Concierge', 'Spa & Wellness', 'Banquet & Events', 'Operations', 'Admin', 'Executive',
 ];
 
+// ── Response normalization helpers ─────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'stores', 'locations', 'stock', 'balances', 'ledger', 'transactions']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const truthyFlag = (v: any): boolean => v === true || v === 'true' || v === 1 || v === 't';
+
+const normalizeStore = (raw: any, i: number): UinvStore => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.store_id) || `store-${i}`,
+    store_code: toText(o.store_code ?? o.code),
+    store_name: toText(o.store_name ?? o.name) || `Store ${i + 1}`,
+    store_type: toText(o.store_type) || 'Warehouse',
+    department: nullableText(o.department),
+    manager: nullableText(o.manager),
+    location: nullableText(o.location),
+    capacity: numOrNull(o.capacity),
+    temperature_zone: nullableText(o.temperature_zone),
+    notes: nullableText(o.notes),
+    is_active: o.is_active == null ? false : truthyFlag(o.is_active),
+    is_department_store: o.is_department_store == null ? undefined : truthyFlag(o.is_department_store),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as UinvStore;
+};
+
+const normalizeLocation = (raw: any, i: number): UinvLocation => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id ?? o.location_id) || `loc-${i}`,
+    store_id: toText(o.store_id),
+    location_code: toText(o.location_code ?? o.code),
+    location_name: toText(o.location_name ?? o.name) || `Location ${i + 1}`,
+    location_type: toText(o.location_type) || 'Bin',
+    temperature_zone: nullableText(o.temperature_zone),
+    capacity: numOrNull(o.capacity),
+    is_active: o.is_active == null ? true : truthyFlag(o.is_active),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as UinvLocation;
+};
+
+const normalizeStockBalance = (raw: any, i: number): any => {
+  const o = asObject(raw);
+  const item = o.item && typeof o.item === 'object' ? o.item : null;
+  return {
+    ...o,
+    id: toText(o.id ?? o.balance_id) || `stock-${i}`,
+    item_id: toText(o.item_id ?? o.itemId),
+    store_id: toText(o.store_id),
+    on_hand: num(o.on_hand ?? o.quantity),
+    unit_cost: num(o.unit_cost ?? o.unitCost ?? o.cost),
+    status: toText(o.status) || 'Available',
+    item: item ? {
+      ...item,
+      id: toText(item.id ?? item.item_id) || `item-${i}`,
+      item_name: toText(item.item_name ?? item.name) || `Item ${i + 1}`,
+      item_code: toText(item.item_code ?? item.code),
+      unit_of_measure: toText(item.unit_of_measure ?? item.unit) || 'PCS',
+    } : item,
+  };
+};
+
 const StoresModule: React.FC = () => {
   const { currentPropertyId, addNotification } = useERP();
   const [stores, setStores] = useState<UinvStore[]>([]);
@@ -74,14 +164,17 @@ const StoresModule: React.FC = () => {
         fetchLocations({ active: 'true' }),
         fetchStock({ propertyId: currentPropertyId || undefined }),
       ]);
-      setStores(s);
-      setLocations(l);
+      const normalizedStock = asArray(stock).map(normalizeStockBalance);
+      setStores(asArray(s).map(normalizeStore));
+      setLocations(asArray(l).map(normalizeLocation));
       // Aggregate stock by store_id
       const byStore: Record<string, { items: number; totalQty: number }> = {};
-      for (const b of (stock || [])) {
-        if (!byStore[b.store_id]) byStore[b.store_id] = { items: 0, totalQty: 0 };
-        byStore[b.store_id].items++;
-        byStore[b.store_id].totalQty += Number(b.on_hand || 0);
+      for (const b of normalizedStock) {
+        const sid = toText(b.store_id);
+        if (!sid) continue;
+        if (!byStore[sid]) byStore[sid] = { items: 0, totalQty: 0 };
+        byStore[sid].items++;
+        byStore[sid].totalQty += num(b.on_hand);
       }
       setStockByStore(byStore);
     } catch (e: any) {
@@ -100,7 +193,7 @@ const StoresModule: React.FC = () => {
 
   const filteredStores = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return stores.filter(s => !q || s.store_name.toLowerCase().includes(q) || s.store_code.toLowerCase().includes(q));
+    return stores.filter(s => !q || toText(s.store_name).toLowerCase().includes(q) || toText(s.store_code).toLowerCase().includes(q));
   }, [stores, search]);
 
   const counts = {
@@ -125,12 +218,12 @@ const StoresModule: React.FC = () => {
       // Convert empty department string to null (null = inventory portal store)
       const payload = { ...storeForm, department: storeForm.department || null, property_id: currentPropertyId };
       if (editingStore) {
-        const updated = await updateStore(editingStore.id, payload);
-        setStores(prev => prev.map(s => (s.id === editingStore.id ? updated : s)));
-        if (selectedStore?.id === editingStore.id) setSelectedStore(updated);
+        const updated = normalizeStore(await updateStore(editingStore.id, payload), 0);
+        setStores(prev => prev.map(s => (s.id === editingStore.id ? { ...s, ...updated, id: s.id } : s)));
+        if (selectedStore?.id === editingStore.id) setSelectedStore({ ...selectedStore, ...updated, id: selectedStore.id });
         addNotification(`Store ${updated.store_name} updated.`, 'success', 'Inventory');
       } else {
-        const created = await createStore(payload);
+        const created = normalizeStore(await createStore(payload), 0);
         setStores(prev => [created, ...prev]);
         addNotification(`Store ${created.store_name} created.`, 'success', 'Inventory');
       }
@@ -167,11 +260,11 @@ const StoresModule: React.FC = () => {
     try {
       const payload = { ...locForm, store_id: selectedStore.id };
       if (editingLoc) {
-        const updated = await updateLocation(editingLoc.id, payload);
-        setLocations(prev => prev.map(l => (l.id === editingLoc.id ? updated : l)));
+        const updated = normalizeLocation(await updateLocation(editingLoc.id, payload), 0);
+        setLocations(prev => prev.map(l => (l.id === editingLoc.id ? { ...l, ...updated, id: l.id } : l)));
         addNotification(`Location ${updated.location_name} updated.`, 'success', 'Inventory');
       } else {
-        const created = await createLocation(payload);
+        const created = normalizeLocation(await createLocation(payload), 0);
         setLocations(prev => [created, ...prev]);
         addNotification(`Location ${created.location_name} created.`, 'success', 'Inventory');
       }
@@ -199,12 +292,12 @@ const StoresModule: React.FC = () => {
     setShowTransfer(true);
     try {
       const stock = await fetchStock({ propertyId: currentPropertyId || undefined, storeId: 'UINV-ST-MAIN' });
-      setMainStock(stock || []);
+      setMainStock(asArray(stock).map(normalizeStockBalance));
     } catch { setMainStock([]); }
   };
 
   const submitTransfer = async () => {
-    if (!transferTarget || !transferForm.itemId || !transferForm.quantity || Number(transferForm.quantity) <= 0) {
+    if (!transferTarget || !transferForm.itemId || !num(transferForm.quantity) || num(transferForm.quantity) <= 0) {
       addNotification('Select an item and enter a valid quantity.', 'warning', 'Inventory');
       return;
     }
@@ -213,10 +306,10 @@ const StoresModule: React.FC = () => {
       const result = await transferStock({
         itemId: transferForm.itemId,
         toStoreId: transferTarget.id,
-        quantity: Number(transferForm.quantity),
+        quantity: num(transferForm.quantity),
         reason: transferForm.reason || undefined,
       });
-      addNotification(result.message || `Stock transferred to ${transferTarget.store_name}.`, 'success', 'Inventory');
+      addNotification(toText(result?.message) || `Stock transferred to ${transferTarget.store_name}.`, 'success', 'Inventory');
       setShowTransfer(false);
       // Reload stock counts
       load();

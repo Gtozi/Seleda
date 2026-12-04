@@ -130,6 +130,144 @@ function authHeaders(json = false): Record<string, string> {
   return headers;
 }
 
+// ── API response normalization helpers ──────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'runs', 'payslips', 'employees', 'payroll', 'loans', 'cases', 'rules', 'requests', 'balances', 'departments', 'positions', 'teams', 'approvals', 'roster', 'reviews', 'recruitment', 'incidents', 'training', 'plans', 'history', 'sessions', 'probation', 'checklists', 'documents']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, d = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v));
+  return Number.isFinite(n) ? n : d;
+};
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], d: T): T => {
+  const t = toText(v);
+  return (allowed as readonly string[]).includes(t) ? (t as T) : d;
+};
+
+const RUN_STATUSES = ['Draft', 'Calculated', 'Approved', 'Posted', 'Reversed'] as const;
+const PAYSLIP_STATUSES = ['Calculated', 'Approved', 'Paid', 'Pending'] as const;
+
+const normalizePayrollRun = (a: any, i: number): PayrollRun => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `run-${i}`,
+    period: toText(o.period),
+    run_date: toText(o.run_date ?? o.runDate),
+    status: pickEnum(o.status, RUN_STATUSES, 'Draft'),
+    total_gross: num(o.total_gross ?? o.totalGross),
+    total_tax: num(o.total_tax ?? o.totalTax),
+    total_pension_employee: num(o.total_pension_employee ?? o.totalPensionEmployee),
+    total_pension_employer: num(o.total_pension_employer ?? o.totalPensionEmployer),
+    total_deductions: num(o.total_deductions ?? o.totalDeductions),
+    total_net: num(o.total_net ?? o.totalNet),
+    employee_count: num(o.employee_count ?? o.employeeCount),
+    approved_by: nullableText(o.approved_by ?? o.approvedBy),
+    approved_at: nullableText(o.approved_at ?? o.approvedAt),
+    posted_by: nullableText(o.posted_by ?? o.postedBy),
+    posted_at: nullableText(o.posted_at ?? o.postedAt),
+    created_at: toText(o.created_at ?? o.createdAt),
+  };
+};
+
+const normalizePayslip = (a: any, i: number): Payslip => {
+  const o = asObject(a);
+  const emp = asObject(o.employees ?? o.employee);
+  const run = asObject(o.payroll_runs ?? o.payrollRuns ?? o.payroll_run);
+  return {
+    ...o,
+    id: toText(o.id) || `payslip-${i}`,
+    payroll_run_id: toText(o.payroll_run_id ?? o.payrollRunId),
+    employee_id: toText(o.employee_id ?? o.employeeId),
+    period: toText(o.period),
+    basic_salary: num(o.basic_salary ?? o.basicSalary),
+    allowances: num(o.allowances),
+    overtime: num(o.overtime),
+    gross_pay: num(o.gross_pay ?? o.grossPay),
+    income_tax: num(o.income_tax ?? o.incomeTax),
+    pension_employee: num(o.pension_employee ?? o.pensionEmployee),
+    pension_employer: num(o.pension_employer ?? o.pensionEmployer),
+    loan_deduction: num(o.loan_deduction ?? o.loanDeduction),
+    other_deductions: num(o.other_deductions ?? o.otherDeductions),
+    total_deductions: num(o.total_deductions ?? o.totalDeductions),
+    net_pay: num(o.net_pay ?? o.netPay),
+    ytd_gross: num(o.ytd_gross ?? o.ytdGross),
+    ytd_tax: num(o.ytd_tax ?? o.ytdTax),
+    ytd_pension: num(o.ytd_pension ?? o.ytdPension),
+    ytd_net: num(o.ytd_net ?? o.ytdNet),
+    status: pickEnum(o.status, PAYSLIP_STATUSES, 'Calculated'),
+    paid_at: nullableText(o.paid_at ?? o.paidAt),
+    employees: emp && Object.keys(emp).length ? {
+      name: toText(emp.name),
+      email: toText(emp.email),
+      phone: toText(emp.phone),
+      department: toText(emp.department),
+      position: toText(emp.position),
+      bank_account: toText(emp.bank_account ?? emp.bankAccount),
+      pension_number: toText(emp.pension_number ?? emp.pensionNumber),
+    } : undefined,
+    payroll_runs: run && Object.keys(run).length ? {
+      period: toText(run.period),
+      status: toText(run.status),
+    } : undefined,
+  };
+};
+
+const normalizePayrollEmployee = (a: any, i: number): Employee => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `emp-${i}`,
+    name: toText(o.name),
+    email: toText(o.email),
+    phone: toText(o.phone),
+    department: toText(o.department),
+    position: toText(o.position),
+    status: toText(o.status),
+    hire_date: toText(o.hire_date ?? o.hireDate),
+    salary: num(o.salary),
+    basic_salary: num(o.basic_salary ?? o.basicSalary),
+    allowance_amount: num(o.allowance_amount ?? o.allowanceAmount),
+    overtime_rate: num(o.overtime_rate ?? o.overtimeRate),
+    bank_account: toText(o.bank_account ?? o.bankAccount),
+    pension_number: toText(o.pension_number ?? o.pensionNumber),
+  };
+};
+
+const normalizeStats = (v: any): Stats => {
+  const o = asObject(v);
+  return {
+    ytdGross: num(o.ytdGross ?? o.ytd_gross),
+    ytdNet: num(o.ytdNet ?? o.ytd_net),
+    ytdTax: num(o.ytdTax ?? o.ytd_tax),
+    ytdPension: num(o.ytdPension ?? o.ytd_pension),
+    runCount: num(o.runCount ?? o.run_count),
+    pendingRuns: num(o.pendingRuns ?? o.pending_runs),
+    latestPeriod: toText(o.latestPeriod ?? o.latest_period) || '—',
+    latestStatus: toText(o.latestStatus ?? o.latest_status) || '—',
+    latestNet: num(o.latestNet ?? o.latest_net),
+    latestGross: num(o.latestGross ?? o.latest_gross),
+    latestEmployeeCount: num(o.latestEmployeeCount ?? o.latest_employee_count),
+  };
+};
+
 const fmt = (n: number) => (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const inputCls = 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-850 border border-gray-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:ring-1 focus:ring-indigo-500 font-sans';
@@ -157,7 +295,7 @@ const PayrollEngine = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/payroll/statistics/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setStats(await res.json());
+      if (res.ok) setStats(normalizeStats(await res.json()));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -167,7 +305,7 @@ const PayrollEngine = () => {
       const params = new URLSearchParams();
       if (statusFilter !== 'All') params.append('status', statusFilter);
       const res = await fetch(`/api/hr-portal/payroll/runs/${currentPropertyId}?${params.toString()}`, { headers: authHeaders() });
-      if (res.ok) setRuns(((await res.json()) as { runs: PayrollRun[] }).runs || []);
+      if (res.ok) setRuns(asArray(await res.json()).map((r, i) => normalizePayrollRun(r, i)));
     } catch { /* non-fatal */ }
   }, [currentPropertyId, statusFilter]);
 
@@ -175,7 +313,7 @@ const PayrollEngine = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/payroll/employees/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setEmployees(((await res.json()) as { employees: Employee[] }).employees || []);
+      if (res.ok) setEmployees(asArray(await res.json()).map(normalizePayrollEmployee));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -183,7 +321,7 @@ const PayrollEngine = () => {
     setPayslipsLoading(true);
     try {
       const res = await fetch(`/api/hr-portal/payroll/runs/${runId}/payslips`, { headers: authHeaders() });
-      if (res.ok) setPayslips(((await res.json()) as { payslips: Payslip[] }).payslips || []);
+      if (res.ok) setPayslips(asArray(await res.json()).map((p, i) => normalizePayslip(p, i)));
     } catch { /* non-fatal */ } finally { setPayslipsLoading(false); }
   }, []);
 
@@ -245,9 +383,9 @@ const PayrollEngine = () => {
         headers: authHeaders(true),
         body: JSON.stringify(body),
       });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
-      const result = await res.json();
-      addNotification(`Payroll run created: ${result.employeeCount} employees, $${fmt(result.totalNet)} net`, 'success', 'HR');
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(asObject(err).error || `Failed (${res.status})`); }
+      const result = asObject(await res.json());
+      addNotification(`Payroll run created: ${num(result.employeeCount ?? result.employee_count)} employees, $${fmt(num(result.totalNet ?? result.total_net))} net`, 'success', 'HR');
       setShowNewRun(false);
       setNewRun({ period: `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`, selectedEmployees: [] });
       refresh();
@@ -259,9 +397,9 @@ const PayrollEngine = () => {
     setSaving(true);
     try {
       const res = await fetch(`/api/hr-portal/finance/post-payroll/${run.id}`, { method: 'POST', headers: authHeaders(true) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
-      const result = await res.json();
-      addNotification(`Posted to finance: JE ${result.journalEntryId}`, 'success', 'HR');
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(asObject(err).error || `Failed (${res.status})`); }
+      const result = asObject(await res.json());
+      addNotification(`Posted to finance: JE ${toText(result.journalEntryId ?? result.journal_entry_id)}`, 'success', 'HR');
       refresh();
       if (selectedRun?.id === run.id) setSelectedRun({ ...run, status: 'Posted' });
     } catch (e: any) { addNotification(e?.message || 'Post failed', 'danger', 'HR'); } finally { setSaving(false); }
@@ -272,9 +410,9 @@ const PayrollEngine = () => {
     setSaving(true);
     try {
       const res = await fetch(`/api/hr-portal/finance/reverse-payroll/${run.id}`, { method: 'POST', headers: authHeaders(true) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
-      const result = await res.json();
-      addNotification(`Journal reversed: ${result.reversedEntryId}`, 'success', 'HR');
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(asObject(err).error || `Failed (${res.status})`); }
+      const result = asObject(await res.json());
+      addNotification(`Journal reversed: ${toText(result.reversedEntryId ?? result.reversed_entry_id)}`, 'success', 'HR');
       refresh();
       if (selectedRun?.id === run.id) setSelectedRun({ ...run, status: 'Approved' });
     } catch (e: any) { addNotification(e?.message || 'Reverse failed', 'warning', 'HR'); } finally { setSaving(false); }
@@ -288,7 +426,7 @@ const PayrollEngine = () => {
         headers: authHeaders(true),
         body: JSON.stringify({ status }),
       });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(asObject(err).error || `Failed (${res.status})`); }
       addNotification(`Payroll run ${status.toLowerCase()}`, 'success', 'HR');
       refresh();
       if (selectedRun?.id === run.id) {

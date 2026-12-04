@@ -77,6 +77,69 @@ const formatFileSize = (bytes: number): string => {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 };
 
+// ── API response hardening helpers ──────────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'documents', 'files']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s || null;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const fmtDate = (v: any): string => {
+  if (v == null || v === '') return '—';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? toText(v) || '—' : d.toLocaleDateString();
+};
+
+const fmtDateTime = (v: any): string => {
+  if (v == null || v === '') return '—';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? toText(v) || '—' : d.toLocaleString();
+};
+
+const normalizeDocument = (d: any, i: number): DocumentFE => {
+  const o = asObject(d);
+  return {
+    ...o,
+    id: toText(o.id) || `doc-${i}`,
+    document_number: nullableText(o.document_number),
+    name: toText(o.name) || `document-${i + 1}`,
+    type: toText(o.type) || 'Other',
+    category: toText(o.category),
+    entity: nullableText(o.entity),
+    file_path: nullableText(o.file_path),
+    file_url: nullableText(o.file_url),
+    file_size: num(o.file_size, 0),
+    mime_type: nullableText(o.mime_type),
+    status: toText(o.status) || 'Pending Review',
+    uploaded_by: nullableText(o.uploaded_by),
+    reviewed_by: nullableText(o.reviewed_by),
+    reviewed_at: nullableText(o.reviewed_at),
+    notes: nullableText(o.notes),
+    property_id: nullableText(o.property_id),
+    created_at: nullableText(o.created_at),
+    updated_at: nullableText(o.updated_at),
+  } as DocumentFE;
+};
+
 const DocumentManagement = () => {
   const { addNotification, currentPropertyId } = useERP();
 
@@ -116,7 +179,7 @@ const DocumentManagement = () => {
     try {
       const pid = currentPropertyId || undefined;
       const docs = await fetchDocuments({ propertyId: pid }).catch(() => [] as DocumentFE[]);
-      setDocuments(docs);
+      setDocuments(asArray(docs).map(normalizeDocument));
     } catch (e: any) {
       setError(e?.message || 'Failed to load documents');
     } finally {
@@ -406,7 +469,7 @@ const DocumentManagement = () => {
                     <td className={td}><span className="text-xs">{doc.category}</span></td>
                     <td className={td}><span className="text-xs font-medium text-slate-900 dark:text-white">{doc.entity || '—'}</span></td>
                     <td className={td}><span className="text-xs text-slate-500">{doc.uploaded_by || '—'}</span></td>
-                    <td className={td}><span className="text-xs text-slate-500">{doc.created_at ? new Date(doc.created_at).toLocaleDateString() : '—'}</span></td>
+                    <td className={td}><span className="text-xs text-slate-500">{fmtDate(doc.created_at)}</span></td>
                     <td className={td}><span className="text-xs font-mono text-slate-600 dark:text-slate-400">{formatFileSize(Number(doc.file_size))}</span></td>
                     <td className={tdC}><Badge tone={STATUS_COLORS[doc.status] || 'neutral'}>{doc.status}</Badge></td>
                     <td className={tdR}>
@@ -573,7 +636,7 @@ const DocumentManagement = () => {
             </div>
             <div>
               <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1">Upload Date</span>
-              <span className="text-sm font-bold text-slate-900 dark:text-white">{showDetailModal.created_at ? new Date(showDetailModal.created_at).toLocaleString() : '—'}</span>
+              <span className="text-sm font-bold text-slate-900 dark:text-white">{fmtDateTime(showDetailModal.created_at)}</span>
             </div>
             <div>
               <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1">Reviewed By</span>

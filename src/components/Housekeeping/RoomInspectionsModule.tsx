@@ -164,25 +164,79 @@ function authHeaders(json = false): Record<string, string> {
   return headers;
 }
 
-function normalizeInspection(raw: any): Inspection {
-  const items: Record<string, string> = raw.items || {};
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'inspections', 'staff', 'rooms', 'schedules']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const toTextArray = (v: any): string[] =>
+  asArray(v).map(toText).filter(s => s !== '');
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const RESULT_VALUES: InspectionResult[] = ['Pass', 'Fail', 'Rework Required', 'Pending'];
+const INTERVAL_VALUES: IntervalType[] = ['daily', 'weekly', 'monthly', 'quarterly', 'days'];
+
+function normalizeInspection(raw: any, i = 0): Inspection {
+  const o = asObject(raw);
+  const items = asObject(o.items ?? o.checklist ?? o.check_items);
   const normalizedItems = CHECK_ITEMS.reduce((acc, c) => {
-    const state = items[c.key];
-    acc[c.key] = (state === 'Pass' || state === 'Fail' || state === 'Pending') ? state : 'Pending';
+    const state = toText(items[c.key]);
+    acc[c.key] = (state === 'Pass' || state === 'Fail' || state === 'Pending') ? (state as ItemState) : 'Pending';
     return acc;
   }, {} as Record<CheckItem, ItemState>);
 
+  const resultRaw = toText(o.result ?? o.status);
+  const recommendedRaw = toText(o.recommendedAction ?? o.recommended_action ?? o.action);
+
   return {
-    id: raw.id,
-    room: raw.room,
-    floor: raw.floor || '',
-    inspector: raw.inspector || '',
-    date: raw.date,
-    result: RESULT_TONE[raw.result as InspectionResult] ? (raw.result as InspectionResult) : computeResult(normalizedItems),
+    ...o,
+    id: toText(o.id ?? o.inspection_id) || `insp-${i}`,
+    room: toText(o.room ?? o.room_number ?? o.roomNumber ?? o.room_name),
+    floor: toText(o.floor ?? o.floor_number ?? o.floorName),
+    inspector: toText(o.inspector ?? o.inspector_name ?? o.staff_name ?? o.staff),
+    date: toText(o.date ?? o.inspected_at ?? o.created_at ?? o.createdAt),
+    result: (RESULT_VALUES as string[]).includes(resultRaw) ? (resultRaw as InspectionResult) : computeResult(normalizedItems),
     items: normalizedItems,
-    notes: raw.notes,
-    recommendedAction: raw.recommendedAction,
+    notes: toText(o.notes ?? o.note) || undefined,
+    recommendedAction: (RECOMMENDED_ACTIONS as readonly string[]).includes(recommendedRaw) ? recommendedRaw : undefined,
   };
+}
+
+function normalizeSchedule(raw: any, i: number): InspectionSchedule {
+  const o = asObject(raw);
+  const intervalRaw = toText(o.intervalType ?? o.interval_type ?? o.frequency).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `sched-${i}`,
+    name: toText(o.name ?? o.schedule_name ?? o.title),
+    propertyId: toText(o.propertyId ?? o.property_id) || undefined,
+    roomNumbers: toTextArray(o.roomNumbers ?? o.room_numbers ?? o.rooms),
+    floor: toText(o.floor ?? o.floor_name) || undefined,
+    inspector: toText(o.inspector ?? o.inspector_name ?? o.staff_name) || undefined,
+    intervalType: (INTERVAL_VALUES as string[]).includes(intervalRaw) ? (intervalRaw as IntervalType) : 'daily',
+    timeOfDay: toText(o.timeOfDay ?? o.time_of_day ?? o.time) || '09:00',
+    dayOfWeek: o.dayOfWeek ?? o.day_of_week ?? null,
+    dayOfMonth: o.dayOfMonth ?? o.day_of_month ?? null,
+    intervalDays: o.intervalDays ?? o.interval_days ?? null,
+    cronExpression: toText(o.cronExpression ?? o.cron_expression) || undefined,
+    enabled: o.enabled === undefined ? true : Boolean(o.enabled),
+    lastRun: toText(o.lastRun ?? o.last_run ?? o.last_run_at) || undefined,
+    notes: toText(o.notes ?? o.note) || undefined,
+  } as InspectionSchedule;
 }
 
 // ── Print helpers ──────────────────────────────────────────────────────
@@ -346,8 +400,8 @@ export default function RoomInspectionsModule() {
         headers: authHeaders(),
       });
       if (!res.ok) throw new Error(`Failed to load inspections (${res.status})`);
-      const data = (await res.json()) as { inspections: any[] };
-      const list = (data.inspections || []).map(normalizeInspection);
+      const data = await res.json().catch(() => ({}));
+      const list = asArray(asObject(data).inspections ?? data).map(normalizeInspection);
       setInspections(list);
       if (list.length > 0 && !selectedId) setSelectedId(list[0].id);
     } catch (e: any) {
@@ -365,8 +419,11 @@ export default function RoomInspectionsModule() {
         headers: authHeaders(),
       });
       if (!res.ok) return;
-      const data = (await res.json()) as { staff: { id: string; name: string }[] };
-      setStaff(data.staff || []);
+      const data = await res.json().catch(() => ({}));
+      setStaff(asArray(asObject(data).staff ?? data).map((s: any, i: number) => ({
+        id: toText(asObject(s).id) || `staff-${i}`,
+        name: toText(asObject(s).name ?? asObject(s).full_name ?? asObject(s).staff_name),
+      })).filter((s: { name: string }) => s.name !== ''));
     } catch {
       /* non-fatal — inspector field falls back to free text */
     }
@@ -380,8 +437,16 @@ export default function RoomInspectionsModule() {
         headers: authHeaders(),
       });
       if (!res.ok) return;
-      const data = (await res.json()) as { rooms: { number: string; floor: string | null; type: string | null; status: string }[] };
-      setRooms((data.rooms || []).map(r => ({ number: r.number, floor: r.floor, type: r.type, status: r.status })));
+      const data = await res.json().catch(() => ({}));
+      setRooms(asArray(asObject(data).rooms ?? data).map((r: any) => {
+        const o = asObject(r);
+        return {
+          number: toText(o.number ?? o.room_number ?? o.roomNumber ?? o.name),
+          floor: o.floor ?? o.floor_number ?? o.floorNumber ?? null,
+          type: toText(o.type ?? o.room_type ?? o.roomType) || null,
+          status: toText(o.status),
+        };
+      }).filter((r: { number: string }) => r.number !== ''));
     } catch {
       /* non-fatal — room field falls back to free text */
     }
@@ -395,8 +460,8 @@ export default function RoomInspectionsModule() {
         headers: authHeaders(),
       });
       if (!res.ok) return;
-      const data = (await res.json()) as { schedules: InspectionSchedule[] };
-      setSchedules(data.schedules || []);
+      const data = await res.json().catch(() => ({}));
+      setSchedules(asArray(asObject(data).schedules ?? data).map(normalizeSchedule));
     } catch {
       /* non-fatal */
     }
@@ -467,10 +532,10 @@ export default function RoomInspectionsModule() {
         }),
       });
       if (!res.ok) throw new Error(`Failed to create schedule (${res.status})`);
-      const created = (await res.json()) as InspectionSchedule;
+      const created = normalizeSchedule(await res.json().catch(() => ({})), 0);
       setSchedules(prev => [created, ...prev]);
       setShowScheduleForm(false);
-      addNotification(`Schedule "${created.name}" created`, 'success', 'Housekeeping');
+      addNotification(`Schedule "${created.name || 'new'}" created`, 'success', 'Housekeeping');
     } catch (e: any) {
       addNotification(e?.message || 'Could not create schedule', 'error', 'Housekeeping');
     } finally {
@@ -486,7 +551,8 @@ export default function RoomInspectionsModule() {
         body: JSON.stringify({ enabled: !enabled }),
       });
       if (!res.ok) throw new Error('Failed to toggle');
-      const updated = (await res.json()) as InspectionSchedule;
+      const rawUpdated = asObject(await res.json().catch(() => ({})));
+      const updated = normalizeSchedule({ ...rawUpdated, id: toText(rawUpdated.id) || id }, 0);
       setSchedules(prev => prev.map(s => (s.id === id ? updated : s)));
       addNotification(`Schedule ${updated.enabled ? 'enabled' : 'disabled'}`, 'info', 'Housekeeping');
     } catch (e: any) {
@@ -502,8 +568,8 @@ export default function RoomInspectionsModule() {
         headers: authHeaders(true),
       });
       if (!res.ok) throw new Error('Failed to trigger');
-      const data = (await res.json()) as { created: number };
-      addNotification(`Created ${data.created} inspection(s)`, 'success', 'Housekeeping');
+      const data = asObject(await res.json().catch(() => ({})));
+      addNotification(`Created ${num(data.created, 0)} inspection(s)`, 'success', 'Housekeeping');
       fetchInspections();
       fetchSchedules();
     } catch (e: any) {
@@ -623,8 +689,8 @@ export default function RoomInspectionsModule() {
         body: JSON.stringify({ notes: editNotes, recommendedAction: editAction || null, inspector: editInspector || null }),
       });
       if (!res.ok) throw new Error('Failed to save');
-      const raw = await res.json();
-      const updated = normalizeInspection(raw);
+      const rawMeta = asObject(await res.json().catch(() => ({})));
+      const updated = normalizeInspection({ ...rawMeta, id: toText(rawMeta.id) || selected.id }, 0);
       setInspections(prev => prev.map(i => (i.id === selected.id ? updated : i)));
       addNotification('Inspection updated', 'success', 'Housekeeping');
       setDetailId(null);
@@ -644,8 +710,8 @@ export default function RoomInspectionsModule() {
         body: JSON.stringify({ item, state }),
       });
       if (!res.ok) throw new Error('Failed to update item');
-      const raw = await res.json();
-      const updated = normalizeInspection(raw);
+      const rawItem = asObject(await res.json().catch(() => ({})));
+      const updated = normalizeInspection({ ...rawItem, id: toText(rawItem.id) || id }, 0);
       setInspections(prev =>
         prev.map(i => (i.id === id ? updated : i))
       );
@@ -708,8 +774,7 @@ export default function RoomInspectionsModule() {
         }),
       });
       if (!res.ok) throw new Error(`Failed to create inspection (${res.status})`);
-      const raw = await res.json();
-      const created = normalizeInspection(raw);
+      const created = normalizeInspection(await res.json().catch(() => ({})), 0);
       setInspections(prev => [created, ...prev]);
       setDetailId(created.id);
       setShowForm(false);

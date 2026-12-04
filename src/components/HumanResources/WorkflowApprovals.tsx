@@ -94,18 +94,111 @@ const CATEGORY_COLORS: Record<string, string> = {
 
 const PRIORITY_TONE: Record<string, statusTone.StatusTone> = { High: 'danger', Normal: 'neutral', Low: 'success' };
 
+const REQUEST_PRIORITIES = ['High', 'Normal', 'Low'] as const;
+const REQUEST_STATUSES = ['Pending', 'Approved', 'Rejected'] as const;
+
 const asArray = (v: any): any[] => {
   if (Array.isArray(v)) return v;
   if (v && typeof v === 'object') {
-    for (const k of ['data', 'items', 'records', 'rows', 'results', 'requests', 'templates']) {
-      if (Array.isArray(v[k])) return v[k];
+    for (const key of ['data', 'items', 'records', 'rows', 'results', 'requests', 'templates', 'workflows', 'approvals']) {
+      if (Array.isArray(v[key])) return v[key];
+    }
+    for (const key of Object.keys(v)) {
+      if (Array.isArray(v[key])) return v[key];
     }
   }
   return [];
 };
 
-const asObject = (v: any): any | null =>
-  v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s === '' ? null : s;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const bool = (v: any, fallback = false): boolean =>
+  v == null ? fallback : (v === true || v === 'true' || v === 1 || v === '1');
+
+const toTextArray = (v: any): string[] => {
+  if (typeof v === 'string') return v.split(',').map((s) => s.trim()).filter(Boolean);
+  return asArray(v).map(toText).filter(Boolean);
+};
+
+const pickCaseInsensitive = (v: any, allowed: readonly string[], fallback: string): string => {
+  const s = toText(v).toLowerCase();
+  const match = allowed.find((a) => a.toLowerCase() === s);
+  return match || fallback;
+};
+
+const nestedText = (v: any, ...keys: string[]): string => {
+  const o = asObject(v);
+  for (const key of keys) {
+    const value = o[key];
+    const direct = toText(value);
+    if (direct) return direct;
+    const nested = asObject(value);
+    const name = toText(nested.name ?? nested.label ?? nested.title);
+    if (name) return name;
+  }
+  return '';
+};
+
+const normalizeStats = (v: any): Stats => {
+  const o = asObject(v);
+  return {
+    pendingApprovals: num(o.pendingApprovals ?? o.pending_approvals),
+    approvedToday: num(o.approvedToday ?? o.approved_today),
+    rejectedToday: num(o.rejectedToday ?? o.rejected_today),
+    avgApprovalTime: toText(o.avgApprovalTime ?? o.avg_approval_time) || '0',
+  };
+};
+
+const normalizeRequest = (v: any, i = 0): ApprovalRequest => {
+  const o = asObject(v);
+  const employee = asObject(o.employee);
+  return {
+    ...o,
+    id: toText(o.id) || `request-${i}`,
+    request_type: toText(o.request_type ?? o.requestType ?? o.type) || 'Request',
+    category: nullableText(o.category),
+    employee: toText(o.employee) || nestedText(employee, 'name') || 'Unknown Employee',
+    department: nestedText(o, 'department') || nestedText(employee, 'department') || null,
+    details: nullableText(o.details ?? o.description ?? o.comments),
+    submitted_date: nullableText(o.submitted_date ?? o.submittedDate ?? o.created_at ?? o.createdAt),
+    priority: pickCaseInsensitive(o.priority, REQUEST_PRIORITIES, 'Normal') as ApprovalRequest['priority'],
+    current_approver: nullableText(o.current_approver ?? o.currentApprover),
+    workflow_stage: nullableText(o.workflow_stage ?? o.workflowStage),
+    request_status: pickCaseInsensitive(o.request_status ?? o.requestStatus ?? o.status, REQUEST_STATUSES, 'Pending') as ApprovalRequest['request_status'],
+    approved_date: nullableText(o.approved_date ?? o.approvedDate),
+    approved_by: nullableText(o.approved_by ?? o.approvedBy),
+    comments: nullableText(o.comments),
+    rejected_date: nullableText(o.rejected_date ?? o.rejectedDate),
+    rejected_by: nullableText(o.rejected_by ?? o.rejectedBy),
+    reason: nullableText(o.reason),
+  } as ApprovalRequest;
+};
+
+const normalizeTemplate = (v: any, i = 0): WorkflowTemplate => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `workflow-${i}`,
+    name: toText(o.name ?? o.title) || 'Untitled Workflow',
+    description: nullableText(o.description),
+    stages: toTextArray(o.stages),
+    average_duration: nullableText(o.average_duration ?? o.averageDuration),
+    is_active: bool(o.is_active ?? o.isActive, true),
+  } as WorkflowTemplate;
+};
 
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
@@ -153,7 +246,7 @@ const WorkflowApprovals = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/workflow/statistics/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setStats(asObject(await res.json()) ?? { pendingApprovals: 0, approvedToday: 0, rejectedToday: 0, avgApprovalTime: '0' });
+      if (res.ok) setStats(normalizeStats(await res.json()));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -161,7 +254,7 @@ const WorkflowApprovals = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/workflow/requests/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setRequests(asArray(await res.json()));
+      if (res.ok) setRequests(asArray(await res.json()).map((r, i) => normalizeRequest(r, i)));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -169,7 +262,7 @@ const WorkflowApprovals = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/workflow/templates/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setTemplates(asArray(await res.json()));
+      if (res.ok) setTemplates(asArray(await res.json()).map((w, i) => normalizeTemplate(w, i)));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -412,7 +505,7 @@ const WorkflowApprovals = () => {
                         </td>
                         <td className="px-6 py-4 text-sm font-medium text-slate-500 max-w-xs truncate">{r.details || '—'}</td>
                         <td className="px-6 py-4 text-sm font-medium text-slate-500">{r.submitted_date || '—'}</td>
-                        {activeTab === 'pending' && <td className="px-6 py-4 text-center"><Badge tone={PRIORITY_TONE[r.priority]}>{r.priority}</Badge></td>}
+                        {activeTab === 'pending' && <td className="px-6 py-4 text-center"><Badge tone={PRIORITY_TONE[r.priority] ?? 'neutral'}>{r.priority}</Badge></td>}
                         {activeTab === 'pending' && (
                           <td className="px-6 py-4">
                             <div>

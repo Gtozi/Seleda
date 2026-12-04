@@ -5,9 +5,20 @@
 
 import { useState } from 'react';
 import { Building, Users, Calendar, Send } from 'lucide-react';
-import { EmptyState, InquiryStatus, ModuleHeader, SubmitButton, inputClass, useInquiry, usePublicData, HERO } from '../shared';
+import { asArray, asObject, EmptyState, InquiryStatus, ModuleHeader, num, SubmitButton, toText, toTextArray, inputClass, useInquiry, usePublicData, HERO } from '../shared';
 
 interface Venue { id: string; name: string; type: string; capacity: number; features: string[] }
+
+const normVenue = (v: any, i: number): Venue => {
+  const x = asObject(v);
+  return {
+    id: toText(x.id) || `venue-${i}`,
+    name: toText(x.name ?? x.venue_name ?? x.title),
+    type: toText(x.type ?? x.venue_type),
+    capacity: num(x.capacity),
+    features: toTextArray(x.features ?? x.amenities),
+  };
+};
 
 const eventTypes = [
   { id: 'Conference', icon: <Users size={24} /> },
@@ -24,7 +35,7 @@ const MeetingsEventsModule: React.FC = () => {
   const [form, setForm] = useState(empty);
   const [typeError, setTypeError] = useState(false);
   const { submit, submitting, done, error } = useInquiry('/api/public/meeting-inquiry');
-  const { data: venues, loading } = usePublicData<Venue[]>('/api/public/venues', j => j.venues || [], []);
+  const { data: venues, loading } = usePublicData<Venue[]>('/api/public/venues', j => asArray(asObject(j).venues ?? j).map(normVenue), []);
   const set = (k: keyof typeof empty) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setForm(f => ({ ...f, [k]: e.target.value }));
   const today = new Date().toISOString().slice(0, 10);
 

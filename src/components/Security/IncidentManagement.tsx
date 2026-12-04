@@ -75,6 +75,53 @@ const STATUS_TONE: Record<SecIncidentStatus, StatusTone> = {
   Resolved: 'success',
 };
 
+// ── Response hardening helpers ────────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'incidents', 'staff', 'alerts', 'visitors', 'patrols', 'cameras', 'keys', 'evidence', 'investigations', 'risks', 'reports', 'shifts', 'events', 'cases', 'messages', 'requests', 'timeline', 'logs']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null ? null : typeof v === 'object' ? null : String(v));
+
+const ALL_STATUSES: readonly string[] = [...STATUSES, 'Active', 'Pending', 'Resolved'];
+
+const normalizeIncident = (row: any, i: number): SecIncident => {
+  const o = asObject(row);
+  const priority = toText(o.priority);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `incident-${i}`,
+    incident_type: toText(o.incident_type ?? o.incidentType ?? o.category) || 'Other',
+    category: nullableText(o.category),
+    location: toText(o.location),
+    priority: (PRIORITIES as readonly string[]).includes(priority) ? (priority as SecPriority) : 'Medium',
+    status: (ALL_STATUSES as readonly string[]).includes(status) ? (status as SecIncidentStatus) : 'Reported',
+    reported_at: toText(o.reported_at ?? o.reportedAt),
+    reported_by: nullableText(o.reported_by ?? o.reportedBy),
+    assigned_to: nullableText(o.assigned_to ?? o.assignedTo),
+    description: nullableText(o.description),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SecIncident;
+};
+
+const normalizeStaffRow = (row: any, i: number): SecStaff => {
+  const o = asObject(row);
+  return { ...o, id: toText(o.id) || `staff-${i}`, name: toText(o.name) } as SecStaff;
+};
+
 // ── UI helpers ───────────────────────────────────────────────────────────
 
 const inputClass =
@@ -170,7 +217,7 @@ const IncidentManagement: React.FC = () => {
     setError(null);
     try {
       const data = await fetchSecIncidents(currentPropertyId);
-      setIncidents(data);
+      setIncidents(asArray(data).map((r, i) => normalizeIncident(r, i)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load incidents');
     } finally {
@@ -180,7 +227,7 @@ const IncidentManagement: React.FC = () => {
 
   const loadStaff = useCallback(async () => {
     try {
-      setStaff(await fetchSecStaff(currentPropertyId));
+      setStaff(asArray(await fetchSecStaff(currentPropertyId)).map((r, i) => normalizeStaffRow(r, i)));
     } catch { /* non-fatal — assignee dropdown falls back to free text */ }
   }, [currentPropertyId]);
 
@@ -206,11 +253,11 @@ const IncidentManagement: React.FC = () => {
       const matchesStatus = filterStatus === 'all' || i.status === filterStatus;
       const matchesPriority = filterPriority === 'all' || i.priority === filterPriority;
       const matchesSearch = !q ||
-        i.id.toLowerCase().includes(q) ||
-        (i.category || i.incident_type).toLowerCase().includes(q) ||
-        i.location.toLowerCase().includes(q) ||
-        (i.description?.toLowerCase().includes(q) ?? false) ||
-        (i.assigned_to?.toLowerCase().includes(q) ?? false);
+        toText(i.id).toLowerCase().includes(q) ||
+        toText(i.category || i.incident_type).toLowerCase().includes(q) ||
+        toText(i.location).toLowerCase().includes(q) ||
+        toText(i.description).toLowerCase().includes(q) ||
+        toText(i.assigned_to).toLowerCase().includes(q);
       return matchesStatus && matchesPriority && matchesSearch;
     });
   }, [incidents, filterStatus, filterPriority, search]);
@@ -226,19 +273,19 @@ const IncidentManagement: React.FC = () => {
   const openEdit = (i: SecIncident) => {
     setEditing(i);
     setForm({
-      category: i.category || i.incident_type,
-      description: i.description || '',
-      location: i.location,
-      priority: i.priority,
-      status: i.status,
-      reportedBy: i.reported_by || '',
-      assignedTo: i.assigned_to || '',
+      category: toText(i.category || i.incident_type),
+      description: toText(i.description),
+      location: toText(i.location),
+      priority: (PRIORITIES as readonly string[]).includes(toText(i.priority)) ? i.priority : 'Medium',
+      status: (ALL_STATUSES as readonly string[]).includes(toText(i.status)) ? i.status : 'Reported',
+      reportedBy: toText(i.reported_by),
+      assignedTo: toText(i.assigned_to),
     });
     setShowForm(true);
   };
 
   const saveIncident = async () => {
-    if (!form.location.trim()) {
+    if (!toText(form.location).trim()) {
       addNotification('Location is required', 'warning', 'Security');
       return;
     }
@@ -247,23 +294,29 @@ const IncidentManagement: React.FC = () => {
       if (editing) {
         const res = await updateSecIncident(editing.id, {
           incidentType: form.category, category: form.category,
-          location: form.location.trim(), priority: form.priority, status: form.status,
-          reportedBy: form.reportedBy || null, assignedTo: form.assignedTo || null,
-          description: form.description || null,
+          location: toText(form.location).trim(), priority: form.priority, status: form.status,
+          reportedBy: toText(form.reportedBy) || null, assignedTo: toText(form.assignedTo) || null,
+          description: toText(form.description) || null,
         });
-        setIncidents(prev => prev.map(i => (i.id === editing.id ? res.incident : i)));
-        if (detail?.id === editing.id) setDetail(res.incident);
+        const updated = res?.incident ? normalizeIncident(res.incident, 0) : null;
+        if (updated) {
+          setIncidents(prev => (Array.isArray(prev) ? prev.map(i => (i.id === editing.id ? updated : i)) : prev));
+          if (detail?.id === editing.id) setDetail(updated);
+        }
         addNotification(`Incident ${editing.id} updated`, 'task', 'Security');
       } else {
-        const created = await createSecIncident({
+        const createdRaw = await createSecIncident({
           propertyId: currentPropertyId,
           incidentType: form.category, category: form.category,
-          location: form.location.trim(), priority: form.priority, status: form.status,
-          reportedBy: form.reportedBy || null, assignedTo: form.assignedTo || null,
-          description: form.description || null,
+          location: toText(form.location).trim(), priority: form.priority, status: form.status,
+          reportedBy: toText(form.reportedBy) || null, assignedTo: toText(form.assignedTo) || null,
+          description: toText(form.description) || null,
         });
-        setIncidents(prev => [created, ...prev]);
-        addNotification(`Incident ${created.id} reported`, 'task', 'Security');
+        const created = createdRaw ? normalizeIncident(createdRaw, 0) : null;
+        if (created) {
+          setIncidents(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
+          addNotification(`Incident ${created.id} reported`, 'task', 'Security');
+        }
       }
       setShowForm(false);
       setEditing(null);
@@ -279,8 +332,11 @@ const IncidentManagement: React.FC = () => {
     setActingOn(id);
     try {
       const res = await updateSecIncident(id, { status });
-      setIncidents(prev => prev.map(i => (i.id === id ? res.incident : i)));
-      if (detail?.id === id) setDetail(res.incident);
+      const updated = res?.incident ? normalizeIncident(res.incident, 0) : null;
+      if (updated) {
+        setIncidents(prev => (Array.isArray(prev) ? prev.map(i => (i.id === id ? updated : i)) : prev));
+        if (detail?.id === id) setDetail(updated);
+      }
       addNotification(`Incident ${id} → ${status}`, 'task', 'Security');
     } catch (e: any) {
       addNotification(e?.message || 'Status update failed', 'warning', 'Security');
@@ -383,22 +439,22 @@ const IncidentManagement: React.FC = () => {
                     <CategoryIcon className="w-4 h-4 text-[var(--color-accent-operations)]" />
                   </div>
                   <div className="min-w-0">
-                    <button onClick={() => setDetail(i)} className="font-mono text-xs font-bold text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{i.id}</button>
-                    <div className="text-[10px] text-slate-400 max-w-[220px] truncate">{i.description || i.incident_type}</div>
+                    <button onClick={() => setDetail(i)} className="font-mono text-xs font-bold text-slate-900 dark:text-white hover:text-[var(--color-accent-operations)]">{toText(i.id)}</button>
+                    <div className="text-[10px] text-slate-400 max-w-[220px] truncate">{toText(i.description || i.incident_type)}</div>
                   </div>
                 </div>,
-                <span className="font-medium text-slate-900 dark:text-white">{i.category || i.incident_type}</span>,
-                <span className="flex items-center gap-1"><MapPin size={11} className="text-slate-400" />{i.location}</span>,
-                <Badge tone={PRIORITY_TONE[i.priority]}>{i.priority}</Badge>,
+                <span className="font-medium text-slate-900 dark:text-white">{toText(i.category || i.incident_type) || '—'}</span>,
+                <span className="flex items-center gap-1"><MapPin size={11} className="text-slate-400" />{toText(i.location) || '—'}</span>,
+                <Badge tone={PRIORITY_TONE[i.priority] || 'neutral'}>{i.priority}</Badge>,
                 <select
                   value={i.status}
                   onChange={e => quickStatus(i.id, e.target.value as SecIncidentStatus)}
                   disabled={actingOn === i.id}
                   className="bg-slate-50 dark:bg-slate-850 border border-transparent dark:border-slate-800 rounded-lg px-2 py-1 text-[9px] font-bold text-slate-600 dark:text-slate-300 outline-none cursor-pointer disabled:opacity-50"
                 >
-                  {(STATUSES.includes(i.status) ? STATUSES : [i.status, ...STATUSES]).map(s => <option key={s} value={s}>{s}</option>)}
+                  {(ALL_STATUSES.includes(i.status) ? STATUSES : [i.status, ...STATUSES.filter(s => s !== i.status)]).map(s => <option key={s} value={s}>{s}</option>)}
                 </select>,
-                i.assigned_to || <span className="text-slate-400">Unassigned</span>,
+                toText(i.assigned_to) || <span className="text-slate-400">Unassigned</span>,
                 <span className="text-xs text-slate-500 flex items-center gap-1"><Clock size={11} />{fmtDateTime(i.reported_at)}</span>,
                 <div className="inline-flex gap-2">
                   <button onClick={() => setDetail(i)} className="p-1 text-slate-400 hover:text-[var(--color-accent-operations)]" title="View"><Eye className="w-4 h-4" /></button>
@@ -459,7 +515,7 @@ const IncidentManagement: React.FC = () => {
             <Field label="Assign To">
               <select className={inputClass} value={form.assignedTo} onChange={e => setForm(f => ({ ...f, assignedTo: e.target.value }))}>
                 <option value="">Unassigned</option>
-                {staff.map(s => <option key={s.id} value={s.name}>{s.name} — {s.role}</option>)}
+                {staff.map(s => <option key={toText(s.id)} value={toText(s.name)}>{toText(s.name)} — {toText(s.role)}</option>)}
               </select>
             </Field>
           </div>
@@ -470,32 +526,32 @@ const IncidentManagement: React.FC = () => {
       <ModalSystem
         isOpen={!!detail}
         onClose={() => setDetail(null)}
-        title={detail ? `Incident ${detail.id}` : ''}
-        subtitle={detail ? (detail.category || detail.incident_type) : ''}
+        title={detail ? `Incident ${toText(detail.id)}` : ''}
+        subtitle={detail ? toText(detail.category || detail.incident_type) : ''}
         variant="info"
         showFooter={false}
       >
         {detail && (
           <div className="space-y-4">
             <div className="flex items-center gap-2">
-              <Badge tone={PRIORITY_TONE[detail.priority]}>{detail.priority}</Badge>
-              <Badge tone={STATUS_TONE[detail.status]}>{detail.status}</Badge>
+              <Badge tone={PRIORITY_TONE[detail.priority] || 'neutral'}>{detail.priority}</Badge>
+              <Badge tone={STATUS_TONE[detail.status] || 'neutral'}>{detail.status}</Badge>
             </div>
-            {detail.description && (
-              <p className="text-sm text-slate-700 dark:text-slate-300">{detail.description}</p>
+            {toText(detail.description) && (
+              <p className="text-sm text-slate-700 dark:text-slate-300">{toText(detail.description)}</p>
             )}
             <div className="grid grid-cols-2 gap-4 text-sm">
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Location</p>
-                <p className="font-medium text-slate-900 dark:text-white">{detail.location}</p>
+                <p className="font-medium text-slate-900 dark:text-white">{toText(detail.location) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Assigned To</p>
-                <p className="font-medium text-slate-900 dark:text-white">{detail.assigned_to || 'Unassigned'}</p>
+                <p className="font-medium text-slate-900 dark:text-white">{toText(detail.assigned_to) || 'Unassigned'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Reported By</p>
-                <p className="font-medium text-slate-900 dark:text-white">{detail.reported_by || '—'}</p>
+                <p className="font-medium text-slate-900 dark:text-white">{toText(detail.reported_by) || '—'}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-1">Reported At</p>
@@ -509,7 +565,7 @@ const IncidentManagement: React.FC = () => {
                 disabled={actingOn === detail.id}
                 onChange={e => quickStatus(detail.id, e.target.value as SecIncidentStatus)}
               >
-                {(STATUSES.includes(detail.status) ? STATUSES : [detail.status, ...STATUSES]).map(s => <option key={s} value={s}>{s}</option>)}
+                {(ALL_STATUSES.includes(detail.status) ? STATUSES : [detail.status, ...STATUSES.filter(s => s !== detail.status)]).map(s => <option key={s} value={s}>{s}</option>)}
               </select>
             </Field>
             <div className="flex gap-2 pt-2">
@@ -530,7 +586,7 @@ const IncidentManagement: React.FC = () => {
         onClose={() => setDeleteTarget(null)}
         onConfirm={removeIncident}
         title="Delete Incident"
-        subtitle={deleteTarget ? `Permanently delete incident ${deleteTarget.id}?` : ''}
+        subtitle={deleteTarget ? `Permanently delete incident ${toText(deleteTarget.id)}?` : ''}
         variant="confirm"
         loading={actingOn === deleteTarget?.id}
         confirmLabel="Delete"

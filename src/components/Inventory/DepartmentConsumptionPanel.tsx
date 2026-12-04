@@ -26,6 +26,56 @@ import InventoryTable, { IdentityCell, StockCell, OpsCell, IconButton } from './
 const inputClass =
   'w-full px-3 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-operations)]';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'consumption', 'transactions', 'ledger', 'stock', 'balances']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null || typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeStock = (s: any, i: number) => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `stock-${i}`,
+    item_id: toText(o.item_id),
+    item_name: toText(o.item_name),
+    item_code: toText(o.item_code),
+    on_hand: num(o.on_hand),
+    unit_cost: num(o.unit_cost),
+    status: toText(o.status),
+  } as UinvStockBalance;
+};
+
+const normalizeHistory = (h: any, i: number) => {
+  const o = asObject(h);
+  const it = o.uinv_items && typeof o.uinv_items === 'object' && !Array.isArray(o.uinv_items) ? o.uinv_items : null;
+  return {
+    ...o,
+    id: toText(o.id) || `hist-${i}`,
+    item_id: toText(o.item_id),
+    uinv_items: it ? { item_name: toText(it.item_name), item_code: toText(it.item_code) } : undefined,
+    quantity_out: num(o.quantity_out),
+    value: num(o.value),
+    reference: toText(o.reference),
+    performed_by: toText(o.performed_by),
+    transaction_date: toText(o.transaction_date),
+  };
+};
+
 interface Props {
   department: string;
   /** Optional context for the consumption (e.g. "Spa Treatment", "Banquet Event", "Guest Amenity"). */
@@ -59,8 +109,8 @@ const DepartmentConsumptionPanel: React.FC<Props> = ({ department, referenceType
         fetchStockByDepartment(department, currentPropertyId || undefined).catch(() => [] as UinvStockBalance[]),
         fetchDepartmentConsumption(department, { propertyId: currentPropertyId || undefined, limit: 50 }).catch(() => []),
       ]);
-      setStock(stockData);
-      setHistory(histData);
+      setStock(asArray(stockData).map(normalizeStock));
+      setHistory(asArray(histData).map(normalizeHistory));
     } catch (e: any) {
       setError(e?.message || 'Failed to load consumption data');
     } finally {
@@ -71,7 +121,7 @@ const DepartmentConsumptionPanel: React.FC<Props> = ({ department, referenceType
   useEffect(() => { load(); }, [load]);
 
   const totalStockValue = useMemo(() =>
-    stock.reduce((s, r) => s + (Number(r.on_hand) * Number(r.unit_cost || 0)), 0), [stock]);
+    stock.reduce((s, r) => s + (num(r.on_hand) * num(r.unit_cost)), 0), [stock]);
 
   const openCreateForm = () => {
     setFormLines([{ itemId: '', itemName: '', quantity: 1, unitCost: 0, reason: '' }]);
@@ -122,11 +172,13 @@ const DepartmentConsumptionPanel: React.FC<Props> = ({ department, referenceType
           reason: l.reason || undefined,
         })),
       });
-      const failed = result.results.filter((r: any) => !r.success);
+      const resultObj = asObject(result);
+      const results = asArray(resultObj.results);
+      const failed = results.filter((r: any) => !asObject(r).success);
       if (failed.length > 0) {
-        addNotification(`${result.results.length - failed.length} item(s) consumed. ${failed.length} failed.`, 'warning', department);
+        addNotification(`${results.length - failed.length} item(s) consumed. ${failed.length} failed.`, 'warning', department);
       } else {
-        addNotification(`Consumption recorded: ${result.consumption_number}`, 'success', department);
+        addNotification(`Consumption recorded: ${toText(resultObj.consumption_number) || 'done'}`, 'success', department);
       }
       setShowForm(false);
       load();

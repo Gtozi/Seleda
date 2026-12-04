@@ -58,6 +58,68 @@ interface ReservationListItem {
 
 const KEY_ELIGIBLE_STATUSES = new Set(['CheckedIn', 'Checked In', 'InHouse', 'In House']);
 
+// ── Response-safety helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reservations', 'keys']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const objOrNull = (v: any): Record<string, any> | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const KEY_STATUSES = ['active', 'expired', 'revoked'] as const;
+
+const normalizeKey = (k: any, i = 0): DigitalKey | null => {
+  const o = asObject(k);
+  if (!Object.keys(o).length) return null;
+  const status = toText(o.status);
+  const deviceType = toText(o.deviceType ?? o.device_type);
+  return {
+    ...o,
+    id: toText(o.id) || `key-${i}`,
+    kind: toText(o.kind) === 'shared' ? 'shared' : 'device',
+    deviceName: o.deviceName == null && o.device_name == null ? null : toText(o.deviceName ?? o.device_name),
+    deviceType: deviceType === 'iOS' || deviceType === 'Android' ? deviceType : null,
+    sharedWithName: o.sharedWithName == null && o.shared_with_name == null ? null : toText(o.sharedWithName ?? o.shared_with_name),
+    sharedRelationship: o.sharedRelationship == null && o.shared_relationship == null ? null : toText(o.sharedRelationship ?? o.shared_relationship),
+    status: (KEY_STATUSES as readonly string[]).includes(status) ? (status as DigitalKey['status']) : 'expired',
+    issuedAt: o.issuedAt == null && o.issued_at == null ? null : toText(o.issuedAt ?? o.issued_at),
+    expiresAt: o.expiresAt == null && o.expires_at == null ? null : toText(o.expiresAt ?? o.expires_at),
+  } as DigitalKey;
+};
+
+const normalizeKeyReservation = (r: any): KeyReservation | null => {
+  const o = asObject(r);
+  if (!Object.keys(o).length) return null;
+  return {
+    ...o,
+    id: toText(o.id),
+    propertyId: toText(o.propertyId ?? o.property_id) || undefined,
+    guestId: toText(o.guestId ?? o.guest_id) || undefined,
+    guestName: toText(o.guestName ?? o.guest_name ?? o.name) || undefined,
+    roomNumber: o.roomNumber == null && o.room_number == null ? null : toText(o.roomNumber ?? o.room_number),
+    status: toText(o.status) || undefined,
+    checkInDate: toText(o.checkInDate ?? o.check_in_date) || undefined,
+    checkOutDate: toText(o.checkOutDate ?? o.check_out_date) || undefined,
+  } as KeyReservation;
+};
+
+const normalizeReservationListItem = (r: any): ReservationListItem => {
+  const o = asObject(r);
+  return {
+    id: toText(o.id),
+    status: toText(o.status) || undefined,
+    checkOutDate: toText(o.checkOutDate ?? o.check_out_date ?? o.checkOut ?? o.checkout_date) || undefined,
+  };
+};
+
 function authHeaders(): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -99,12 +161,12 @@ const DigitalRoomKeyModule: React.FC<DigitalRoomKeyModuleProps> = ({
       credentials: 'include'
     });
     if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new Error(body.error || `Failed to load keys (${res.status})`);
+      const body = asObject(await res.json().catch(() => ({})));
+      throw new Error(toText(body.error) || `Failed to load keys (${res.status})`);
     }
-    const body = await res.json();
-    setKeys(body.keys || []);
-    setReservation(body.reservation || null);
+    const body = asObject(await res.json());
+    setKeys(asArray(body.keys ?? body.data).map(normalizeKey).filter((k): k is DigitalKey => !!k));
+    setReservation(normalizeKeyReservation(body.reservation ?? objOrNull(body.data)?.reservation));
   }, []);
 
   useEffect(() => {
@@ -120,11 +182,11 @@ const DigitalRoomKeyModule: React.FC<DigitalRoomKeyModuleProps> = ({
             { headers: authHeaders(), credentials: 'include' }
           );
           if (!res.ok) {
-            const body = await res.json().catch(() => ({}));
-            throw new Error(body.error || `Failed to load reservations (${res.status})`);
+            const body = asObject(await res.json().catch(() => ({})));
+            throw new Error(toText(body.error) || `Failed to load reservations (${res.status})`);
           }
-          const body = await res.json();
-          const list: ReservationListItem[] = body.reservations || [];
+          const body = asObject(await res.json());
+          const list = asArray(body.reservations ?? body.data).map(normalizeReservationListItem);
           const today = new Date().toISOString().slice(0, 10);
           // In-house stay first, then soonest upcoming
           const inHouse = list.find(r => KEY_ELIGIBLE_STATUSES.has(String(r.status)));
@@ -180,9 +242,10 @@ const DigitalRoomKeyModule: React.FC<DigitalRoomKeyModuleProps> = ({
           guestId: reservation?.guestId || guestId
         })
       });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || `Failed to issue key (${res.status})`);
-      setKeys(prev => [body.key, ...prev]);
+      const body = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(body.error) || `Failed to issue key (${res.status})`);
+      const nk = normalizeKey(body.key ?? body.data?.key ?? body.data);
+      if (nk) setKeys(prev => [nk, ...prev]);
       setShowAddKeyModal(false);
       setDeviceName('');
     } catch (e) {
@@ -207,9 +270,10 @@ const DigitalRoomKeyModule: React.FC<DigitalRoomKeyModuleProps> = ({
           guestId: reservation?.guestId || guestId
         })
       });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || `Failed to share key (${res.status})`);
-      setKeys(prev => [body.key, ...prev]);
+      const body = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(body.error) || `Failed to share key (${res.status})`);
+      const nk = normalizeKey(body.key ?? body.data?.key ?? body.data);
+      if (nk) setKeys(prev => [nk, ...prev]);
       setShowShareKeyModal(false);
       setShareGuestName('');
     } catch (e) {
@@ -230,9 +294,10 @@ const DigitalRoomKeyModule: React.FC<DigitalRoomKeyModuleProps> = ({
         credentials: 'include',
         body: JSON.stringify({ reservationId })
       });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || `Failed to revoke key (${res.status})`);
-      setKeys(prev => prev.map(k => k.id === keyId ? body.key : k));
+      const body = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(body.error) || `Failed to revoke key (${res.status})`);
+      const nk = normalizeKey(body.key ?? body.data?.key ?? body.data);
+      setKeys(prev => prev.map(k => k.id === keyId ? (nk || k) : k));
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'Failed to revoke key');
     } finally {
@@ -251,8 +316,8 @@ const DigitalRoomKeyModule: React.FC<DigitalRoomKeyModuleProps> = ({
         credentials: 'include',
         body: JSON.stringify({ reservationId })
       });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || `Failed to revoke keys (${res.status})`);
+      const body = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(body.error) || `Failed to revoke keys (${res.status})`);
       await loadKeys(reservationId);
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'Failed to revoke keys');
@@ -317,7 +382,7 @@ const DigitalRoomKeyModule: React.FC<DigitalRoomKeyModuleProps> = ({
           <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-2">Digital keys unavailable</h3>
           <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">{error}</p>
           <button
-            onClick={() => { setLoading(true); setError(null); loadKeys(reservationId).catch(e => setError(e.message)).finally(() => setLoading(false)); }}
+            onClick={() => { setLoading(true); setError(null); loadKeys(reservationId).catch((e: any) => setError(toText(e?.message) || 'Failed to load digital keys')).finally(() => setLoading(false)); }}
             className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition text-sm font-medium"
           >
             Retry

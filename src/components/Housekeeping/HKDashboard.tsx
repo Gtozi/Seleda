@@ -109,6 +109,94 @@ interface ProductivityData {
 
 const API = '/api/hk-portal/dashboard';
 
+// ── Response normalization helpers ─────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'alerts', 'days', 'roomStatusDist', 'room_status_dist']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const ALERT_PRIORITIES: readonly AlertPriority[] = ['Critical', 'High', 'Medium', 'Low'];
+const ALERT_STATUSES: readonly AlertStatus[] = ['Active', 'Acknowledged', 'Snoozed', 'Resolved'];
+
+const normalizeAlert = (a: any, i: number): DashboardAlert => {
+  const o = asObject(a);
+  const priority = toText(o.priority);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `alert-${i}`,
+    type: toText(o.type ?? o.alert_type),
+    message: toText(o.message ?? o.title ?? o.description),
+    priority: (ALERT_PRIORITIES as readonly string[]).includes(priority) ? (priority as AlertPriority) : 'Medium',
+    status: (ALERT_STATUSES as readonly string[]).includes(status) ? (status as AlertStatus) : 'Active',
+    room: o.room == null ? null : toText(o.room),
+    snoozed_until: o.snoozed_until == null ? null : toText(o.snoozed_until),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as DashboardAlert;
+};
+
+const normalizeKpis = (raw: any): KpiData => {
+  const k = asObject(raw);
+  const rs = asObject(k.roomStats ?? k.room_stats);
+  const ts = asObject(k.taskStats ?? k.task_stats);
+  const ms = asObject(k.maintenanceStats ?? k.maintenance_stats);
+  const gs = asObject(k.guestRequestStats ?? k.guest_request_stats);
+  const dist = asArray(k.roomStatusDist ?? k.room_status_dist);
+  return {
+    roomStats: {
+      dirty: num(rs.dirty), clean: num(rs.clean), ready: num(rs.ready), inspected: num(rs.inspected),
+      occupied: num(rs.occupied), vacant: num(rs.vacant), ooo: num(rs.ooo ?? rs.outOfOrder), oos: num(rs.oos ?? rs.outOfService),
+      totalRooms: num(rs.totalRooms ?? rs.total_rooms),
+    },
+    taskStats: {
+      pending: num(ts.pending), inProgress: num(ts.inProgress ?? ts.in_progress), completed: num(ts.completed),
+      verified: num(ts.verified), total: num(ts.total), cleaningProgress: num(ts.cleaningProgress ?? ts.cleaning_progress),
+    },
+    maintenanceStats: { openIssues: num(ms.openIssues ?? ms.open_issues), total: num(ms.total) },
+    guestRequestStats: { outstanding: num(gs.outstanding) },
+    roomStatusDist: dist.map((d, i) => {
+      const o = asObject(d);
+      return {
+        name: toText(o.name ?? o.label ?? o.status) || `Status ${i + 1}`,
+        value: num(o.value ?? o.count),
+        color: toText(o.color) || '#94a3b8',
+      };
+    }),
+  };
+};
+
+const normalizeProductivity = (raw: any): ProductivityData => {
+  const p = asObject(raw);
+  const days = asArray(p.days);
+  return {
+    days: days.map((d, i) => {
+      const o = asObject(d);
+      return {
+        name: toText(o.name ?? o.label ?? o.date) || `Day ${i + 1}`,
+        completed: num(o.completed),
+        inspected: num(o.inspected),
+      };
+    }),
+    avgCleaningTime: num(p.avgCleaningTime ?? p.avg_cleaning_time),
+  };
+};
+
 const ALERT_ICON: Record<string, LucideIcon> = {
   'VIP Arrival': Crown,
   'Early Arrival': Sun,
@@ -181,9 +269,9 @@ export default function HKDashboard() {
         apiGet(`/alerts${qs}`),
         apiGet(`/productivity${qs}`),
       ]);
-      setKpis(k);
-      setAlerts(a);
-      setProductivity(p);
+      setKpis(normalizeKpis(k));
+      setAlerts(asArray(a).map(normalizeAlert));
+      setProductivity(normalizeProductivity(p));
       setLastUpdated(new Date());
     } catch (e) {
       console.error('Failed to fetch HK dashboard data:', e);
@@ -201,7 +289,7 @@ export default function HKDashboard() {
   const acknowledgeAlert = async (id: string) => {
     setActionLoading(id);
     try {
-      const updated: DashboardAlert = await apiPost(`/alerts/${encodeURIComponent(id)}/acknowledge`);
+      const updated = normalizeAlert(await apiPost(`/alerts/${encodeURIComponent(id)}/acknowledge`), 0);
       setAlerts(prev => prev.map(a => (a.id === id ? updated : a)));
     } catch (e) {
       console.error('Failed to acknowledge alert:', e);
@@ -213,7 +301,7 @@ export default function HKDashboard() {
   const snoozeAlert = async (id: string) => {
     setActionLoading(id);
     try {
-      const updated: DashboardAlert = await apiPost(`/alerts/${encodeURIComponent(id)}/snooze`, { hours: 1 });
+      const updated = normalizeAlert(await apiPost(`/alerts/${encodeURIComponent(id)}/snooze`, { hours: 1 }), 0);
       setAlerts(prev => prev.map(a => (a.id === id ? updated : a)));
     } catch (e) {
       console.error('Failed to snooze alert:', e);

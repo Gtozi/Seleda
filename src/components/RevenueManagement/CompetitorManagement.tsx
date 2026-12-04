@@ -94,6 +94,100 @@ interface ParityAlert {
   severity: 'high' | 'medium' | 'low';
 }
 
+// ── API normalization helpers (malformed/null-safe) ──
+const ARR_KEYS = ['data', 'items', 'records', 'rows', 'results', 'list', 'payload', 'competitors', 'parityAlerts', 'parity_alerts', 'rates', 'roomMappings', 'room_mappings', 'channels', 'forecasts', 'segments', 'restrictions', 'recommendations', 'scenarios', 'pickup', 'pace'];
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') for (const k of ARR_KEYS) if (Array.isArray(v[k])) return v[k];
+  return [];
+};
+const asObject = (v: any): Record<string, any> => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const nullableText = (v: any): string | null => { const t = toText(v).trim(); return t === '' ? null : t; };
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const boolVal = (v: any, dflt = false): boolean => (v == null ? dflt : typeof v === 'boolean' ? v : v === 'true' || v === 1 || v === '1');
+const enumVal = (v: any, allowed: readonly string[], dflt: string): string => { const t = toText(v); return (allowed as readonly string[]).includes(t) ? t : dflt; };
+const fmtDateTime = (v: any): string => { if (v == null || v === '') return '—'; const d = new Date(v); if (Number.isNaN(d.getTime())) return toText(v) || '—'; return d.toLocaleString(); };
+const fmtDate = (v: any): string => { if (v == null || v === '') return '—'; const d = new Date(v); if (Number.isNaN(d.getTime())) return toText(v) || '—'; return d.toLocaleDateString(); };
+
+const PROXIMITIES = ['same_area', 'nearby', 'city_wide'] as const;
+const SEVERITIES = ['high', 'medium', 'low'] as const;
+
+const normalizeMapping = (m: any, i: number): CompetitorRoomMapping => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `map-${i}`,
+    competitor_id: toText(o.competitor_id),
+    our_room_type: toText(o.our_room_type ?? o.ourRoomType ?? o.room_type),
+    their_room_type: toText(o.their_room_type ?? o.theirRoomType ?? o.competitor_room_type),
+    quality_score: num(o.quality_score),
+  } as CompetitorRoomMapping;
+};
+const normalizeRate = (r: any, i: number): CompetitorRate => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `crate-${i}`,
+    competitor_id: toText(o.competitor_id),
+    room_type: toText(o.room_type ?? o.roomType),
+    rate_date: toText(o.rate_date ?? o.date ?? o.collected_at),
+    rate: num(o.rate ?? o.amount),
+    currency: toText(o.currency) || 'ETB',
+    availability: boolVal(o.availability, true),
+    source: toText(o.source) || 'manual',
+    collected_at: toText(o.collected_at ?? o.created_at),
+  } as CompetitorRate;
+};
+const normalizeAnalysis = (a: any): Competitor['analysis'] => {
+  if (a == null) return null;
+  const o = asObject(a);
+  return {
+    ...o,
+    market_share: num(o.market_share ?? o.marketShare),
+    rate_position: toText(o.rate_position ?? o.ratePosition) || 'competitive',
+    occupancy: num(o.occupancy),
+    adr: num(o.adr),
+    revpar: num(o.revpar),
+  } as Competitor['analysis'];
+};
+const normalizeCompetitor = (c: any, i: number): Competitor => {
+  const o = asObject(c);
+  return {
+    ...o,
+    id: toText(o.id) || `comp-${i}`,
+    name: toText(o.name ?? o.competitor_name ?? o.hotel_name),
+    star_rating: num(o.star_rating ?? o.stars ?? o.rating),
+    proximity: enumVal(o.proximity, PROXIMITIES, 'nearby') as Competitor['proximity'],
+    distance_km: num(o.distance_km ?? o.distanceKm ?? o.distance),
+    contact_email: nullableText(o.contact_email ?? o.email),
+    contact_phone: nullableText(o.contact_phone ?? o.phone),
+    website: nullableText(o.website ?? o.url),
+    active: boolVal(o.active, true),
+    last_rate_update: nullableText(o.last_rate_update ?? o.lastRateUpdate),
+    last_rate_error: nullableText(o.last_rate_error ?? o.lastRateError),
+    feed_config: o.feed_config == null ? null : asObject(o.feed_config),
+    created_at: toText(o.created_at ?? o.createdAt),
+    updated_at: toText(o.updated_at ?? o.updatedAt),
+    roomMappings: asArray(o.roomMappings ?? o.room_mappings ?? o.mappings).map(normalizeMapping),
+    rates: asArray(o.rates ?? o.competitor_rates ?? o.rate_history).map(normalizeRate),
+    analysis: normalizeAnalysis(o.analysis),
+  } as Competitor;
+};
+const normalizeAlert = (a: any, i: number): ParityAlert => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `alert-${i}`,
+    channel: toText(o.channel ?? o.channel_name ?? o.ota),
+    competitor_id: nullableText(o.competitor_id ?? o.competitorId),
+    our_rate: num(o.our_rate ?? o.ourRate),
+    competitor_rate: num(o.competitor_rate ?? o.competitorRate ?? o.their_rate),
+    variance_pct: num(o.variance_pct ?? o.variancePct ?? o.variance),
+    severity: enumVal(o.severity, SEVERITIES, 'medium') as ParityAlert['severity'],
+  } as ParityAlert;
+};
+
 // ── Helpers ─────────────────────────────────────────────────────────────
 const PROXIMITY_LABEL: Record<string, string> = {
   same_area: 'Same Area',
@@ -131,8 +225,8 @@ const CompetitorManagement = () => {
     setError(null);
     try {
       const json = await rmsGet(API, { propertyId: currentPropertyId });
-      setCompetitors(Array.isArray(json.data) ? json.data : []);
-      setParityAlerts(Array.isArray(json.parityAlerts) ? json.parityAlerts : []);
+      setCompetitors(asArray(json?.data ?? json?.competitors ?? json).map(normalizeCompetitor));
+      setParityAlerts(asArray(json?.parityAlerts ?? json?.parity_alerts ?? json).map(normalizeAlert));
     } catch (e: any) {
       setError(e.message || 'Failed to load competitors');
     } finally {
@@ -174,10 +268,11 @@ const CompetitorManagement = () => {
     setNotice(null);
     try {
       const json = await rmsPost(`${API}/${id}/refresh`, {}, { propertyId: currentPropertyId });
+      const res = asObject(json);
       setNotice(
-        json.simulated
-          ? `Demo refresh — ${json.records} simulated rates stored (not real market data)`
-          : `Refreshed ${json.records} rates from feed`,
+        res.simulated
+          ? `Demo refresh — ${num(res.records)} simulated rates stored (not real market data)`
+          : `Refreshed ${num(res.records)} rates from feed`,
       );
       await load();
     } catch (e: any) {
@@ -447,7 +542,7 @@ const CompetitorRow = ({ competitor: c, onEdit, onDelete, onViewRates, onRefresh
       </td>
       <td className="px-4 py-4">
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          {c.last_rate_update ? new Date(c.last_rate_update).toLocaleString() : '—'}
+          {c.last_rate_update ? fmtDateTime(c.last_rate_update) : '—'}
         </p>
         {c.feed_config?.mode === 'simulated' && (
           <Badge tone="warning">demo feed</Badge>
@@ -702,7 +797,7 @@ const RateHistoryModal = ({ competitor: c, onClose }: { competitor: Competitor; 
                 <tr key={r.id}>
                   <td className="px-4 py-3 text-sm text-slate-900 dark:text-white">{r.room_type}</td>
                   <td className="px-4 py-3 text-sm font-medium text-slate-900 dark:text-white">${r.rate}</td>
-                  <td className="px-4 py-3 text-sm text-slate-600 dark:text-slate-400">{new Date(r.rate_date).toLocaleDateString()}</td>
+                  <td className="px-4 py-3 text-sm text-slate-600 dark:text-slate-400">{fmtDate(r.rate_date)}</td>
                   <td className="px-4 py-3">
                     <Badge tone={r.availability ? 'success' : 'danger'}>
                       {r.availability ? 'Available' : 'Sold Out'}

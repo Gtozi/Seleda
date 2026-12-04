@@ -86,6 +86,84 @@ const APPROVAL_TONE: Record<string, statusTone.StatusTone> = {
   Rejected: 'danger',
 };
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'registry', 'employees', 'attendance']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const nullableText = (v: any): string | null => { const t = toText(v); return t ? t : null; };
+const num = (v: any): number => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const bool = (v: any): boolean => v === true || v === 'true' || v === 1 || v === '1';
+
+const SOURCES = ['Biometric', 'RFID', 'Mobile', 'Web', 'Manual'] as const;
+const APPROVALS = ['Pending', 'Approved', 'Rejected'] as const;
+const ATTENDANCE_STATUSES = ['Present', 'Late', 'Absent', 'On Leave', 'Sick', 'Half Day', 'Day Off', 'Public Holiday', 'Work From Home', 'Mission', 'Training Day'] as const;
+
+const pick = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const t = toText(v);
+  return (allowed as readonly string[]).includes(t) ? (t as T) : fallback;
+};
+
+const normalizeRecord = (r: any, i: number): AttendanceRecord => {
+  const o = asObject(r);
+  const emp = asObject(o.employee ?? o.staff ?? o.user);
+  return {
+    id: toText(o.id) || `att-${i}`,
+    staff_name: toText(o.staff_name ?? o.staffName ?? o.employee_name ?? o.name ?? emp.name),
+    department_scope: toText(asObject(o.department).name ?? o.department_scope ?? o.departmentScope ?? o.department ?? o.department_name),
+    attendance_date: toText(o.attendance_date ?? o.attendanceDate ?? o.date),
+    shift: toText(o.shift) || 'Morning',
+    check_in: nullableText(o.check_in ?? o.checkIn ?? o.clock_in),
+    check_out: nullableText(o.check_out ?? o.checkOut ?? o.clock_out),
+    status: pick(o.status, ATTENDANCE_STATUSES, 'Present'),
+    hours_worked: num(o.hours_worked ?? o.hoursWorked),
+    overtime_hours: num(o.overtime_hours ?? o.overtimeHours),
+    notes: nullableText(o.notes),
+    source: pick(o.source, SOURCES, 'Manual'),
+    approval_status: pick(o.approval_status ?? o.approvalStatus, APPROVALS, 'Pending'),
+    early_departure: bool(o.early_departure ?? o.earlyDeparture),
+    missing_punch: bool(o.missing_punch ?? o.missingPunch),
+    approved_by: nullableText(o.approved_by ?? o.approvedBy),
+    approved_at: nullableText(o.approved_at ?? o.approvedAt),
+  };
+};
+
+const normalizeStats = (s: any): Stats => {
+  const o = asObject(s);
+  return {
+    onDuty: num(o.onDuty ?? o.on_duty ?? o.present),
+    absent: num(o.absent),
+    late: num(o.late),
+    total: num(o.total),
+    missingPunch: num(o.missingPunch ?? o.missing_punch),
+    pendingApproval: num(o.pendingApproval ?? o.pending_approval),
+    avgCheckIn: toText(o.avgCheckIn ?? o.avg_check_in) || '—',
+    locationSync: toText(o.locationSync ?? o.location_sync) || '—',
+  };
+};
+
+const normalizeEmployee = (e: any, i: number): EmployeeOption => {
+  const o = asObject(e);
+  const dept = asObject(o.department);
+  const pos = asObject(o.position);
+  return {
+    id: toText(o.id) || `emp-${i}`,
+    name: toText(o.name ?? o.full_name ?? o.employee_name ?? o.staff_name),
+    department: toText(dept.name ?? o.department ?? o.department_name ?? o.department_scope),
+    position: toText(pos.title ?? o.position ?? o.position_title ?? o.job_title),
+    employee_number: toText(o.employee_number ?? o.employeeNumber ?? o.employee_id ?? o.staff_id),
+  };
+};
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -99,16 +177,20 @@ const inputCls = 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-850 border border-g
 function formatTime(iso: string | null) {
   if (!iso) return '—';
   const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
 }
 
 function formatDate(iso: string) {
-  return new Date(iso + 'T00:00:00').toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+  const d = new Date(String(iso ?? '') + 'T00:00:00');
+  if (Number.isNaN(d.getTime())) return String(iso ?? '');
+  return d.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
 }
 
 function parseLocalTimeForInput(timeStr: string) {
   if (!timeStr || timeStr === '—') return '';
   const d = new Date(timeStr);
+  if (Number.isNaN(d.getTime())) return '';
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
   return `${hh}:${mm}`;
@@ -165,8 +247,16 @@ const AttendanceManagement = () => {
         fetch(`/api/hr-portal/attendance/statistics/${currentPropertyId}/${date}`, { headers: authHeaders() }),
         fetch(buildRegistryUrl(currentPropertyId, date, params), { headers: authHeaders() }),
       ]);
-      if (sRes.ok) setStats(await sRes.json());
-      if (rRes.ok) setRegistry(((await rRes.json()) as { registry: AttendanceRecord[] }).registry || []);
+      if (sRes.ok) {
+        const body = await sRes.json().catch(() => null);
+        const raw = asObject(body);
+        setStats(normalizeStats(raw.stats ?? body));
+      }
+      if (rRes.ok) {
+        const body = await rRes.json().catch(() => null);
+        const raw = asObject(body);
+        setRegistry(asArray(raw.registry ?? body).map(normalizeRecord));
+      }
     } catch { /* non-fatal */ }
     setLoading(false);
   }, [currentPropertyId, date, statusFilter, deptFilter, sourceFilter, approvalFilter, search]);
@@ -250,7 +340,11 @@ const AttendanceManagement = () => {
     setNewModal(true);
     try {
       const res = await fetch(`/api/hr-portal/attendance/employees/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setEmployees(((await res.json()) as { employees: EmployeeOption[] }).employees || []);
+      if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const raw = asObject(body);
+        setEmployees(asArray(raw.employees ?? body).map(normalizeEmployee));
+      }
     } catch { /* non-fatal */ }
   };
 
@@ -446,8 +540,8 @@ const AttendanceManagement = () => {
                     <td className="px-6 py-4 text-sm font-medium text-slate-500">{r.department_scope}</td>
                     <td className="px-6 py-4 text-center text-sm font-semibold text-slate-900 dark:text-white">{formatTime(r.check_in)}</td>
                     <td className="px-6 py-4 text-center text-sm font-semibold text-slate-400 font-mono">{formatTime(r.check_out)}</td>
-                    <td className="px-6 py-4 text-center text-xs font-bold text-slate-900 dark:text-white">{r.hours_worked ?? '—'}</td>
-                    <td className="px-6 py-4 text-center text-xs font-medium text-indigo-500">{(r.overtime_hours || 0).toFixed(1)}h</td>
+                    <td className="px-6 py-4 text-center text-xs font-bold text-slate-900 dark:text-white">{r.hours_worked || '—'}</td>
+                    <td className="px-6 py-4 text-center text-xs font-medium text-indigo-500">{num(r.overtime_hours).toFixed(1)}h</td>
                     <td className="px-6 py-4 text-center"><Badge tone={STATUS_TONE[r.status] ?? 'neutral'}>{r.status}</Badge></td>
                     <td className="px-6 py-4 text-center"><Badge tone="neutral">{r.source}</Badge></td>
                     <td className="px-6 py-4 text-center"><Badge tone={APPROVAL_TONE[r.approval_status] ?? 'neutral'}>{r.approval_status}</Badge></td>

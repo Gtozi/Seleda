@@ -43,6 +43,7 @@ import {
   deletePaymentSchedule,
   type Vendor,
   type Bill,
+  type BillLine,
   type Payment,
   type ThreeWayMatch,
   type PaymentSchedule,
@@ -55,6 +56,132 @@ import { button, layout, type StatusTone } from '../FrontOffice/brandTheme';
 import StatCard from '../FrontOffice/StatCard';
 
 const fmt = (n: number) => Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+// ── API response hardening helpers ──────────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'vendors', 'bills', 'payments', 'matches', 'schedules']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const toTextArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(toText).filter(Boolean);
+  if (typeof v === 'string' && v.trim()) return v.split(',').map((s) => s.trim()).filter(Boolean);
+  return [];
+};
+
+const fmtDate = (v: any): string => {
+  if (v == null || v === '') return '—';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? toText(v) || '—' : d.toLocaleDateString();
+};
+
+const fmtDateTime = (v: any): string => {
+  if (v == null || v === '') return '—';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? toText(v) || '—' : d.toLocaleString();
+};
+
+const normalizeVendor = (v: any, i: number): Vendor => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `vendor-${i}`,
+    name: toText(o.name),
+    status: toText(o.status) || 'Active',
+    balance: num(o.balance ?? o.current_balance, 0),
+    withholdingRate: o.withholdingRate == null && o.withholding_rate == null ? undefined : num(o.withholdingRate ?? o.withholding_rate),
+    email: toText(o.email),
+    phone: toText(o.phone),
+    category: toText(o.category),
+  } as Vendor;
+};
+
+const normalizeBillLine = (l: any, i: number): BillLine => {
+  const o = asObject(l);
+  return {
+    ...o,
+    description: toText(o.description),
+    quantity: num(o.quantity, 1),
+    rate: num(o.rate, 0),
+    total: num(o.total, 0),
+    id: toText(o.id) || `billline-${i}`,
+  } as BillLine;
+};
+
+const normalizeBill = (b: any, i: number): Bill => {
+  const o = asObject(b);
+  return {
+    ...o,
+    id: toText(o.id) || `bill-${i}`,
+    status: toText(o.status) || 'Pending',
+    amount: num(o.amount, 0),
+    taxAmount: num(o.taxAmount, 0),
+    withholdingAmount: num(o.withholdingAmount, 0),
+    netPayable: num(o.netPayable, 0),
+    amountDue: num(o.amountDue, 0),
+    lines: asArray(o.lines).map(normalizeBillLine),
+    invoiceNumber: toText(o.invoiceNumber),
+    dueDate: toText(o.dueDate),
+    vendorName: toText(o.vendorName),
+  } as Bill;
+};
+
+const normalizePayment = (p: any, i: number): Payment => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `payment-${i}`,
+    status: toText(o.status) || 'Draft',
+    amount: num(o.amount, 0),
+    paymentDate: toText(o.paymentDate),
+    vendorName: toText(o.vendorName),
+  } as Payment;
+};
+
+const normalizeMatch = (m: any, i: number): ThreeWayMatch => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `match-${i}`,
+    status: toText(o.status) || 'Pending',
+    po_amount: num(o.po_amount, 0),
+    invoice_amount: num(o.invoice_amount, 0),
+    variance_pct: num(o.variance_pct, 0),
+    po_number: toText(o.po_number),
+    vendor_name: toText(o.vendor_name),
+  } as ThreeWayMatch;
+};
+
+const normalizeSchedule = (s: any, i: number): PaymentSchedule => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `schedule-${i}`,
+    status: toText(o.status) || 'Pending',
+    amount: num(o.amount, 0),
+    scheduled_date: toText(o.scheduled_date),
+    vendor_name: toText(o.vendor_name),
+    bill_number: toText(o.bill_number),
+    payment_method: toText(o.payment_method),
+    frequency: toText(o.frequency),
+    auto_pay: !!o.auto_pay,
+  } as PaymentSchedule;
+};
 
 const AccountsPayable = () => {
   const { currentPropertyId, addNotification, properties } = useERP();
@@ -122,11 +249,11 @@ const AccountsPayable = () => {
         fetchThreeWayMatches(undefined, pid),
         fetchPaymentSchedules(undefined, pid),
       ]);
-      setVendors(v);
-      setBills(b);
-      setPayments(p);
-      setMatches(m);
-      setSchedules(s);
+      setVendors(asArray(v).map(normalizeVendor));
+      setBills(asArray(b).map(normalizeBill));
+      setPayments(asArray(p).map(normalizePayment));
+      setMatches(asArray(m).map(normalizeMatch));
+      setSchedules(asArray(s).map(normalizeSchedule));
     } catch (err: any) {
       console.error('Error loading AP data:', err);
       setError(err.message || 'Failed to load accounts payable data');
@@ -272,8 +399,8 @@ const AccountsPayable = () => {
     }
   };
 
-  const totalPayables = vendors.reduce((sum, v) => sum + v.balance, 0);
-  const criticalDue = bills.filter(b => b.status === 'Overdue').reduce((sum, b) => sum + b.amountDue, 0);
+  const totalPayables = vendors.reduce((sum, v) => sum + num(v.balance, 0), 0);
+  const criticalDue = bills.filter(b => b.status === 'Overdue').reduce((sum, b) => sum + num(b.amountDue, 0), 0);
   const activeVendorCount = vendors.filter(v => v.status === 'Active').length;
 
   const handleApproveMatch = async (id: string, po: string) => {
@@ -395,13 +522,13 @@ const AccountsPayable = () => {
               <StatCard title="Pending Matches" value={matches.filter(m => m.status === 'Pending').length} icon={AlertCircle} tone="warning" />
               <StatCard title="Approved" value={matches.filter(m => m.status === 'Approved').length} icon={CheckCircle2} tone="success" />
               <StatCard title="Discrepancies" value={matches.filter(m => m.status === 'Discrepancy').length} icon={ShieldCheck} tone="danger" />
-              <StatCard title="Total Value" value={fmt(matches.reduce((s, m) => s + m.po_amount, 0))} icon={DollarSign} tone="info" />
+              <StatCard title="Total Value" value={fmt(matches.reduce((s, m) => s + num(m.po_amount, 0), 0))} icon={DollarSign} tone="info" />
             </div>
           )}
           {activeTab === 'scheduling' && (
             <div className={layout.kpiGrid}>
               <StatCard title="Scheduled" value={schedules.filter(s => s.status === 'Pending').length} icon={Calendar} tone="warning" />
-              <StatCard title="Total Scheduled" value={fmt(schedules.filter(s => s.status === 'Pending').reduce((sum, s) => sum + s.amount, 0))} icon={DollarSign} tone="info" />
+              <StatCard title="Total Scheduled" value={fmt(schedules.filter(s => s.status === 'Pending').reduce((sum, s) => sum + num(s.amount, 0), 0))} icon={DollarSign} tone="info" />
               <StatCard title="Overdue" value={schedules.filter(s => s.status === 'Overdue').length} icon={AlertCircle} tone="danger" />
               <StatCard title="Auto-Pay" value={schedules.filter(s => s.auto_pay).length} icon={ShieldCheck} tone="success" />
             </div>
@@ -1139,7 +1266,7 @@ const AccountsPayable = () => {
                 <div className="flex justify-between items-center">
                   <div>
                     <span className="text-[10px] font-black text-indigo-600 uppercase tracking-widest block">Outstanding Balance</span>
-                    <span className="text-2xl font-bold text-indigo-600">${(selectedVendor?.balance || 0).toLocaleString()}</span>
+                    <span className="text-2xl font-bold text-indigo-600">${num(selectedVendor?.balance, 0).toLocaleString()}</span>
                   </div>
                   <div className="text-right">
                     <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">Category</span>
@@ -1445,8 +1572,8 @@ const AccountsPayable = () => {
                         <tr key={idx} className="text-[10px]">
                           <td className="px-4 py-2 font-bold text-slate-900 dark:text-white">{line.description}</td>
                           <td className="px-4 py-2 text-center text-slate-500">{line.quantity}</td>
-                          <td className="px-4 py-2 text-right text-slate-500 font-mono">${line.rate.toLocaleString()}</td>
-                          <td className="px-4 py-2 text-right font-black text-slate-900 dark:text-white font-mono">${line.total.toLocaleString()}</td>
+                          <td className="px-4 py-2 text-right text-slate-500 font-mono">${num(line.rate, 0).toLocaleString()}</td>
+                          <td className="px-4 py-2 text-right font-black text-slate-900 dark:text-white font-mono">${num(line.total, 0).toLocaleString()}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -1458,20 +1585,20 @@ const AccountsPayable = () => {
                 <div className="space-y-4">
                   <div className="flex justify-between items-center text-xs font-bold text-slate-500 uppercase">
                     <span>Gross Amount</span>
-                    <span className="font-mono text-slate-900 dark:text-white">${(selectedBill.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    <span className="font-mono text-slate-900 dark:text-white">${num(selectedBill.amount, 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                   </div>
                   <div className="flex justify-between items-center text-xs font-bold text-slate-500 uppercase">
                     <span>VAT (15%)</span>
-                    <span className="font-mono text-slate-900 dark:text-white">${(selectedBill.taxAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    <span className="font-mono text-slate-900 dark:text-white">${num(selectedBill.taxAmount, 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                   </div>
                   <div className="flex justify-between items-center text-xs font-bold text-amber-600 uppercase">
-                    <span>Withholding Tax ({selectedBill.amount ? (selectedBill.withholdingAmount / selectedBill.amount * 100).toFixed(1) : 0}%)</span>
-                    <span className="font-mono">-${(selectedBill.withholdingAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    <span>Withholding Tax ({num(selectedBill.amount) !== 0 ? (num(selectedBill.withholdingAmount, 0) / num(selectedBill.amount) * 100).toFixed(1) : '0.0'}%)</span>
+                    <span className="font-mono">-${num(selectedBill.withholdingAmount, 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                   </div>
                   <div className="h-px bg-slate-200 dark:bg-slate-800 my-2" />
                   <div className="flex justify-between items-center font-black uppercase">
                     <span className="text-xs text-slate-900 dark:text-white">Net Payable</span>
-                    <span className="text-xl text-emerald-600 font-mono">${(selectedBill.netPayable || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                    <span className="text-xl text-emerald-600 font-mono">${num(selectedBill.netPayable, 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                   </div>
                 </div>
               </div>

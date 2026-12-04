@@ -9,9 +9,24 @@ import { PUBLIC_PORTAL_MODULES, GUEST_PORTAL_MODULES } from '../../../config/por
 import StatCard from '../../FrontOffice/StatCard';
 import { PageHeader, SectionCard, Badge } from '../../FrontOffice/ui';
 import { button } from '../../FrontOffice/brandTheme';
+import { asArray, asObject, toText, bool, num, fmtDateTime } from '../shared/apiSafety';
 
 const PROTECTED = new Set(['admin', 'settings']);
 const API = '/api/admin/modules';
+
+const normalizeRegistryModule = (m: any, i: number): RegistryModule => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `module-${i}`,
+    department: toText(o.department),
+    label: toText(o.label) || toText(o.id) || `Module ${i + 1}`,
+    icon: toText(o.icon),
+    description: toText(o.description),
+    is_active: bool(o.is_active ?? o.isActive, true),
+    sort_order: num(o.sort_order ?? o.sortOrder, 0),
+  } as RegistryModule;
+};
 
 interface RegistryModule {
   id: string;
@@ -64,7 +79,7 @@ function modulesForDepartment(deptKey: string): ModuleRef[] {
  */
 const PortalManagementLive: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
   const { globalHotelSettings, submitGlobalSettingsChange, userProfile, pendingAdminChanges, approveAdminChange, declineAdminChange } = useERP();
-  const pendingQueue = useMemo(() => (pendingAdminChanges || []).filter(c => c.status === 'Pending'), [pendingAdminChanges]);
+  const pendingQueue = useMemo(() => asArray(pendingAdminChanges).filter(c => asObject(c).status === 'Pending'), [pendingAdminChanges]);
   const isSuperAdmin = Boolean((userProfile as any)?.isSuperAdmin);
   const superAdminLocked = useMemo(() => ({ ...(globalHotelSettings.superAdminLockedToggles || {}) } as Record<string, boolean>), [globalHotelSettings.superAdminLockedToggles]);
   const saved = useMemo(() => ({ ...(globalHotelSettings.moduleToggles || {}) } as Record<string, boolean>), [globalHotelSettings]);
@@ -91,9 +106,9 @@ const PortalManagementLive: React.FC<{ embedded?: boolean }> = ({ embedded }) =>
     setRegistryError(null);
     try {
       const res = await fetch(API, { headers: adminAuthHeaders() });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      setRegistry(data.modules || []);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(toText(asObject(data).error) || `HTTP ${res.status}`);
+      setRegistry(asArray(asObject(data).modules ?? data).map(normalizeRegistryModule));
     } catch (e: any) {
       setRegistryError(e.message || 'Failed to load module registry');
     } finally {
@@ -192,9 +207,12 @@ const PortalManagementLive: React.FC<{ embedded?: boolean }> = ({ embedded }) =>
         headers: adminAuthHeaders(),
         body: JSON.stringify({ isActive: !mod.is_active }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      setRegistry(rs => rs.map(r => r.id === mod.id ? { ...r, is_active: data.module?.is_active ?? !mod.is_active } : r));
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(toText(asObject(data).error) || `HTTP ${res.status}`);
+      const respMod = asObject(asObject(data).module);
+      setRegistry(rs => rs.map(r => r.id === mod.id
+        ? normalizeRegistryModule({ ...r, ...respMod, id: mod.id, is_active: bool(respMod.is_active ?? respMod.isActive, !mod.is_active) }, 0)
+        : r));
     } catch (e: any) {
       alert(e.message || 'Failed to update module');
     } finally {
@@ -236,9 +254,12 @@ const PortalManagementLive: React.FC<{ embedded?: boolean }> = ({ embedded }) =>
           sortOrder: editForm.sortOrder,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      setRegistry(rs => isNew ? [...rs, data.module] : rs.map(r => r.id === editForm.id ? data.module : r));
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(toText(asObject(data).error) || `HTTP ${res.status}`);
+      const saved = normalizeRegistryModule(asObject(data).module, 0);
+      setRegistry(rs => isNew
+        ? [...rs, saved.id ? saved : normalizeRegistryModule({ ...asObject(data).module, id: editForm.id }, 0)]
+        : rs.map(r => r.id === editForm.id ? { ...saved, id: editForm.id } : r));
       setEditTarget(null);
     } catch (e: any) {
       alert(e.message || 'Failed to save module');
@@ -252,8 +273,8 @@ const PortalManagementLive: React.FC<{ embedded?: boolean }> = ({ embedded }) =>
     setBusyModule(deleteTarget.id);
     try {
       const res = await fetch(`${API}/${deleteTarget.id}`, { method: 'DELETE', headers: adminAuthHeaders() });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(toText(asObject(data).error) || `HTTP ${res.status}`);
       setRegistry(rs => rs.filter(r => r.id !== deleteTarget.id));
       setDeleteTarget(null);
     } catch (e: any) {
@@ -366,16 +387,16 @@ const PortalManagementLive: React.FC<{ embedded?: boolean }> = ({ embedded }) =>
           pad="none"
         >
           <div className="divide-y divide-gray-100 dark:divide-slate-700">
-            {pendingQueue.map(change => (
-              <div key={change.id} className="flex items-center justify-between gap-4 p-4">
+            {pendingQueue.map((change, ci) => (
+              <div key={toText(asObject(change).id) || `change-${ci}`} className="flex items-center justify-between gap-4 p-4">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="text-sm font-bold text-gray-900 dark:text-white">{change.title}</span>
-                    <Badge tone="warning">{change.changeType}</Badge>
+                    <span className="text-sm font-bold text-gray-900 dark:text-white">{toText(change.title)}</span>
+                    <Badge tone="warning">{toText(change.changeType)}</Badge>
                   </div>
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{change.description}</p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{toText(change.description)}</p>
                   <p className="text-[11px] text-gray-400 mt-0.5">
-                    Submitted by {change.submittedBy || 'Admin'} · {new Date(change.submittedAt).toLocaleString()}
+                    Submitted by {toText(change.submittedBy) || 'Admin'} · {fmtDateTime(change.submittedAt)}
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">

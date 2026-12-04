@@ -43,11 +43,30 @@ import {
 const asArray = (v: any): any[] => {
   if (Array.isArray(v)) return v;
   if (v && typeof v === 'object') {
-    for (const k of ['data', 'items', 'records', 'rows', 'results', 'incidents', 'patrols', 'cameras', 'alarms', 'accessEvents', 'emergencies']) {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'incidents', 'patrols', 'cameras', 'alarms', 'accessEvents', 'emergencies', 'access_events', 'alerts', 'staff', 'keys', 'evidence', 'investigations', 'risks', 'reports', 'shifts', 'events', 'cases', 'messages', 'requests', 'timeline', 'logs']) {
       if (Array.isArray(v[k])) return v[k];
     }
   }
   return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null ? null : typeof v === 'object' ? null : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+// Pinned-id row normalizer: guarantees a stable React key + object shape even
+// when the API returns nulls, scalars, or arrays inside row slots.
+const normalizeRow = (row: any, i: number, idPrefix = 'row'): any => {
+  const o = asObject(row);
+  return { ...o, id: toText(o.id) || `${idPrefix}-${i}` };
 };
 
 type SubTab = 'incidents' | 'patrols' | 'cctv' | 'alarms' | 'access' | 'emergency';
@@ -176,12 +195,12 @@ const SecurityOperationsCenter: React.FC = () => {
     try {
       const overview: any = await fetchSocOverview(currentPropertyId);
       const o = overview && typeof overview === 'object' ? overview : {};
-      setIncidents(asArray(o.incidents));
-      setPatrols(asArray(o.patrols));
-      setCameras(asArray(o.cameras));
-      setAlarms(asArray(o.alarms));
-      setAccessEvents(asArray(o.accessEvents));
-      setEmergencies(asArray(o.emergencies));
+      setIncidents(asArray(o.incidents).map((r, i) => normalizeRow(r, i, 'incident')));
+      setPatrols(asArray(o.patrols).map((r, i) => normalizeRow(r, i, 'patrol')));
+      setCameras(asArray(o.cameras).map((r, i) => normalizeRow(r, i, 'camera')));
+      setAlarms(asArray(o.alarms).map((r, i) => normalizeRow(r, i, 'alarm')));
+      setAccessEvents(asArray(o.accessEvents ?? o.access_events).map((r, i) => normalizeRow(r, i, 'access')));
+      setEmergencies(asArray(o.emergencies).map((r, i) => normalizeRow(r, i, 'emergency')));
     } catch (e: any) {
       setError(e?.message || 'Failed to load security operations data');
     } finally {
@@ -202,7 +221,8 @@ const SecurityOperationsCenter: React.FC = () => {
     setActingOn(id);
     try {
       const res = await updateSecIncident(id, { status });
-      if (res?.incident) setIncidents(prev => (Array.isArray(prev) ? prev.map(i => (i.id === id ? res.incident : i)) : prev));
+      const updated = res?.incident ? normalizeRow(res.incident, 0, 'incident') : null;
+      if (updated) setIncidents(prev => (Array.isArray(prev) ? prev.map(i => (i.id === id ? updated : i)) : prev));
       addNotification(`Incident ${id} → ${status}`, 'task', 'Security');
     } catch (e: any) {
       addNotification(e?.message || 'Incident update failed', 'warning', 'Security');
@@ -215,7 +235,8 @@ const SecurityOperationsCenter: React.FC = () => {
     setActingOn(id);
     try {
       const res = await updateSecPatrol(id, { status: 'Completed' });
-      if (res?.patrol) setPatrols(prev => (Array.isArray(prev) ? prev.map(p => (p.id === id ? res.patrol : p)) : prev));
+      const updated = res?.patrol ? normalizeRow(res.patrol, 0, 'patrol') : null;
+      if (updated) setPatrols(prev => (Array.isArray(prev) ? prev.map(p => (p.id === id ? updated : p)) : prev));
       addNotification(`Patrol ${id} completed`, 'task', 'Security');
     } catch (e: any) {
       addNotification(e?.message || 'Patrol update failed', 'warning', 'Security');
@@ -228,7 +249,8 @@ const SecurityOperationsCenter: React.FC = () => {
     setActingOn(id);
     try {
       const res = await updateSecAlarm(id, patch);
-      if (res?.alarm) setAlarms(prev => (Array.isArray(prev) ? prev.map(a => (a.id === id ? res.alarm : a)) : prev));
+      const updated = res?.alarm ? normalizeRow(res.alarm, 0, 'alarm') : null;
+      if (updated) setAlarms(prev => (Array.isArray(prev) ? prev.map(a => (a.id === id ? updated : a)) : prev));
       addNotification(`Alarm ${id} ${label}`, 'task', 'Security');
     } catch (e: any) {
       addNotification(e?.message || 'Alarm update failed', 'warning', 'Security');
@@ -241,7 +263,8 @@ const SecurityOperationsCenter: React.FC = () => {
     setActingOn(id);
     try {
       const res = await updateSecEmergency(id, { status: 'Resolved' });
-      if (res?.emergency) setEmergencies(prev => (Array.isArray(prev) ? prev.map(e => (e.id === id ? res.emergency : e)) : prev));
+      const updated = res?.emergency ? normalizeRow(res.emergency, 0, 'emergency') : null;
+      if (updated) setEmergencies(prev => (Array.isArray(prev) ? prev.map(e => (e.id === id ? updated : e)) : prev));
       addNotification(`Emergency ${id} resolved`, 'task', 'Security');
     } catch (e: any) {
       addNotification(e?.message || 'Resolve failed', 'warning', 'Security');
@@ -251,20 +274,21 @@ const SecurityOperationsCenter: React.FC = () => {
   };
 
   const saveIncident = async () => {
-    if (!incidentForm.incidentType.trim() || !incidentForm.location.trim()) {
+    if (!toText(incidentForm.incidentType).trim() || !toText(incidentForm.location).trim()) {
       addNotification('Incident type and location are required', 'warning', 'Security');
       return;
     }
     setSubmitting(true);
     try {
-      const created = await createSecIncident({
+      const createdRaw = await createSecIncident({
         propertyId: currentPropertyId,
-        incidentType: incidentForm.incidentType,
-        location: incidentForm.location,
+        incidentType: toText(incidentForm.incidentType),
+        location: toText(incidentForm.location),
         priority: incidentForm.priority,
-        assignedTo: incidentForm.assignedTo || null,
-        description: incidentForm.description || null,
+        assignedTo: toText(incidentForm.assignedTo) || null,
+        description: toText(incidentForm.description) || null,
       });
+      const created = createdRaw ? normalizeRow(createdRaw, 0, 'incident') : null;
       if (created) {
         setIncidents(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
         addNotification(`Incident ${created.id} created`, 'task', 'Security');
@@ -371,12 +395,12 @@ const SecurityOperationsCenter: React.FC = () => {
             <DataTable
               headers={['ID', 'Type', 'Location', 'Priority', 'Status', 'Assigned To', 'Reported', '']}
               rows={incidents.map(i => [
-                <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">{i.id}</span>,
-                <span className="font-medium text-slate-900 dark:text-white">{i.incident_type}</span>,
-                i.location,
-                <Badge tone={PRIORITY_TONE[i.priority]}>{i.priority}</Badge>,
-                <Badge tone={INCIDENT_STATUS_TONE[i.status]}>{i.status}</Badge>,
-                i.assigned_to || <span className="text-slate-400">Unassigned</span>,
+                <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">{toText(i.id)}</span>,
+                <span className="font-medium text-slate-900 dark:text-white">{toText(i.incident_type)}</span>,
+                toText(i.location) || '—',
+                <Badge tone={PRIORITY_TONE[i.priority] || 'neutral'}>{i.priority}</Badge>,
+                <Badge tone={INCIDENT_STATUS_TONE[i.status] || 'neutral'}>{i.status}</Badge>,
+                toText(i.assigned_to) || <span className="text-slate-400">Unassigned</span>,
                 <span className="text-xs text-slate-500">{fmtTime(i.reported_at)}</span>,
                 !CLOSED_INCIDENT_STATUSES.includes(i.status) ? (
                   <button
@@ -402,19 +426,19 @@ const SecurityOperationsCenter: React.FC = () => {
             <DataTable
               headers={['ID', 'Officer', 'Route', 'Last Checkpoint', 'Progress', 'Status', 'Started', '']}
               rows={patrols.map(p => [
-                <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">{p.id}</span>,
-                <span className="font-medium text-slate-900 dark:text-white">{p.officer}</span>,
-                p.route,
-                p.last_checkpoint || '—',
+                <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">{toText(p.id)}</span>,
+                <span className="font-medium text-slate-900 dark:text-white">{toText(p.officer)}</span>,
+                toText(p.route) || '—',
+                toText(p.last_checkpoint) || '—',
                 <div className="w-28">
                   <div className="flex items-center justify-between text-[9px] font-mono mb-1">
-                    <span className="font-black text-slate-700 dark:text-slate-200">{p.progress}%</span>
+                    <span className="font-black text-slate-700 dark:text-slate-200">{num(p.progress, 0)}%</span>
                   </div>
                   <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                    <div className="h-full bg-[var(--color-accent-operations)]" style={{ width: `${p.progress}%` }} />
+                    <div className="h-full bg-[var(--color-accent-operations)]" style={{ width: `${Math.min(100, Math.max(0, num(p.progress, 0)))}%` }} />
                   </div>
                 </div>,
-                <Badge tone={PATROL_STATUS_TONE[p.status]}>{p.status}</Badge>,
+                <Badge tone={PATROL_STATUS_TONE[p.status] || 'neutral'}>{p.status}</Badge>,
                 <span className="text-xs text-slate-500">{fmtTime(p.started_at)}</span>,
                 p.status === 'In Progress' ? (
                   <button
@@ -442,11 +466,11 @@ const SecurityOperationsCenter: React.FC = () => {
               rows={cameras.map(c => [
                 <span className="flex items-center gap-2 font-medium text-slate-900 dark:text-white">
                   <Camera size={14} className={c.status === 'Online' ? 'text-emerald-500' : 'text-rose-500'} />
-                  {c.name}
+                  {toText(c.name)}
                 </span>,
-                <span className="font-mono text-xs">{c.id}</span>,
-                c.location,
-                <Badge tone={CAMERA_STATUS_TONE[c.status]}>{c.status}</Badge>,
+                <span className="font-mono text-xs">{toText(c.id)}</span>,
+                toText(c.location) || '—',
+                <Badge tone={CAMERA_STATUS_TONE[c.status] || 'neutral'}>{c.status}</Badge>,
                 c.recording ? <Badge tone="info">Recording</Badge> : <span className="text-xs text-slate-400">Off</span>,
                 <span className="text-xs text-slate-500">{fmtTime(c.last_motion_at)}</span>,
               ])}
@@ -464,13 +488,13 @@ const SecurityOperationsCenter: React.FC = () => {
             <DataTable
               headers={['ID', 'Type', 'Location', 'Status', 'Acknowledged', 'Triggered', '']}
               rows={alarms.map(a => [
-                <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">{a.id}</span>,
+                <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">{toText(a.id)}</span>,
                 <span className="flex items-center gap-2 font-medium text-slate-900 dark:text-white">
                   <Radio size={14} className={a.status === 'Active' ? 'text-rose-500' : 'text-emerald-500'} />
-                  {a.alarm_type}
+                  {toText(a.alarm_type)}
                 </span>,
-                a.location,
-                <Badge tone={ALARM_STATUS_TONE[a.status]}>{a.status}</Badge>,
+                toText(a.location) || '—',
+                <Badge tone={ALARM_STATUS_TONE[a.status] || 'neutral'}>{a.status}</Badge>,
                 a.acknowledged
                   ? <Badge tone="success" icon={CheckCircle2}>Acked</Badge>
                   : <Badge tone="warning">Pending</Badge>,
@@ -510,14 +534,14 @@ const SecurityOperationsCenter: React.FC = () => {
             <DataTable
               headers={['ID', 'Event', 'User', 'Location', 'Status', 'Time']}
               rows={accessEvents.map(e => [
-                <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">{e.id}</span>,
+                <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">{toText(e.id)}</span>,
                 <span className="flex items-center gap-2 font-medium text-slate-900 dark:text-white">
                   <Lock size={14} className={e.status === 'Flagged' ? 'text-rose-500' : e.status === 'Warning' ? 'text-amber-500' : 'text-emerald-500'} />
-                  {e.event_type}
+                  {toText(e.event_type)}
                 </span>,
-                e.user_name || <span className="text-slate-400">Unknown</span>,
-                e.location,
-                <Badge tone={ACCESS_STATUS_TONE[e.status]}>{e.status}</Badge>,
+                toText(e.user_name) || <span className="text-slate-400">Unknown</span>,
+                toText(e.location) || '—',
+                <Badge tone={ACCESS_STATUS_TONE[e.status] || 'neutral'}>{e.status}</Badge>,
                 <span className="text-xs text-slate-500">{fmtTime(e.occurred_at)}</span>,
               ])}
               empty={accessEvents.length === 0}
@@ -534,14 +558,14 @@ const SecurityOperationsCenter: React.FC = () => {
             <DataTable
               headers={['ID', 'Type', 'Location', 'Priority', 'Status', 'Time', '']}
               rows={emergencies.map(e => [
-                <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">{e.id}</span>,
+                <span className="font-mono text-xs font-bold text-slate-900 dark:text-white">{toText(e.id)}</span>,
                 <span className="flex items-center gap-2 font-medium text-slate-900 dark:text-white">
                   <ShieldAlert size={14} className={e.priority === 'Critical' ? 'text-rose-500' : e.priority === 'High' ? 'text-amber-500' : 'text-blue-500'} />
-                  {e.emergency_type}
+                  {toText(e.emergency_type)}
                 </span>,
-                e.location,
-                <Badge tone={PRIORITY_TONE[e.priority]}>{e.priority}</Badge>,
-                <Badge tone={EMERGENCY_STATUS_TONE[e.status]}>{e.status}</Badge>,
+                toText(e.location) || '—',
+                <Badge tone={PRIORITY_TONE[e.priority] || 'neutral'}>{e.priority}</Badge>,
+                <Badge tone={EMERGENCY_STATUS_TONE[e.status] || 'neutral'}>{e.status}</Badge>,
                 <span className="text-xs text-slate-500">{fmtTime(e.occurred_at)}</span>,
                 (e.status === 'Active' || e.status === 'In Progress') ? (
                   <button

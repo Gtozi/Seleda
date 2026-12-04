@@ -94,6 +94,108 @@ interface Overview {
 
 const API_BASE = '/api/fb/guest-experience';
 
+// ── Response-shape hardening helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'profiles', 'guests', 'history', 'favorites', 'allergies', 'feedback']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const toTextArray = (v: any): string[] => asArray(v).map(toText).filter(s => s !== '');
+const num = (v: any, d = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+};
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+const enumOr = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const t = toText(v).toLowerCase();
+  return (allowed as readonly string[]).includes(t) ? (t as T) : fallback;
+};
+
+const VIP_TIERS = ['none', 'silver', 'gold', 'platinum'] as const;
+const normalizeGuest = (g: any, i: number): GuestProfile => {
+  const o = asObject(g);
+  return {
+    ...o,
+    id: toText(o.id) || `guest-${i}`,
+    guest_name: toText(o.guest_name ?? o.name) || 'Guest',
+    room_number: o.room_number ?? null,
+    check_in_date: toText(o.check_in_date),
+    check_out_date: o.check_out_date ?? null,
+    vip_tier: enumOr(o.vip_tier ?? o.vipTier, VIP_TIERS, 'none'),
+    loyalty_points: num(o.loyalty_points ?? o.loyaltyPoints),
+    total_visits: num(o.total_visits),
+    total_spent: num(o.total_spent),
+  } as GuestProfile;
+};
+const normalizeDiningHistory = (h: any, i: number): DiningHistory => {
+  const o = asObject(h);
+  return {
+    ...o,
+    id: toText(o.id) || `dh-${i}`,
+    guest_id: toText(o.guest_id),
+    date: toText(o.date),
+    outlet: toText(o.outlet) || '—',
+    party_size: num(o.party_size),
+    table_number: toText(o.table_number),
+    items_ordered: toTextArray(o.items_ordered),
+    total_amount: num(o.total_amount),
+    rating: numOrNull(o.rating),
+    notes: toText(o.notes),
+  } as DiningHistory;
+};
+const normalizeFavorite = (f: any, i: number): FavoriteItem => {
+  const o = asObject(f);
+  return {
+    ...o,
+    id: toText(o.id) || `fav-${i}`,
+    guest_id: toText(o.guest_id),
+    item_name: toText(o.item_name) || 'Item',
+    category: toText(o.category) || 'Other',
+    outlet: toText(o.outlet) || '—',
+    times_ordered: num(o.times_ordered, 1),
+    last_ordered: toText(o.last_ordered),
+    notes: toText(o.notes),
+  } as FavoriteItem;
+};
+const normalizeAllergy = (a: any, i: number): AllergyDietary => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `alg-${i}`,
+    guest_id: toText(o.guest_id),
+    type: enumOr(o.type, ['allergy', 'dietary'] as const, 'allergy'),
+    name: toText(o.name) || '—',
+    severity: enumOr(o.severity, ['mild', 'moderate', 'severe'] as const, 'mild'),
+    notes: toText(o.notes),
+  } as AllergyDietary;
+};
+const normalizeFeedback = (f: any, i: number): Feedback => {
+  const o = asObject(f);
+  return {
+    ...o,
+    id: toText(o.id) || `fb-${i}`,
+    guest_id: toText(o.guest_id),
+    date: toText(o.date),
+    outlet: toText(o.outlet) || '—',
+    type: enumOr(o.type, ['compliment', 'complaint', 'suggestion'] as const, 'suggestion'),
+    rating: numOrNull(o.rating),
+    category: enumOr(o.category, ['food', 'service', 'ambiance', 'other', 'menu'] as const, 'other'),
+    description: toText(o.description),
+    status: enumOr(o.status, ['open', 'in_progress', 'resolved', 'closed'] as const, 'open'),
+  } as Feedback;
+};
+
 export default function GuestExperienceCRM() {
   const { formatAmount, addNotification } = useERP();
   const [activeTab, setActiveTab] = useState<'dining-history' | 'favorites' | 'allergies' | 'vip' | 'loyalty' | 'feedback'>('dining-history');
@@ -144,12 +246,6 @@ export default function GuestExperienceCRM() {
     return res.status === 204 ? undefined : res.json();
   };
 
-  const asArray = (v: any): any[] => {
-    if (Array.isArray(v)) return v;
-    if (v && Array.isArray(v.data)) return v.data;
-    return [];
-  };
-
   const loadOverview = async () => {
     try {
       const data = await api('');
@@ -176,11 +272,11 @@ export default function GuestExperienceCRM() {
         api('/allergies'),
         api('/feedback'),
       ]);
-      setGuests(asArray(p));
-      setDiningHistory(asArray(d));
-      setFavorites(asArray(f));
-      setAllergies(asArray(a));
-      setFeedback(asArray(fb));
+      setGuests(asArray(p).map(normalizeGuest));
+      setDiningHistory(asArray(d).map(normalizeDiningHistory));
+      setFavorites(asArray(f).map(normalizeFavorite));
+      setAllergies(asArray(a).map(normalizeAllergy));
+      setFeedback(asArray(fb).map(normalizeFeedback));
     } catch (error) {
       console.error('FB guest experience fetch error:', error);
       addNotification('Failed to load guest data', 'warning', 'F&B');
@@ -197,10 +293,10 @@ export default function GuestExperienceCRM() {
   // Reload data when a tab is re-focused (simple approach)
   const refreshTab = async () => {
     try {
-      if (activeTab === 'dining-history') setDiningHistory(asArray(await api('/dining-history')));
-      if (activeTab === 'favorites') setFavorites(asArray(await api('/favorites')));
-      if (activeTab === 'allergies') setAllergies(asArray(await api('/allergies')));
-      if (activeTab === 'feedback') setFeedback(asArray(await api('/feedback')));
+      if (activeTab === 'dining-history') setDiningHistory(asArray(await api('/dining-history')).map(normalizeDiningHistory));
+      if (activeTab === 'favorites') setFavorites(asArray(await api('/favorites')).map(normalizeFavorite));
+      if (activeTab === 'allergies') setAllergies(asArray(await api('/allergies')).map(normalizeAllergy));
+      if (activeTab === 'feedback') setFeedback(asArray(await api('/feedback')).map(normalizeFeedback));
       if (activeTab === 'vip' || activeTab === 'loyalty') await loadOverview();
     } catch (error) {
       console.error('Tab refresh error:', error);
@@ -266,7 +362,7 @@ export default function GuestExperienceCRM() {
           await api('/favorites', 'POST', form);
           addNotification('Favorite added', 'success', 'F&B');
         }
-        setFavorites(asArray(await api('/favorites')));
+        setFavorites(asArray(await api('/favorites')).map(normalizeFavorite));
       } else if (modalType === 'allergy') {
         if (editingItem) {
           await api(`/allergies/${editingItem.id}`, 'PUT', form);
@@ -275,7 +371,7 @@ export default function GuestExperienceCRM() {
           await api('/allergies', 'POST', form);
           addNotification('Allergy / dietary restriction added', 'success', 'F&B');
         }
-        setAllergies(asArray(await api('/allergies')));
+        setAllergies(asArray(await api('/allergies')).map(normalizeAllergy));
       } else if (modalType === 'feedback') {
         const body = { ...form, rating: form.rating === '' || form.rating == null ? null : Number(form.rating) };
         if (editingItem) {
@@ -285,7 +381,7 @@ export default function GuestExperienceCRM() {
           await api('/feedback', 'POST', body);
           addNotification('Feedback added', 'success', 'F&B');
         }
-        setFeedback(asArray(await api('/feedback')));
+        setFeedback(asArray(await api('/feedback')).map(normalizeFeedback));
       }
       closeModal();
       loadOverview();
@@ -299,9 +395,9 @@ export default function GuestExperienceCRM() {
     try {
       await api(`/${type}/${id}`, 'DELETE');
       addNotification('Item deleted', 'success', 'F&B');
-      if (type === 'favorites') setFavorites(asArray(await api('/favorites')));
-      if (type === 'allergies') setAllergies(asArray(await api('/allergies')));
-      if (type === 'feedback') setFeedback(asArray(await api('/feedback')));
+      if (type === 'favorites') setFavorites(asArray(await api('/favorites')).map(normalizeFavorite));
+      if (type === 'allergies') setAllergies(asArray(await api('/allergies')).map(normalizeAllergy));
+      if (type === 'feedback') setFeedback(asArray(await api('/feedback')).map(normalizeFeedback));
       loadOverview();
     } catch (error) {
       console.error('Delete error:', error);
@@ -318,11 +414,11 @@ export default function GuestExperienceCRM() {
       const items = Array.isArray(h.items_ordered) ? h.items_ordered : [];
       const matchesSearch =
         !term ||
-        (guest?.guest_name || '').toLowerCase().includes(term) ||
-        (guest?.room_number || '').toLowerCase().includes(term) ||
-        (h.outlet || '').toLowerCase().includes(term) ||
-        items.join(' ').toLowerCase().includes(term) ||
-        (h.notes || '').toLowerCase().includes(term);
+        toText(guest?.guest_name).toLowerCase().includes(term) ||
+        toText(guest?.room_number).toLowerCase().includes(term) ||
+        toText(h.outlet).toLowerCase().includes(term) ||
+        items.map(toText).join(' ').toLowerCase().includes(term) ||
+        toText(h.notes).toLowerCase().includes(term);
       const matchesOutlet = diningOutlet === 'all' || h.outlet === diningOutlet;
       return matchesSearch && matchesOutlet;
     });
@@ -351,8 +447,8 @@ export default function GuestExperienceCRM() {
     });
   }, [feedback, feedbackType, feedbackStatus]);
 
-  const uniqueOutlets = useMemo(() => Array.from(new Set((Array.isArray(diningHistory) ? diningHistory : []).map((h) => h.outlet).filter(Boolean))), [diningHistory]);
-  const uniqueCategories = useMemo(() => Array.from(new Set((Array.isArray(favorites) ? favorites : []).map((f) => f.category).filter(Boolean))), [favorites]);
+  const uniqueOutlets = useMemo(() => Array.from(new Set((Array.isArray(diningHistory) ? diningHistory : []).map((h) => toText(h.outlet)).filter(Boolean))), [diningHistory]);
+  const uniqueCategories = useMemo(() => Array.from(new Set((Array.isArray(favorites) ? favorites : []).map((f) => toText(f.category)).filter(Boolean))), [favorites]);
 
   const tabs = [
     { id: 'dining-history', label: 'Dining History', icon: History },
@@ -614,13 +710,13 @@ export default function GuestExperienceCRM() {
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-4">
                         <div className="w-12 h-12 rounded-full bg-gradient-to-br from-amber-400 to-amber-600 flex items-center justify-center text-white font-bold">
-                          {(guest.guest_name || '').split(' ').map(n => n[0]).join('')}
+                          {toText(guest.guest_name).split(' ').map(n => n[0]).filter(Boolean).join('')}
                         </div>
                         <div>
                           <div className="flex items-center gap-2">
                             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{guest.guest_name}</h3>
                             <Badge tone={guest.vip_tier === 'platinum' ? 'success' : guest.vip_tier === 'gold' ? 'warning' : 'neutral'}>
-                              {(guest.vip_tier || 'none').toUpperCase()}
+                              {toText(guest.vip_tier || 'none').toUpperCase()}
                             </Badge>
                           </div>
                           <p className="text-xs text-slate-500">Room {guest.room_number} • {guest.total_visits} visits • {formatAmount(guest.total_spent)} total</p>
@@ -699,7 +795,7 @@ export default function GuestExperienceCRM() {
                         <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{guest.room_number || '—'}</td>
                         <td className="px-4 py-3">
                           <Badge tone={guest.vip_tier === 'platinum' ? 'success' : guest.vip_tier === 'gold' ? 'warning' : 'neutral'}>
-                            {(guest.vip_tier === 'none' ? 'Standard' : (guest.vip_tier || '').toUpperCase())}
+                            {(guest.vip_tier === 'none' ? 'Standard' : toText(guest.vip_tier).toUpperCase())}
                           </Badge>
                         </td>
                         <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{guest.loyalty_points} pts</td>
@@ -771,7 +867,7 @@ export default function GuestExperienceCRM() {
                           </div>
                         )}
                         <Badge tone={fb.status === 'resolved' ? 'success' : fb.status === 'in_progress' ? 'warning' : 'neutral'}>
-                          {(fb.status || '').replace('_', ' ')}
+                          {toText(fb.status).replace('_', ' ')}
                         </Badge>
                       </div>
                     </div>

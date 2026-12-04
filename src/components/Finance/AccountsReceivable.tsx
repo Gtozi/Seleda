@@ -17,7 +17,112 @@ import {
 } from '../../services/accountsReceivableService';
 import { createInvoice } from '../../services/financePortalService';
 
-const fmt = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// ── API response hardening helpers ──────────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'customers', 'folios', 'credit_notes', 'creditNotes', 'collections', 'invoices', 'payments']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const toTextArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(toText).filter(Boolean);
+  if (typeof v === 'string' && v.trim()) return v.split(',').map((s) => s.trim()).filter(Boolean);
+  return [];
+};
+
+const fmtDate = (v: any): string => {
+  if (v == null || v === '') return '—';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? toText(v) || '—' : d.toLocaleDateString();
+};
+
+const fmtDateTime = (v: any): string => {
+  if (v == null || v === '') return '—';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? toText(v) || '—' : d.toLocaleString();
+};
+
+const normalizeCustomer = (c: any, i: number): ArCustomer => {
+  const o = asObject(c);
+  return {
+    ...o,
+    id: toText(o.id) || `customer-${i}`,
+    name: toText(o.name),
+    customer_type: toText(o.customer_type),
+    status: toText(o.status) || 'Active',
+    credit_limit: o.credit_limit == null ? undefined : num(o.credit_limit),
+    current_balance: num(o.current_balance ?? o.balance, 0),
+    email: toText(o.email),
+    phone: toText(o.phone),
+    is_active: o.is_active !== false,
+  } as ArCustomer;
+};
+
+const normalizeFolio = (f: any, i: number): FolioWithAging => {
+  const o = asObject(f);
+  return {
+    ...o,
+    id: toText(o.id) || `folio-${i}`,
+    guest_name: toText(o.guest_name),
+    status: toText(o.status) || 'Open',
+    balance: num(o.balance, 0),
+    total_charges: num(o.total_charges, 0),
+    total_payments: num(o.total_payments, 0),
+    days_outstanding: num(o.days_outstanding, 0),
+    aging_bucket: toText(o.aging_bucket),
+    payment_status: toText(o.payment_status) || null,
+  } as FolioWithAging;
+};
+
+const normalizeCreditNote = (n: any, i: number): ArCreditNote => {
+  const o = asObject(n);
+  const noteType = toText(o.note_type || o.noteType);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `creditnote-${i}`,
+    note_number: toText(o.note_number),
+    note_type: (noteType === 'Debit' ? 'Debit' : 'Credit') as 'Credit' | 'Debit',
+    customer_name: toText(o.customer_name) || null,
+    reason: toText(o.reason) || null,
+    amount: num(o.amount, 0),
+    status: (['Pending', 'Applied', 'Void'] as string[]).includes(status) ? (status as ArCreditNote['status']) : 'Pending',
+  } as ArCreditNote;
+};
+
+const normalizeCollection = (c: any, i: number): ArCollection => {
+  const o = asObject(c);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `collection-${i}`,
+    customer_name: toText(o.customer_name) || null,
+    amount: num(o.amount, 0),
+    days_overdue: num(o.days_overdue, 0),
+    status: (['In Progress', 'Promised', 'Escalated', 'Resolved'] as string[]).includes(status) ? (status as ArCollection['status']) : 'In Progress',
+    next_action: toText(o.next_action) || null,
+    next_action_date: toText(o.next_action_date) || null,
+    last_contact: toText(o.last_contact) || null,
+    notes: toText(o.notes) || null,
+    assigned_to: toText(o.assigned_to) || null,
+  } as ArCollection;
+};
+
+const fmt = (n: any) => num(n, 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const AccountsReceivable = () => {
   const { currentPropertyId, addNotification, properties, formatAmount } = useERP();
@@ -66,10 +171,10 @@ const AccountsReceivable = () => {
         fetchCreditNotes({ propertyId: currentPropertyId || undefined }),
         fetchCollections({ propertyId: currentPropertyId || undefined }),
       ]);
-      setCustomers(custs);
-      setFolios(fol);
-      setCreditNotes(cn);
-      setCollections(col);
+      setCustomers(asArray(custs).map(normalizeCustomer));
+      setFolios(asArray(fol).map(normalizeFolio));
+      setCreditNotes(asArray(cn).map(normalizeCreditNote));
+      setCollections(asArray(col).map(normalizeCollection));
     } catch (err: any) {
       console.error('Error loading AR data:', err);
       setError(err.message || 'Failed to load accounts receivable data');

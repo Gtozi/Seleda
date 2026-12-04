@@ -28,6 +28,80 @@ interface SeriesRecord {
   created_at: string;
 }
 
+// ── Response normalization helpers ────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'series', 'reservations']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => toText(v) || null;
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const pickEnum = <T extends string>(v: any, valid: readonly T[], fallback: T): T => {
+  const s = toText(v);
+  return (valid as readonly string[]).includes(s) ? (s as T) : fallback;
+};
+
+const normalizeSeries = (r: any, i: number): SeriesRecord => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id ?? o.series_id) || `series-${i}`,
+    series_name: toText(o.series_name ?? o.name ?? o.title),
+    guest_name: toText(o.guest_name ?? o.guestName ?? o.name ?? o.contact_name),
+    guest_email: nullableText(o.guest_email ?? o.guestEmail ?? o.email) ?? undefined,
+    guest_phone: nullableText(o.guest_phone ?? o.guestPhone ?? o.phone) ?? undefined,
+    room_type: toText(o.room_type ?? o.roomType ?? o.room) || 'Standard',
+    adults: num(o.adults, 1),
+    children: num(o.children, 0),
+    rate: num(o.rate ?? o.nightly_rate ?? o.price, 0),
+    frequency: pickEnum(o.frequency, ['daily', 'weekly', 'monthly'] as const, 'weekly'),
+    interval_days: num(o.interval_days ?? o.intervalDays, 1),
+    check_in_offset: num(o.check_in_offset ?? o.checkInOffset ?? o.nights, 1),
+    start_date: toText(o.start_date ?? o.startDate ?? o.starts_on),
+    end_date: toText(o.end_date ?? o.endDate ?? o.ends_on),
+    is_active: o.is_active ?? o.isActive ?? o.active ?? true,
+    created_at: toText(o.created_at ?? o.createdAt),
+  } as SeriesRecord;
+};
+
+interface SeriesReservation {
+  id: string;
+  check_in_date: string;
+  check_out_date: string;
+  status: string;
+  room_number: string;
+}
+
+const normalizeSeriesReservation = (r: any, i: number): SeriesReservation => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id ?? o.reservation_id) || `res-${i}`,
+    check_in_date: toText(o.check_in_date ?? o.checkInDate ?? o.check_in ?? o.arrival),
+    check_out_date: toText(o.check_out_date ?? o.checkOutDate ?? o.check_out ?? o.departure),
+    status: toText(o.status) || 'Reserved',
+    room_number: toText(o.room_number ?? o.roomNumber ?? o.room),
+  } as SeriesReservation;
+};
+
+const roomTypeName = (rt: any): string =>
+  rt && typeof rt === 'object' ? toText(rt.name ?? rt.room_type ?? rt.type) : toText(rt);
+
 export default function RecurringSeriesTab({
   roomTypes = [],
   currentPropertyId = null,
@@ -44,7 +118,7 @@ export default function RecurringSeriesTab({
   const [saving, setSaving] = useState(false);
   const [selectedSeries, setSelectedSeries] = useState<{ series: SeriesRecord; reservations: any[] } | null>(null);
 
-  const defaultRoomType = roomTypes[0]?.name || 'Standard';
+  const defaultRoomType = roomTypeName(roomTypes[0]) || 'Standard';
   const [form, setForm] = useState({
     series_name: '',
     guest_name: '',
@@ -76,8 +150,8 @@ export default function RecurringSeriesTab({
     try {
       const res = await fetch('/api/reservation-series', { headers: authHeaders() });
       if (!res.ok) throw new Error('Failed to load recurring series');
-      const json = await res.json();
-      const rows: SeriesRecord[] = json.series || [];
+      const json = asObject(await res.json().catch(() => ({})));
+      const rows = asArray(json.series ?? json.data ?? json).map(normalizeSeries);
       setSeriesList(
         currentPropertyId
           ? rows.filter((r: any) => !r.property_id || r.property_id === currentPropertyId)
@@ -107,8 +181,8 @@ export default function RecurringSeriesTab({
           property_id: currentPropertyId || null,
         }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to create recurring series');
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(asObject(json).error || 'Failed to create recurring series');
       setShowCreate(false);
       setForm((f) => ({ ...f, series_name: '', guest_name: '', guest_email: '', guest_phone: '', notes: '' }));
       await fetchSeries();
@@ -124,8 +198,11 @@ export default function RecurringSeriesTab({
     try {
       const res = await fetch(`/api/reservation-series/${id}`, { headers: authHeaders() });
       if (!res.ok) throw new Error('Failed to load series details');
-      const json = await res.json();
-      setSelectedSeries({ series: json.series, reservations: json.reservations || [] });
+      const json = asObject(await res.json().catch(() => ({})));
+      setSelectedSeries({
+        series: normalizeSeries(json.series ?? json.data ?? json, 0),
+        reservations: asArray(json.reservations ?? json.data ?? json).map(normalizeSeriesReservation),
+      });
     } catch (err: any) {
       setError(err.message || 'Failed to load series details');
     }
@@ -297,9 +374,10 @@ export default function RecurringSeriesTab({
                     onChange={(e) => setForm({ ...form, room_type: e.target.value })}
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
                   >
-                    {(roomTypes.length ? roomTypes : [{ name: 'Standard' }, { name: 'Deluxe' }, { name: 'Suite' }]).map((rt: any) => (
-                      <option key={rt.id || rt.name} value={rt.name}>{rt.name}</option>
-                    ))}
+                    {(roomTypes.length ? roomTypes : [{ name: 'Standard' }, { name: 'Deluxe' }, { name: 'Suite' }]).map((rt: any) => {
+                      const rtName = roomTypeName(rt);
+                      return <option key={toText(rt?.id ?? rt?.name) || rtName} value={rtName}>{rtName}</option>;
+                    })}
                   </select>
                 </div>
                 <div>

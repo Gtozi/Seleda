@@ -64,30 +64,53 @@ interface DisplayItem extends InventoryItem {
   rawItemType: string;
 }
 
+// ── Response-shape hardening helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'balances', 'stock', 'stores', 'waste']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any, d = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+};
+const fmtDateTime = (v: any): string => {
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? '' : d.toLocaleString();
+};
+
 function toDisplayItem(b: UinvStockBalance): DisplayItem {
-  const item = b.item;
-  const store = b.store;
-  const itemType = item?.item_type || 'Consumable';
+  const bal = asObject(b);
+  const item = asObject(bal.item);
+  const store = asObject(bal.store);
+  const itemType = toText(item.item_type) || 'Consumable';
   const isFixedAsset = isFixedAssetItem({ item_type: itemType });
   return {
-    id: b.item_id || item?.id || b.id,
-    balanceId: b.id,
-    storeId: b.store_id,
-    storeName: store?.store_name || b.store_id || '—',
+    id: toText(bal.item_id) || toText(item.id) || toText(bal.id) || 'unknown',
+    balanceId: toText(bal.id),
+    storeId: toText(bal.store_id),
+    storeName: toText(store.store_name) || toText(bal.store_id) || '—',
     rawItemType: itemType,
-    code: item?.item_code || '',
-    name: item?.item_name || 'Unknown',
+    code: toText(item.item_code),
+    name: toText(item.item_name) || 'Unknown',
     category: isFixedAsset ? 'Fixed Assets' as any : 'Food & Beverage' as any,
-    subcategory: (item?.subcategory as any) || (item?.category === 'Food & Beverage' ? 'Food' : 'Consumables'),
-    unit: item?.unit_of_measure || 'Pcs',
+    subcategory: (toText(item.subcategory) as any) || (toText(item.category) === 'Food & Beverage' ? 'Food' : 'Consumables'),
+    unit: toText(item.unit_of_measure) || 'Pcs',
     supplierId: '',
-    minStock: Number(item?.min_stock || 0),
-    maxStock: Number(item?.max_stock || 0),
-    reorderLevel: Number(item?.reorder_point || 0),
-    lastCost: Number(b.unit_cost || item?.last_cost || 0),
-    avgCost: Number(item?.avg_cost || 0),
-    currentStock: Number(b.on_hand || 0),
-    location: store?.store_name || b.store_id || '—',
+    minStock: num(item.min_stock),
+    maxStock: num(item.max_stock),
+    reorderLevel: num(item.reorder_point),
+    lastCost: num(bal.unit_cost ?? item.last_cost),
+    avgCost: num(item.avg_cost),
+    currentStock: num(bal.on_hand),
+    location: toText(store.store_name) || toText(bal.store_id) || '—',
   };
 }
 
@@ -145,13 +168,13 @@ export default function InventoryModule({ forcedStore }: { forcedStore?: string 
       const [stockBalances, stores, waste] = await Promise.all([
         fetchStockByDepartment('Food & Beverage', currentPropertyId),
         fetchStores({ active: 'true' }).then((all: UinvStore[]) =>
-          (all || []).filter(s => s.department === 'Food & Beverage' || s.store_code === 'UINV-ST-FOOD' || s.store_code === 'UINV-ST-BEV'),
+          asArray(all).filter(s => asObject(s).department === 'Food & Beverage' || asObject(s).store_code === 'UINV-ST-FOOD' || asObject(s).store_code === 'UINV-ST-BEV'),
         ).catch(() => [] as UinvStore[]),
         fetchWaste().catch(() => [] as UinvWaste[]),
       ]);
-      setUnifiedStock(stockBalances);
-      setUnifiedStores(stores);
-      setWasteRecords(waste);
+      setUnifiedStock(asArray(stockBalances));
+      setUnifiedStores(asArray(stores));
+      setWasteRecords(asArray(waste));
     } catch (error) {
       console.error('Failed to load unified inventory data:', error);
       addNotification('Failed to load inventory data from server', 'error', 'Inventory');
@@ -210,12 +233,16 @@ export default function InventoryModule({ forcedStore }: { forcedStore?: string 
 
   // F&B stores from the unified uinv_stores table (persisted, not ERPContext memory).
   // Mapped to the { id, name, type, manager } shape the dropdown/cards expect.
-  const fbStores = useMemo(() => unifiedStores.map(s => ({
-    id: s.id,
-    name: s.store_name,
-    type: (s.store_type === 'Warehouse' ? 'Main' : s.store_type === 'Virtual' ? 'Virtual' : 'Departmental') as 'Main' | 'Departmental' | 'Virtual',
-    manager: s.manager || '',
-  })), [unifiedStores]);
+  const fbStores = useMemo(() => asArray(unifiedStores).map(s => {
+    const o = asObject(s);
+    const st = toText(o.store_type);
+    return {
+      id: toText(o.id),
+      name: toText(o.store_name) || 'Store',
+      type: (st === 'Warehouse' ? 'Main' : st === 'Virtual' ? 'Virtual' : 'Departmental') as 'Main' | 'Departmental' | 'Virtual',
+      manager: toText(o.manager),
+    };
+  }), [unifiedStores]);
 
   const handleAddStore = async () => {
     if (!newStore.name.trim() || !newStore.manager.trim()) {
@@ -360,13 +387,17 @@ export default function InventoryModule({ forcedStore }: { forcedStore?: string 
 
   // Waste registry from the unified uinv_waste table (replaces the fragile
   // string-parsed lossRegistry that read from audit log entries).
-  const lossRegistry = useMemo(() => wasteRecords.map(w => ({
-    timestamp: w.created_at,
-    type: w.waste_type || 'Unknown',
-    item: w.item?.item_name || w.item_id || 'Unknown',
-    qty: String(w.quantity || 0),
-    reason: w.reason || 'Not specified',
-  })), [wasteRecords]);
+  const lossRegistry = useMemo(() => asArray(wasteRecords).map(w => {
+    const o = asObject(w);
+    const wi = asObject(o.item);
+    return {
+      timestamp: toText(o.created_at),
+      type: toText(o.waste_type) || 'Unknown',
+      item: toText(wi.item_name) || toText(o.item_id) || 'Unknown',
+      qty: String(num(o.quantity)),
+      reason: toText(o.reason) || 'Not specified',
+    };
+  }), [wasteRecords]);
 
   const stats = {
     totalValue: filteredInventory.reduce((acc, item) => acc + (item.lastCost * (item.currentStock || 0)), 0),
@@ -669,7 +700,7 @@ export default function InventoryModule({ forcedStore }: { forcedStore?: string 
               </button>
             </div>
             <div className="max-h-[400px] overflow-y-auto custom-scrollbar">
-              {auditLogs.filter(log => log).slice(0, 50).map((log, idx) => {
+              {asArray(auditLogs).filter(log => typeof log === 'string' && log).slice(0, 50).map((log, idx) => {
                 const messageStartIdx = log.indexOf(' - ') + 3;
                 const timestamp = log.substring(0, messageStartIdx - 3);
                 const message = log.substring(messageStartIdx);
@@ -709,7 +740,7 @@ export default function InventoryModule({ forcedStore }: { forcedStore?: string 
                       <p className="text-[10px] text-slate-500 mt-1 italic font-medium">"{record.reason}"</p>
                       <div className="flex items-center gap-5 mt-2.5">
                         <p className="text-[9px] font-black text-rose-500 uppercase tracking-tighter">Impact: {record.qty} Units</p>
-                        <p className="text-[9px] text-slate-400 font-mono uppercase tracking-widest">{new Date(record.timestamp).toLocaleString()}</p>
+                        <p className="text-[9px] text-slate-400 font-mono uppercase tracking-widest">{fmtDateTime(record.timestamp)}</p>
                       </div>
                     </div>
                   </div>
@@ -891,7 +922,7 @@ export default function InventoryModule({ forcedStore }: { forcedStore?: string 
                     onChange={(e) => setNewItem({...newItem, stockCategory: e.target.value as any})}
                     className="w-full bg-slate-50 dark:bg-slate-850 p-3 rounded-2xl border dark:border-slate-800 text-sm outline-none"
                   >
-                    {(globalHotelSettings.posCategories || []).map(c => (
+                    {asArray(globalHotelSettings?.posCategories).map(c => (
                       <option key={c} value={c}>{c}</option>
                     ))}
                   </select>

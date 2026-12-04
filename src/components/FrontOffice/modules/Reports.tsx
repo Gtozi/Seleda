@@ -68,6 +68,45 @@ const FORMAT_TONE: Record<ReportFormat, 'danger' | 'success' | 'info'> = {
   CSV: 'info',
 };
 
+// ── API payload normalization helpers ────────────────────────────────
+// Supabase `data` is normally an array of row objects, but malformed
+// responses (error envelopes, single objects, null) must never reach
+// .map/.filter/.reduce/.length downstream.
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of [
+      'data', 'items', 'records', 'rows', 'results',
+      'reports', 'folios', 'charges', 'payments', 'reservations',
+      'guests', 'rooms', 'occupancy', 'revenue', 'night_audit',
+      'deposits', 'taxes', 'adjustments', 'groups',
+    ]) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+// Normalizes a Supabase `data` payload into an array of plain row objects.
+const normalizeRows = (v: any): any[] => asArray(v).filter((r) => r && typeof r === 'object');
+
+// Normalizes a report-generator result before it reaches state/rendering.
+const normalizeReportResult = (r: any) => ({
+  summary: asObject(r?.summary),
+  data: normalizeRows(r?.data),
+  message: r?.message != null ? toText(r.message) : undefined,
+});
+
 // ── Concrete date-range resolution ────────────────────────────────────
 function toISODate(d: Date): string {
   return d.toISOString().split('T')[0];
@@ -365,11 +404,12 @@ const Reports = () => {
           .in('status', ['CheckedIn', 'CheckedOut']),
       ]);
 
-      const totalRooms = roomsRes.data?.length ?? 0;
-      const inHouse = inHouseRes.data?.length ?? 0;
-      const arrivals = arrivalsRes.data?.length ?? 0;
-      const departures = departuresRes.data?.length ?? 0;
-      const roomRevenue = (inHouseRes.data ?? []).reduce((s, r) => s + Number(r.total_amount || 0), 0);
+      const totalRooms = asArray(roomsRes.data).length;
+      const inHouseRows = normalizeRows(inHouseRes.data);
+      const inHouse = inHouseRows.length;
+      const arrivals = asArray(arrivalsRes.data).length;
+      const departures = asArray(departuresRes.data).length;
+      const roomRevenue = inHouseRows.reduce((s, r) => s + num(r?.total_amount), 0);
       const occupancy = totalRooms > 0 ? Math.round((inHouse / totalRooms) * 10000) / 100 : 0;
 
       setKpis({ inHouse, occupancy, totalRooms, arrivals, departures, roomRevenue });
@@ -403,7 +443,7 @@ const Reports = () => {
 
     if (error) throw error;
 
-    const rows = data || [];
+    const rows = (Array.isArray(data) ? data : []).filter((r: any) => r && typeof r === 'object');
     const arrived = rows.filter(r => r.status === 'CheckedIn' || r.status === 'CheckedOut');
     const pending = rows.filter(r => r.status === 'Confirmed');
     const vipGuests = rows.filter(r => r.guest_status === 'VIP');
@@ -415,9 +455,9 @@ const Reports = () => {
         totalArrivals: rows.length,
         pendingArrivals: pending.length,
         arrived: arrived.length,
-        totalAdults: rows.reduce((sum, r) => sum + (r.adults || 0), 0),
-        totalChildren: rows.reduce((sum, r) => sum + (r.children || 0), 0),
-        expectedRevenue: rows.reduce((sum, r) => sum + Number(r.total_amount || 0), 0),
+        totalAdults: rows.reduce((sum, r) => sum + num(r?.adults), 0),
+        totalChildren: rows.reduce((sum, r) => sum + num(r?.children), 0),
+        expectedRevenue: rows.reduce((sum, r) => sum + num(r?.total_amount), 0),
         vipGuests: vipGuests.length,
         groupArrivals: groups.length,
         unassignedRooms: unassignedRooms.length,
@@ -467,26 +507,28 @@ const Reports = () => {
     // Merge & dedupe by reservation id (a CheckedOut guest whose
     // check_out_date is also in range would appear in both queries)
     const seen = new Set<string>();
-    const rows = [...(scheduled || []), ...(earlyDeparted || [])].filter((r) => {
-      if (seen.has(r.id)) return false;
-      seen.add(r.id);
+    const rows = [...(Array.isArray(scheduled) ? scheduled : []), ...(Array.isArray(earlyDeparted) ? earlyDeparted : [])].filter((r: any) => {
+      if (!r || typeof r !== 'object') return false;
+      const rid = String(r.id ?? '');
+      if (rid && seen.has(rid)) return false;
+      if (rid) seen.add(rid);
       return true;
     });
     // Sort: departed first (by updated_at), then scheduled by check_out_date
-    rows.sort((a, b) => {
-      const aDeparted = a.status === 'CheckedOut' ? 0 : 1;
-      const bDeparted = b.status === 'CheckedOut' ? 0 : 1;
+    rows.sort((a: any, b: any) => {
+      const aDeparted = a?.status === 'CheckedOut' ? 0 : 1;
+      const bDeparted = b?.status === 'CheckedOut' ? 0 : 1;
       if (aDeparted !== bDeparted) return aDeparted - bDeparted;
-      return (a.check_out_date || '').localeCompare(b.check_out_date || '');
+      return String(a?.check_out_date || '').localeCompare(String(b?.check_out_date || ''));
     });
 
-    const departed = rows.filter(r => r.status === 'CheckedOut');
-    const inHouse = rows.filter(r => r.status === 'CheckedIn');
-    const notYetArrived = rows.filter(r => r.status === 'Confirmed');
-    const outstanding = rows.filter(r => r.payment_status === 'Unpaid' || r.payment_status === 'Partial');
-    const vipGuests = rows.filter(r => r.guest_status === 'VIP');
+    const departed = rows.filter(r => r?.status === 'CheckedOut');
+    const inHouse = rows.filter(r => r?.status === 'CheckedIn');
+    const notYetArrived = rows.filter(r => r?.status === 'Confirmed');
+    const outstanding = rows.filter(r => r?.payment_status === 'Unpaid' || r?.payment_status === 'Partial');
+    const vipGuests = rows.filter(r => r?.guest_status === 'VIP');
     const earlyDepartures = rows.filter(r =>
-      r.status === 'CheckedOut' && r.check_out_date > endDate
+      r?.status === 'CheckedOut' && String(r?.check_out_date || '') > endDate
     );
 
     return {
@@ -497,7 +539,7 @@ const Reports = () => {
         inHousePending: inHouse.length,
         notYetArrived: notYetArrived.length,
         totalRooms: rows.length,
-        outstandingBalance: outstanding.reduce((sum, r) => sum + Number(r.total_amount || 0), 0),
+        outstandingBalance: outstanding.reduce((sum, r) => sum + num(r?.total_amount), 0),
         outstandingCount: outstanding.length,
         vipGuests: vipGuests.length,
         dateRange: `${startDate} → ${endDate}`
@@ -507,20 +549,21 @@ const Reports = () => {
   };
 
   const getInHouseGuestsReport = async () => {
-    const { data, error } = await supabase
+    const { data: rawData, error } = await supabase
       .from('reservations')
       .select('*')
       .eq('status', 'CheckedIn')
       .order('room_number', { ascending: true });
 
     if (error) throw error;
+    const data = normalizeRows(rawData);
 
     return {
       summary: {
         totalInHouse: data?.length || 0,
         totalRooms: data?.length || 0,
-        totalAdults: data?.reduce((sum, r) => sum + (r.adults || 0), 0) || 0,
-        totalChildren: data?.reduce((sum, r) => sum + (r.children || 0), 0) || 0
+        totalAdults: data?.reduce((sum, r) => sum + num(r?.adults), 0) || 0,
+        totalChildren: data?.reduce((sum, r) => sum + num(r?.children), 0) || 0
       },
       data: data || []
     };
@@ -528,14 +571,15 @@ const Reports = () => {
 
   const getOccupancyReport = async (startDate: string, endDate: string) => {
     // Get total rooms
-    const { data: rooms, error: roomsError } = await supabase
+    const { data: rawRooms, error: roomsError } = await supabase
       .from('rooms')
       .select('id');
 
     if (roomsError) throw roomsError;
+    const rooms = normalizeRows(rawRooms);
 
     // Get checked-in reservations overlapping the selected range
-    const { data: reservations, error: resError } = await supabase
+    const { data: rawReservations, error: resError } = await supabase
       .from('reservations')
       .select('id, room_type, total_amount, adults, children, check_in_date, check_out_date')
       .eq('status', 'CheckedIn')
@@ -543,6 +587,7 @@ const Reports = () => {
       .gte('check_out_date', startDate);
 
     if (resError) throw resError;
+    const reservations = normalizeRows(rawReservations);
 
     const totalRooms = rooms?.length || 0;
     const occupiedRooms = reservations?.length || 0;
@@ -555,27 +600,29 @@ const Reports = () => {
         occupiedRooms,
         vacantRooms: totalRooms - occupiedRooms,
         occupancyRate: Math.round(occupancyRate * 100) / 100,
-        totalAdults: reservations?.reduce((sum, r) => sum + (r.adults || 0), 0) || 0,
-        totalChildren: reservations?.reduce((sum, r) => sum + (r.children || 0), 0) || 0,
-        roomRevenue: reservations?.reduce((sum, r) => sum + (r.total_amount || 0), 0) || 0
+        totalAdults: reservations?.reduce((sum, r) => sum + num(r?.adults), 0) || 0,
+        totalChildren: reservations?.reduce((sum, r) => sum + num(r?.children), 0) || 0,
+        roomRevenue: reservations?.reduce((sum, r) => sum + num(r?.total_amount), 0) || 0
       },
       data: reservations || []
     };
   };
 
   const getHouseStatusReport = async () => {
-    const { data, error } = await supabase
+    const { data: rawData, error } = await supabase
       .from('rooms')
       .select('*')
       .order('floor', { ascending: true })
       .order('number', { ascending: true });
 
     if (error) throw error;
+    const data = normalizeRows(rawData);
 
     const statusCounts = data?.reduce((acc, room) => {
-      acc[room.status] = (acc[room.status] || 0) + 1;
+      const s = room?.status || 'unknown';
+      acc[s] = (acc[s] || 0) + 1;
       return acc;
-    }, {} as Record<string, number>) || {};
+    }, Object.create(null) as Record<string, number>) || {};
 
     return {
       summary: {
@@ -592,7 +639,7 @@ const Reports = () => {
   };
 
   const getGuestLedgerReport = async () => {
-    const { data, error } = await supabase
+    const { data: rawData, error } = await supabase
       .from('folios')
       .select(`
         *,
@@ -606,12 +653,13 @@ const Reports = () => {
       .order('balance', { ascending: false });
 
     if (error) throw error;
+    const data = normalizeRows(rawData);
 
     return {
       summary: {
-        totalOutstanding: data?.reduce((sum, f) => sum + (f.balance || 0), 0) || 0,
-        totalCharges: data?.reduce((sum, f) => sum + (f.total_charges || 0), 0) || 0,
-        totalPayments: data?.reduce((sum, f) => sum + (f.total_payments || 0), 0) || 0,
+        totalOutstanding: data?.reduce((sum, f) => sum + num(f?.balance), 0) || 0,
+        totalCharges: data?.reduce((sum, f) => sum + num(f?.total_charges), 0) || 0,
+        totalPayments: data?.reduce((sum, f) => sum + num(f?.total_payments), 0) || 0,
         activeFolios: data?.filter(f => f.status === 'Open').length || 0
       },
       data: data || []
@@ -628,7 +676,7 @@ const Reports = () => {
     // expectation: "transactions that happened today" = posted today, even
     // if the business date they're posted to differs (e.g. backdated room
     // charges). `transaction_date` is still returned as a column in the data.
-    const { data, error } = await supabase
+    const { data: rawData, error } = await supabase
       .from('folio_lines')
       .select(`
         *,
@@ -648,19 +696,21 @@ const Reports = () => {
       .limit(500);
 
     if (error) throw error;
+    const data = normalizeRows(rawData);
 
     const byType = data?.reduce((acc, line) => {
-      acc[line.line_type] = (acc[line.line_type] || { count: 0, total: 0 });
-      acc[line.line_type].count += 1;
-      acc[line.line_type].total += line.amount || 0;
+      const t = line?.line_type || 'unknown';
+      acc[t] = acc[t] || { count: 0, total: 0 };
+      acc[t].count += 1;
+      acc[t].total += Number(line?.amount) || 0;
       return acc;
-    }, {} as Record<string, any>) || {};
+    }, Object.create(null) as Record<string, any>) || {};
 
     return {
       summary: {
         totalTransactions: data?.length || 0,
-        totalAmount: data?.reduce((sum, line) => sum + (line.amount || 0), 0) || 0,
-        totalTax: data?.reduce((sum, line) => sum + (line.tax_amount || 0), 0) || 0,
+        totalAmount: data?.reduce((sum, line) => sum + num(line?.amount), 0) || 0,
+        totalTax: data?.reduce((sum, line) => sum + num(line?.tax_amount), 0) || 0,
         byType,
         dateRange: `${startDate} → ${endDate}`
       },
@@ -669,7 +719,7 @@ const Reports = () => {
   };
 
   const getVipGuestsReport = async () => {
-    const { data, error } = await supabase
+    const { data: rawData, error } = await supabase
       .from('guests')
       .select(`
         *,
@@ -686,21 +736,22 @@ const Reports = () => {
       .order('total_spend', { ascending: false });
 
     if (error) throw error;
+    const data = normalizeRows(rawData);
 
     return {
       summary: {
         totalVipGuests: data?.length || 0,
-        totalSpend: data?.reduce((sum, g) => sum + (g.total_spend || 0), 0) || 0,
-        averageSpend: data?.length ? (data.reduce((sum, g) => sum + (g.total_spend || 0), 0) / data.length) : 0,
-        currentStays: data?.reduce((sum, g) => 
-          sum + (g.reservations?.filter((r: any) => r.status === 'CheckedIn').length || 0), 0) || 0
+        totalSpend: data?.reduce((sum, g) => sum + num(g?.total_spend), 0) || 0,
+        averageSpend: data?.length ? (data.reduce((sum, g) => sum + num(g?.total_spend), 0) / data.length) : 0,
+        currentStays: data?.reduce((sum, g) =>
+          sum + (Array.isArray(g?.reservations) ? g.reservations.filter((r: any) => r?.status === 'CheckedIn').length : 0), 0) || 0
       },
       data: data || []
     };
   };
 
   const getRoomRackReport = async () => {
-    const { data, error } = await supabase
+    const { data: rawData, error } = await supabase
       .from('rooms')
       .select(`
         *,
@@ -716,19 +767,20 @@ const Reports = () => {
       .order('number', { ascending: true });
 
     if (error) throw error;
+    const data = normalizeRows(rawData);
 
     return {
       summary: {
         totalRooms: data?.length || 0,
         availableRooms: data?.filter(r => r.status === 'Vacant Clean').length || 0,
-        occupiedRooms: data?.filter(r => r.status.startsWith('Occupied')).length || 0
+        occupiedRooms: data?.filter(r => String(r?.status || '').startsWith('Occupied')).length || 0
       },
       data: data || []
     };
   };
 
   const getPickupReport = async (startDate: string, endDate: string) => {
-    const { data, error } = await supabase
+    const { data: rawData, error } = await supabase
       .from('reservations')
       .select('*')
       .gte('check_in_date', startDate)
@@ -736,22 +788,23 @@ const Reports = () => {
       .order('check_in_date', { ascending: true });
 
     if (error) throw error;
+    const data = normalizeRows(rawData);
 
     const dailyPickup = data?.reduce((acc, res) => {
-      const date = res.check_in_date;
+      const date = res?.check_in_date || 'unknown';
       if (!acc[date]) {
         acc[date] = { count: 0, revenue: 0 };
       }
       acc[date].count += 1;
-      acc[date].revenue += res.total_amount || 0;
+      acc[date].revenue += Number(res?.total_amount) || 0;
       return acc;
-    }, {} as Record<string, any>) || {};
+    }, Object.create(null) as Record<string, any>) || {};
 
     return {
       summary: {
         totalReservations: data?.length || 0,
-        totalRevenue: data?.reduce((sum, r) => sum + (r.total_amount || 0), 0) || 0,
-        averageRate: data?.length ? data.reduce((sum, r) => sum + (r.rate || 0), 0) / data.length : 0,
+        totalRevenue: data?.reduce((sum, r) => sum + num(r?.total_amount), 0) || 0,
+        averageRate: data?.length ? data.reduce((sum, r) => sum + num(r?.rate), 0) / data.length : 0,
         dateRange: `${startDate} → ${endDate}`
       },
       data: Object.entries(dailyPickup).map(([date, stats]: [string, any]) => ({
@@ -762,7 +815,7 @@ const Reports = () => {
   };
 
   const getCancellationReport = async (startDate: string, endDate: string) => {
-    const { data, error } = await supabase
+    const { data: rawData, error } = await supabase
       .from('reservations')
       .select('*')
       .eq('status', 'Cancelled')
@@ -771,18 +824,20 @@ const Reports = () => {
       .order('created_at', { ascending: false });
 
     if (error) throw error;
+    const data = normalizeRows(rawData);
 
     const byChannel = data?.reduce((acc, res) => {
-      acc[res.channel] = (acc[res.channel] || { count: 0, revenue: 0 });
-      acc[res.channel].count += 1;
-      acc[res.channel].revenue += res.total_amount || 0;
+      const ch = res?.channel || 'unknown';
+      acc[ch] = acc[ch] || { count: 0, revenue: 0 };
+      acc[ch].count += 1;
+      acc[ch].revenue += Number(res?.total_amount) || 0;
       return acc;
-    }, {} as Record<string, any>) || {};
+    }, Object.create(null) as Record<string, any>) || {};
 
     return {
       summary: {
         totalCancellations: data?.length || 0,
-        totalLostRevenue: data?.reduce((sum, r) => sum + (r.total_amount || 0), 0) || 0,
+        totalLostRevenue: data?.reduce((sum, r) => sum + num(r?.total_amount), 0) || 0,
         byChannel,
         dateRange: `${startDate} → ${endDate}`
       },
@@ -791,7 +846,7 @@ const Reports = () => {
   };
 
   const getNoShowReport = async (startDate: string, endDate: string) => {
-    const { data, error } = await supabase
+    const { data: rawData, error } = await supabase
       .from('reservations')
       .select('*')
       .in('status', ['Confirmed', 'Waitlisted'])
@@ -800,17 +855,20 @@ const Reports = () => {
       .order('check_in_date', { ascending: false });
 
     if (error) throw error;
+    const data = normalizeRows(rawData);
 
     const noShows = data?.filter(res => {
+      if (!res?.check_in_date) return false;
       const checkInDate = new Date(res.check_in_date);
+      if (Number.isNaN(checkInDate.getTime())) return false;
       return checkInDate < new Date() && res.status !== 'CheckedIn' && res.status !== 'CheckedOut';
     }) || [];
 
     return {
       summary: {
         totalNoShows: noShows.length,
-        totalLostRevenue: noShows.reduce((sum, r) => sum + (r.total_amount || 0), 0),
-        totalDepositsForfeited: noShows.reduce((sum, r) => sum + (r.is_deposit_paid ? r.deposit_amount || 0 : 0), 0),
+        totalLostRevenue: noShows.reduce((sum, r) => sum + num(r?.total_amount), 0),
+        totalDepositsForfeited: noShows.reduce((sum, r) => sum + (r.is_deposit_paid ? num(r?.deposit_amount) : 0), 0),
         dateRange: `${startDate} → ${endDate}`
       },
       data: noShows
@@ -818,7 +876,7 @@ const Reports = () => {
   };
 
   const getForecastReport = async (startDate: string, endDate: string) => {
-    const { data, error } = await supabase
+    const { data: rawData, error } = await supabase
       .from('reservations')
       .select('*')
       .gte('check_in_date', startDate)
@@ -827,26 +885,27 @@ const Reports = () => {
       .order('check_in_date', { ascending: true });
 
     if (error) throw error;
+    const data = normalizeRows(rawData);
 
     const { data: rooms } = await supabase.from('rooms').select('id');
-    const totalRooms = rooms?.length || 0;
+    const totalRooms = asArray(rooms).length;
 
     const dailyForecast = data?.reduce((acc, res) => {
-      const date = res.check_in_date;
+      const date = res?.check_in_date || 'unknown';
       if (!acc[date]) {
         acc[date] = { reservations: 0, revenue: 0, adults: 0, children: 0 };
       }
       acc[date].reservations += 1;
-      acc[date].revenue += res.total_amount || 0;
-      acc[date].adults += res.adults || 0;
-      acc[date].children += res.children || 0;
+      acc[date].revenue += Number(res?.total_amount) || 0;
+      acc[date].adults += Number(res?.adults) || 0;
+      acc[date].children += Number(res?.children) || 0;
       return acc;
-    }, {} as Record<string, any>) || {};
+    }, Object.create(null) as Record<string, any>) || {};
 
     return {
       summary: {
         totalReservations: data?.length || 0,
-        totalRevenue: data?.reduce((sum, r) => sum + (r.total_amount || 0), 0) || 0,
+        totalRevenue: data?.reduce((sum, r) => sum + num(r?.total_amount), 0) || 0,
         forecastPeriod: `${startDate} → ${endDate}`
       },
       data: Object.entries(dailyForecast).map(([date, stats]: [string, any]) => ({
@@ -858,19 +917,20 @@ const Reports = () => {
   };
 
   const getGroupReport = async () => {
-    const { data, error } = await supabase
+    const { data: rawData, error } = await supabase
       .from('reservations')
       .select('*')
       .eq('is_group', true)
       .order('check_in_date', { ascending: true });
 
     if (error) throw error;
+    const data = normalizeRows(rawData);
 
     const groupSummary = data?.reduce((acc, res) => {
-      const groupId = res.booking_group_id || 'ungrouped';
+      const groupId = res?.booking_group_id || 'ungrouped';
       if (!acc[groupId]) {
         acc[groupId] = {
-          groupName: res.booking_group_id || 'Ungrouped',
+          groupName: res?.booking_group_id || 'Ungrouped',
           reservations: [],
           totalRooms: 0,
           totalRevenue: 0
@@ -878,34 +938,35 @@ const Reports = () => {
       }
       acc[groupId].reservations.push(res);
       acc[groupId].totalRooms += 1;
-      acc[groupId].totalRevenue += res.total_amount || 0;
+      acc[groupId].totalRevenue += Number(res?.total_amount) || 0;
       return acc;
-    }, {} as Record<string, any>) || {};
+    }, Object.create(null) as Record<string, any>) || {};
 
     return {
       summary: {
         totalGroups: Object.keys(groupSummary).length,
         totalGroupReservations: data?.length || 0,
-        totalGroupRevenue: data?.reduce((sum, r) => sum + (r.total_amount || 0), 0) || 0
+        totalGroupRevenue: data?.reduce((sum, r) => sum + num(r?.total_amount), 0) || 0
       },
       data: Object.values(groupSummary)
     };
   };
 
   const getDepositLedgerReport = async () => {
-    const { data, error } = await supabase
+    const { data: rawData, error } = await supabase
       .from('reservations')
       .select('*')
       .gt('deposit_amount', 0)
       .order('check_in_date', { ascending: false });
 
     if (error) throw error;
+    const data = normalizeRows(rawData);
 
     return {
       summary: {
-        totalDeposits: data?.reduce((sum, r) => sum + (r.deposit_amount || 0), 0) || 0,
-        paidDeposits: data?.reduce((sum, r) => sum + (r.is_deposit_paid ? r.deposit_amount || 0 : 0), 0) || 0,
-        pendingDeposits: data?.reduce((sum, r) => sum + (!r.is_deposit_paid ? r.deposit_amount || 0 : 0), 0) || 0,
+        totalDeposits: data?.reduce((sum, r) => sum + (num(r?.deposit_amount)), 0) || 0,
+        paidDeposits: data?.reduce((sum, r) => sum + (r.is_deposit_paid ? num(r?.deposit_amount) : 0), 0) || 0,
+        pendingDeposits: data?.reduce((sum, r) => sum + (!r.is_deposit_paid ? num(r?.deposit_amount) : 0), 0) || 0,
         depositCount: data?.length || 0
       },
       data: data || []
@@ -913,7 +974,7 @@ const Reports = () => {
   };
 
   const getCashierSummaryReport = async (startDate: string, endDate: string) => {
-    const { data, error } = await supabase
+    const { data: rawData, error } = await supabase
       .from('folio_payments')
       .select(`
         *,
@@ -932,27 +993,29 @@ const Reports = () => {
       .order('payment_date', { ascending: true });
 
     if (error) throw error;
+    const data = normalizeRows(rawData);
 
     const byMethod = data?.reduce((acc, payment) => {
-      const method = payment.payment_method;
+      const method = payment?.payment_method || 'unknown';
       if (!acc[method]) {
         acc[method] = { count: 0, total: 0, refunds: 0 };
       }
       acc[method].count += 1;
-      if (payment.is_refund) {
-        acc[method].refunds += payment.amount || 0;
+      const amt = Number(payment?.amount) || 0;
+      if (payment?.is_refund) {
+        acc[method].refunds += amt;
       } else {
-        acc[method].total += payment.amount || 0;
+        acc[method].total += amt;
       }
       return acc;
-    }, {} as Record<string, any>) || {};
+    }, Object.create(null) as Record<string, any>) || {};
 
     return {
       summary: {
         totalTransactions: data?.length || 0,
-        totalPayments: data?.reduce((sum, p) => p.is_refund ? sum : sum + (p.amount || 0), 0) || 0,
-        totalRefunds: data?.reduce((sum, p) => p.is_refund ? sum + (p.amount || 0) : sum, 0) || 0,
-        netPayments: data?.reduce((sum, p) => p.is_refund ? sum - (p.amount || 0) : sum + (p.amount || 0), 0) || 0,
+        totalPayments: data?.reduce((sum, p) => p.is_refund ? sum : sum + num(p?.amount), 0) || 0,
+        totalRefunds: data?.reduce((sum, p) => p.is_refund ? sum + num(p?.amount) : sum, 0) || 0,
+        netPayments: data?.reduce((sum, p) => p.is_refund ? sum - num(p?.amount) : sum + num(p?.amount), 0) || 0,
         byMethod
       },
       data: data || []
@@ -960,7 +1023,7 @@ const Reports = () => {
   };
 
   const getShiftReport = async (startDate: string, endDate: string) => {
-    const { data, error } = await supabase
+    const { data: rawData, error } = await supabase
       .from('folio_payments')
       .select(`
         *,
@@ -978,16 +1041,18 @@ const Reports = () => {
       .limit(500);
 
     if (error) throw error;
+    const data = normalizeRows(rawData);
 
     return {
       summary: {
-        totalPayments: data?.reduce((sum, p) => p.is_refund ? sum : sum + (p.amount || 0), 0) || 0,
-        totalRefunds: data?.reduce((sum, p) => p.is_refund ? sum + (p.amount || 0) : sum, 0) || 0,
+        totalPayments: data?.reduce((sum, p) => p.is_refund ? sum : sum + num(p?.amount), 0) || 0,
+        totalRefunds: data?.reduce((sum, p) => p.is_refund ? sum + num(p?.amount) : sum, 0) || 0,
         transactionCount: data?.length || 0,
         paymentMethods: data?.reduce((acc, p) => {
-          acc[p.payment_method] = (acc[p.payment_method] || 0) + (p.amount || 0);
+          const m = p?.payment_method || 'unknown';
+          acc[m] = (acc[m] || 0) + (Number(p?.amount) || 0);
           return acc;
-        }, {} as Record<string, number>) || {},
+        }, Object.create(null) as Record<string, number>) || {},
         dateRange: `${startDate} → ${endDate}`
       },
       data: data || []
@@ -995,7 +1060,7 @@ const Reports = () => {
   };
 
   const getRoomMoveReport = async (startDate: string, endDate: string) => {
-    const { data, error } = await supabase
+    const { data: rawData, error } = await supabase
       .from('reservations')
       .select('*')
       .eq('status', 'CheckedIn')
@@ -1005,41 +1070,44 @@ const Reports = () => {
       .limit(500);
 
     if (error) throw error;
+    const data = normalizeRows(rawData);
 
     return {
       summary: {
         totalMoves: data?.length || 0,
         dateRange: `${startDate} → ${endDate}`
       },
-      data: data?.map(res => ({
+      data: data?.map((res: any) => ({
         ...res,
-        currentRoom: res.room_number,
-        lastUpdated: res.updated_at
+        currentRoom: res?.room_number,
+        lastUpdated: res?.updated_at
       })) || []
     };
   };
 
   const getRoomAssignmentReport = async () => {
-    const { data, error } = await supabase
+    const { data: rawData, error } = await supabase
       .from('reservations')
       .select('*')
       .in('status', ['Confirmed', 'CheckedIn'])
       .order('room_number', { ascending: true });
 
     if (error) throw error;
+    const data = normalizeRows(rawData);
 
     const assigned = data?.filter(r => r.room_number) || [];
     const unassigned = data?.filter(r => !r.room_number) || [];
 
     const byRoomType = data?.reduce((acc, res) => {
-      acc[res.room_type] = (acc[res.room_type] || { assigned: 0, unassigned: 0 });
-      if (res.room_number) {
-        acc[res.room_type].assigned += 1;
+      const rt = res?.room_type || 'unknown';
+      acc[rt] = acc[rt] || { assigned: 0, unassigned: 0 };
+      if (res?.room_number) {
+        acc[rt].assigned += 1;
       } else {
-        acc[res.room_type].unassigned += 1;
+        acc[rt].unassigned += 1;
       }
       return acc;
-    }, {} as Record<string, any>) || {};
+    }, Object.create(null) as Record<string, any>) || {};
 
     return {
       summary: {
@@ -1054,7 +1122,7 @@ const Reports = () => {
   };
 
   const getGuestBalanceReport = async () => {
-    const { data, error } = await supabase
+    const { data: rawData, error } = await supabase
       .from('folios')
       .select(`
         *,
@@ -1072,18 +1140,19 @@ const Reports = () => {
       .order('balance', { ascending: false });
 
     if (error) throw error;
+    const data = normalizeRows(rawData);
 
     const balanceRanges = {
-      high: data?.filter(f => (f.balance || 0) > 1000).length || 0,
-      medium: data?.filter(f => (f.balance || 0) > 100 && (f.balance || 0) <= 1000).length || 0,
-      low: data?.filter(f => (f.balance || 0) > 0 && (f.balance || 0) <= 100).length || 0
+      high: data?.filter(f => (Number(f?.balance) || 0) > 1000).length || 0,
+      medium: data?.filter(f => { const b = Number(f?.balance) || 0; return b > 100 && b <= 1000; }).length || 0,
+      low: data?.filter(f => { const b = Number(f?.balance) || 0; return b > 0 && b <= 100; }).length || 0
     };
 
     return {
       summary: {
-        totalOutstandingBalance: data?.reduce((sum, f) => sum + (f.balance || 0), 0) || 0,
+        totalOutstandingBalance: data?.reduce((sum, f) => sum + num(f?.balance), 0) || 0,
         totalGuestsWithBalance: data?.length || 0,
-        averageBalance: data?.length ? data.reduce((sum, f) => sum + (f.balance || 0), 0) / data.length : 0,
+        averageBalance: data?.length ? data.reduce((sum, f) => sum + num(f?.balance), 0) / data.length : 0,
         balanceRanges
       },
       data: data || []
@@ -1091,28 +1160,37 @@ const Reports = () => {
   };
 
   const getLongStayReport = async () => {
-    const { data, error } = await supabase
+    const { data: rawData, error } = await supabase
       .from('reservations')
       .select('*')
       .in('status', ['Confirmed', 'CheckedIn'])
       .order('check_out_date', { ascending: false });
 
     if (error) throw error;
+    const data = normalizeRows(rawData);
 
     const minNights = 7;
     const longStays = data?.filter(res => {
-      const nights = Math.ceil((new Date(res.check_out_date).getTime() - new Date(res.check_in_date).getTime()) / (1000 * 60 * 60 * 24));
+      if (!res?.check_in_date || !res?.check_out_date) return false;
+      const ci = new Date(res.check_in_date).getTime();
+      const co = new Date(res.check_out_date).getTime();
+      if (Number.isNaN(ci) || Number.isNaN(co)) return false;
+      const nights = Math.ceil((co - ci) / (1000 * 60 * 60 * 24));
       return nights >= minNights;
-    }).map(res => ({
-      ...res,
-      nights: Math.ceil((new Date(res.check_out_date).getTime() - new Date(res.check_in_date).getTime()) / (1000 * 60 * 60 * 24))
-    })) || [];
+    }).map(res => {
+      const ci = new Date(res.check_in_date).getTime();
+      const co = new Date(res.check_out_date).getTime();
+      return {
+        ...res,
+        nights: Math.ceil((co - ci) / (1000 * 60 * 60 * 24))
+      };
+    }) || [];
 
     return {
       summary: {
         totalLongStays: longStays.length,
         totalLongStayNights: longStays.reduce((sum, stay) => sum + stay.nights, 0),
-        totalLongStayRevenue: longStays.reduce((sum, stay) => sum + (stay.total_amount || 0), 0),
+        totalLongStayRevenue: longStays.reduce((sum, stay) => sum + num(stay?.total_amount), 0),
         averageLength: longStays.length ? longStays.reduce((sum, stay) => sum + stay.nights, 0) / longStays.length : 0
       },
       data: longStays
@@ -1120,28 +1198,30 @@ const Reports = () => {
   };
 
   const getBlacklistedGuestsReport = async () => {
-    const { data, error } = await supabase
+    const { data: rawData, error } = await supabase
       .from('group_profiles')
       .select('*')
       .eq('status', 'Blacklisted')
       .order('created_at', { ascending: false });
 
     if (error) throw error;
+    const data = normalizeRows(rawData);
 
     return {
       summary: {
         totalBlacklisted: data?.length || 0,
         byType: data?.reduce((acc, profile) => {
-          acc[profile.type] = (acc[profile.type] || 0) + 1;
+          const t = profile?.type || 'unknown';
+          acc[t] = (acc[t] || 0) + 1;
           return acc;
-        }, {} as Record<string, number>) || {}
+        }, Object.create(null) as Record<string, number>) || {}
       },
       data: data || []
     };
   };
 
   const getLostFoundReport = async (startDate: string, endDate: string) => {
-    const { data, error } = await supabase
+    const { data: rawData, error } = await supabase
       .from('lost_found')
       .select(`
         *,
@@ -1163,29 +1243,34 @@ const Reports = () => {
       .order('found_time', { ascending: false });
 
     if (error) throw error;
+    const data = normalizeRows(rawData);
 
     const statusCounts = data?.reduce((acc, item) => {
-      acc[item.status] = (acc[item.status] || 0) + 1;
+      const s = item?.status || 'unknown';
+      acc[s] = (acc[s] || 0) + 1;
       return acc;
-    }, {} as Record<string, number>) || {};
+    }, Object.create(null) as Record<string, number>) || {};
 
     return {
       summary: {
         totalItems: data?.length || 0,
-        activeItems: data?.filter(item => item.status === 'Found').length || 0,
-        claimedItems: data?.filter(item => item.status === 'Claimed').length || 0,
-        resolvedItems: data?.filter(item => ['Donated', 'Disposed', 'Returned to Owner'].includes(item.status)).length || 0,
-        totalValue: data?.reduce((sum, item) => sum + (item.estimated_value || 0), 0) || 0,
+        activeItems: data?.filter(item => item?.status === 'Found').length || 0,
+        claimedItems: data?.filter(item => item?.status === 'Claimed').length || 0,
+        resolvedItems: data?.filter(item => ['Donated', 'Disposed', 'Returned to Owner'].includes(item?.status)).length || 0,
+        totalValue: data?.reduce((sum, item) => sum + (Number(item?.estimated_value) || 0), 0) || 0,
         itemsThisWeek: data?.filter(item => {
+          if (!item?.found_date) return false;
           const itemDate = new Date(item.found_date);
+          if (Number.isNaN(itemDate.getTime())) return false;
           const weekAgo = new Date();
           weekAgo.setDate(weekAgo.getDate() - 7);
           return itemDate >= weekAgo;
         }).length || 0,
         byCategory: data?.reduce((acc, item) => {
-          acc[item.item_category] = (acc[item.item_category] || 0) + 1;
+          const cat = item?.item_category || 'uncategorized';
+          acc[cat] = (acc[cat] || 0) + 1;
           return acc;
-        }, {} as Record<string, number>) || {},
+        }, Object.create(null) as Record<string, number>) || {},
         byStatus: statusCounts,
         dateRange: `${startDate} → ${endDate}`
       },
@@ -1194,7 +1279,7 @@ const Reports = () => {
   };
 
   const getConciergeActivityReport = async (startDate: string, endDate: string) => {
-    const { data, error } = await supabase
+    const { data: rawData, error } = await supabase
       .from('guest_services')
       .select('*')
       .gte('created_at', `${startDate}T00:00:00`)
@@ -1213,14 +1298,16 @@ const Reports = () => {
         message: 'Guest services data not available'
       };
     }
+    const data = normalizeRows(rawData);
 
     return {
       summary: {
         totalServices: data?.length || 0,
         byType: data?.reduce((acc, service) => {
-          acc[service.service_type || 'unknown'] = (acc[service.service_type || 'unknown'] || 0) + 1;
+          const t = service?.service_type || 'unknown';
+          acc[t] = (acc[t] || 0) + 1;
           return acc;
-        }, {} as Record<string, number>) || {},
+        }, Object.create(null) as Record<string, number>) || {},
         dateRange: `${startDate} → ${endDate}`
       },
       data: data || []
@@ -1228,7 +1315,7 @@ const Reports = () => {
   };
 
   const getTransportationReport = async (startDate: string, endDate: string) => {
-    const { data, error } = await supabase
+    const { data: rawData, error } = await supabase
       .from('transport_requests')
       .select('*')
       .gte('created_at', `${startDate}T00:00:00`)
@@ -1248,6 +1335,7 @@ const Reports = () => {
         message: 'Transportation data not available'
       };
     }
+    const data = normalizeRows(rawData);
 
     return {
       summary: {
@@ -1356,7 +1444,7 @@ const Reports = () => {
           };
       }
 
-      setReportData(result);
+      setReportData(normalizeReportResult(result));
       setShowReportModal(true);
       addNotification(`${report.name} generated · ${activeLabel}`, 'success', 'Front Office');
     } catch (error) {
@@ -1396,7 +1484,7 @@ const Reports = () => {
     // Build a summary section from the report's summary object so the
     // exported document reads as a complete report, not just a data dump.
     const summaryEntries = reportData?.summary
-      ? Object.entries(reportData.summary).filter(([k]) => k !== 'message' && k !== 'error')
+      ? Object.entries(asObject(reportData.summary)).filter(([k]) => k !== 'message' && k !== 'error')
       : [];
     const summarySection: ReportSection | null =
       summaryEntries.length > 0
@@ -1470,8 +1558,8 @@ const Reports = () => {
           case 'RPT-025': result = await getTransportationReport(startDate, endDate); break;
           default: result = { summary: {}, data: [] };
         }
-        data = result.data;
-        setReportData(result);
+        data = normalizeRows(result?.data);
+        setReportData(normalizeReportResult(result));
         setSelectedReport(report);
       }
       if (!Array.isArray(data) || data.length === 0) {
@@ -1881,7 +1969,7 @@ const Reports = () => {
             {reportData?.summary?.error && (
               <div className="p-4 bg-red-50 dark:bg-red-900/20 rounded-lg border border-red-200 dark:border-red-800">
                 <h4 className="font-semibold text-red-900 dark:text-red-400 mb-1">Error</h4>
-                <p className="text-sm text-red-700 dark:text-red-300">{reportData.summary.error}</p>
+                <p className="text-sm text-red-700 dark:text-red-300">{renderSummaryValue(reportData.summary.error)}</p>
               </div>
             )}
 
@@ -1895,7 +1983,7 @@ const Reports = () => {
                   <Loader2 className="w-4 h-4 animate-spin inline-block mr-2" />
                   Loading report…
                 </div>
-              ) : reportData?.data && reportData.data.length > 0 ? (() => {
+              ) : Array.isArray(reportData?.data) && reportData.data.length > 0 ? (() => {
                 const flatRows = reportData.data.map((row: any) => flattenRow(row));
                 const flatKeys = Object.keys(flatRows[0]);
                 return (
@@ -1924,7 +2012,7 @@ const Reports = () => {
                 );
               })() : (
                 <div className="text-sm text-slate-500 dark:text-slate-400 py-6 text-center">
-                  {reportData?.message || 'No data available for this report in the selected period.'}
+                  {toText(reportData?.message) || 'No data available for this report in the selected period.'}
                 </div>
               )}
             </div>

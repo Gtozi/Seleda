@@ -240,6 +240,230 @@ const workloadTone = (w: number): StatusTone => (w > 80 ? 'danger' : w > 60 ? 'w
 
 const API = '/api/fb/staff-operations';
 
+// ── API response normalization helpers ──────────────────────────────
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const coerceEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const t = toText(v);
+  return (allowed as readonly string[]).includes(t) ? (t as T) : fallback;
+};
+
+const normalizeOutletRef = (v: any): { name: string } | null => {
+  if (!v || typeof v !== 'object') return null;
+  return { name: toText((v as any).name) };
+};
+
+const safeDateTimeLocal = (v: any): string => {
+  if (v == null || v === '') return '';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 16);
+};
+
+const safeTime = (v: any): string => {
+  if (v == null || v === '') return '';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? toText(v) : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+};
+
+const normalizeHREmployee = (e: any, i: number): HREmployee => {
+  const o = asObject(e);
+  return {
+    ...o,
+    id: toText(o.id) || `hr-${i}`,
+    name: toText(o.name),
+    email: toText(o.email),
+    phone: toText(o.phone),
+    department: toText(o.department),
+    position: toText(o.position),
+    status: toText(o.status),
+    bank_account: nullableText(o.bank_account),
+    pension_number: nullableText(o.pension_number),
+  } as HREmployee;
+};
+
+const normalizeOutlet = (o2: any, i: number): Outlet => {
+  const o = asObject(o2);
+  return {
+    ...o,
+    id: toText(o.id) || `out-${i}`,
+    name: toText(o.name),
+    type: toText(o.type),
+  } as Outlet;
+};
+
+const normalizeFBStaff = (s: any, i: number): FBStaff => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `st-${i}`,
+    name: toText(o.name),
+    avatar: toText(o.avatar),
+    role: coerceEnum(o.role, ROLES, 'Server'),
+    shift: coerceEnum(o.shift, SHIFTS, 'Morning'),
+    outletId: nullableText(o.outletId),
+    outletName: nullableText(o.outletName),
+    tablesServed: num(o.tablesServed),
+    avgServiceTimeMin: num(o.avgServiceTimeMin),
+    inspectionScore: num(o.inspectionScore),
+    workload: num(o.workload),
+    status: toText(o.status),
+    isActive: o.isActive !== false,
+    employeeId: nullableText(o.employeeId),
+    email: nullableText(o.email),
+    phone: nullableText(o.phone),
+    hireDate: nullableText(o.hireDate),
+    salary: o.salary == null ? null : num(o.salary),
+    department: toText(o.department),
+    position: toText(o.position),
+  } as FBStaff;
+};
+
+const normalizeAvailableEmployee = (e: any, i: number): AvailableEmployee => {
+  const o = asObject(e);
+  return {
+    ...o,
+    id: toText(o.id) || `ae-${i}`,
+    name: toText(o.name),
+    email: nullableText(o.email),
+    phone: nullableText(o.phone),
+    position: nullableText(o.position),
+    hire_date: nullableText(o.hire_date),
+    salary: o.salary == null ? null : num(o.salary),
+  } as AvailableEmployee;
+};
+
+const normalizeAssignment = (a: any, i: number): Assignment => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `asg-${i}`,
+    employee_id: toText(o.employee_id),
+    outlet_id: nullableText(o.outlet_id),
+    role: coerceEnum(o.role, ROLES, 'Server'),
+    shift: coerceEnum(o.shift, SHIFTS, 'Morning'),
+    date: toText(o.date),
+    status: coerceEnum(o.status, ASSIGN_STATUSES, 'Scheduled'),
+    notes: nullableText(o.notes),
+    outlets: normalizeOutletRef(o.outlets),
+  } as Assignment;
+};
+
+const normalizeStaffing = (s: any, i: number): StaffingRequirement => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `stf-${i}`,
+    outlet_id: nullableText(o.outlet_id),
+    role: toText(o.role),
+    required_count: num(o.required_count),
+    assigned_count: num(o.assigned_count),
+    meal_period: coerceEnum(o.meal_period, MEAL_PERIODS, 'All Day'),
+    outlets: normalizeOutletRef(o.outlets),
+  } as StaffingRequirement;
+};
+
+const normalizeShift = (s: any, i: number): Shift => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `sh-${i}`,
+    name: toText(o.name),
+    start_time: toText(o.start_time),
+    end_time: toText(o.end_time),
+    outlet_id: nullableText(o.outlet_id),
+    assigned_staff: num(o.assigned_staff),
+    required_staff: num(o.required_staff),
+    outlets: normalizeOutletRef(o.outlets),
+  } as Shift;
+};
+
+const normalizeTraining = (t: any, i: number): Training => {
+  const o = asObject(t);
+  return {
+    ...o,
+    id: toText(o.id) || `tr-${i}`,
+    course: toText(o.course),
+    employee_id: toText(o.employee_id),
+    staff_id: nullableText(o.staff_id),
+    outlet_id: nullableText(o.outlet_id),
+    due_date: nullableText(o.due_date),
+    status: coerceEnum(o.status, TRAIN_STATUSES, 'Not Started'),
+    outlets: normalizeOutletRef(o.outlets),
+  } as Training;
+};
+
+const normalizeProductivity = (p: any, i: number): ProductivityRow => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `pd-${i}`,
+    employee_id: toText(o.employee_id),
+    staff_id: nullableText(o.staff_id),
+    outlet_id: nullableText(o.outlet_id),
+    covers_served: num(o.covers_served),
+    revenue: num(o.revenue),
+    hours: num(o.hours),
+    rev_per_hour: num(o.rev_per_hour),
+    period_date: nullableText(o.period_date),
+    outlets: normalizeOutletRef(o.outlets),
+  } as ProductivityRow;
+};
+
+const normalizeAttendanceRecord = (r: any, i: number): AttendanceRecord => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `ar-${i}`,
+    staffId: toText(o.staffId),
+    staffName: toText(o.staffName),
+    departmentScope: toText(o.departmentScope),
+    employeeId: nullableText(o.employeeId),
+    attendanceDate: toText(o.attendanceDate),
+    shift: toText(o.shift),
+    checkIn: nullableText(o.checkIn),
+    checkOut: nullableText(o.checkOut),
+    status: toText(o.status),
+    hoursWorked: num(o.hoursWorked),
+    overtimeHours: num(o.overtimeHours),
+    notes: nullableText(o.notes),
+    email: nullableText(o.email),
+    phone: nullableText(o.phone),
+    department: nullableText(o.department),
+    position: nullableText(o.position),
+  } as AttendanceRecord;
+};
+
+const normalizeAttSummary = (a: any, i: number): StaffAttendanceSummary => {
+  const o = asObject(a);
+  const numKeys = ['present', 'late', 'absent', 'onLeave', 'sick', 'halfDay', 'dayOff', 'publicHoliday', 'workFromHome', 'mission', 'trainingDay', 'totalHours', 'totalOvertime', 'totalDays'] as const;
+  const out: Record<string, any> = { ...o };
+  numKeys.forEach(k => { out[k] = num(o[k]); });
+  out.id = toText(o.id) || `att-${i}`;
+  out.staffId = toText(o.staffId);
+  out.staffName = toText(o.staffName);
+  out.employeeId = nullableText(o.employeeId);
+  out.records = asArray(o.records).map(normalizeAttendanceRecord);
+  out.email = nullableText(o.email);
+  out.phone = nullableText(o.phone);
+  out.department = nullableText(o.department);
+  out.position = nullableText(o.position);
+  out.attendanceRate = num(o.attendanceRate);
+  return out as StaffAttendanceSummary;
+};
+
 // ── Auth headers ───────────────────────────────────────────────────────
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
@@ -326,7 +550,7 @@ export default function StaffOperations() {
       const response = await fetch('/api/hr/employees', { headers: authHeaders(true) });
       if (response.ok) {
         const data = await response.json();
-        setHrEmployees(asArray(data));
+        setHrEmployees(asArray(data).map(normalizeHREmployee));
       } else {
         setHrEmployees([]);
         addNotification('No employees found in HR', 'warning', 'F&B');
@@ -345,7 +569,7 @@ export default function StaffOperations() {
       const response = await fetch(`${API}/outlets`, { headers: authHeaders(true) });
       if (response.ok) {
         const data = await response.json();
-        setOutlets(asArray(data));
+        setOutlets(asArray(data).map(normalizeOutlet));
       } else {
         setOutlets([]);
       }
@@ -369,7 +593,7 @@ export default function StaffOperations() {
       const res = await fetch(`${API}/staff/${currentPropertyId}`, { headers: authHeaders() });
       if (!res.ok) throw new Error(`Failed to load staff (${res.status})`);
       const data = await res.json() as { staff?: FBStaff[] };
-      setStaff(Array.isArray(data?.staff) ? data.staff : []);
+      setStaff(asArray(data?.staff).map(normalizeFBStaff));
     } catch (e: any) {
       setStaffError(e?.message || 'Failed to load staff');
     } finally {
@@ -383,7 +607,7 @@ export default function StaffOperations() {
       const res = await fetch(`${API}/staff/available-employees/${currentPropertyId}`, { headers: authHeaders() });
       if (!res.ok) return;
       const data = await res.json() as { employees?: AvailableEmployee[] };
-      setAvailableEmployees(Array.isArray(data?.employees) ? data.employees : []);
+      setAvailableEmployees(asArray(data?.employees).map(normalizeAvailableEmployee));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -393,7 +617,7 @@ export default function StaffOperations() {
     setLoadingData(s => ({ ...s, assignments: true }));
     try {
       const r = await fetch(`${API}/assignments/${currentPropertyId}`, { headers: authHeaders(true) });
-      if (r.ok) setAssignments(asArray(await r.json()));
+      if (r.ok) setAssignments(asArray(await r.json()).map(normalizeAssignment));
       else addNotification('Failed to load assignments', 'warning', 'F&B');
     } catch {
       addNotification('Failed to load assignments', 'warning', 'F&B');
@@ -407,7 +631,7 @@ export default function StaffOperations() {
     setLoadingData(s => ({ ...s, staffing: true }));
     try {
       const r = await fetch(`${API}/staffing/${currentPropertyId}`, { headers: authHeaders(true) });
-      if (r.ok) setStaffing(asArray(await r.json()));
+      if (r.ok) setStaffing(asArray(await r.json()).map(normalizeStaffing));
       else addNotification('Failed to load staffing', 'warning', 'F&B');
     } catch {
       addNotification('Failed to load staffing', 'warning', 'F&B');
@@ -421,7 +645,7 @@ export default function StaffOperations() {
     setLoadingData(s => ({ ...s, shifts: true }));
     try {
       const r = await fetch(`${API}/shifts/${currentPropertyId}`, { headers: authHeaders(true) });
-      if (r.ok) setShifts(asArray(await r.json()));
+      if (r.ok) setShifts(asArray(await r.json()).map(normalizeShift));
       else addNotification('Failed to load shifts', 'warning', 'F&B');
     } catch {
       addNotification('Failed to load shifts', 'warning', 'F&B');
@@ -435,7 +659,7 @@ export default function StaffOperations() {
     setLoadingData(s => ({ ...s, training: true }));
     try {
       const r = await fetch(`${API}/training/${currentPropertyId}`, { headers: authHeaders(true) });
-      if (r.ok) setTraining(asArray(await r.json()));
+      if (r.ok) setTraining(asArray(await r.json()).map(normalizeTraining));
       else addNotification('Failed to load training', 'warning', 'F&B');
     } catch {
       addNotification('Failed to load training', 'warning', 'F&B');
@@ -449,7 +673,7 @@ export default function StaffOperations() {
     setLoadingData(s => ({ ...s, productivity: true }));
     try {
       const r = await fetch(`${API}/productivity/${currentPropertyId}`, { headers: authHeaders(true) });
-      if (r.ok) setProductivity(asArray(await r.json()));
+      if (r.ok) setProductivity(asArray(await r.json()).map(normalizeProductivity));
       else addNotification('Failed to load productivity', 'warning', 'F&B');
     } catch {
       addNotification('Failed to load productivity', 'warning', 'F&B');
@@ -587,7 +811,7 @@ export default function StaffOperations() {
       const r = await fetch(`${API}/attendance/summary`, { headers: authHeaders(true) });
       if (!r.ok) throw new Error(`Failed to load attendance (${r.status})`);
       const data = await r.json() as { summary?: StaffAttendanceSummary[] };
-      setAttSummary(Array.isArray(data?.summary) ? data.summary : []);
+      setAttSummary(asArray(data?.summary).map(normalizeAttSummary));
     } catch {
       setAttSummary([]);
     } finally {
@@ -637,7 +861,7 @@ export default function StaffOperations() {
   const quickCheckOut = async (rec: AttendanceRecord) => {
     const now = new Date().toISOString();
     const checkInTime = rec.checkIn ? new Date(rec.checkIn) : null;
-    const hours = checkInTime ? Math.max(0, (Date.now() - checkInTime.getTime()) / 3600000) : 8;
+    const hours = checkInTime && Number.isFinite(checkInTime.getTime()) ? Math.max(0, (Date.now() - checkInTime.getTime()) / 3600000) : 8;
     try {
       const res = await fetch(`${API}/attendance/${rec.id}`, {
         method: 'PUT', headers: authHeaders(true),
@@ -859,7 +1083,7 @@ export default function StaffOperations() {
     </div>,
     <span>{t.outlets?.name || '—'}</span>,
     <span>{t.due_date || '—'}</span>,
-    <Badge tone={TRAIN_TONE[t.status]}>{t.status}</Badge>,
+    <Badge tone={TRAIN_TONE[t.status] || 'neutral'}>{t.status}</Badge>,
     <div className="inline-flex gap-2">
       <button onClick={() => { setEditing({ kind: 'training', row: t }); setShowModal(true); }} className="p-1 text-slate-400 hover:text-[var(--color-accent-operations)]"><Pencil className="w-4 h-4" /></button>
       {t.status !== 'Completed' && (
@@ -1434,8 +1658,8 @@ export default function StaffOperations() {
                         <Badge tone={ATT_STATUS_TONE[r.status] || 'neutral'}>{r.status}</Badge>
                       </div>
                       <div className="flex items-center gap-3 mt-1 text-[10px] text-slate-500">
-                        {r.checkIn && <span className="flex items-center gap-0.5"><LogIn size={10} /> {new Date(r.checkIn).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
-                        {r.checkOut && <span className="flex items-center gap-0.5"><LogOut size={10} /> {new Date(r.checkOut).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
+                        {r.checkIn && <span className="flex items-center gap-0.5"><LogIn size={10} /> {safeTime(r.checkIn)}</span>}
+                        {r.checkOut && <span className="flex items-center gap-0.5"><LogOut size={10} /> {safeTime(r.checkOut)}</span>}
                         {(r.hoursWorked ?? 0) > 0 && <span>{(r.hoursWorked ?? 0).toFixed(1)}h</span>}
                         {(r.overtimeHours ?? 0) > 0 && <span className="text-amber-500">+{(r.overtimeHours ?? 0).toFixed(1)}h OT</span>}
                         {r.notes && <span className="truncate">· {r.notes}</span>}
@@ -1507,11 +1731,11 @@ export default function StaffOperations() {
             <>
               <div>
                 <label className="block text-xs font-bold text-gray-500 uppercase tracking-wide mb-1.5">Check-In Time</label>
-                <input type="datetime-local" className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-850 border border-gray-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:ring-1 focus:ring-indigo-500 font-sans" value={attForm.checkIn ? new Date(attForm.checkIn).toISOString().slice(0, 16) : ''} onChange={e => setAttForm(f => ({ ...f, checkIn: e.target.value ? new Date(e.target.value).toISOString() : '' }))} />
+                <input type="datetime-local" className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-850 border border-gray-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:ring-1 focus:ring-indigo-500 font-sans" value={safeDateTimeLocal(attForm.checkIn)} onChange={e => setAttForm(f => ({ ...f, checkIn: e.target.value ? new Date(e.target.value).toISOString() : '' }))} />
               </div>
               <div>
                 <label className="block text-xs font-bold text-gray-500 uppercase tracking-wide mb-1.5">Check-Out Time</label>
-                <input type="datetime-local" className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-850 border border-gray-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:ring-1 focus:ring-indigo-500 font-sans" value={attForm.checkOut ? new Date(attForm.checkOut).toISOString().slice(0, 16) : ''} onChange={e => setAttForm(f => ({ ...f, checkOut: e.target.value ? new Date(e.target.value).toISOString() : '' }))} />
+                <input type="datetime-local" className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-850 border border-gray-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:ring-1 focus:ring-indigo-500 font-sans" value={safeDateTimeLocal(attForm.checkOut)} onChange={e => setAttForm(f => ({ ...f, checkOut: e.target.value ? new Date(e.target.value).toISOString() : '' }))} />
               </div>
               <div>
                 <label className="block text-xs font-bold text-gray-500 uppercase tracking-wide mb-1.5">Hours Worked</label>

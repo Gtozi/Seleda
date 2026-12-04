@@ -72,6 +72,40 @@ const FORMAT_TONE: Record<string, 'danger' | 'success' | 'info'> = {
 const DEPT_TAG = 'INV';
 const taggedId = (id: string) => `${DEPT_TAG}-${id}`;
 
+// ── API response hardening helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reports', 'summary']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+    for (const k of Object.keys(v)) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const normalizeReportData = (d: any): ReportData => {
+  if (Array.isArray(d)) {
+    return { reportId: '', rows: d.map(asObject) };
+  }
+  const o = asObject(d);
+  return {
+    ...o,
+    reportId: toText(o.reportId ?? o.report_id),
+    rows: asArray(o.rows).map(asObject),
+    summary: asObject(o.summary),
+  } as ReportData;
+};
+
 const ReportsModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar }) => {
   const { currentPropertyId } = useERP();
   const [search, setSearch] = useState('');
@@ -93,7 +127,7 @@ const ReportsModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar })
         startDate: activeRange.from,
         endDate: activeRange.to,
       });
-      setData(d);
+      setData(d ? normalizeReportData(d) : null);
     } catch (e: any) {
       setError(e?.message || 'Failed to load report');
     } finally {
@@ -209,7 +243,7 @@ const ReportsModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar })
       const sample = rows[0][col];
       const isNumeric = typeof sample === 'number' || (!isNaN(Number(sample)) && sample !== '' && sample !== null);
       if (!isNumeric) return { label: col.replace(/_/g, ' '), value: '—' as string | number };
-      const total = rows.reduce((s, r) => s + Number(r[col] || 0), 0);
+      const total = rows.reduce((s, r) => s + num(r[col]), 0);
       return { label: col.replace(/_/g, ' '), value: total };
     });
 
@@ -347,7 +381,7 @@ const ReportsModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar })
                         </td>
                         <td className="px-6 py-3 font-medium text-gray-900 dark:text-white">{r.name}</td>
                         <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{r.description}</td>
-                        <td className="px-6 py-3"><Badge tone={FORMAT_TONE[r.format]}>{r.format}</Badge></td>
+                        <td key={c} className="px-6 py-3"><Badge tone={FORMAT_TONE[r.format] || 'info'}>{toText(r.format) || '—'}</Badge></td>
                         <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{r.frequency}</td>
                         <td className="px-6 py-3 whitespace-nowrap">
                           {period === 'Custom' ? (
@@ -450,7 +484,7 @@ const ReportsModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar })
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
                 <div className="text-xs text-slate-500 mb-1">Format</div>
-                <Badge tone={FORMAT_TONE[viewReport.format]}>{viewReport.format}</Badge>
+                <Badge tone={FORMAT_TONE[viewReport.format] || 'info'}>{viewReport.format}</Badge>
               </div>
               <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
                 <div className="text-xs text-slate-500 mb-1">Frequency</div>

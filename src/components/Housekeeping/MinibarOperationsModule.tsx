@@ -136,6 +136,140 @@ const STATUS_LIST: MinibarStatus[] = [
   'Stock Verified', 'Charge Posted', 'Missing Items',
 ];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'rooms', 'log', 'catalog', 'inventory', 'consumedItems', 'consumed_items', 'missingItems', 'missing_items']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const toTextArray = (v: any): string[] =>
+  asArray(v).map(toText).filter(s => s !== '');
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const pickEnum = <T extends string>(v: any, valid: readonly T[], fallback: T): T => {
+  const s = toText(v);
+  return (valid as readonly string[]).includes(s) ? (s as T) : fallback;
+};
+
+const normalizeConsumedItem = (r: any, i: number): ConsumedItem => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `ci-${i}`,
+    name: toText(o.name ?? o.item_name ?? o.item ?? o.label),
+    qty: num(o.qty ?? o.quantity, 0),
+    price: num(o.price ?? o.unit_price ?? o.unitPrice, 0),
+  } as ConsumedItem;
+};
+
+const normalizeInventoryItem = (r: any, i: number): InventoryItem => {
+  const o = asObject(r);
+  return {
+    ...o,
+    catalogId: toText(o.catalogId ?? o.catalog_id ?? o.id ?? o.item_id) || `inv-${i}`,
+    name: toText(o.name ?? o.item_name ?? o.label),
+    qty: num(o.qty ?? o.quantity ?? o.stock, 0),
+    parLevel: num(o.parLevel ?? o.par_level ?? o.par, 0),
+    price: num(o.price ?? o.unit_price ?? o.unitPrice, 0),
+  } as InventoryItem;
+};
+
+const normalizeMinibarRoom = (r: any, i: number): MinibarRoom => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `room-${i}`,
+    room: toText(o.room ?? o.roomNumber ?? o.room_number ?? o.number ?? o.name),
+    floor: num(o.floor ?? o.floor_number ?? o.floorNumber, 0),
+    status: pickEnum(o.status, STATUS_LIST, 'Pending Refill'),
+    consumedItems: asArray(o.consumedItems ?? o.consumed_items ?? o.items).map(normalizeConsumedItem),
+    inventory: asArray(o.inventory ?? o.stock ?? o.stockItems ?? o.stock_items).map(normalizeInventoryItem),
+    missingItems: toTextArray(o.missingItems ?? o.missing_items),
+    posted: Boolean(o.posted ?? (toText(o.status) === 'Charge Posted')),
+    totalCharge: num(o.totalCharge ?? o.total_charge ?? o.charge, 0),
+    updatedAt: toText(o.updatedAt ?? o.updated_at ?? o.modified_at ?? o.created_at),
+  } as MinibarRoom;
+};
+
+const normalizeMinibarLogEntry = (r: any, i: number): MinibarLogEntry => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `log-${i}`,
+    roomId: toText(o.roomId ?? o.room_id ?? o.room),
+    room: toText(o.room ?? o.room_number ?? o.roomNumber ?? o.roomId ?? o.room_id),
+    action: toText(o.action ?? o.type ?? o.event),
+    detail: toText(o.detail ?? o.description ?? o.notes ?? o.message),
+    staff: toText(o.staff ?? o.staff_name ?? o.user ?? o.created_by),
+    createdAt: toText(o.createdAt ?? o.created_at ?? o.timestamp ?? o.date),
+  } as MinibarLogEntry;
+};
+
+const normalizeCatalogItem = (r: any, i: number): CatalogItem => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `cat-${i}`,
+    name: toText(o.name ?? o.item_name ?? o.label),
+    price: num(o.price ?? o.unit_price ?? o.unitPrice, 0),
+    parLevel: num(o.parLevel ?? o.par_level ?? o.par, 0),
+    inventoryItemId: toText(o.inventoryItemId ?? o.inventory_item_id) || null,
+    active: o.active === undefined ? true : Boolean(o.active),
+  } as CatalogItem;
+};
+
+const normalizeMinibarSummary = (s: any): MinibarSummary => {
+  const o = asObject(s);
+  return {
+    pending: num(o.pending ?? o.pending_refill ?? o.pendingRefill, 0),
+    missing: num(o.missing ?? o.missing_items ?? o.missingItems, 0),
+    verified: num(o.verified ?? o.stock_verified ?? o.stockVerified, 0),
+    posted: num(o.posted ?? o.charges_posted ?? o.chargesPosted, 0),
+    revenue: num(o.revenue ?? o.total_revenue ?? o.totalRevenue, 0),
+    lowStock: num(o.lowStock ?? o.low_stock ?? o.lowStockItems, 0),
+  };
+};
+
+const normalizeFolioResult = (f: any): FolioResult | null => {
+  const o = asObject(f);
+  if (!o || Object.keys(o).length === 0) return null;
+  return {
+    folioId: toText(o.folioId ?? o.folio_id),
+    folioLineId: toText(o.folioLineId ?? o.folio_line_id),
+    reservationId: toText(o.reservationId ?? o.reservation_id),
+    guestName: toText(o.guestName ?? o.guest_name ?? o.guest),
+    newBalance: num(o.newBalance ?? o.new_balance, 0),
+    isRouted: Boolean(o.isRouted ?? o.is_routed),
+  };
+};
+
+const normalizeMinibarData = (json: any): MinibarData => {
+  const o = asObject(json);
+  const roomsRaw = o.rooms !== undefined ? o.rooms : (Array.isArray(json) ? json : null);
+  return {
+    ...o,
+    propertyId: toText(o.propertyId ?? o.property_id),
+    rooms: asArray(roomsRaw).map(normalizeMinibarRoom),
+    log: asArray(o.log ?? o.logs ?? o.entries ?? o.operations).map(normalizeMinibarLogEntry),
+    catalog: asArray(o.catalog ?? o.catalog_items ?? o.items).map(normalizeCatalogItem),
+    summary: normalizeMinibarSummary(o.summary),
+    generatedAt: toText(o.generatedAt ?? o.generated_at),
+  } as MinibarData;
+};
+
 // Valid transitions for button disabling (must match backend MINIBAR_TRANSITIONS).
 const VALID_NEXT_ACTIONS: Record<MinibarStatus, MinibarAction[]> = {
   'Pending Refill': ['refill'],
@@ -166,28 +300,30 @@ function authHeaders(json = false): Record<string, string> {
 
 function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return '—';
-  try { return new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); }
-  catch { return '—'; }
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '—';
+  return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 function formatTime(iso: string): string {
   if (!iso) return '—';
-  try { return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
-  catch { return '—'; }
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '—';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
 function timeAgo(iso: string | null | undefined): string {
   if (!iso) return '';
-  try {
-    const diff = Date.now() - new Date(iso).getTime();
-    const mins = Math.floor(diff / 60000);
-    if (mins < 1) return 'just now';
-    if (mins < 60) return `${mins}m ago`;
-    const hrs = Math.floor(mins / 60);
-    if (hrs < 24) return `${hrs}h ago`;
-    const days = Math.floor(hrs / 24);
-    return `${days}d ago`;
-  } catch { return ''; }
+  const t = new Date(iso).getTime();
+  if (isNaN(t)) return '';
+  const diff = Date.now() - t;
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d ago`;
 }
 
 // ── Workflow Stepper ────────────────────────────────────────────────────
@@ -750,35 +886,8 @@ export default function MinibarOperationsModule() {
     try {
       const res = await fetch(`/api/hk-portal/minibar/${currentPropertyId}`, { headers: authHeaders() });
       if (!res.ok) throw new Error(`Failed to load minibar data (${res.status})`);
-      const json = (await res.json()) as MinibarData;
-      const safeRooms = (Array.isArray(json?.rooms) ? json.rooms : []).map((rm: any) => ({
-        ...rm,
-        roomNumber: rm.roomNumber || rm.number || String(rm.id || ''),
-        roomType: rm.roomType || rm.type || 'Standard',
-        status: rm.status || 'Checked',
-        totalCharge: Number(rm.totalCharge) || 0,
-        consumedItems: Array.isArray(rm.consumedItems) ? rm.consumedItems : [],
-        inventory: Array.isArray(rm.inventory) ? rm.inventory : [],
-        missingItems: Array.isArray(rm.missingItems) ? rm.missingItems : [],
-      }));
-      setData({
-        ...json,
-        rooms: safeRooms,
-        log: Array.isArray(json?.log) ? json.log : [],
-        catalog: Array.isArray(json?.catalog) ? json.catalog : [],
-        summary: json?.summary || {
-          totalRooms: safeRooms.length,
-          checked: 0,
-          pendingRestock: 0,
-          restocked: 0,
-          posted: 0,
-          lowStock: 0,
-          totalCharges: 0,
-          totalItemsConsumed: 0,
-          catalogCount: 0,
-          autoReplenishCount: 0,
-        },
-      });
+      const json = await res.json().catch(() => ({}));
+      setData(normalizeMinibarData(json));
     } catch (e: any) {
       setError(e?.message || 'Failed to load minibar data');
     } finally {
@@ -797,8 +906,11 @@ export default function MinibarOperationsModule() {
         setLinkableItems([]);
         return;
       }
-      const json = await res.json();
-      setLinkableItems((json.items || []).map((item: any) => ({ id: item.id, name: item.name })));
+      const json = await res.json().catch(() => ({}));
+      setLinkableItems(asArray(asObject(json).items ?? json).map((item: any, i: number) => ({
+        id: toText(asObject(item).id) || `item-${i}`,
+        name: toText(asObject(item).name ?? asObject(item).item_name ?? asObject(item).label),
+      })).filter((it: { name: string }) => it.name !== ''));
     } catch (e) {
       // Silently fail - linkable items are optional
       setLinkableItems([]);
@@ -871,17 +983,19 @@ export default function MinibarOperationsModule() {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `Failed to ${label.toLowerCase()} (${res.status})`);
       }
-      const result = (await res.json()) as { room: MinibarRoom; folio: FolioResult | null };
+      const result = asObject(await res.json().catch(() => ({})));
+      const normRoom = normalizeMinibarRoom({ ...asObject(result.room), id: toText(asObject(result.room).id) || id }, 0);
+      const normFolio = normalizeFolioResult(result.folio);
       setData(prev => prev ? {
         ...prev,
-        rooms: prev.rooms.map(r => r.id === id ? result.room : r),
-        summary: recomputeSummary(prev.rooms.map(r => r.id === id ? result.room : r)),
+        rooms: prev.rooms.map(r => r.id === id ? normRoom : r),
+        summary: recomputeSummary(prev.rooms.map(r => r.id === id ? normRoom : r)),
       } : prev);
-      if (action === 'post-charge' && result.folio) {
-        const f = result.folio;
+      if (action === 'post-charge' && normFolio) {
+        const f = normFolio;
         const routedTag = f.isRouted ? ' (routed)' : '';
         addNotification(
-          `Charge posted to ${f.guestName}'s folio${routedTag} — New balance: $${f.newBalance.toFixed(2)}`,
+          `Charge posted to ${f.guestName || 'guest'}'s folio${routedTag} — New balance: $${f.newBalance.toFixed(2)}`,
           'success',
           'Housekeeping'
         );
@@ -1001,15 +1115,16 @@ export default function MinibarOperationsModule() {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `Failed to add item (${res.status})`);
       }
-      const result = (await res.json()) as { item: ConsumedItem; totalCharge: number };
+      const result = asObject(await res.json().catch(() => ({})));
+      const normItem = normalizeConsumedItem(asObject(result.item), 0);
+      const normCharge = num(result.totalCharge ?? result.total_charge, 0);
+      const patch = (r: MinibarRoom): MinibarRoom => r.id === roomId
+        ? { ...r, consumedItems: [...(r.consumedItems || []), normItem], totalCharge: normCharge }
+        : r;
       setData(prev => prev ? {
         ...prev,
-        rooms: prev.rooms.map(r => r.id === roomId
-          ? { ...r, consumedItems: [...(r.consumedItems || []), result.item], totalCharge: result.totalCharge }
-          : r),
-        summary: recomputeSummary(prev.rooms.map(r => r.id === roomId
-          ? { ...r, consumedItems: [...(r.consumedItems || []), result.item], totalCharge: result.totalCharge }
-          : r)),
+        rooms: prev.rooms.map(patch),
+        summary: recomputeSummary(prev.rooms.map(patch)),
       } : prev);
       addNotification(`Item added: ${form.qty}× ${form.name}`, 'success', 'Housekeeping');
       setAddItemFor(null);
@@ -1032,15 +1147,15 @@ export default function MinibarOperationsModule() {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `Failed to remove item (${res.status})`);
       }
-      const result = (await res.json()) as { totalCharge: number };
+      const result = asObject(await res.json().catch(() => ({})));
+      const normCharge = num(result.totalCharge ?? result.total_charge, 0);
+      const patch = (r: MinibarRoom): MinibarRoom => r.id === roomId
+        ? { ...r, consumedItems: (r.consumedItems || []).filter(c => c.id !== itemId), totalCharge: normCharge }
+        : r;
       setData(prev => prev ? {
         ...prev,
-        rooms: prev.rooms.map(r => r.id === roomId
-          ? { ...r, consumedItems: (r.consumedItems || []).filter(c => c.id !== itemId), totalCharge: result.totalCharge }
-          : r),
-        summary: recomputeSummary(prev.rooms.map(r => r.id === roomId
-          ? { ...r, consumedItems: (r.consumedItems || []).filter(c => c.id !== itemId), totalCharge: result.totalCharge }
-          : r)),
+        rooms: prev.rooms.map(patch),
+        summary: recomputeSummary(prev.rooms.map(patch)),
       } : prev);
       addNotification(`Item removed: ${itemName}`, 'info', 'Housekeeping');
       fetchMinibar();
@@ -1065,11 +1180,12 @@ export default function MinibarOperationsModule() {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `Failed to update missing items (${res.status})`);
       }
-      const result = (await res.json()) as { room: MinibarRoom };
+      const result = asObject(await res.json().catch(() => ({})));
+      const normRoom = normalizeMinibarRoom({ ...asObject(result.room), id: toText(asObject(result.room).id) || roomId }, 0);
       setData(prev => prev ? {
         ...prev,
-        rooms: prev.rooms.map(r => r.id === roomId ? result.room : r),
-        summary: recomputeSummary(prev.rooms.map(r => r.id === roomId ? result.room : r)),
+        rooms: prev.rooms.map(r => r.id === roomId ? normRoom : r),
+        summary: recomputeSummary(prev.rooms.map(r => r.id === roomId ? normRoom : r)),
       } : prev);
       addNotification(items.length > 0 ? `${items.length} missing items set` : 'Missing items cleared', 'info', 'Housekeeping');
       setMissingFor(null);

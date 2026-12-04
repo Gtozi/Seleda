@@ -38,11 +38,74 @@ const COSTING_METHODS = ['Weighted Average', 'FIFO', 'Standard Cost'];
 const asArray = (v: any): any[] => {
   if (Array.isArray(v)) return v;
   if (v && typeof v === 'object') {
-    for (const k of ['data', 'items', 'records', 'rows', 'results']) {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'stock', 'balances']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+    for (const k of Object.keys(v)) {
       if (Array.isArray(v[k])) return v[k];
     }
   }
   return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+const bool = (v: any, fallback = false): boolean =>
+  v == null ? fallback : (v === true || v === 'true' || v === 1 || v === '1');
+const toTextArray = (v: any): string[] => asArray(v).map(toText).filter(Boolean);
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const normalizeItem = (it: any, i: number): UinvItem => {
+  const o = asObject(it);
+  return {
+    ...o,
+    id: toText(o.id) || `item-${i}`,
+    property_id: nullableText(o.property_id),
+    item_code: toText(o.item_code),
+    item_name: toText(o.item_name),
+    description: nullableText(o.description),
+    category: toText(o.category) || 'Food & Beverage',
+    subcategory: nullableText(o.subcategory),
+    secondary_categories: toTextArray(o.secondary_categories),
+    item_type: toText(o.item_type) || 'Inventory Item',
+    brand: nullableText(o.brand),
+    manufacturer: nullableText(o.manufacturer),
+    sku: nullableText(o.sku),
+    barcode: nullableText(o.barcode),
+    secondary_barcode: nullableText(o.secondary_barcode),
+    unit_of_measure: toText(o.unit_of_measure) || 'PCS',
+    base_unit: nullableText(o.base_unit),
+    purchase_unit: nullableText(o.purchase_unit),
+    stock_unit: nullableText(o.stock_unit),
+    issue_unit: nullableText(o.issue_unit),
+    inventory_controlled: bool(o.inventory_controlled, true),
+    batch_controlled: bool(o.batch_controlled),
+    expiry_controlled: bool(o.expiry_controlled),
+    fefo_required: bool(o.fefo_required),
+    fifo_required: bool(o.fifo_required),
+    min_stock: num(o.min_stock),
+    max_stock: o.max_stock == null ? null : num(o.max_stock),
+    reorder_point: num(o.reorder_point),
+    safety_stock: num(o.safety_stock),
+    par_level: num(o.par_level),
+    default_store_id: nullableText(o.default_store_id),
+    default_location: nullableText(o.default_location),
+    costing_method: toText(o.costing_method) || 'Weighted Average',
+    last_cost: num(o.last_cost),
+    avg_cost: num(o.avg_cost),
+    standard_cost: num(o.standard_cost),
+    is_active: bool(o.is_active, true),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as UinvItem;
 };
 
 const EMPTY_FORM = {
@@ -73,7 +136,7 @@ const ItemMasterModule: React.FC = () => {
     setError(null);
     try {
       const data = await fetchItems({ propertyId: currentPropertyId || undefined });
-      setItems(asArray(data));
+      setItems(asArray(data).map(normalizeItem));
     } catch (e: any) {
       setError(e?.message || 'Failed to load items');
     } finally {
@@ -134,16 +197,18 @@ const ItemMasterModule: React.FC = () => {
     try {
       const payload = { ...form, property_id: currentPropertyId };
       if (editing) {
-        const updated = await updateItem(editing.id, payload);
+        const updatedRaw = await updateItem(editing.id, payload);
+        const updated = updatedRaw ? normalizeItem(updatedRaw, 0) : null;
         if (updated) {
           setItems(prev => (Array.isArray(prev) ? prev.map(i => (i.id === editing.id ? updated : i)) : prev));
-          addNotification(`Item ${updated.item_name} updated.`, 'success', 'Inventory');
+          addNotification(`Item ${toText(updated.item_name)} updated.`, 'success', 'Inventory');
         }
       } else {
-        const created = await createItem(payload);
+        const createdRaw = await createItem(payload);
+        const created = createdRaw ? normalizeItem(createdRaw, 0) : null;
         if (created) {
           setItems(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
-          addNotification(`Item ${created.item_name} created.`, 'success', 'Inventory');
+          addNotification(`Item ${toText(created.item_name)} created.`, 'success', 'Inventory');
         }
       }
       setShowForm(false);

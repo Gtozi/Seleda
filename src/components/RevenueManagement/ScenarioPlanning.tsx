@@ -8,9 +8,48 @@ import { rmsGet, rmsRequest } from '../../services/rmsService';
 
 const API = '/api/rms-portal/scenario-planning';
 
+// ── Response normalization helpers (malformed/null API safety) ────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'scenarios']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : 0;
+};
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t || null;
+};
 
 type Scenario = { id: string; name: string; scenario_type: string; description: string | null; parameters: Record<string, any>; results: Record<string, any>; status: 'active' | 'draft'; created_at: string };
 const typeTone: Record<string, 'info' | 'accent' | 'success' | 'warning' | 'neutral'> = { baseline: 'info', pricing: 'accent', demand: 'success', competitive: 'warning', mixed: 'neutral' };
+
+const SCENARIO_TYPES = ['baseline', 'pricing', 'demand', 'competitive', 'mixed'];
+const normalizeScenario = (s: any, i: number): Scenario => {
+  const o = asObject(s);
+  const t = toText(o.scenario_type).toLowerCase();
+  const st = toText(o.status).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `scenario-${i}`,
+    name: toText(o.name),
+    scenario_type: SCENARIO_TYPES.includes(t) ? t : 'pricing',
+    description: nullableText(o.description),
+    parameters: asObject(o.parameters),
+    results: asObject(o.results),
+    status: st === 'active' ? 'active' : 'draft',
+    created_at: toText(o.created_at),
+  } as Scenario;
+};
 
 export default function ScenarioPlanning() {
   const { currentPropertyId } = useERP();
@@ -27,7 +66,7 @@ export default function ScenarioPlanning() {
     setLoading(true); setError(null);
     try {
       const json = await rmsGet(API, { propertyId: currentPropertyId });
-      setScenarios(json.scenarios || []);
+      setScenarios(asArray(json?.scenarios ?? json).map(normalizeScenario));
     } catch (e: any) { setError(e.message || 'Failed to load scenarios'); }
     finally { setLoading(false); }
   }, [currentPropertyId]);
@@ -64,16 +103,16 @@ export default function ScenarioPlanning() {
     if (!baseline) return null;
     return scenarios.filter(s => s.id !== baseline.id).map(s => ({
       name: s.name,
-      occupancyDiff: Number(s.results?.occupancy || 0) - Number(baseline.results?.occupancy || 0),
-      adrDiff: Number(s.results?.adr || 0) - Number(baseline.results?.adr || 0),
-      revparDiff: Number(s.results?.revpar || 0) - Number(baseline.results?.revpar || 0),
-      revenueDiff: Number(s.results?.revenue || 0) - Number(baseline.results?.revenue || 0),
-      profitDiff: Number(s.results?.profit || 0) - Number(baseline.results?.profit || 0),
+      occupancyDiff: num(s.results?.occupancy) - num(baseline.results?.occupancy),
+      adrDiff: num(s.results?.adr) - num(baseline.results?.adr),
+      revparDiff: num(s.results?.revpar) - num(baseline.results?.revpar),
+      revenueDiff: num(s.results?.revenue) - num(baseline.results?.revenue),
+      profitDiff: num(s.results?.profit) - num(baseline.results?.profit),
     }));
   }, [scenarios, comparisonMode]);
 
-  const bestRevenue = useMemo(() => scenarios.reduce((m, s) => Math.max(m, Number(s.results?.revenue || 0)), 0), [scenarios]);
-  const bestProfit = useMemo(() => scenarios.reduce((m, s) => Math.max(m, Number(s.results?.profit || 0)), 0), [scenarios]);
+  const bestRevenue = useMemo(() => scenarios.reduce((m, s) => Math.max(m, num(s.results?.revenue)), 0), [scenarios]);
+  const bestProfit = useMemo(() => scenarios.reduce((m, s) => Math.max(m, num(s.results?.profit)), 0), [scenarios]);
 
   if (loading && !scenarios.length) return <div className="p-6 flex justify-center py-20 text-slate-400"><Loader2 className="w-6 h-6 animate-spin mr-2"/>Loading scenarios…</div>;
   if (error && !scenarios.length) return <div className="p-6 flex flex-col items-center py-20 text-rose-600"><ServerCrash className="w-10 h-10 mb-3"/><p>{error}</p><button onClick={load} className="mt-4 text-blue-600">Retry</button></div>;
@@ -110,10 +149,10 @@ export default function ScenarioPlanning() {
         {scenarios.map(s => <div key={s.id} onClick={() => setSelectedId(s.id)} className={`p-4 rounded-lg border-2 cursor-pointer transition-all ${selectedId === s.id ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20' : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'}`}>
           <div className="flex items-start justify-between mb-3"><div className="flex-1"><div className="flex items-center gap-2 mb-1"><h4 className="font-semibold text-slate-900 dark:text-white">{s.name}</h4><Badge tone={typeTone[s.scenario_type] || 'neutral'}>{s.scenario_type}</Badge></div><p className="text-sm text-slate-600 dark:text-slate-400">{s.description}</p></div></div>
           <div className="grid grid-cols-2 gap-2 text-sm mb-3">
-            <div><p className="text-slate-600 dark:text-slate-400">Occupancy</p><p className="font-medium text-slate-900 dark:text-white">{s.results?.occupancy}%</p></div>
-            <div><p className="text-slate-600 dark:text-slate-400">ADR</p><p className="font-medium text-slate-900 dark:text-white">${s.results?.adr}</p></div>
-            <div><p className="text-slate-600 dark:text-slate-400">RevPAR</p><p className="font-medium text-slate-900 dark:text-white">${s.results?.revpar}</p></div>
-            <div><p className="text-slate-600 dark:text-slate-400">Revenue</p><p className="font-medium text-green-600 dark:text-green-400">${Number(s.results?.revenue || 0).toLocaleString()}</p></div>
+            <div><p className="text-slate-600 dark:text-slate-400">Occupancy</p><p className="font-medium text-slate-900 dark:text-white">{num(s.results?.occupancy)}%</p></div>
+            <div><p className="text-slate-600 dark:text-slate-400">ADR</p><p className="font-medium text-slate-900 dark:text-white">${num(s.results?.adr)}</p></div>
+            <div><p className="text-slate-600 dark:text-slate-400">RevPAR</p><p className="font-medium text-slate-900 dark:text-white">${num(s.results?.revpar)}</p></div>
+            <div><p className="text-slate-600 dark:text-slate-400">Revenue</p><p className="font-medium text-green-600 dark:text-green-400">${num(s.results?.revenue).toLocaleString()}</p></div>
           </div>
           <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-slate-700">
             <div className="text-xs text-slate-600 dark:text-slate-400">Created: {s.created_at?.slice(0, 10)}</div>
@@ -142,8 +181,8 @@ const fieldClass = "w-full px-3 py-2 rounded-lg border border-slate-300 dark:bor
 function Field({ label, children }: { label: string; children: React.ReactNode }) { return <label className="block text-sm font-medium text-slate-700 dark:text-slate-300"><span className="block mb-1">{label}</span>{children}</label>; }
 
 function ScenarioBuilder({ scenario, onSave, busy }: { scenario: Scenario; onSave: (id: string, updates: any) => void; busy: boolean }) {
-  const [f, setF] = useState({ name: scenario.name, scenario_type: scenario.scenario_type, description: scenario.description || '', rateAdjustment: scenario.parameters?.rateIncrease ?? scenario.parameters?.rateDecrease ?? 0, targetOccupancy: scenario.parameters?.targetOccupancy ?? 78 });
-  useEffect(() => setF({ name: scenario.name, scenario_type: scenario.scenario_type, description: scenario.description || '', rateAdjustment: scenario.parameters?.rateIncrease ?? scenario.parameters?.rateDecrease ?? 0, targetOccupancy: scenario.parameters?.targetOccupancy ?? 78 }), [scenario.id]);
+  const [f, setF] = useState({ name: scenario.name, scenario_type: scenario.scenario_type, description: scenario.description || '', rateAdjustment: num(scenario.parameters?.rateIncrease ?? scenario.parameters?.rateDecrease), targetOccupancy: num(scenario.parameters?.targetOccupancy ?? 78) });
+  useEffect(() => setF({ name: scenario.name, scenario_type: scenario.scenario_type, description: scenario.description || '', rateAdjustment: num(scenario.parameters?.rateIncrease ?? scenario.parameters?.rateDecrease), targetOccupancy: num(scenario.parameters?.targetOccupancy ?? 78) }), [scenario.id]);
   return <div className="space-y-6">
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
       <Field label="Scenario Name"><input className={fieldClass} value={f.name} onChange={e=>setF(p=>({...p,name:e.target.value}))}/></Field>

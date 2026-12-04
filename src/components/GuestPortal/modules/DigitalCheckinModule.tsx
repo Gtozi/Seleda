@@ -78,6 +78,88 @@ type StepId = typeof STEP_IDS[number];
 
 const CHECKIN_ELIGIBLE_STATUSES = new Set(['Reserved', 'Pending', 'Confirmed', 'CheckedIn']);
 
+// ── Response-safety helpers ──
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reservations']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+const num = (v: any): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : 0;
+};
+const fmtDateTime = (v: any): string => {
+  const t = toText(v);
+  const d = new Date(t);
+  return isNaN(d.getTime()) || !t ? '—' : d.toLocaleString();
+};
+
+const CHECKIN_STATUSES = ['initiated', 'in_progress', 'completed', 'cancelled'] as const;
+
+const normalizeCheckin = (c: any): CheckinRecord | null => {
+  const o = asObject(c);
+  if (!Object.keys(o).length) return null;
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || 'checkin',
+    reservation_id: toText(o.reservation_id ?? o.reservationId),
+    status: (CHECKIN_STATUSES as readonly string[]).includes(status)
+      ? (status as CheckinRecord['status'])
+      : 'initiated',
+    progress: asObject(o.progress),
+    estimated_arrival: o.estimated_arrival == null ? null : toText(o.estimated_arrival),
+    room_preferences: o.room_preferences == null ? null : toText(o.room_preferences),
+    signature: o.signature == null ? null : toText(o.signature),
+    photo_id_verified: !!(o.photo_id_verified ?? o.photoIdVerified),
+    payment_method_on_file: !!(o.payment_method_on_file ?? o.paymentMethodOnFile),
+    completed_at: o.completed_at == null ? null : toText(o.completed_at),
+  } as CheckinRecord;
+};
+
+const normalizeReservation = (r: any): ReservationSummary | null => {
+  const o = asObject(r);
+  if (!Object.keys(o).length) return null;
+  return {
+    ...o,
+    id: toText(o.id),
+    propertyId: toText(o.propertyId ?? o.property_id) || undefined,
+    guestId: toText(o.guestId ?? o.guest_id) || undefined,
+    guestName: toText(o.guestName ?? o.guest_name ?? o.name) || undefined,
+    checkInDate: toText(o.checkInDate ?? o.check_in_date ?? o.checkin_date) || undefined,
+    checkOutDate: toText(o.checkOutDate ?? o.check_out_date ?? o.checkout_date) || undefined,
+    roomType: toText(o.roomType ?? o.room_type) || undefined,
+    roomNumber: o.roomNumber == null && o.room_number == null ? null : toText(o.roomNumber ?? o.room_number),
+    guests: num(o.guests ?? o.num_guests ?? o.numGuests),
+    status: toText(o.status) || undefined,
+    paymentStatus: toText(o.paymentStatus ?? o.payment_status) || undefined,
+    totalAmount: num(o.totalAmount ?? o.total_amount),
+    hotelName: toText(o.hotelName ?? o.hotel_name ?? o.property_name) || undefined,
+  } as ReservationSummary;
+};
+
+const normalizeGuest = (g: any): GuestInfo | null => {
+  const o = asObject(g);
+  if (!Object.keys(o).length) return null;
+  return {
+    ...o,
+    id: toText(o.id),
+    name: toText(o.name) || undefined,
+    first_name: toText(o.first_name ?? o.firstName) || undefined,
+    last_name: toText(o.last_name ?? o.lastName) || undefined,
+    email: toText(o.email) || undefined,
+    phone: toText(o.phone) || undefined,
+    nationality: toText(o.nationality) || undefined,
+  } as GuestInfo;
+};
+
 function authHeaders(): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -133,31 +215,33 @@ const DigitalCheckinModule: React.FC<DigitalCheckinModuleProps> = ({
       credentials: 'include'
     });
     if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new Error(body.error || `Failed to load check-in (${res.status})`);
+      const body = asObject(await res.json().catch(() => ({})));
+      throw new Error(toText(body.error) || `Failed to load check-in (${res.status})`);
     }
-    const body = await res.json();
-    setReservation(body.reservation || null);
-    setGuest(body.guest || null);
-    setCheckIn(body.checkIn || null);
+    const body = asObject(await res.json());
+    const normalizedCheckIn = normalizeCheckin(body.checkIn ?? body.check_in ?? body.data);
+    setReservation(normalizeReservation(body.reservation ?? body.data?.reservation));
+    setGuest(normalizeGuest(body.guest ?? body.data?.guest));
+    setCheckIn(normalizedCheckIn);
 
     // Prefill forms from the check-in record, then guest/reservation data
-    const reg = (body.checkIn?.progress?.registrationData || {}) as Partial<RegistrationData>;
-    const g = body.guest;
-    const fullName = reg.fullName
-      || [g?.first_name, g?.last_name].filter(Boolean).join(' ')
-      || g?.name
-      || body.reservation?.guestName
+    const reg = asObject(asObject(normalizedCheckIn?.progress).registrationData) as Partial<RegistrationData>;
+    const g = normalizeGuest(body.guest ?? body.data?.guest);
+    const resSummary = normalizeReservation(body.reservation ?? body.data?.reservation);
+    const fullName = toText(reg.fullName)
+      || toText([g?.first_name, g?.last_name].filter(Boolean).join(' '))
+      || toText(g?.name)
+      || toText(resSummary?.guestName)
       || '';
     setRegistration({
       fullName,
-      email: reg.email || g?.email || '',
-      phone: reg.phone || g?.phone || '',
-      nationality: reg.nationality || g?.nationality || ''
+      email: toText(reg.email) || toText(g?.email),
+      phone: toText(reg.phone) || toText(g?.phone),
+      nationality: toText(reg.nationality) || toText(g?.nationality)
     });
-    setEstimatedArrival(body.checkIn?.estimated_arrival || '');
-    setRoomPreferences(body.checkIn?.room_preferences || '');
-    setSignatureName(typeof body.checkIn?.signature === 'string' ? body.checkIn.signature : '');
+    setEstimatedArrival(toText(normalizedCheckIn?.estimated_arrival ?? normalizedCheckIn?.estimatedArrival));
+    setRoomPreferences(toText(normalizedCheckIn?.room_preferences ?? normalizedCheckIn?.roomPreferences));
+    setSignatureName(typeof normalizedCheckIn?.signature === 'string' ? normalizedCheckIn.signature : '');
   }, []);
 
   useEffect(() => {
@@ -174,11 +258,11 @@ const DigitalCheckinModule: React.FC<DigitalCheckinModuleProps> = ({
             { headers: authHeaders(), credentials: 'include' }
           );
           if (!res.ok) {
-            const body = await res.json().catch(() => ({}));
-            throw new Error(body.error || `Failed to load reservations (${res.status})`);
+            const body = asObject(await res.json().catch(() => ({})));
+            throw new Error(toText(body.error) || `Failed to load reservations (${res.status})`);
           }
-          const body = await res.json();
-          const list: ReservationSummary[] = body.reservations || [];
+          const body = asObject(await res.json());
+          const list = asArray(body.reservations ?? body.data).map(normalizeReservation).filter((r): r is ReservationSummary => !!r);
           const today = new Date().toISOString().slice(0, 10);
           const eligible = list
             .filter(r => CHECKIN_ELIGIBLE_STATUSES.has(String(r.status)))
@@ -226,10 +310,11 @@ const DigitalCheckinModule: React.FC<DigitalCheckinModuleProps> = ({
       credentials: 'include',
       body: JSON.stringify({ reservationId, ...patch })
     });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.error || `Save failed (${res.status})`);
-    setCheckIn(body.checkIn);
-    return body.checkIn as CheckinRecord;
+    const body = asObject(await res.json().catch(() => ({})));
+    if (!res.ok) throw new Error(toText(body.error) || `Save failed (${res.status})`);
+    const next = normalizeCheckin(body.checkIn ?? body.check_in ?? body.data);
+    setCheckIn(next);
+    return next;
   };
 
   const handleBegin = async () => {
@@ -247,8 +332,8 @@ const DigitalCheckinModule: React.FC<DigitalCheckinModuleProps> = ({
           guestId: reservation.guestId
         })
       });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || `Check-in failed (${res.status})`);
+      const body = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(body.error) || `Check-in failed (${res.status})`);
       await loadCheckIn(reservationId);
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'Failed to start check-in');
@@ -306,8 +391,8 @@ const DigitalCheckinModule: React.FC<DigitalCheckinModuleProps> = ({
           paymentMethodOnFile: checkIn.payment_method_on_file
         })
       });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || `Completion failed (${res.status})`);
+      const body = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(body.error) || `Completion failed (${res.status})`);
       await loadCheckIn(reservationId);
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'Failed to complete check-in');
@@ -382,7 +467,7 @@ const DigitalCheckinModule: React.FC<DigitalCheckinModuleProps> = ({
           <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-2">Check-in unavailable</h3>
           <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">{error}</p>
           <button
-            onClick={() => { setLoading(true); setError(null); loadCheckIn(reservationId).catch(e => setError(e.message)).finally(() => setLoading(false)); }}
+            onClick={() => { setLoading(true); setError(null); loadCheckIn(reservationId).catch((e: any) => setError(toText(e?.message) || 'Failed to load check-in')).finally(() => setLoading(false)); }}
             className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition text-sm font-medium"
           >
             Retry
@@ -771,7 +856,7 @@ const DigitalCheckinModule: React.FC<DigitalCheckinModuleProps> = ({
           <h3 className="text-xl font-semibold text-slate-900 dark:text-white mb-2">Check-in Complete!</h3>
           <p className="text-slate-600 dark:text-slate-400 mb-2">
             Your digital check-in was completed
-            {checkIn?.completed_at ? ` on ${new Date(checkIn.completed_at).toLocaleString()}` : ''}.
+            {checkIn?.completed_at ? ` on ${fmtDateTime(checkIn.completed_at)}` : ''}.
           </p>
           <p className="text-sm text-slate-500 dark:text-slate-400">
             {reservation?.roomNumber

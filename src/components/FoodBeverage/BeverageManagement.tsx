@@ -82,6 +82,126 @@ const SUB_TABS: { id: SubTab; label: string; icon: typeof Wine }[] = [
   { id: 'costing', label: 'Beverage Costing', icon: TrendingUp },
 ];
 
+// ── API response normalization helpers (null/malformed-safe) ──────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'wines', 'categories', 'recipes', 'menu_items']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableNum = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = typeof v === 'number' ? v : parseFloat(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const nullableText = (v: any): string | null => {
+  const t = toText(v);
+  return t === '' ? null : t;
+};
+
+const bool = (v: any, fallback = false): boolean =>
+  typeof v === 'boolean' ? v : v == null ? fallback : ['true', '1', 'yes'].includes(toText(v).toLowerCase());
+
+const WINE_TYPES = ['Red', 'White', 'Rose', 'Sparkling', 'Dessert', 'Fortified'] as const;
+const RECIPE_CATEGORIES = ['cocktail', 'mocktail', 'spirit', 'beer', 'wine', 'coffee_tea', 'soft_drink', 'syrup', 'infusion', 'prep_mix', 'other'] as const;
+const RECIPE_TYPES = ['drink_item', 'sub_recipe', 'finished_product'] as const;
+const RECIPE_STATUSES = ['draft', 'active', 'archived'] as const;
+
+const pickEnum = <T extends string>(v: any, valid: readonly T[], fallback: T): T => {
+  const t = toText(v) as T;
+  return (valid as readonly string[]).includes(t) ? t : fallback;
+};
+
+const normalizeWine = (w: any, i: number): Wine => {
+  const o = asObject(w);
+  return {
+    ...o,
+    id: toText(o.id) || `wine-${i}`,
+    menu_item_id: toText(o.menu_item_id ?? o.menuItemId ?? o.item_id),
+    menu_item_name: toText(o.menu_item_name ?? o.name ?? o.item_name),
+    wine_type: pickEnum(o.wine_type ?? o.type, WINE_TYPES, 'Red'),
+    vintage: nullableNum(o.vintage),
+    region: nullableText(o.region),
+    country: nullableText(o.country),
+    producer: nullableText(o.producer),
+    grape_variety: nullableText(o.grape_variety ?? o.variety),
+    alcohol_content: nullableNum(o.alcohol_content ?? o.abv),
+    serving_temperature: nullableText(o.serving_temperature ?? o.servingTemperature),
+    glass_type: nullableText(o.glass_type ?? o.glassType),
+    pairing_notes: nullableText(o.pairing_notes ?? o.notes),
+    is_by_the_glass: bool(o.is_by_the_glass ?? o.byTheGlass, false),
+    bottle_price: nullableNum(o.bottle_price ?? o.bottlePrice),
+    glass_price: nullableNum(o.glass_price ?? o.glassPrice),
+    is_active: bool(o.is_active ?? o.active, true),
+  } as Wine;
+};
+
+const normalizeBeverageCategory = (c: any, i: number): BeverageCategory => {
+  const o = asObject(c);
+  return {
+    ...o,
+    id: toText(o.id) || `bcat-${i}`,
+    name: toText(o.name ?? o.category_name ?? o.label),
+    description: nullableText(o.description),
+    display_order: Math.round(num(o.display_order ?? o.sort_order ?? o.order, 0)),
+    is_active: bool(o.is_active ?? o.active, true),
+  } as BeverageCategory;
+};
+
+const normalizeMenuItemCategory = (m: any, i: number): BeverageMenuItemCategory => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `bmc-${i}`,
+    menu_item_id: toText(o.menu_item_id ?? o.menuItemId ?? o.item_id),
+    menu_item_name: toText(o.menu_item_name ?? o.name ?? o.item_name),
+    beverage_category_id: toText(o.beverage_category_id ?? o.category_id),
+    category_name: toText(o.category_name ?? o.name),
+    outlet_id: toText(o.outlet_id ?? o.outletId),
+    outlet_name: toText(o.outlet_name ?? o.outletName),
+    is_available: bool(o.is_available ?? o.available ?? o.isAvailable, true),
+  } as BeverageMenuItemCategory;
+};
+
+const normalizeBarRecipeRow = (r: any, i: number): BarRecipe => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `brecipe-${i}`,
+    recipe_code: toText(o.recipe_code ?? o.code),
+    name: toText(o.name ?? o.recipe_name ?? o.title),
+    category: pickEnum(o.category, RECIPE_CATEGORIES, 'other'),
+    recipe_type: pickEnum(o.recipe_type ?? o.type, RECIPE_TYPES, 'drink_item'),
+    yield_qty: num(o.yield_qty ?? o.yieldQty, 1),
+    yield_unit: toText(o.yield_unit ?? o.unit) || 'ml',
+    portion_size: nullableNum(o.portion_size ?? o.portionSize),
+    portion_unit: nullableText(o.portion_unit ?? o.portionUnit),
+    abv: nullableNum(o.abv),
+    serving_glass: nullableText(o.serving_glass ?? o.glass),
+    total_cost: num(o.total_cost ?? o.totalCost, 0),
+    cost_per_portion: num(o.cost_per_portion ?? o.costPerPortion, 0),
+    selling_price: nullableNum(o.selling_price ?? o.sellingPrice ?? o.price),
+    pour_cost_percent: num(o.pour_cost_percent ?? o.pourCostPercent, 0),
+    status: pickEnum(o.status, RECIPE_STATUSES, 'draft'),
+    notes: nullableText(o.notes),
+  } as BarRecipe;
+};
+
 export default function BeverageManagement() {
   const { formatAmount, addNotification } = useERP();
   const [subTab, setSubTab] = useState<SubTab>('wine-list');
@@ -114,10 +234,17 @@ export default function BeverageManagement() {
         fetch('/api/fb/beverage-menu-item-categories'),
         fetch('/api/fb/bar-recipes'),
       ]);
-      if (winesRes.ok && winesRes.headers.get('content-type')?.includes('json')) setWines(await winesRes.json());
-      if (categoriesRes.ok && categoriesRes.headers.get('content-type')?.includes('json')) setCategories(await categoriesRes.json());
-      if (menuCatsRes.ok && menuCatsRes.headers.get('content-type')?.includes('json')) setMenuCategories(await menuCatsRes.json());
-      if (barRecipesRes.ok && barRecipesRes.headers.get('content-type')?.includes('json')) setBarRecipes(await barRecipesRes.json());
+      const readJson = async (res: Response) => {
+        if (!res.ok || !res.headers.get('content-type')?.includes('json')) return [];
+        return asArray(await res.json());
+      };
+      const [winesData, categoriesData, menuCatsData, barRecipesData] = await Promise.all([
+        readJson(winesRes), readJson(categoriesRes), readJson(menuCatsRes), readJson(barRecipesRes),
+      ]);
+      setWines(winesData.map(normalizeWine));
+      setCategories(categoriesData.map(normalizeBeverageCategory));
+      setMenuCategories(menuCatsData.map(normalizeMenuItemCategory));
+      setBarRecipes(barRecipesData.map(normalizeBarRecipeRow));
     } catch (err) {
       console.error('Failed to fetch beverage data:', err);
       addNotification('Failed to load beverage data', 'warning', 'F&B');
