@@ -64,6 +64,78 @@ interface LTVTrend {
   actualLTV: number;
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'guests', 'segments', 'trends']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const LTV_SEGMENTS = ['high', 'medium', 'low'] as const;
+const LOYALTY_TIERS = ['platinum', 'gold', 'silver', 'bronze', 'none'] as const;
+
+const normalizeGuestLTV = (g: any, i: number): GuestLTVData => {
+  const o = asObject(g);
+  const segment = toText(o.ltvSegment ?? o.ltv_segment ?? o.segment).toLowerCase();
+  const tier = toText(o.loyaltyTier ?? o.loyalty_tier ?? o.tier).toLowerCase();
+  return {
+    ...o,
+    guestId: toText(o.guestId ?? o.guest_id ?? o.id) || `guest-${i}`,
+    name: toText(o.name ?? o.guest_name),
+    email: toText(o.email),
+    totalRevenue: num(o.totalRevenue ?? o.total_revenue),
+    totalStays: num(o.totalStays ?? o.total_stays),
+    avgStayValue: num(o.avgStayValue ?? o.avg_stay_value),
+    predictedLTV: num(o.predictedLTV ?? o.predicted_ltv ?? o.ltv),
+    ltvSegment: (LTV_SEGMENTS as readonly string[]).includes(segment) ? segment as GuestLTVData['ltvSegment'] : 'medium',
+    lastStay: toText(o.lastStay ?? o.last_stay),
+    nextPredictedStay: toText(o.nextPredictedStay ?? o.next_predicted_stay),
+    retentionScore: num(o.retentionScore ?? o.retention_score),
+    satisfactionScore: num(o.satisfactionScore ?? o.satisfaction_score),
+    bookingFrequency: num(o.bookingFrequency ?? o.booking_frequency),
+    avgNightsPerStay: num(o.avgNightsPerStay ?? o.avg_nights_per_stay),
+    preferredRoomType: toText(o.preferredRoomType ?? o.preferred_room_type),
+    preferredChannel: toText(o.preferredChannel ?? o.preferred_channel),
+    loyaltyTier: (LOYALTY_TIERS as readonly string[]).includes(tier) ? tier as GuestLTVData['loyaltyTier'] : 'none',
+  } as GuestLTVData;
+};
+
+const normalizeLTVSegment = (s: any): LTVSegment => {
+  const o = asObject(s);
+  return {
+    segment: toText(o.segment ?? o.name),
+    count: num(o.count),
+    avgLTV: num(o.avgLTV ?? o.avg_ltv),
+    totalRevenue: num(o.totalRevenue ?? o.total_revenue),
+    retentionRate: num(o.retentionRate ?? o.retention_rate),
+    color: toText(o.color),
+  };
+};
+
+const normalizeLTVTrend = (t: any): LTVTrend => {
+  const o = asObject(t);
+  return {
+    period: toText(o.period ?? o.month ?? o.label),
+    newGuests: num(o.newGuests ?? o.new_guests),
+    avgInitialLTV: num(o.avgInitialLTV ?? o.avg_initial_ltv),
+    predicted3YearLTV: num(o.predicted3YearLTV ?? o.predicted_3year_ltv ?? o.predicted_ltv),
+    actualLTV: num(o.actualLTV ?? o.actual_ltv),
+  };
+};
+
 const GuestLifetimeValue = () => {
   const [loading, setLoading] = useState(true);
   const [guests, setGuests] = useState<GuestLTVData[]>([]);
@@ -82,9 +154,18 @@ const GuestLifetimeValue = () => {
         fetch('/api/front-office/guest-ltv/trends')
       ]);
 
-      if (guestsRes.ok) setGuests(await guestsRes.json());
-      if (segmentsRes.ok) setSegments(await segmentsRes.json());
-      if (trendsRes.ok) setTrends(await trendsRes.json());
+      if (guestsRes.ok) {
+        const payload = await guestsRes.json();
+        setGuests(asArray(payload).map(normalizeGuestLTV));
+      }
+      if (segmentsRes.ok) {
+        const payload = await segmentsRes.json();
+        setSegments(asArray(payload).map(normalizeLTVSegment));
+      }
+      if (trendsRes.ok) {
+        const payload = await trendsRes.json();
+        setTrends(asArray(payload).map(normalizeLTVTrend));
+      }
     } catch (error) {
       console.error('Failed to fetch LTV data:', error);
     } finally {

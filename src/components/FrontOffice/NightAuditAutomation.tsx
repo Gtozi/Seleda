@@ -77,6 +77,110 @@ interface FinancialDiscrepancy {
   status: 'unresolved' | 'resolved';
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'audits', 'history', 'rooms', 'financial', 'tasks']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const formatTimeSafe = (v: any): string => {
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? '' : d.toLocaleTimeString();
+};
+
+const AUDIT_STATUSES = ['in_progress', 'completed', 'failed'] as const;
+const TASK_STATUSES = ['pending', 'running', 'completed', 'failed'] as const;
+const FIN_TYPES = ['room_charge', 'payment', 'adjustment'] as const;
+const FIN_STATUSES = ['unresolved', 'resolved'] as const;
+
+const normalizeAuditTask = (t: any, i: number): AuditTask => {
+  const o = asObject(t);
+  const status = toText(o.status).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `task-${i}`,
+    name: toText(o.name ?? o.task_name ?? o.label),
+    description: toText(o.description),
+    status: (TASK_STATUSES as readonly string[]).includes(status) ? status as AuditTask['status'] : 'pending',
+    startTime: o.startTime ?? o.start_time ? new Date(o.startTime ?? o.start_time) : undefined,
+    endTime: o.endTime ?? o.end_time ? new Date(o.endTime ?? o.end_time) : undefined,
+    duration: num(o.duration) || undefined,
+    result: toText(o.result) || undefined,
+    error: toText(o.error) || undefined,
+  } as AuditTask;
+};
+
+const normalizeAuditSummary = (s: any) => {
+  const o = asObject(s);
+  return {
+    totalTasks: num(o.totalTasks ?? o.total_tasks),
+    completedTasks: num(o.completedTasks ?? o.completed_tasks),
+    failedTasks: num(o.failedTasks ?? o.failed_tasks),
+    totalRevenue: num(o.totalRevenue ?? o.total_revenue),
+    roomsOccupied: num(o.roomsOccupied ?? o.rooms_occupied),
+    roomsAvailable: num(o.roomsAvailable ?? o.rooms_available),
+    checkIns: num(o.checkIns ?? o.check_ins),
+    checkOuts: num(o.checkOuts ?? o.check_outs),
+    noShows: num(o.noShows ?? o.no_shows),
+    housekeepingIssues: num(o.housekeepingIssues ?? o.housekeeping_issues),
+  };
+};
+
+const normalizeAuditReport = (a: any, i: number): AuditReport => {
+  const o = asObject(a);
+  const status = toText(o.status).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `audit-${i}`,
+    date: toText(o.date ?? o.audit_date),
+    status: (AUDIT_STATUSES as readonly string[]).includes(status) ? status as AuditReport['status'] : 'failed',
+    tasks: asArray(o.tasks).map(normalizeAuditTask),
+    summary: normalizeAuditSummary(o.summary),
+    startedAt: new Date(o.startedAt ?? o.started_at ?? o.date),
+    completedAt: o.completedAt ?? o.completed_at ? new Date(o.completedAt ?? o.completed_at) : undefined,
+    startedBy: toText(o.startedBy ?? o.started_by),
+  } as AuditReport;
+};
+
+const normalizeRoomDiscrepancy = (d: any, i: number): RoomDiscrepancy => {
+  const o = asObject(d);
+  return {
+    roomId: toText(o.roomId ?? o.room_id ?? o.id) || `room-${i}`,
+    roomNumber: toText(o.roomNumber ?? o.room_number),
+    expectedStatus: toText(o.expectedStatus ?? o.expected_status),
+    actualStatus: toText(o.actualStatus ?? o.actual_status),
+    discrepancy: toText(o.discrepancy ?? o.description),
+    resolved: !!(o.resolved),
+  } as RoomDiscrepancy;
+};
+
+const normalizeFinDiscrepancy = (d: any, i: number): FinancialDiscrepancy => {
+  const o = asObject(d);
+  const type = toText(o.type).toLowerCase();
+  const status = toText(o.status).toLowerCase();
+  return {
+    id: toText(o.id) || `findisc-${i}`,
+    type: (FIN_TYPES as readonly string[]).includes(type) ? type as FinancialDiscrepancy['type'] : 'adjustment',
+    amount: num(o.amount),
+    description: toText(o.description),
+    status: (FIN_STATUSES as readonly string[]).includes(status) ? status as FinancialDiscrepancy['status'] : 'unresolved',
+  } as FinancialDiscrepancy;
+};
+
 const NightAuditAutomation = () => {
   const [currentAudit, setCurrentAudit] = useState<AuditReport | null>(null);
   const [auditHistory, setAuditHistory] = useState<AuditReport[]>([]);
@@ -92,7 +196,7 @@ const NightAuditAutomation = () => {
       const res = await fetch('/api/front-office/night-audit/current');
       if (res.ok) {
         const data = await res.json();
-        setCurrentAudit(data);
+        setCurrentAudit(data && typeof data === 'object' && !Array.isArray(data) ? normalizeAuditReport(data, 0) : null);
       }
     } catch (error) {
       console.error('Failed to fetch current audit:', error);
@@ -104,7 +208,7 @@ const NightAuditAutomation = () => {
       const res = await fetch('/api/front-office/night-audit/history');
       if (res.ok) {
         const data = await res.json();
-        setAuditHistory(data);
+        setAuditHistory(asArray(data).map(normalizeAuditReport));
       }
     } catch (error) {
       console.error('Failed to fetch audit history:', error);
@@ -115,9 +219,9 @@ const NightAuditAutomation = () => {
     try {
       const res = await fetch('/api/front-office/night-audit/discrepancies');
       if (res.ok) {
-        const data = await res.json();
-        setRoomDiscrepancies(data.rooms || []);
-        setFinancialDiscrepancies(data.financial || []);
+        const data = asObject(await res.json());
+        setRoomDiscrepancies(asArray(data.rooms).map(normalizeRoomDiscrepancy));
+        setFinancialDiscrepancies(asArray(data.financial).map(normalizeFinDiscrepancy));
       }
     } catch (error) {
       console.error('Failed to fetch discrepancies:', error);
@@ -285,7 +389,7 @@ const NightAuditAutomation = () => {
             </div>
             <div>
               <p className="text-xs text-slate-500 font-medium">Occupancy</p>
-              <p className="text-2xl font-bold text-slate-900">{stats.todayOccupied}</p>
+              <p className="text-2xl font-bold text-slate-900">{stats.todayOccupancy}</p>
             </div>
           </div>
         </div>
@@ -397,13 +501,13 @@ const NightAuditAutomation = () => {
                 <div className="w-full bg-slate-200 rounded-full h-2">
                   <div
                     className="bg-blue-600 h-2 rounded-full transition-all"
-                    style={{ width: `${(currentAudit.summary.completedTasks / currentAudit.summary.totalTasks) * 100}%` }}
+                    style={{ width: `${currentAudit.summary.totalTasks > 0 ? (currentAudit.summary.completedTasks / currentAudit.summary.totalTasks) * 100 : 0}%` }}
                   />
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-sm text-slate-600">Started</span>
                   <span className="text-sm text-slate-900">
-                    {new Date(currentAudit.startedAt).toLocaleTimeString()}
+                    {formatTimeSafe(currentAudit.startedAt)}
                   </span>
                 </div>
               </div>

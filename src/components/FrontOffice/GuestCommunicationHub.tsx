@@ -64,6 +64,29 @@ interface Conversation {
   priority: 'low' | 'normal' | 'high' | 'urgent';
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'communications', 'messages']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const formatTimeSafe = (v: any): string => {
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+};
+
+const COMM_CHANNELS = ['email', 'sms', 'whatsapp', 'in_app'] as const;
+const MSG_PRIORITIES = ['low', 'normal', 'high', 'urgent'] as const;
+
 const GuestCommunicationHub = () => {
   const [selectedConversation, setSelectedConversation] = useState<Conversation | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -82,19 +105,24 @@ const GuestCommunicationHub = () => {
         .order('created_at', { ascending: true })
         .limit(300);
 
-      const rows = comms || [];
-      const mappedMsgs: GuestMessage[] = rows.map((r: any) => ({
-        id: r.id,
-        guestId: r.guest_id || r.reservation_id || r.from_name || 'guest',
-        guestName: r.from_type === 'guest' ? (r.from_name || 'Guest') : (r.to_name || 'Guest'),
-        roomNumber: r.room_number || undefined,
-        channel: (['whatsapp', 'sms', 'email', 'in_app'].includes(r.channel) ? r.channel : 'in_app') as any,
-        message: r.content || r.subject || '',
+      const rows = asArray(comms);
+      const mappedMsgs: GuestMessage[] = rows.map((rRaw: any, idx: number) => {
+        const r = asObject(rRaw);
+        const channelRaw = toText(r.channel).toLowerCase();
+        const priorityRaw = toText(r.priority).toLowerCase();
+        return {
+        id: toText(r.id) || `msg-${idx}`,
+        guestId: toText(r.guest_id ?? r.reservation_id ?? r.from_name) || 'guest',
+        guestName: r.from_type === 'guest' ? (toText(r.from_name) || 'Guest') : (toText(r.to_name) || 'Guest'),
+        roomNumber: toText(r.room_number) || undefined,
+        channel: (COMM_CHANNELS as readonly string[]).includes(channelRaw) ? channelRaw as GuestMessage['channel'] : 'in_app',
+        message: toText(r.content ?? r.subject ?? r.message),
         direction: r.from_type === 'staff' ? 'outbound' : 'inbound',
         status: (r.status === 'unread' ? 'delivered' : 'read') as any,
-        timestamp: r.sent_at || r.created_at || new Date().toISOString(),
-        priority: (['low', 'normal', 'high', 'urgent'].includes(r.priority) ? r.priority : 'normal') as any,
-      }));
+        timestamp: toText(r.sent_at ?? r.created_at) || new Date().toISOString(),
+        priority: (MSG_PRIORITIES as readonly string[]).includes(priorityRaw) ? priorityRaw as GuestMessage['priority'] : 'normal',
+        } as GuestMessage;
+      });
       setMessages(mappedMsgs);
 
       const convMap = new Map<string, Conversation>();
@@ -259,7 +287,7 @@ const GuestCommunicationHub = () => {
                   <div className="flex items-center justify-between mb-1">
                     <p className="font-medium text-slate-900 dark:text-white truncate">{conversation.guestName}</p>
                     <span className="text-xs text-slate-500 dark:text-slate-400">
-                      {new Date(conversation.lastMessageTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      {formatTimeSafe(conversation.lastMessageTime)}
                     </span>
                   </div>
                   {conversation.roomNumber && (
@@ -351,7 +379,7 @@ const GuestCommunicationHub = () => {
                       <p className="text-sm">{message.message}</p>
                     </div>
                     <div className={`flex items-center gap-1 mt-1 text-xs text-slate-500 dark:text-slate-400 ${message.direction === 'outbound' ? 'justify-end' : 'justify-start'}`}>
-                      {new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      {formatTimeSafe(message.timestamp)}
                       {message.direction === 'outbound' && getStatusIcon(message.status)}
                     </div>
                   </div>

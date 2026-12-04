@@ -26,7 +26,8 @@ import {
   Star,
   Zap,
   Activity,
-  Award
+  Award,
+  Plus
 } from 'lucide-react';
 
 interface Segment {
@@ -63,6 +64,73 @@ interface SegmentComparison {
   airline: number;
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'segments', 'patterns', 'comparisons']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const SEASONAL_TRENDS = ['increasing', 'stable', 'decreasing'] as const;
+
+const normalizeSegment = (s: any, i: number): Segment => {
+  const o = asObject(s);
+  const trend = toText(o.seasonalTrend ?? o.seasonal_trend ?? o.trend).toLowerCase();
+  return {
+    ...o,
+    segmentId: toText(o.segmentId ?? o.segment_id ?? o.id) || `segment-${i}`,
+    name: toText(o.name ?? o.segment),
+    description: toText(o.description),
+    guestCount: num(o.guestCount ?? o.guest_count),
+    revenue: num(o.revenue),
+    marketShare: num(o.marketShare ?? o.market_share),
+    avgBookingValue: num(o.avgBookingValue ?? o.avg_booking_value),
+    avgLengthOfStay: num(o.avgLengthOfStay ?? o.avg_length_of_stay),
+    seasonalTrend: (SEASONAL_TRENDS as readonly string[]).includes(trend) ? trend as Segment['seasonalTrend'] : 'stable',
+    growthRate: num(o.growthRate ?? o.growth_rate),
+    primaryChannel: toText(o.primaryChannel ?? o.primary_channel),
+    satisfaction: num(o.satisfaction),
+    loyaltyRate: num(o.loyaltyRate ?? o.loyalty_rate),
+  } as Segment;
+};
+
+const normalizePattern = (p: any): BookingPattern => {
+  const o = asObject(p);
+  return {
+    segment: toText(o.segment ?? o.name),
+    period: toText(o.period ?? o.label ?? o.month),
+    bookings: num(o.bookings),
+    revenue: num(o.revenue),
+    adr: num(o.adr),
+    occupancy: num(o.occupancy),
+  };
+};
+
+const normalizeComparison = (c: any): SegmentComparison => {
+  const o = asObject(c);
+  return {
+    metric: toText(o.metric ?? o.name),
+    corporate: num(o.corporate),
+    leisure: num(o.leisure),
+    group: num(o.group),
+    transient: num(o.transient),
+    airline: num(o.airline),
+  };
+};
+
 const MarketSegmentation = () => {
   const [loading, setLoading] = useState(true);
   const [segments, setSegments] = useState<Segment[]>([]);
@@ -80,9 +148,18 @@ const MarketSegmentation = () => {
         fetch(`/api/front-office/segmentation/comparisons`)
       ]);
 
-      if (segmentsRes.ok) setSegments(await segmentsRes.json());
-      if (patternsRes.ok) setPatterns(await patternsRes.json());
-      if (comparisonsRes.ok) setComparisons(await comparisonsRes.json());
+      if (segmentsRes.ok) {
+        const payload = await segmentsRes.json();
+        setSegments(asArray(payload).map(normalizeSegment));
+      }
+      if (patternsRes.ok) {
+        const payload = await patternsRes.json();
+        setPatterns(asArray(payload).map(normalizePattern));
+      }
+      if (comparisonsRes.ok) {
+        const payload = await comparisonsRes.json();
+        setComparisons(asArray(payload).map(normalizeComparison));
+      }
     } catch (error) {
       console.error('Failed to fetch segmentation data:', error);
     } finally {

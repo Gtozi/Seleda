@@ -55,6 +55,10 @@ interface CalendarMonthViewProps {
   onReservationClick: (reservation: CalendarReservation) => void;
 }
 
+const asArray = <T = any>(v: any): T[] => (Array.isArray(v) ? v : []);
+
+const asText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
 type ViewMode = 'day' | 'week' | 'month';
 
 interface MergedBlock {
@@ -126,6 +130,10 @@ export default function CalendarMonthView({
   const [viewMode, setViewMode] = useState<ViewMode>('week');
   const [filterStatuses, setFilterStatuses] = useState<string[]>([...allStatuses]);
 
+  // Defensive: props may arrive as null/non-array from API-fed parents
+  const roomList = asArray<CalendarRoom>(rooms);
+  const resList = asArray<CalendarReservation>(reservations);
+
   const selectedStatuses = useMemo(() => new Set(filterStatuses), [filterStatuses]);
 
   // Build the date range (columns) based on view mode, anchored to calendarMonth
@@ -180,10 +188,10 @@ export default function CalendarMonthView({
   // A group booking may span multiple physical rooms; each assigned room
   // row should display the reservation block. Returns unique room numbers.
   const effectiveRoomNumbers = (res: CalendarReservation): string[] => {
-    if (res.rooms && res.rooms.length > 0) {
+    if (Array.isArray(res?.rooms) && res.rooms.length > 0) {
       const numbers = res.rooms
-        .map((r) => r.roomNumber)
-        .filter((n): n is string => !!n && n.trim() !== '');
+        .map((r: any) => asText(r?.roomNumber).trim())
+        .filter((n) => n !== '');
       return Array.from(new Set(numbers));
     }
     return [];
@@ -192,15 +200,16 @@ export default function CalendarMonthView({
   // Build merged blocks per room row
   const blocksByRoom = useMemo(() => {
     const map = new Map<string, MergedBlock[]>();
-    if (rooms.length === 0) return map;
+    if (roomList.length === 0) return map;
 
-    for (const room of rooms) {
-      map.set(room.number, []);
+    for (const room of roomList) {
+      const rn = asText(room?.number);
+      if (rn) map.set(rn, []);
     }
 
-    for (const res of reservations) {
-      if (!res.checkIn || !res.checkOut) continue;
-      const statusKey = (res.status || '').toLowerCase();
+    for (const res of resList) {
+      if (!res || !res.checkIn || !res.checkOut) continue;
+      const statusKey = asText(res.status).toLowerCase();
       const statusMatch =
         selectedStatuses.has(res.status) || selectedStatuses.has(statusKey);
       if (!statusMatch) {
@@ -209,8 +218,9 @@ export default function CalendarMonthView({
 
       let checkIn: Date, checkOut: Date;
       try {
-        checkIn = parseISO(res.checkIn);
-        checkOut = parseISO(res.checkOut);
+        checkIn = parseISO(asText(res.checkIn));
+        checkOut = parseISO(asText(res.checkOut));
+        if (isNaN(checkIn.getTime()) || isNaN(checkOut.getTime())) continue;
       } catch {
         continue;
       }
@@ -249,7 +259,7 @@ export default function CalendarMonthView({
     // Sort each room's blocks by start index
     map.forEach((blocks) => blocks.sort((a, b) => a.startIndex - b.startIndex));
     return map;
-  }, [rooms, reservations, dateRange, selectedStatuses]);
+  }, [roomList, resList, dateRange, selectedStatuses]);
 
   const today = new Date();
   const colCount = dateRange.length;
@@ -257,8 +267,10 @@ export default function CalendarMonthView({
   const gridTemplate = `minmax(120px, 1.2fr) repeat(${colCount}, minmax(44px, 1fr))`;
 
   const getBlockClasses = (status: string): string => {
-    const bg = blockBg[status] || blockBg[status.toLowerCase()] || 'bg-slate-500';
-    const txt = blockText[status] || blockText[status.toLowerCase()] || 'text-white';
+    const s = asText(status);
+    const key = s.toLowerCase();
+    const bg = blockBg[s] || blockBg[key] || 'bg-slate-500';
+    const txt = blockText[s] || blockText[key] || 'text-white';
     return `${bg} ${txt}`;
   };
 
@@ -289,7 +301,7 @@ export default function CalendarMonthView({
           <div>
             <h2 className="text-2xl font-bold text-gray-900 dark:text-white">{rangeLabel}</h2>
             <p className="text-sm text-gray-500 dark:text-gray-400">
-              {rooms.length} rooms • {occupiedRoomCount} occupied in range
+              {roomList.length} rooms • {occupiedRoomCount} occupied in range
             </p>
           </div>
         </div>
@@ -368,7 +380,7 @@ export default function CalendarMonthView({
       </div>
 
       {/* Matrix */}
-      {rooms.length === 0 ? (
+      {roomList.length === 0 ? (
         <div className="text-center py-12 text-gray-500 dark:text-gray-400">
           <CalendarIcon className="w-12 h-12 mx-auto mb-3 text-gray-300 dark:text-gray-600" />
           <p>No rooms found. Add rooms to display the calendar matrix.</p>
@@ -421,8 +433,9 @@ export default function CalendarMonthView({
 
             {/* Room rows */}
             <div className="max-h-[600px] overflow-y-auto">
-              {rooms.map((room) => {
-                const blocks = blocksByRoom.get(room.number) || [];
+              {roomList.map((room, roomIdx) => {
+                const roomNumber = asText(room?.number);
+                const blocks = blocksByRoom.get(roomNumber) || [];
                 // Build a per-index lookup so we can walk columns in order
                 const blockAtStart = new Map<number, MergedBlock>();
                 const coveredBy = new Map<number, MergedBlock>();
@@ -435,17 +448,17 @@ export default function CalendarMonthView({
 
                 return (
                   <div
-                    key={room.number}
+                    key={roomNumber || `room-${roomIdx}`}
                     className="grid border-b border-gray-100 dark:border-slate-700 last:border-b-0 hover:bg-gray-50 dark:hover:bg-slate-700/30"
                     style={{ gridTemplateColumns: gridTemplate }}
                   >
                     {/* Room label */}
                     <div className="px-3 py-2 border-r border-gray-200 dark:border-slate-700 flex flex-col justify-center min-w-0">
                       <div className="text-sm font-bold text-gray-900 dark:text-white truncate">
-                        {room.number}
+                        {roomNumber || '—'}
                       </div>
                       <div className="text-[10px] text-gray-500 dark:text-gray-400 truncate">
-                        {room.type}
+                        {asText(room?.type) || '—'}
                       </div>
                     </div>
 
@@ -470,12 +483,12 @@ export default function CalendarMonthView({
                           >
                             <button
                               onClick={() => onReservationClick(block.reservation)}
-                              title={`${block.reservation.guestName} • ${block.reservation.status} • ${block.reservation.checkIn} → ${block.reservation.checkOut}`}
+                              title={`${asText(block.reservation?.guestName)} • ${asText(block.reservation?.status)} • ${asText(block.reservation?.checkIn)} → ${asText(block.reservation?.checkOut)}`}
                               className={`w-full h-full flex items-center px-2 text-[11px] font-semibold leading-tight rounded-md shadow-sm hover:opacity-90 transition-opacity truncate ${getBlockClasses(
                                 block.reservation.status
                               )}`}
                             >
-                              <span className="truncate">{block.reservation.guestName}</span>
+                              <span className="truncate">{asText(block.reservation?.guestName) || 'Guest'}</span>
                             </button>
                           </div>
                         );
@@ -499,7 +512,7 @@ export default function CalendarMonthView({
       )}
 
       {/* Empty state for reservations */}
-      {rooms.length > 0 && reservations.length === 0 && (
+      {roomList.length > 0 && resList.length === 0 && (
         <div className="text-center py-6 text-gray-500 dark:text-gray-400 text-sm">
           No reservations to display in this range.
         </div>

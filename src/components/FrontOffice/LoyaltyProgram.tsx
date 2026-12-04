@@ -85,6 +85,116 @@ interface TierBenefit {
   bonusPointsOnSignup: number;
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'members', 'rewards', 'transactions', 'tiers', 'tierBenefits', 'benefits']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const formatDateSafe = (v: any): string => {
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? '' : d.toLocaleDateString();
+};
+
+const MEMBER_TIERS = ['bronze', 'silver', 'gold', 'platinum'] as const;
+const MEMBER_STATUSES = ['active', 'inactive', 'suspended'] as const;
+const REWARD_CATEGORIES = ['room_upgrade', 'free_night', 'dining', 'amenities', 'experience'] as const;
+const TXN_TYPES = ['earned', 'redeemed', 'expired', 'adjusted'] as const;
+
+const normalizeMember = (m: any, i: number): LoyaltyMember => {
+  const o = asObject(m);
+  const tier = toText(o.tier).toLowerCase();
+  const status = toText(o.status).toLowerCase();
+  return {
+    ...o,
+    memberId: toText(o.memberId ?? o.member_id ?? o.id) || `member-${i}`,
+    guestId: toText(o.guestId ?? o.guest_id),
+    guestName: toText(o.guestName ?? o.guest_name ?? o.name),
+    guestEmail: toText(o.guestEmail ?? o.guest_email ?? o.email),
+    tier: (MEMBER_TIERS as readonly string[]).includes(tier) ? tier as LoyaltyMember['tier'] : 'bronze',
+    points: num(o.points),
+    pointsEarned: num(o.pointsEarned ?? o.points_earned),
+    pointsRedeemed: num(o.pointsRedeemed ?? o.points_redeemed),
+    membershipDate: toText(o.membershipDate ?? o.membership_date ?? o.created_at),
+    lastActivity: toText(o.lastActivity ?? o.last_activity),
+    staysCount: num(o.staysCount ?? o.stays_count),
+    totalRevenue: num(o.totalRevenue ?? o.total_revenue),
+    status: (MEMBER_STATUSES as readonly string[]).includes(status) ? status as LoyaltyMember['status'] : 'active',
+    nextTierProgress: num(o.nextTierProgress ?? o.next_tier_progress),
+    nextTierPoints: num(o.nextTierPoints ?? o.next_tier_points),
+  } as LoyaltyMember;
+};
+
+const normalizeReward = (r: any, i: number): Reward => {
+  const o = asObject(r);
+  const category = toText(o.category).toLowerCase();
+  return {
+    ...o,
+    rewardId: toText(o.rewardId ?? o.reward_id ?? o.id) || `reward-${i}`,
+    name: toText(o.name),
+    description: toText(o.description),
+    pointsCost: num(o.pointsCost ?? o.points_cost),
+    category: (REWARD_CATEGORIES as readonly string[]).includes(category) ? category as Reward['category'] : 'amenities',
+    image: toText(o.image) || undefined,
+    available: o.available !== false,
+    redemptionCount: num(o.redemptionCount ?? o.redemption_count),
+    expiryDate: toText(o.expiryDate ?? o.expiry_date) || undefined,
+  } as Reward;
+};
+
+const normalizeTransaction = (t: any, i: number): Transaction => {
+  const o = asObject(t);
+  const type = toText(o.type).toLowerCase();
+  return {
+    ...o,
+    transactionId: toText(o.transactionId ?? o.transaction_id ?? o.id) || `txn-${i}`,
+    memberId: toText(o.memberId ?? o.member_id),
+    type: (TXN_TYPES as readonly string[]).includes(type) ? type as Transaction['type'] : 'adjusted',
+    points: num(o.points),
+    description: toText(o.description),
+    date: toText(o.date ?? o.created_at),
+    reference: toText(o.reference) || undefined,
+  } as Transaction;
+};
+
+const normalizeTierBenefit = (b: any, i: number): TierBenefit => {
+  const o = asObject(b);
+  return {
+    tier: toText(o.tier ?? o.name).toLowerCase(),
+    pointsMultiplier: num(o.pointsMultiplier ?? o.points_multiplier),
+    roomUpgradePriority: num(o.roomUpgradePriority ?? o.room_upgrade_priority),
+    lateCheckout: toText(o.lateCheckout ?? o.late_checkout),
+    welcomeAmenity: toText(o.welcomeAmenity ?? o.welcome_amenity),
+    exclusiveOffers: !!(o.exclusiveOffers ?? o.exclusive_offers),
+    freeNightsPerYear: num(o.freeNightsPerYear ?? o.free_nights_per_year),
+    bonusPointsOnSignup: num(o.bonusPointsOnSignup ?? o.bonus_points_on_signup),
+  } as TierBenefit;
+};
+
+const normalizeStats = (s: any): any => {
+  const o = asObject(s);
+  return {
+    totalMembers: num(o.totalMembers ?? o.total_members ?? o.members),
+    activeMembers: num(o.activeMembers ?? o.active_members),
+    totalPointsIssued: num(o.totalPointsIssued ?? o.total_points_issued ?? o.points_issued),
+    rewardsRedeemed: num(o.rewardsRedeemed ?? o.rewards_redeemed),
+  };
+};
+
 const LoyaltyProgram = () => {
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<'members' | 'rewards' | 'transactions' | 'settings'>('members');
@@ -107,11 +217,25 @@ const LoyaltyProgram = () => {
         fetch('/api/front-office/loyalty/tiers')
       ]);
 
-      if (membersRes.ok) setMembers(await membersRes.json());
-      if (rewardsRes.ok) setRewards(await rewardsRes.json());
-      if (transactionsRes.ok) setTransactions(await transactionsRes.json());
-      if (statsRes.ok) setStats(await statsRes.json());
-      if (tiersRes.ok) setTierBenefits(await tiersRes.json());
+      if (membersRes.ok) {
+        const payload = await membersRes.json();
+        setMembers(asArray(payload).map(normalizeMember));
+      }
+      if (rewardsRes.ok) {
+        const payload = await rewardsRes.json();
+        setRewards(asArray(payload).map(normalizeReward));
+      }
+      if (transactionsRes.ok) {
+        const payload = await transactionsRes.json();
+        setTransactions(asArray(payload).map(normalizeTransaction));
+      }
+      if (statsRes.ok) {
+        setStats(normalizeStats(await statsRes.json()));
+      }
+      if (tiersRes.ok) {
+        const payload = await tiersRes.json();
+        setTierBenefits(asArray(payload).map(normalizeTierBenefit));
+      }
     } catch (error) {
       console.error('Failed to fetch loyalty data:', error);
     } finally {
@@ -360,7 +484,7 @@ const LoyaltyProgram = () => {
                         <div>
                           <p className="font-semibold text-slate-900">{member.guestName}</p>
                           <p className="text-sm text-slate-600">{member.guestEmail}</p>
-                          <p className="text-xs text-slate-500">Since {new Date(member.membershipDate).toLocaleDateString()}</p>
+                          <p className="text-xs text-slate-500">Since {formatDateSafe(member.membershipDate)}</p>
                         </div>
                       </td>
                       <td className="px-6 py-4">
@@ -470,7 +594,7 @@ const LoyaltyProgram = () => {
               {transactions.map(transaction => (
                 <tr key={transaction.transactionId} className="hover:bg-slate-50">
                   <td className="px-6 py-4 text-sm text-slate-900">
-                    {new Date(transaction.date).toLocaleDateString()}
+                    {formatDateSafe(transaction.date)}
                   </td>
                   <td className="px-6 py-4">
                     <span className={`px-2 py-1 rounded-full text-xs font-medium ${

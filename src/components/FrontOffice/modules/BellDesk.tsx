@@ -190,12 +190,11 @@ const BellDesk = () => {
   const filteredLuggage = luggageItems.filter(item => {
     if (!searchQuery) return true;
     const q = searchQuery.toLowerCase();
-    return (
-      item.guestName.toLowerCase().includes(q) ||
-      item.roomNumber.toLowerCase().includes(q) ||
-      item.tagNumber.toLowerCase().includes(q) ||
-      item.description.toLowerCase().includes(q)
-    );
+    const g = String(item.guestName ?? '').toLowerCase();
+    const r = String(item.roomNumber ?? '').toLowerCase();
+    const t = String(item.tagNumber ?? '').toLowerCase();
+    const d = String(item.description ?? '').toLowerCase();
+    return g.includes(q) || r.includes(q) || t.includes(q) || d.includes(q);
   });
 
   const getStatusBadge = (status: LuggageStatus) => {
@@ -206,7 +205,7 @@ const BellDesk = () => {
       pending: { bg: 'bg-amber-100', text: 'text-amber-700', label: 'Pending' },
       in_transit: { bg: 'bg-indigo-100', text: 'text-indigo-700', label: 'In Transit' },
     };
-    const c = config[status];
+    const c = config[status] || { bg: 'bg-slate-100', text: 'text-slate-700', label: String(status || 'Unknown') };
     return <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${c.bg} ${c.text}`}>{c.label}</span>;
   };
 
@@ -378,7 +377,7 @@ const BellDesk = () => {
                     <div className="text-xs text-slate-500 mt-1">Expected: {item.expectedDelivery}</div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 bg-amber-100 text-amber-700 text-xs font-semibold rounded">{item.status.replace('_', ' ')}</span>
+                    <span className="px-2 py-0.5 bg-amber-100 text-amber-700 text-xs font-semibold rounded">{String(item.status ?? '').replace('_', ' ') || 'unknown'}</span>
                     <button className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg cursor-pointer" title="Mark delivered">
                       <CheckCircle2 size={16} />
                     </button>
@@ -417,7 +416,7 @@ const BellDesk = () => {
                         member.status === 'busy' ? 'bg-amber-100 text-amber-700' :
                         'bg-slate-100 text-slate-600'
                       }`}>
-                        {member.status.charAt(0).toUpperCase() + member.status.slice(1)}
+                        {(() => { const s = String(member.status ?? ''); return (s.charAt(0).toUpperCase() + s.slice(1)) || 'Unknown'; })()}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-slate-900">{member.activeTasks}</td>

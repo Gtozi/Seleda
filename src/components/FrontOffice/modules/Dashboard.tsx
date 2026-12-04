@@ -93,6 +93,40 @@ interface WeeklyTrends {
   };
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'alerts', 'kpis']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const ALERT_TYPES = ['vip', 'birthday', 'anniversary', 'long-stay', 'no-show', 'overbooking', 'high-balance', 'payment-failed', 'blacklist', 'room-assignment', 'late-checkout', 'unpaid-arrival', 'pending-request', 'dirty-rooms-blocking', 'group-arrival'] as const;
+const ALERT_PRIORITIES = ['high', 'medium', 'low'] as const;
+
+const normalizeAlert = (a: any, i: number): Alert => {
+  const o = asObject(a);
+  const type = toText(o.type).toLowerCase();
+  const priority = toText(o.priority).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `alert-${i}`,
+    type: (ALERT_TYPES as readonly string[]).includes(type) ? (type as Alert['type']) : 'pending-request',
+    message: toText(o.message),
+    guestName: toText(o.guestName ?? o.guest_name) || undefined,
+    roomNumber: toText(o.roomNumber ?? o.room_number) || undefined,
+    time: toText(o.time),
+    priority: (ALERT_PRIORITIES as readonly string[]).includes(priority) ? (priority as Alert['priority']) : 'medium',
+  } as Alert;
+};
+
 const Dashboard = ({ onTabChange }: { onTabChange?: (tab: string) => void }) => {
   const [lastUpdated, setLastUpdated] = useState(new Date());
   const [alertsCollapsed, setAlertsCollapsed] = useState(false);
@@ -142,7 +176,7 @@ const Dashboard = ({ onTabChange }: { onTabChange?: (tab: string) => void }) => 
         if (contentType && contentType.includes('application/json')) {
           const kpisData = await kpisRes.json();
           // Use API data if available, otherwise keep default zero values
-          if (kpisData.kpis && kpisData.kpis.length > 0) {
+          if (Array.isArray(kpisData.kpis) && kpisData.kpis.length > 0) {
             const merged = defaultKpis.map((defaultKpi) => {
               const apiKpi = kpisData.kpis.find((k: any) => k.title === defaultKpi.title);
               return apiKpi
@@ -167,7 +201,7 @@ const Dashboard = ({ onTabChange }: { onTabChange?: (tab: string) => void }) => 
         const contentType = alertsRes.headers.get('content-type');
         if (contentType && contentType.includes('application/json')) {
           const alertsData = await alertsRes.json();
-          setAlerts(alertsData.alerts || []);
+          setAlerts(asArray(alertsData.alerts ?? alertsData).filter((a) => a && typeof a === 'object').map(normalizeAlert));
         } else {
           console.error('Alerts endpoint returned non-JSON response');
         }

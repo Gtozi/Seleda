@@ -69,6 +69,116 @@ interface Conversation {
   channels: ('email' | 'sms' | 'whatsapp' | 'app' | 'web')[];
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'conversations', 'messages']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const formatTimeSafe = (v: any): string => {
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+};
+
+const formatDateSafe = (v: any): string => {
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? '' : d.toLocaleDateString();
+};
+
+const safeDate = (v: any): Date | undefined => {
+  if (v == null || v === '') return undefined;
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? undefined : d;
+};
+
+const MSG_CHANNELS = ['email', 'sms', 'whatsapp', 'app', 'web'] as const;
+const MSG_STATUSES = ['active', 'archived', 'closed'] as const;
+const MSG_PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const;
+const MSG_SENDERS = ['guest', 'staff', 'system'] as const;
+const MSG_STATES = ['sent', 'delivered', 'read', 'failed'] as const;
+
+const normalizeChannelList = (v: any): Conversation['channels'] => {
+  const arr = asArray(v);
+  const out: Conversation['channels'] = [];
+  for (const c of arr) {
+    const t = toText(c).toLowerCase();
+    if ((MSG_CHANNELS as readonly string[]).includes(t) && !out.includes(t as any)) {
+      out.push(t as Conversation['channels'][number]);
+    }
+  }
+  return out;
+};
+
+const normalizeConversation = (c: any, i: number): Conversation => {
+  const o = asObject(c);
+  const status = toText(o.status).toLowerCase();
+  const priority = toText(o.priority).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `conv-${i}`,
+    guestId: toText(o.guestId ?? o.guest_id),
+    guestName: toText(o.guestName ?? o.guest_name ?? o.name),
+    guestEmail: toText(o.guestEmail ?? o.guest_email ?? o.email),
+    guestPhone: toText(o.guestPhone ?? o.guest_phone ?? o.phone),
+    reservationId: toText(o.reservationId ?? o.reservation_id) || undefined,
+    roomNumber: toText(o.roomNumber ?? o.room_number) || undefined,
+    checkInDate: safeDate(o.checkInDate ?? o.check_in_date),
+    checkOutDate: safeDate(o.checkOutDate ?? o.check_out_date),
+    status: (MSG_STATUSES as readonly string[]).includes(status) ? status as Conversation['status'] : 'active',
+    priority: (MSG_PRIORITIES as readonly string[]).includes(priority) ? priority as Conversation['priority'] : 'medium',
+    lastMessageAt: safeDate(o.lastMessageAt ?? o.last_message_at ?? o.updated_at) || new Date(0),
+    unreadCount: num(o.unreadCount ?? o.unread_count),
+    assignedTo: toText(o.assignedTo ?? o.assigned_to) || undefined,
+    tags: asArray(o.tags).map(toText).filter(Boolean),
+    channels: normalizeChannelList(o.channels),
+  } as Conversation;
+};
+
+const normalizeAttachment = (a: any, i: number): MessageAttachment => {
+  const o = asObject(a);
+  return {
+    id: toText(o.id) || `att-${i}`,
+    name: toText(o.name ?? o.filename),
+    type: toText(o.type ?? o.mime_type),
+    url: toText(o.url),
+    size: num(o.size),
+  };
+};
+
+const normalizeMessage = (m: any, i: number): Message => {
+  const o = asObject(m);
+  const from = toText(o.from ?? o.sender_type ?? o.direction).toLowerCase();
+  const channel = toText(o.channel).toLowerCase();
+  const status = toText(o.status).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `msg-${i}`,
+    conversationId: toText(o.conversationId ?? o.conversation_id),
+    from: (MSG_SENDERS as readonly string[]).includes(from) ? from as Message['from'] : 'staff',
+    senderName: toText(o.senderName ?? o.sender_name ?? o.from_name),
+    senderId: toText(o.senderId ?? o.sender_id),
+    content: toText(o.content ?? o.message ?? o.body),
+    channel: (MSG_CHANNELS as readonly string[]).includes(channel) ? channel as Message['channel'] : 'app',
+    status: (MSG_STATES as readonly string[]).includes(status) ? status as Message['status'] : 'sent',
+    timestamp: safeDate(o.timestamp ?? o.created_at ?? o.sent_at) || new Date(0),
+    attachments: o.attachments ? asArray(o.attachments).map(normalizeAttachment) : undefined,
+  } as Message;
+};
+
 const OmnichannelMessaging = () => {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedConversation, setSelectedConversation] = useState<Conversation | null>(null);
@@ -85,7 +195,7 @@ const OmnichannelMessaging = () => {
       const res = await fetch('/api/front-office/conversations');
       if (res.ok) {
         const data = await res.json();
-        setConversations(data);
+        setConversations(asArray(data).map(normalizeConversation));
       }
     } catch (error) {
       console.error('Failed to fetch conversations:', error);
@@ -97,7 +207,7 @@ const OmnichannelMessaging = () => {
       const res = await fetch(`/api/front-office/conversations/${conversationId}/messages`);
       if (res.ok) {
         const data = await res.json();
-        setMessages(data);
+        setMessages(asArray(data).map(normalizeMessage));
       }
     } catch (error) {
       console.error('Failed to fetch messages:', error);
@@ -137,7 +247,7 @@ const OmnichannelMessaging = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           content: messageText,
-          channel: selectedConversation.channels[0]
+          channel: selectedConversation.channels[0] || 'app'
         })
       });
 
@@ -302,7 +412,7 @@ const OmnichannelMessaging = () => {
                     </div>
                   </div>
                   <span className="text-xs text-slate-500">
-                    {new Date(conv.lastMessageAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    {formatTimeSafe(conv.lastMessageAt)}
                   </span>
                 </div>
 
@@ -370,12 +480,12 @@ const OmnichannelMessaging = () => {
                 <div className="mt-4 flex items-center gap-4 text-sm text-slate-600">
                   <div className="flex items-center gap-1">
                     <Calendar className="w-4 h-4" />
-                    <span>{selectedConversation.checkInDate ? new Date(selectedConversation.checkInDate).toLocaleDateString() : 'N/A'}</span>
+                    <span>{selectedConversation.checkInDate ? formatDateSafe(selectedConversation.checkInDate) : 'N/A'}</span>
                   </div>
                   <span>→</span>
                   <div className="flex items-center gap-1">
                     <Calendar className="w-4 h-4" />
-                    <span>{selectedConversation.checkOutDate ? new Date(selectedConversation.checkOutDate).toLocaleDateString() : 'N/A'}</span>
+                    <span>{selectedConversation.checkOutDate ? formatDateSafe(selectedConversation.checkOutDate) : 'N/A'}</span>
                   </div>
                 </div>
               )}
@@ -394,7 +504,7 @@ const OmnichannelMessaging = () => {
                         {message.senderName}
                       </span>
                       <span className={`text-xs ${message.from === 'guest' ? 'text-slate-500' : 'text-blue-200'}`}>
-                        {new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        {formatTimeSafe(message.timestamp)}
                       </span>
                       {message.from === 'staff' && getStatusIcon(message.status)}
                     </div>

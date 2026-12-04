@@ -28,7 +28,8 @@ import {
   CheckCircle2,
   XCircle,
   Clock,
-  LineChart
+  LineChart,
+  Plus
 } from 'lucide-react';
 
 interface ChannelPerformance {
@@ -67,6 +68,77 @@ interface ChannelComparison {
   travel_agent: number;
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'channels', 'performance', 'attribution', 'comparisons']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const CHANNEL_TYPES = ['ota', 'direct', 'corporate', 'travel_agent', 'wholesale'] as const;
+const CHANNEL_STATUSES = ['active', 'inactive', 'under_review'] as const;
+
+const normalizeChannel = (c: any, i: number): ChannelPerformance => {
+  const o = asObject(c);
+  const type = toText(o.channelType ?? o.channel_type ?? o.type).toLowerCase();
+  const status = toText(o.status).toLowerCase();
+  return {
+    ...o,
+    channelId: toText(o.channelId ?? o.channel_id ?? o.id) || `channel-${i}`,
+    channelName: toText(o.channelName ?? o.channel_name ?? o.name),
+    channelType: (CHANNEL_TYPES as readonly string[]).includes(type) ? type as ChannelPerformance['channelType'] : 'direct',
+    bookings: num(o.bookings),
+    revenue: num(o.revenue),
+    revenueShare: num(o.revenueShare ?? o.revenue_share),
+    conversionRate: num(o.conversionRate ?? o.conversion_rate),
+    averageBookingValue: num(o.averageBookingValue ?? o.average_booking_value ?? o.avg_booking_value),
+    cancellationRate: num(o.cancellationRate ?? o.cancellation_rate),
+    averageLeadTime: num(o.averageLeadTime ?? o.average_lead_time),
+    growthRate: num(o.growthRate ?? o.growth_rate),
+    status: (CHANNEL_STATUSES as readonly string[]).includes(status) ? status as ChannelPerformance['status'] : 'active',
+  } as ChannelPerformance;
+};
+
+const normalizeAttribution = (a: any): AttributionData => {
+  const o = asObject(a);
+  return {
+    period: toText(o.period),
+    channel: toText(o.channel ?? o.channelName ?? o.channel_name),
+    attributedRevenue: num(o.attributedRevenue ?? o.attributed_revenue),
+    touchpoints: num(o.touchpoints),
+    lastTouchRevenue: num(o.lastTouchRevenue ?? o.last_touch_revenue),
+    firstTouchRevenue: num(o.firstTouchRevenue ?? o.first_touch_revenue),
+    linearAttribution: num(o.linearAttribution ?? o.linear_attribution),
+    timeDecayRevenue: num(o.timeDecayRevenue ?? o.time_decay_revenue),
+  };
+};
+
+const normalizeComparison = (c: any): ChannelComparison => {
+  const o = asObject(c);
+  return {
+    metric: toText(o.metric ?? o.name),
+    direct: num(o.direct),
+    booking_com: num(o.booking_com ?? o.bookingCom),
+    expedia: num(o.expedia),
+    airbnb: num(o.airbnb),
+    corporate: num(o.corporate),
+    travel_agent: num(o.travel_agent ?? o.travelAgent),
+  };
+};
+
 const ChannelPerformanceAttribution = () => {
   const [loading, setLoading] = useState(true);
   const [channels, setChannels] = useState<ChannelPerformance[]>([]);
@@ -85,9 +157,18 @@ const ChannelPerformanceAttribution = () => {
         fetch(`/api/front-office/channels/comparisons`)
       ]);
 
-      if (channelsRes.ok) setChannels(await channelsRes.json());
-      if (attributionRes.ok) setAttributionData(await attributionRes.json());
-      if (comparisonsRes.ok) setComparisons(await comparisonsRes.json());
+      if (channelsRes.ok) {
+        const payload = await channelsRes.json();
+        setChannels(asArray(payload).map(normalizeChannel));
+      }
+      if (attributionRes.ok) {
+        const payload = await attributionRes.json();
+        setAttributionData(asArray(payload).map(normalizeAttribution));
+      }
+      if (comparisonsRes.ok) {
+        const payload = await comparisonsRes.json();
+        setComparisons(asArray(payload).map(normalizeComparison));
+      }
     } catch (error) {
       console.error('Failed to fetch channel data:', error);
     } finally {

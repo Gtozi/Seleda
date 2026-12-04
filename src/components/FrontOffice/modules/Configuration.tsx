@@ -39,6 +39,16 @@ import StatCard from '../StatCard';
 import { useERP } from '../../../context/ERPContext';
 import { ModalSystem } from '../../Shared/ModalSystem';
 import type { Room, RoomStatus } from '../../../types/erp';
+
+const asArray = <T = any>(v: any): T[] => (Array.isArray(v) ? v : []);
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const asText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const toTextArray = (v: any): string[] =>
+  (Array.isArray(v) ? v : []).map((x) => asText(x)).filter((s) => s !== '');
 import RoomTypeManager from '../../Admin/MasterData/RoomTypeManager';
 import AttributeManager from '../../Admin/MasterData/AttributeManager';
 
@@ -82,12 +92,18 @@ const Configuration = () => {
     updateRoom,
     deleteRoom,
     formatAmount,
-    globalHotelSettings,
+    globalHotelSettings: ghsRaw,
     submitGlobalSettingsChange,
   } = useERP();
+  const globalHotelSettings = asObject(ghsRaw);
+  // Defensive: context arrays may arrive malformed
+  const safeRooms = asArray<Room>(rooms);
+  const safeRoomTypes = asArray<any>(roomTypes);
+  const safeRoomTypesDetailed = asArray<any>(globalHotelSettings.roomTypesDetailed);
+  const naFormTime = asText(globalHotelSettings.autoNightAuditTime);
   const [naForm, setNaForm] = useState({
-    autoNightAuditTime: globalHotelSettings.autoNightAuditTime || '02:00',
-    enableAutoNightAudit: !!globalHotelSettings.autoNightAuditTime,
+    autoNightAuditTime: naFormTime || '02:00',
+    enableAutoNightAudit: !!naFormTime,
     postRoomCharges: globalHotelSettings.nightAuditPostRoomCharges ?? true,
     generateDailySummary: globalHotelSettings.nightAuditGenerateSummary ?? true,
     autoCheckinReminders: globalHotelSettings.nightAuditCheckinReminders ?? true,
@@ -98,8 +114,12 @@ const Configuration = () => {
   const [showEditModal, setShowEditModal] = useState(false);
   const [hasChanges, setHasChanges] = useState(false);
 
-  const availableRoomTypes = (roomTypes.length > 0 ? roomTypes : globalHotelSettings.roomTypesDetailed || []).filter(rt => rt.isActive !== false);
-  const availableFeatures = globalHotelSettings.roomFeatures || ['Wifi', 'TV', 'Desk', 'Mini-bar', 'AC', 'Ocean View', 'Garden View', 'Safe', 'Jaccuzi', 'Coffee machine', 'Private Terrace'];
+  const settingsFeatures = toTextArray(globalHotelSettings.roomFeatures);
+  const availableRoomTypes = (safeRoomTypes.length > 0 ? safeRoomTypes : safeRoomTypesDetailed)
+    .filter((rt: any) => rt && typeof rt === 'object' && rt.isActive !== false);
+  const availableFeatures = settingsFeatures.length > 0
+    ? settingsFeatures
+    : ['Wifi', 'TV', 'Desk', 'Mini-bar', 'AC', 'Ocean View', 'Garden View', 'Safe', 'Jaccuzi', 'Coffee machine', 'Private Terrace'];
 
   const [showRoomModal, setShowRoomModal] = useState(false);
   const [editingRoom, setEditingRoom] = useState<Room | null>(null);
@@ -128,10 +148,10 @@ const Configuration = () => {
     setRoomFormError(null);
     setRoomForm({
       number: '',
-      type: defaultType?.name || '',
-      roomTypeId: defaultType?.id || '',
+      type: asText(defaultType?.name),
+      roomTypeId: asText(defaultType?.id),
       floor: 1,
-      rate: defaultType?.basePrice ?? 100,
+      rate: Number(defaultType?.basePrice) || 100,
       status: 'Vacant Clean',
       features: [],
     });
@@ -142,13 +162,13 @@ const Configuration = () => {
     setEditingRoom(room);
     setRoomFormError(null);
     setRoomForm({
-      number: room.number,
-      type: room.type,
-      roomTypeId: room.roomTypeId || '',
-      floor: room.floor,
-      rate: room.rate,
-      status: room.status,
-      features: room.features || [],
+      number: asText(room?.number),
+      type: asText(room?.type),
+      roomTypeId: asText(room?.roomTypeId),
+      floor: Number(room?.floor) || 0,
+      rate: Number(room?.rate) || 0,
+      status: asText(room?.status) as RoomStatus || 'Vacant Clean',
+      features: toTextArray(room?.features),
     });
     setShowRoomModal(true);
   };
@@ -160,8 +180,8 @@ const Configuration = () => {
       setRoomFormError('Room number is required.');
       return;
     }
-    const duplicate = rooms.find(
-      r => r.number.toLowerCase() === trimmedNumber.toLowerCase() && r.id !== editingRoom?.id
+    const duplicate = safeRooms.find(
+      r => asText(r?.number).toLowerCase() === trimmedNumber.toLowerCase() && asText(r?.id) !== asText(editingRoom?.id)
     );
     if (duplicate) {
       setRoomFormError(`Room ${trimmedNumber} is already registered.`);
@@ -197,14 +217,14 @@ const Configuration = () => {
     setEditingRoom(null);
   };
 
-  const filteredRooms = rooms.filter(r => {
+  const filteredRooms = safeRooms.filter(r => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return true;
     return (
-      r.number.toLowerCase().includes(q) ||
-      r.type.toLowerCase().includes(q) ||
-      r.status.toLowerCase().includes(q) ||
-      String(r.floor).includes(q)
+      asText(r?.number).toLowerCase().includes(q) ||
+      asText(r?.type).toLowerCase().includes(q) ||
+      asText(r?.status).toLowerCase().includes(q) ||
+      String(r?.floor ?? '').includes(q)
     );
   });
 
@@ -310,7 +330,7 @@ const Configuration = () => {
 
       {/* Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard label="Registered Rooms" value={String(rooms.length)} icon={BedDouble} variant="rooms" />
+        <StatCard label="Registered Rooms" value={String(safeRooms.length)} icon={BedDouble} variant="rooms" />
         <StatCard label="Active Policies" value="5" icon={FileText} variant="primary" />
         <StatCard label="Payment Methods" value="4" icon={CreditCard} variant="revenue" />
         <StatCard label="Integrations" value="6" icon={Globe} variant="primary" />
@@ -439,34 +459,34 @@ const Configuration = () => {
                     </td>
                   </tr>
                 ) : (
-                  filteredRooms.map((room) => (
-                    <tr key={room.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
+                  filteredRooms.map((room, roomIdx) => (
+                    <tr key={asText(room?.id) || `room-${roomIdx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
                       <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white font-mono">
-                        {room.number}
+                        {asText(room?.number) || '—'}
                       </td>
-                      <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{room.type}</td>
-                      <td className="px-4 py-3 text-slate-600 dark:text-slate-400">Floor {room.floor}</td>
-                      <td className="px-4 py-3 text-slate-700 dark:text-slate-300 font-medium">{formatAmount(room.rate)}</td>
+                      <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{asText(room?.type) || '—'}</td>
+                      <td className="px-4 py-3 text-slate-600 dark:text-slate-400">Floor {asText(room?.floor) || '—'}</td>
+                      <td className="px-4 py-3 text-slate-700 dark:text-slate-300 font-medium">{formatAmount(Number(room?.rate) || 0)}</td>
                       <td className="px-4 py-3">
                         <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
-                          room.status.includes('Clean')
+                          asText(room?.status).includes('Clean')
                             ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
-                            : room.status.includes('Dirty')
+                            : asText(room?.status).includes('Dirty')
                               ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
                               : 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'
                         }`}>
-                          {room.status}
+                          {asText(room?.status) || 'Unknown'}
                         </span>
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap gap-1">
-                          {(room.features || []).slice(0, 3).map((f) => (
+                          {toTextArray(room?.features).slice(0, 3).map((f) => (
                             <span key={f} className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded text-xs">
                               {f}
                             </span>
                           ))}
-                          {(room.features || []).length > 3 && (
-                            <span className="px-1.5 py-0.5 text-slate-400 text-xs">+{room.features.length - 3}</span>
+                          {toTextArray(room?.features).length > 3 && (
+                            <span className="px-1.5 py-0.5 text-slate-400 text-xs">+{toTextArray(room?.features).length - 3}</span>
                           )}
                         </div>
                       </td>
@@ -481,7 +501,7 @@ const Configuration = () => {
                           </button>
                           <button
                             onClick={() => {
-                              if (confirm(`Delete Room ${room.number}? This cannot be undone.`)) {
+                              if (confirm(`Delete Room ${asText(room?.number)}? This cannot be undone.`)) {
                                 deleteRoom(room.id);
                               }
                             }}
@@ -535,20 +555,20 @@ const Configuration = () => {
                 value={roomForm.type}
                 onChange={(e) => {
                   const selectedName = e.target.value;
-                  const matched = availableRoomTypes.find(rt => rt.name === selectedName);
+                  const matched = availableRoomTypes.find((rt: any) => asText(rt?.name) === selectedName);
                   setRoomForm({
                     ...roomForm,
                     type: selectedName,
-                    roomTypeId: matched?.id || '',
-                    rate: matched?.basePrice ?? roomForm.rate,
+                    roomTypeId: asText(matched?.id),
+                    rate: Number(matched?.basePrice) || roomForm.rate,
                   });
                 }}
                 className="w-full px-3 py-2 border border-slate-200 dark:border-slate-700 rounded-lg text-sm bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
               >
                 <option value="" disabled>Select room type</option>
-                {availableRoomTypes.map(rt => (
-                  <option key={rt.id} value={rt.name}>
-                    {rt.name} ({formatAmount(rt.basePrice)}/night)
+                {availableRoomTypes.map((rt: any, rtIdx: number) => (
+                  <option key={asText(rt?.id) || `rt-${rtIdx}`} value={asText(rt?.name)}>
+                    {asText(rt?.name) || 'Unnamed'} ({formatAmount(Number(rt?.basePrice) || 0)}/night)
                   </option>
                 ))}
                 {roomForm.type && !availableRoomTypes.some(rt => rt.name === roomForm.type) && (
@@ -659,7 +679,7 @@ const Configuration = () => {
                       <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${policy.active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
                         {policy.active ? 'Active' : 'Inactive'}
                       </span>
-                      <span className="px-2 py-0.5 bg-slate-100 text-slate-600 text-xs font-semibold rounded capitalize">{policy.type.replace('_', ' ')}</span>
+                      <span className="px-2 py-0.5 bg-slate-100 text-slate-600 text-xs font-semibold rounded capitalize">{asText(policy.type).replace('_', ' ')}</span>
                     </div>
                     <p className="text-sm text-slate-600 mt-2">{policy.description}</p>
                   </div>
@@ -785,18 +805,18 @@ const Configuration = () => {
       {activeTab === 'attributes' && (
         <div className="space-y-6">
           <RoomTypeManager
-            roomTypes={globalHotelSettings.roomTypesDetailed || []}
+            roomTypes={safeRoomTypesDetailed}
             onUpdate={(items) => submitGlobalSettingsChange('Room Types', 'Update room types configuration', 'global-setting', { roomTypesDetailed: items })}
           />
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <AttributeManager
               title="Room Features"
-              items={globalHotelSettings.roomFeatures || []}
+              items={settingsFeatures}
               onUpdate={(items) => submitGlobalSettingsChange('Room Features', `Update room features: ${items.join(', ') || 'none'}`, 'global-setting', { roomFeatures: items })}
             />
             <AttributeManager
               title="Guest Statuses"
-              items={globalHotelSettings.guestStatuses || []}
+              items={toTextArray(globalHotelSettings.guestStatuses)}
               onUpdate={(items) => submitGlobalSettingsChange('Guest Statuses', `Update guest statuses: ${items.join(', ') || 'none'}`, 'global-setting', { guestStatuses: items })}
             />
           </div>

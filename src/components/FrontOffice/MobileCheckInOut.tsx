@@ -71,6 +71,92 @@ interface CheckOutData {
   roomPhotos?: string[];
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const ID_DOC_TYPES = ['passport', 'id_card', 'driver_license'] as const;
+const PAYMENT_STATUSES = ['paid', 'pending', 'partial'] as const;
+const ROOM_CONDITIONS = ['clean', 'damaged', 'needs_cleaning'] as const;
+
+const normalizeIdDocument = (d: any): CheckInData['idDocument'] | undefined => {
+  const o = asObject(d);
+  if (!d || typeof d !== 'object') return undefined;
+  const type = toText(o.type).toLowerCase();
+  return {
+    type: (ID_DOC_TYPES as readonly string[]).includes(type) ? type as NonNullable<CheckInData['idDocument']>['type'] : 'passport',
+    number: toText(o.number),
+    expiryDate: toText(o.expiryDate ?? o.expiry_date),
+    frontImage: toText(o.frontImage ?? o.front_image) || undefined,
+    backImage: toText(o.backImage ?? o.back_image) || undefined,
+  };
+};
+
+const normalizeCheckInData = (d: any): CheckInData => {
+  const o = asObject(d);
+  const res = asObject(o.reservation ?? o.data ?? d);
+  const src = Object.keys(res).length > 0 ? res : o;
+  const payStatus = toText(src.paymentStatus ?? src.payment_status).toLowerCase();
+  return {
+    reservationId: toText(src.reservationId ?? src.reservation_id ?? src.id),
+    guestName: toText(src.guestName ?? src.guest_name ?? src.name),
+    guestEmail: toText(src.guestEmail ?? src.guest_email ?? src.email),
+    guestPhone: toText(src.guestPhone ?? src.guest_phone ?? src.phone),
+    checkInDate: toText(src.checkInDate ?? src.check_in_date),
+    checkOutDate: toText(src.checkOutDate ?? src.check_out_date),
+    roomNumber: toText(src.roomNumber ?? src.room_number),
+    roomType: toText(src.roomType ?? src.room_type),
+    totalAmount: num(src.totalAmount ?? src.total_amount),
+    paymentStatus: (PAYMENT_STATUSES as readonly string[]).includes(payStatus) ? payStatus as CheckInData['paymentStatus'] : 'pending',
+    idDocument: normalizeIdDocument(src.idDocument ?? src.id_document),
+    signature: toText(src.signature) || undefined,
+    specialRequests: toText(src.specialRequests ?? src.special_requests),
+  };
+};
+
+const normalizeCheckOutData = (d: any): CheckOutData => {
+  const o = asObject(d);
+  const res = asObject(o.reservation ?? o.data ?? d);
+  const src = Object.keys(res).length > 0 ? res : o;
+  const roomCond = toText(src.roomCondition ?? src.room_condition).toLowerCase();
+  const feedback = asObject(src.feedback);
+  return {
+    reservationId: toText(src.reservationId ?? src.reservation_id ?? src.id),
+    roomNumber: toText(src.roomNumber ?? src.room_number),
+    checkOutDate: toText(src.checkOutDate ?? src.check_out_date),
+    roomCondition: (ROOM_CONDITIONS as readonly string[]).includes(roomCond) ? roomCond as CheckOutData['roomCondition'] : 'clean',
+    miniBarUsage: asArray(src.miniBarUsage ?? src.mini_bar_usage).map((m: any) => {
+      const mo = asObject(m);
+      return { item: toText(mo.item), price: num(mo.price), quantity: num(mo.quantity) };
+    }),
+    additionalCharges: asArray(src.additionalCharges ?? src.additional_charges).map((c: any) => {
+      const co = asObject(c);
+      return { description: toText(co.description), amount: num(co.amount) };
+    }),
+    feedback: {
+      rating: num(feedback.rating),
+      comments: toText(feedback.comments),
+    },
+    roomPhotos: asArray(src.roomPhotos ?? src.room_photos).map(toText).filter(Boolean),
+  };
+};
+
 const MobileCheckInOut = () => {
   const [mode, setMode] = useState<'check-in' | 'check-out'>('check-in');
   const [step, setStep] = useState(1);
@@ -96,18 +182,19 @@ const MobileCheckInOut = () => {
         : `/api/guest/check-out/lookup?code=${reservationCode}`;
 
       const res = await fetch(endpoint);
-      const data = await res.json();
+      const raw = await res.json();
+      const data = asObject(raw);
 
       if (res.ok) {
         if (mode === 'check-in') {
-          setCheckInData(data);
+          setCheckInData(normalizeCheckInData(raw));
           setStep(2);
         } else {
-          setCheckOutData(data);
+          setCheckOutData(normalizeCheckOutData(raw));
           setStep(2);
         }
       } else {
-        setError(data.error || 'Reservation not found');
+        setError(toText(data.error) || 'Reservation not found');
       }
     } catch (error) {
       setError('Failed to lookup reservation');
@@ -133,8 +220,8 @@ const MobileCheckInOut = () => {
         setSuccess(true);
         setStep(4);
       } else {
-        const data = await res.json();
-        setError(data.error || 'Failed to complete check-in');
+        const data = asObject(await res.json());
+        setError(toText(data.error) || 'Failed to complete check-in');
       }
     } catch (error) {
       setError('Failed to complete check-in');
@@ -160,8 +247,8 @@ const MobileCheckInOut = () => {
         setSuccess(true);
         setStep(4);
       } else {
-        const data = await res.json();
-        setError(data.error || 'Failed to complete check-out');
+        const data = asObject(await res.json());
+        setError(toText(data.error) || 'Failed to complete check-out');
       }
     } catch (error) {
       setError('Failed to complete check-out');

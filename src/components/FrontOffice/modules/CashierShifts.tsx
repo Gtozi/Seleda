@@ -30,6 +30,42 @@ import {
 } from '../../../services/cashierService';
 import StatCard from '../StatCard';
 
+const asArray = <T = any>(v: any): T[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'shifts']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const asText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const SHIFT_STATUSES: readonly string[] = ['open', 'closed', 'balanced', 'over', 'short'];
+
+const normalizeShift = (s: any, i: number): CashierShift => {
+  const o = asObject(s);
+  const statusRaw = asText(o.status).toLowerCase();
+  return {
+    ...o,
+    id: asText(o.id) || `shift-${i}`,
+    cashierName: asText(o.cashierName ?? o.cashier_name) || 'Cashier',
+    status: (SHIFT_STATUSES.includes(statusRaw) ? statusRaw : 'closed') as CashierShiftStatus,
+    openedAt: asText(o.openedAt ?? o.opened_at),
+    closedAt: o.closedAt ?? o.closed_at ?? null,
+    openingFloat: Number(o.openingFloat ?? o.opening_float ?? 0) || 0,
+    expectedBalance: Number(o.expectedBalance ?? o.expected_balance ?? 0) || 0,
+    actualBalance: o.actualBalance ?? o.actual_balance ?? null,
+    variance: o.variance ?? null,
+    cashPaymentsTotal: Number(o.cashPaymentsTotal ?? o.cash_payments_total ?? 0) || 0,
+    cashRefundsTotal: Number(o.cashRefundsTotal ?? o.cash_refunds_total ?? 0) || 0,
+  } as CashierShift;
+};
+
 const STATUS_STYLES: Record<CashierShiftStatus, string> = {
   open: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
   closed: 'bg-gray-100 text-gray-700 dark:bg-gray-900/30 dark:text-gray-400',
@@ -50,10 +86,11 @@ function formatMoney(n: number): string {
   return `$${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-function formatDateTime(iso: string): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
+function formatDateTime(iso: any): string {
+  const s = asText(iso);
+  if (!s) return '—';
+  const d = new Date(s);
+  if (Number.isNaN(d.getTime())) return s;
   return d.toLocaleString(undefined, { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
@@ -73,7 +110,7 @@ const CashierShifts = () => {
     setError(null);
     try {
       const data = await fetchCashierShifts();
-      setShifts(data);
+      setShifts(asArray(data).map(normalizeShift));
     } catch (err: any) {
       setError(err.message || 'Failed to load cashier shifts');
     } finally {
@@ -124,16 +161,16 @@ const CashierShifts = () => {
     const closingFloat = closeForm.closingFloat !== '' ? Number(closeForm.closingFloat) : undefined;
     setSubmitting(true);
     try {
-      const updated = await closeCashierShift(closeTarget.id, {
+      const updated = normalizeShift(await closeCashierShift(closeTarget.id, {
         actualBalance,
         closingFloat,
         notes: closeForm.notes || undefined,
-      });
+      }), 0);
       const variance = Number(updated.variance ?? 0);
       const status = updated.status;
       const msg = status === 'balanced'
         ? `Shift closed — balanced ($${Math.abs(variance).toFixed(2)} variance)`
-        : `Shift closed — ${STATUS_LABEL[status]} by ${formatMoney(Math.abs(variance))}`;
+        : `Shift closed — ${STATUS_LABEL[status] || 'Closed'} by ${formatMoney(Math.abs(variance))}`;
       setToast({ kind: status === 'balanced' ? 'success' : 'error', message: msg });
       setCloseTarget(null);
       setCloseForm({ actualBalance: '', closingFloat: '', notes: '' });
@@ -146,8 +183,8 @@ const CashierShifts = () => {
   };
 
   // Stat cards
-  const openFloat = openShift ? Number(openShift.openingFloat) : 0;
-  const openExpected = openShift ? Number(openShift.expectedBalance) : 0;
+  const openFloat = openShift ? Number(openShift.openingFloat) || 0 : 0;
+  const openExpected = openShift ? Number(openShift.expectedBalance) || 0 : 0;
   const todayPayments = shifts
     .reduce((sum, s) => sum + Number(s.cashPaymentsTotal), 0);
   const todayRefunds = shifts
@@ -266,7 +303,7 @@ const CashierShifts = () => {
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
                         <Wallet className="w-4 h-4 text-gray-400" />
-                        <span className="font-medium text-gray-900 dark:text-white">{shift.cashierName}</span>
+                        <span className="font-medium text-gray-900 dark:text-white">{asText(shift.cashierName) || 'Cashier'}</span>
                       </div>
                     </td>
                     <td className="px-4 py-3 text-gray-600 dark:text-gray-300">{formatDateTime(shift.openedAt)}</td>
@@ -283,8 +320,8 @@ const CashierShifts = () => {
                       {shift.status === 'open' ? '—' : `${variance >= 0 ? '+' : '-'}${formatMoney(Math.abs(variance)).replace('$', '$')}`}
                     </td>
                     <td className="px-4 py-3">
-                      <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${STATUS_STYLES[shift.status]}`}>
-                        {STATUS_LABEL[shift.status]}
+                      <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${STATUS_STYLES[shift.status] || STATUS_STYLES.closed}`}>
+                        {STATUS_LABEL[shift.status] || 'Closed'}
                       </span>
                     </td>
                     <td className="px-4 py-3">

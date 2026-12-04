@@ -60,6 +60,30 @@ interface AutomatedJourney {
   };
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'journeys', 'templates']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const JOURNEY_SEGMENTS = ['all', 'first_time', 'returning', 'vip', 'corporate'] as const;
+const JOURNEY_CHANNELS = ['email', 'sms', 'whatsapp', 'in_app'] as const;
+const JOURNEY_TRIGGERS = ['booking_confirmed', 'pre_arrival', 'check_in', 'during_stay', 'check_out', 'post_stay'] as const;
+
 const AutomatedJourneyBuilder = () => {
   const [journeys, setJourneys] = useState<AutomatedJourney[]>([]);
   const [selectedJourney, setSelectedJourney] = useState<AutomatedJourney | null>(null);
@@ -74,26 +98,31 @@ const AutomatedJourneyBuilder = () => {
         supabase.from('communication_templates').select('*').order('created_at', { ascending: false }),
         supabase.from('guest_communications').select('id, status, type'),
       ]);
-      const comms = commRes.data || [];
+      const comms = asArray(commRes.data);
       const sentCount = comms.length;
-      const readCount = comms.filter((c: any) => c.status === 'read' || c.status === 'replied').length;
-      const repliedCount = comms.filter((c: any) => c.status === 'replied').length;
+      const readCount = comms.filter((c: any) => { const o = asObject(c); return o.status === 'read' || o.status === 'replied'; }).length;
+      const repliedCount = comms.filter((c: any) => asObject(c).status === 'replied').length;
 
-      setJourneyTemplates((tplRes.data || []).map((t: any) => ({
-        id: t.id,
-        name: t.name,
-        description: t.description || '',
-        segment: (['all', 'vip', 'corporate', 'returning', 'first_time'].includes(t.category) ? t.category : 'all') as any,
+      setJourneyTemplates(asArray(tplRes.data).map((tRaw: any, idx: number) => {
+        const t = asObject(tRaw);
+        const tid = toText(t.id) || `journey-${idx}`;
+        const category = toText(t.category).toLowerCase();
+        const channelRaw = Array.isArray(t.channels) ? toText(t.channels[0]).toLowerCase() : '';
+        return {
+        id: tid,
+        name: toText(t.name),
+        description: toText(t.description),
+        segment: (JOURNEY_SEGMENTS as readonly string[]).includes(category) ? category as AutomatedJourney['segment'] : 'all',
         active: t.active !== false,
         steps: [
           {
-            id: `${t.id}-step-1`,
+            id: `${tid}-step-1`,
             order: 1,
-            triggerEvent: (['booking_confirmed', 'pre_arrival', 'check_in', 'during_stay', 'check_out', 'post_stay'].includes(t.category) ? t.category : 'pre_arrival') as any,
-            channel: (Array.isArray(t.channels) && t.channels[0]) || 'email',
+            triggerEvent: (JOURNEY_TRIGGERS as readonly string[]).includes(category) ? category as JourneyStep['triggerEvent'] : 'pre_arrival',
+            channel: (JOURNEY_CHANNELS as readonly string[]).includes(channelRaw) ? channelRaw as JourneyStep['channel'] : 'email',
             delayHours: 24,
-            subject: t.subject_template || '',
-            template: t.content_template || '',
+            subject: toText(t.subject_template),
+            template: toText(t.content_template),
             personalizationRules: [
               { field: 'guest_name', type: 'guest_name', defaultValue: 'Guest' },
             ],
@@ -101,7 +130,8 @@ const AutomatedJourneyBuilder = () => {
           },
         ],
         stats: { sent: sentCount, opened: readCount, clicked: repliedCount, converted: repliedCount },
-      })));
+        } as AutomatedJourney;
+      }));
     } catch (err) {
       console.error('Failed to load automated journeys:', err);
     }

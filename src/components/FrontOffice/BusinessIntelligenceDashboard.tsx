@@ -69,6 +69,86 @@ interface GuestSegment {
   satisfaction: number;
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'kpis', 'revenue', 'occupancy', 'channels', 'segments']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const CHANGE_TYPES = ['positive', 'negative'] as const;
+const KPI_FORMATS = ['currency', 'number', 'percentage'] as const;
+
+const normalizeKpi = (k: any, i: number): KPI => {
+  const o = asObject(k);
+  const changeType = toText(o.changeType).toLowerCase();
+  const format = toText(o.format).toLowerCase();
+  return {
+    ...o,
+    label: toText(o.label),
+    value: num(o.value),
+    change: num(o.change),
+    changeType: (CHANGE_TYPES as readonly string[]).includes(changeType) ? (changeType as KPI['changeType']) : 'positive',
+    format: (KPI_FORMATS as readonly string[]).includes(format) ? (format as KPI['format']) : 'number',
+  } as KPI;
+};
+
+const normalizeRevenuePoint = (d: any): RevenueData => {
+  const o = asObject(d);
+  return {
+    date: toText(o.date),
+    roomRevenue: num(o.roomRevenue ?? o.room_revenue),
+    foodBeverage: num(o.foodBeverage ?? o.food_beverage ?? o.fb),
+    otherRevenue: num(o.otherRevenue ?? o.other_revenue),
+    total: num(o.total),
+  };
+};
+
+const normalizeOccupancyPoint = (d: any): OccupancyData => {
+  const o = asObject(d);
+  return {
+    date: toText(o.date),
+    occupancy: num(o.occupancy),
+    adr: num(o.adr),
+    revpar: num(o.revpar),
+  };
+};
+
+const normalizeChannel = (c: any): ChannelPerformance => {
+  const o = asObject(c);
+  return {
+    channel: toText(o.channel ?? o.name),
+    bookings: num(o.bookings),
+    revenue: num(o.revenue),
+    share: num(o.share),
+    conversion: num(o.conversion),
+  };
+};
+
+const normalizeSegment = (s: any): GuestSegment => {
+  const o = asObject(s);
+  return {
+    segment: toText(o.segment ?? o.name),
+    count: num(o.count),
+    revenue: num(o.revenue),
+    avgStay: num(o.avgStay ?? o.avg_stay),
+    satisfaction: num(o.satisfaction),
+  };
+};
+
 const BusinessIntelligenceDashboard = () => {
   const [loading, setLoading] = useState(true);
   const [dateRange, setDateRange] = useState<'7d' | '30d' | '90d' | '1y'>('30d');
@@ -94,15 +174,16 @@ const BusinessIntelligenceDashboard = () => {
     try {
       const res = await fetch(`/api/front-office/bi/dashboard?range=${dateRange}`);
       if (res.ok) {
-        const data = await res.json();
+        const data = asObject(await res.json());
         // Use API data if available, otherwise keep default zero values
-        if (data.kpis && data.kpis.length > 0) {
-          setKpis(data.kpis);
+        const kpisArr = asArray(data.kpis);
+        if (kpisArr.length > 0) {
+          setKpis(kpisArr.map(normalizeKpi));
         }
-        setRevenueData(data.revenue || []);
-        setOccupancyData(data.occupancy || []);
-        setChannelPerformance(data.channels || []);
-        setGuestSegments(data.segments || []);
+        setRevenueData(asArray(data.revenue).map(normalizeRevenuePoint));
+        setOccupancyData(asArray(data.occupancy).map(normalizeOccupancyPoint));
+        setChannelPerformance(asArray(data.channels).map(normalizeChannel));
+        setGuestSegments(asArray(data.segments).map(normalizeSegment));
       } else {
         console.error('BI Dashboard endpoint returned:', res.status);
       }
@@ -293,15 +374,15 @@ const BusinessIntelligenceDashboard = () => {
               <div className="flex-1 flex gap-1 rounded-t-lg overflow-hidden shadow-inner">
                 <div
                   className="bg-gradient-to-t from-blue-600 to-blue-500 transition-all duration-300 group-hover:from-blue-700 group-hover:to-blue-600"
-                  style={{ height: `${(data.roomRevenue / totalRevenue) * 100}%` }}
+                  style={{ height: `${totalRevenue > 0 ? (data.roomRevenue / totalRevenue) * 100 : 0}%` }}
                 />
                 <div
                   className="bg-gradient-to-t from-green-600 to-green-500 transition-all duration-300 group-hover:from-green-700 group-hover:to-green-600"
-                  style={{ height: `${(data.foodBeverage / totalRevenue) * 100}%` }}
+                  style={{ height: `${totalRevenue > 0 ? (data.foodBeverage / totalRevenue) * 100 : 0}%` }}
                 />
                 <div
                   className="bg-gradient-to-t from-purple-600 to-purple-500 transition-all duration-300 group-hover:from-purple-700 group-hover:to-purple-600"
-                  style={{ height: `${(data.otherRevenue / totalRevenue) * 100}%` }}
+                  style={{ height: `${totalRevenue > 0 ? (data.otherRevenue / totalRevenue) * 100 : 0}%` }}
                 />
               </div>
               <p className="text-xs text-slate-600 text-center truncate group-hover:text-blue-600 transition-colors font-medium">{data.date}</p>

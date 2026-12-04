@@ -78,6 +78,70 @@ interface RequestStats {
   topCategoryPercent: string;
 }
 
+const asArray = <T = any>(v: any): T[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'requests', 'staff']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const asText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const fmtDateTime = (v: any): string => {
+  const s = asText(v);
+  if (!s) return '-';
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? s : d.toLocaleString();
+};
+
+const normalizeRequest = (r: any, i: number): GuestRequest => {
+  const o = asObject(r);
+  const status = asText(o.status);
+  const priority = asText(o.priority);
+  const rating = Number(o.rating ?? o.rating_score);
+  return {
+    ...o,
+    id: asText(o.id) || `req-${i}`,
+    request_number: asText(o.request_number ?? o.requestNumber) || undefined,
+    guest_name: asText(o.guest_name ?? o.guestName ?? o.guest) || 'Unknown Guest',
+    room_number: asText(o.room_number ?? o.roomNumber) || undefined,
+    reservation_id: asText(o.reservation_id ?? o.reservationId) || undefined,
+    request_type: asText(o.request_type ?? o.requestType ?? o.category) || 'other',
+    description: asText(o.description ?? o.details) || 'No description',
+    priority: priority || 'Normal',
+    status: status || 'Open',
+    submitted_at: asText(o.submitted_at ?? o.submittedAt ?? o.created_at),
+    acknowledged_at: asText(o.acknowledged_at ?? o.acknowledgedAt) || undefined,
+    completed_at: asText(o.completed_at ?? o.completedAt) || undefined,
+    assigned_to: asText(o.assigned_to ?? o.assignedTo) || undefined,
+    assigned_department: asText(o.assigned_department ?? o.assignedDepartment) || undefined,
+    notes: asText(o.notes) || undefined,
+    rating: Number.isFinite(rating) && rating > 0 ? rating : undefined,
+    feedback: asText(o.feedback) || undefined,
+    created_at: asText(o.created_at),
+    updated_at: asText(o.updated_at),
+  } as GuestRequest;
+};
+
+const normalizeStaffMember = (s: any, i: number): StaffMember => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: asText(o.id) || `staff-${i}`,
+    name: asText(o.name ?? o.full_name ?? o.user_name) || 'Staff',
+    role: asText(o.role ?? o.position) || 'Staff',
+    department: asText(o.department ?? o.dept) || 'Front Office',
+    available: o.available !== false,
+    activeRequests: Number(o.activeRequests ?? o.active_requests ?? 0) || 0,
+  } as StaffMember;
+};
+
 const GuestRequests = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = (searchParams.get('view') as 'overview' | 'new' | 'assigned' | 'history' | 'analytics') || 'overview';
@@ -172,7 +236,7 @@ const GuestRequests = () => {
       const response = await fetch(url);
       if (!response.ok) throw new Error('Failed to fetch requests');
       const data = await response.json();
-      setRequests(data.requests || []);
+      setRequests(asArray(asObject(data).requests ?? data).map(normalizeRequest));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load requests');
       console.error('Error fetching requests:', err);
@@ -186,7 +250,7 @@ const GuestRequests = () => {
       const response = await fetch('/api/front-office/guest-requests/staff');
       if (!response.ok) throw new Error('Failed to fetch staff');
       const data = await response.json();
-      setStaff(data.staff || []);
+      setStaff(asArray(asObject(data).staff ?? data).map(normalizeStaffMember));
     } catch (err) {
       console.error('Error fetching staff:', err);
     }
@@ -197,17 +261,18 @@ const GuestRequests = () => {
       const response = await fetch('/api/front-office/guest-requests/stats');
       if (!response.ok) throw new Error('Failed to fetch stats');
       const data = await response.json();
+      const d = asObject(data);
       // Ensure data has all required fields before setting
       setStats({
-        pending: data.pending ?? 0,
-        inProgress: data.inProgress ?? 0,
-        completedToday: data.completedToday ?? 0,
-        avgResponseTime: data.avgResponseTime ?? '0 min',
-        totalToday: data.totalToday ?? 0,
-        avgResolutionTime: data.avgResolutionTime ?? '0 min',
-        satisfactionRate: data.satisfactionRate ?? '0/5',
-        topCategory: data.topCategory ?? 'None',
-        topCategoryPercent: data.topCategoryPercent ?? '0%',
+        pending: Number(d.pending) || 0,
+        inProgress: Number(d.inProgress ?? d.in_progress) || 0,
+        completedToday: Number(d.completedToday ?? d.completed_today) || 0,
+        avgResponseTime: asText(d.avgResponseTime ?? d.avg_response_time) || '0 min',
+        totalToday: Number(d.totalToday ?? d.total_today) || 0,
+        avgResolutionTime: asText(d.avgResolutionTime ?? d.avg_resolution_time) || '0 min',
+        satisfactionRate: asText(d.satisfactionRate ?? d.satisfaction_rate) || '0/5',
+        topCategory: asText(d.topCategory ?? d.top_category) || 'None',
+        topCategoryPercent: asText(d.topCategoryPercent ?? d.top_category_percent) || '0%',
       });
     } catch (err) {
       console.error('Error fetching stats:', err);
@@ -258,7 +323,7 @@ const GuestRequests = () => {
   const filteredRequests = requests; // Search is now handled by the API
 
   const getStatusBadge = (status: string) => {
-    const normalizedStatus = status.toLowerCase().replace(' ', '_');
+    const normalizedStatus = asText(status).toLowerCase().replace(' ', '_');
     const config: Record<string, { bg: string; text: string; label: string }> = {
       open: { bg: 'bg-amber-100', text: 'text-amber-700', label: 'Open' },
       pending: { bg: 'bg-amber-100', text: 'text-amber-700', label: 'Pending' },
@@ -267,12 +332,12 @@ const GuestRequests = () => {
       completed: { bg: 'bg-emerald-100', text: 'text-emerald-700', label: 'Completed' },
       cancelled: { bg: 'bg-slate-100', text: 'text-slate-700', label: 'Cancelled' },
     };
-    const c = config[normalizedStatus] || { bg: 'bg-slate-100', text: 'text-slate-700', label: status };
+    const c = config[normalizedStatus] || { bg: 'bg-slate-100', text: 'text-slate-700', label: asText(status) || 'Unknown' };
     return <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${c.bg} ${c.text}`}>{c.label}</span>;
   };
 
   const getPriorityBadge = (priority: string) => {
-    const normalizedPriority = priority.toLowerCase();
+    const normalizedPriority = asText(priority).toLowerCase();
     const config: Record<string, { bg: string; text: string; label: string }> = {
       normal: { bg: 'bg-blue-100', text: 'text-blue-700', label: 'Normal' },
       low: { bg: 'bg-slate-100', text: 'text-slate-700', label: 'Low' },
@@ -280,12 +345,12 @@ const GuestRequests = () => {
       high: { bg: 'bg-amber-100', text: 'text-amber-700', label: 'High' },
       urgent: { bg: 'bg-rose-100', text: 'text-rose-700', label: 'Urgent' },
     };
-    const c = config[normalizedPriority] || { bg: 'bg-slate-100', text: 'text-slate-700', label: priority };
+    const c = config[normalizedPriority] || { bg: 'bg-slate-100', text: 'text-slate-700', label: asText(priority) || 'Unknown' };
     return <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${c.bg} ${c.text}`}>{c.label}</span>;
   };
 
   const getCategoryIcon = (category: string) => {
-    const normalizedCategory = category.toLowerCase().replace(' ', '_');
+    const normalizedCategory = asText(category).toLowerCase().replace(' ', '_');
     switch (normalizedCategory) {
       case 'housekeeping': return <MessageSquare size={16} />;
       case 'maintenance': return <AlertTriangle size={16} />;
@@ -428,7 +493,7 @@ const GuestRequests = () => {
             <h3 className="font-semibold text-slate-900">Active Requests</h3>
             <span className="text-xs text-slate-500">
               {filteredRequests.filter(r => {
-                const status = r.status.toLowerCase();
+                const status = asText(r.status).toLowerCase();
                 return status !== 'completed' && status !== 'cancelled';
               }).length} active
             </span>
@@ -453,7 +518,7 @@ const GuestRequests = () => {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredRequests.filter(r => {
-                    const status = r.status.toLowerCase();
+                    const status = asText(r.status).toLowerCase();
                     return status !== 'completed' && status !== 'cancelled';
                   }).map((req) => (
                     <tr key={req.id} className="hover:bg-slate-50 transition-colors">
@@ -466,7 +531,7 @@ const GuestRequests = () => {
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2 text-slate-600">
                           {getCategoryIcon(req.request_type)}
-                          <span className="capitalize">{req.request_type.replace('_', ' ')}</span>
+                          <span className="capitalize">{asText(req.request_type).replace('_', ' ')}</span>
                         </div>
                       </td>
                       <td className="px-4 py-3 text-slate-600 max-w-xs truncate">{req.description}</td>
@@ -487,7 +552,7 @@ const GuestRequests = () => {
                     </tr>
                   ))}
                   {filteredRequests.filter(r => {
-                    const status = r.status.toLowerCase();
+                    const status = asText(r.status).toLowerCase();
                     return status !== 'completed' && status !== 'cancelled';
                   }).length === 0 && (
                     <tr>
@@ -700,17 +765,17 @@ const GuestRequests = () => {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredRequests.filter(r => {
-                    const status = r.status.toLowerCase();
+                    const status = asText(r.status).toLowerCase();
                     return status === 'completed' || status === 'cancelled';
                   }).map((req) => (
                     <tr key={req.id} className="hover:bg-slate-50 transition-colors">
                       <td className="px-4 py-3 font-mono text-slate-600">{req.request_number || req.id.substring(0, 8)}</td>
                       <td className="px-4 py-3 font-medium text-slate-900">{req.guest_name}</td>
                       <td className="px-4 py-3 text-slate-600">{req.room_number || '-'}</td>
-                      <td className="px-4 py-3 text-slate-600 capitalize">{req.request_type.replace('_', ' ')}</td>
+                      <td className="px-4 py-3 text-slate-600 capitalize">{asText(req.request_type).replace('_', ' ')}</td>
                       <td className="px-4 py-3 text-slate-600 max-w-xs truncate">{req.description}</td>
                       <td className="px-4 py-3">{getStatusBadge(req.status)}</td>
-                      <td className="px-4 py-3 text-slate-600">{req.completed_at ? new Date(req.completed_at).toLocaleString() : '-'}</td>
+                      <td className="px-4 py-3 text-slate-600">{req.completed_at ? fmtDateTime(req.completed_at) : '-'}</td>
                       <td className="px-4 py-3">
                         {req.rating ? (
                           <div className="flex items-center gap-1">
@@ -724,7 +789,7 @@ const GuestRequests = () => {
                     </tr>
                   ))}
                   {filteredRequests.filter(r => {
-                    const status = r.status.toLowerCase();
+                    const status = asText(r.status).toLowerCase();
                     return status === 'completed' || status === 'cancelled';
                   }).length === 0 && (
                     <tr>
@@ -834,7 +899,7 @@ const GuestRequests = () => {
                 </div>
                 <div>
                   <p className="text-xs text-slate-500 uppercase tracking-wider">Category</p>
-                  <p className="font-medium text-slate-900 capitalize">{selectedRequest.request_type.replace('_', ' ')}</p>
+                  <p className="font-medium text-slate-900 capitalize">{asText(selectedRequest.request_type).replace('_', ' ')}</p>
                 </div>
                 <div>
                   <p className="text-xs text-slate-500 uppercase tracking-wider">Priority</p>
@@ -852,7 +917,7 @@ const GuestRequests = () => {
                 )}
                 <div>
                   <p className="text-xs text-slate-500 uppercase tracking-wider">Submitted</p>
-                  <p className="font-medium text-slate-900">{new Date(selectedRequest.submitted_at).toLocaleString()}</p>
+                  <p className="font-medium text-slate-900">{fmtDateTime(selectedRequest.submitted_at)}</p>
                 </div>
                 {selectedRequest.assigned_to && (
                   <div>
@@ -864,7 +929,7 @@ const GuestRequests = () => {
 
               {/* Action Buttons */}
               <div className="pt-4 border-t border-slate-200 space-y-3">
-                {selectedRequest.status.toLowerCase() === 'open' || selectedRequest.status.toLowerCase() === 'pending' ? (
+                {asText(selectedRequest.status).toLowerCase() === 'open' || asText(selectedRequest.status).toLowerCase() === 'pending' ? (
                   <div>
                     <p className="text-sm font-medium text-slate-700 mb-2">Assign Staff</p>
                     <div className="flex flex-wrap gap-2">
@@ -881,7 +946,7 @@ const GuestRequests = () => {
                   </div>
                 ) : null}
 
-                {(selectedRequest.status.toLowerCase() === 'in_progress' || selectedRequest.status.toLowerCase() === 'assigned') && (
+                {(asText(selectedRequest.status).toLowerCase() === 'in_progress' || asText(selectedRequest.status).toLowerCase() === 'assigned') && (
                   <div>
                     <p className="text-sm font-medium text-slate-700 mb-2">Complete Request</p>
                     <div className="flex gap-2">
@@ -907,7 +972,7 @@ const GuestRequests = () => {
                   </div>
                 )}
 
-                {selectedRequest.status.toLowerCase() !== 'completed' && selectedRequest.status.toLowerCase() !== 'cancelled' && (
+                {asText(selectedRequest.status).toLowerCase() !== 'completed' && asText(selectedRequest.status).toLowerCase() !== 'cancelled' && (
                   <button
                     onClick={() => handleUpdateRequest(selectedRequest.id, { status: 'Cancelled' })}
                     className="w-full px-4 py-2 bg-red-50 text-red-700 rounded-lg text-sm hover:bg-red-100 transition-colors cursor-pointer"

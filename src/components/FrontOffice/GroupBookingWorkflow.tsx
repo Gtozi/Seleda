@@ -77,6 +77,102 @@ interface BillingItem {
   status: 'pending' | 'posted' | 'paid';
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'bookings', 'groupBookings', 'allocations', 'billing', 'billingItems']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const safeDate = (v: any): Date => {
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? new Date(0) : d;
+};
+
+const formatDateSafe = (v: any): string => {
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? '' : d.toLocaleDateString();
+};
+
+const BOOKING_STATUSES = ['inquiry', 'tentative', 'confirmed', 'checked_in', 'checked_out', 'cancelled'] as const;
+const ALLOCATION_STATUSES = ['pending', 'assigned', 'checked_in', 'checked_out'] as const;
+const BILLING_TYPES = ['room_charge', 'service', 'adjustment', 'deposit'] as const;
+const BILLING_STATUSES = ['pending', 'posted', 'paid'] as const;
+
+const normalizeBooking = (b: any, i: number): GroupBooking => {
+  const o = asObject(b);
+  const status = toText(o.status).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `booking-${i}`,
+    groupName: toText(o.groupName ?? o.group_name ?? o.name),
+    company: toText(o.company),
+    contactPerson: toText(o.contactPerson ?? o.contact_person),
+    contactEmail: toText(o.contactEmail ?? o.contact_email),
+    contactPhone: toText(o.contactPhone ?? o.contact_phone),
+    checkInDate: toText(o.checkInDate ?? o.check_in_date),
+    checkOutDate: toText(o.checkOutDate ?? o.check_out_date),
+    roomCount: num(o.roomCount ?? o.room_count),
+    guestCount: num(o.guestCount ?? o.guest_count),
+    roomType: toText(o.roomType ?? o.room_type),
+    ratePerRoom: num(o.ratePerRoom ?? o.rate_per_room),
+    totalAmount: num(o.totalAmount ?? o.total_amount),
+    status: (BOOKING_STATUSES as readonly string[]).includes(status) ? status as GroupBooking['status'] : 'inquiry',
+    depositRequired: num(o.depositRequired ?? o.deposit_required),
+    depositPaid: num(o.depositPaid ?? o.deposit_paid),
+    contractSent: o.contractSent ?? o.contract_sent ? true : false,
+    contractSigned: o.contractSigned ?? o.contract_signed ? true : false,
+    specialRequests: toText(o.specialRequests ?? o.special_requests),
+    createdAt: safeDate(o.createdAt ?? o.created_at),
+    updatedAt: safeDate(o.updatedAt ?? o.updated_at),
+  } as GroupBooking;
+};
+
+const normalizeAllocation = (a: any, i: number): RoomAllocation => {
+  const o = asObject(a);
+  const status = toText(o.status).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `alloc-${i}`,
+    groupBookingId: toText(o.groupBookingId ?? o.group_booking_id),
+    roomNumber: toText(o.roomNumber ?? o.room_number),
+    roomType: toText(o.roomType ?? o.room_type),
+    guestName: toText(o.guestName ?? o.guest_name),
+    checkInDate: toText(o.checkInDate ?? o.check_in_date),
+    checkOutDate: toText(o.checkOutDate ?? o.check_out_date),
+    status: (ALLOCATION_STATUSES as readonly string[]).includes(status) ? status as RoomAllocation['status'] : 'pending',
+  } as RoomAllocation;
+};
+
+const normalizeBillingItem = (b: any, i: number): BillingItem => {
+  const o = asObject(b);
+  const type = toText(o.type).toLowerCase();
+  const status = toText(o.status).toLowerCase();
+  return {
+    ...o,
+    id: toText(o.id) || `bill-${i}`,
+    groupBookingId: toText(o.groupBookingId ?? o.group_booking_id),
+    description: toText(o.description),
+    amount: num(o.amount),
+    type: (BILLING_TYPES as readonly string[]).includes(type) ? type as BillingItem['type'] : 'service',
+    date: safeDate(o.date),
+    status: (BILLING_STATUSES as readonly string[]).includes(status) ? status as BillingItem['status'] : 'pending',
+  } as BillingItem;
+};
+
 const GroupBookingWorkflow = () => {
   const [groupBookings, setGroupBookings] = useState<GroupBooking[]>([]);
   const [selectedBooking, setSelectedBooking] = useState<GroupBooking | null>(null);
@@ -93,7 +189,7 @@ const GroupBookingWorkflow = () => {
       const res = await fetch('/api/front-office/group-bookings');
       if (res.ok) {
         const data = await res.json();
-        setGroupBookings(data);
+        setGroupBookings(asArray(data).map(normalizeBooking));
       }
     } catch (error) {
       console.error('Failed to fetch group bookings:', error);
@@ -105,7 +201,7 @@ const GroupBookingWorkflow = () => {
       const res = await fetch(`/api/front-office/group-bookings/${bookingId}/allocations`);
       if (res.ok) {
         const data = await res.json();
-        setRoomAllocations(data);
+        setRoomAllocations(asArray(data).map(normalizeAllocation));
       }
     } catch (error) {
       console.error('Failed to fetch room allocations:', error);
@@ -117,7 +213,7 @@ const GroupBookingWorkflow = () => {
       const res = await fetch(`/api/front-office/group-bookings/${bookingId}/billing`);
       if (res.ok) {
         const data = await res.json();
-        setBillingItems(data);
+        setBillingItems(asArray(data).map(normalizeBillingItem));
       }
     } catch (error) {
       console.error('Failed to fetch billing items:', error);
@@ -595,7 +691,7 @@ const GroupBookingWorkflow = () => {
                   <div>
                     <p className="font-medium text-slate-900">{item.description}</p>
                     <p className="text-sm text-slate-600 capitalize">{item.type}</p>
-                    <p className="text-xs text-slate-500">{new Date(item.date).toLocaleDateString()}</p>
+                    <p className="text-xs text-slate-500">{formatDateSafe(item.date)}</p>
                   </div>
                   <div className="text-right">
                     <p className="font-medium text-slate-900">${item.amount.toLocaleString()}</p>

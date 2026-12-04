@@ -88,6 +88,64 @@ interface CommunicationStats {
   high: number;
 }
 
+const asArray = <T = any>(v: any): T[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'communications', 'templates', 'messages']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const asText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const toTextArray = (v: any): string[] =>
+  (Array.isArray(v) ? v : []).map((x) => asText(x)).filter((s) => s !== '');
+
+const MSG_STATUSES = ['unread', 'read', 'replied', 'archived'] as const;
+const MSG_PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const;
+
+const normalizeCommunication = (m: any, i: number): Communication => {
+  const o = asObject(m);
+  const status = asText(o.status).toLowerCase();
+  const priority = asText(o.priority).toLowerCase();
+  return {
+    ...o,
+    id: asText(o.id) || `comm-${i}`,
+    type: asText(o.type) || 'message',
+    from_name: asText(o.from_name ?? o.fromName),
+    from_type: asText(o.from_type ?? o.fromType),
+    to_name: asText(o.to_name ?? o.toName),
+    to_type: asText(o.to_type ?? o.toType),
+    subject: asText(o.subject),
+    content: asText(o.content),
+    channel: asText(o.channel) || 'in_room',
+    priority: (MSG_PRIORITIES as readonly string[]).includes(priority) ? priority : 'medium',
+    status: (MSG_STATUSES as readonly string[]).includes(status) ? status : 'unread',
+    sent_at: asText(o.sent_at ?? o.sentAt ?? o.created_at),
+    room_number: asText(o.room_number ?? o.roomNumber) || undefined,
+  } as Communication;
+};
+
+const normalizeTemplate = (t: any, i: number): CommunicationTemplate => {
+  const o = asObject(t);
+  return {
+    ...o,
+    id: asText(o.id) || `tpl-${i}`,
+    name: asText(o.name) || 'Template',
+    description: asText(o.description) || undefined,
+    category: asText(o.category) || 'general',
+    channels: toTextArray(o.channels),
+    subject_template: asText(o.subject_template ?? o.subjectTemplate) || undefined,
+    content_template: asText(o.content_template ?? o.contentTemplate) || undefined,
+    active: o.active !== false,
+  } as CommunicationTemplate;
+};
+
 const CommunicationCenter = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = (searchParams.get('view') as 'inbox' | 'compose' | 'sent' | 'templates' | 'notifications') || 'inbox';
@@ -155,7 +213,7 @@ const CommunicationCenter = () => {
       const response = await fetch(url);
       if (!response.ok) throw new Error('Failed to fetch communications');
       const data = await response.json();
-      setCommunications(data.communications || []);
+      setCommunications(asArray(asObject(data).communications ?? data).map(normalizeCommunication));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load communications');
       console.error('Error fetching communications:', err);
@@ -173,7 +231,7 @@ const CommunicationCenter = () => {
         return;
       }
       const data = await response.json();
-      setTemplates(data.templates || []);
+      setTemplates(asArray(asObject(data).templates ?? data).map(normalizeTemplate));
     } catch (err) {
       console.warn('Error fetching templates:', err);
       setTemplates([]); // Set empty array on failure
@@ -185,17 +243,18 @@ const CommunicationCenter = () => {
       const response = await fetch('/api/front-office/communications/stats');
       if (!response.ok) throw new Error('Failed to fetch stats');
       const data = await response.json();
+      const d = asObject(data);
       // Ensure data has all required fields before setting
       setStats({
-        unread: data.unread ?? 0,
-        read: data.read ?? 0,
-        replied: data.replied ?? 0,
-        messages: data.messages ?? 0,
-        notifications: data.notifications ?? 0,
-        alerts: data.alerts ?? 0,
-        reminders: data.reminders ?? 0,
-        urgent: data.urgent ?? 0,
-        high: data.high ?? 0,
+        unread: Number(d.unread) || 0,
+        read: Number(d.read) || 0,
+        replied: Number(d.replied) || 0,
+        messages: Number(d.messages) || 0,
+        notifications: Number(d.notifications) || 0,
+        alerts: Number(d.alerts) || 0,
+        reminders: Number(d.reminders) || 0,
+        urgent: Number(d.urgent) || 0,
+        high: Number(d.high) || 0,
       });
     } catch (err) {
       console.error('Error fetching stats:', err);
@@ -237,31 +296,31 @@ const CommunicationCenter = () => {
   const filteredCommunications = communications; // Search is now handled by the API
 
   const getStatusBadge = (status: string) => {
-    const normalizedStatus = status.toLowerCase();
+    const normalizedStatus = asText(status).toLowerCase();
     const config: Record<string, { bg: string; text: string; label: string }> = {
       unread: { bg: 'bg-indigo-100', text: 'text-indigo-700', label: 'Unread' },
       read: { bg: 'bg-slate-100', text: 'text-slate-700', label: 'Read' },
       replied: { bg: 'bg-emerald-100', text: 'text-emerald-700', label: 'Replied' },
       archived: { bg: 'bg-slate-100', text: 'text-slate-600', label: 'Archived' },
     };
-    const c = config[normalizedStatus] || { bg: 'bg-slate-100', text: 'text-slate-700', label: status };
+    const c = config[normalizedStatus] || { bg: 'bg-slate-100', text: 'text-slate-700', label: asText(status) || 'Unknown' };
     return <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${c.bg} ${c.text}`}>{c.label}</span>;
   };
 
   const getPriorityBadge = (priority: string) => {
-    const normalizedPriority = priority.toLowerCase();
+    const normalizedPriority = asText(priority).toLowerCase();
     const config: Record<string, { bg: string; text: string; label: string }> = {
       low: { bg: 'bg-slate-100', text: 'text-slate-700', label: 'Low' },
       medium: { bg: 'bg-blue-100', text: 'text-blue-700', label: 'Medium' },
       high: { bg: 'bg-amber-100', text: 'text-amber-700', label: 'High' },
       urgent: { bg: 'bg-rose-100', text: 'text-rose-700', label: 'Urgent' },
     };
-    const c = config[normalizedPriority] || { bg: 'bg-slate-100', text: 'text-slate-700', label: priority };
+    const c = config[normalizedPriority] || { bg: 'bg-slate-100', text: 'text-slate-700', label: asText(priority) || 'Unknown' };
     return <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${c.bg} ${c.text}`}>{c.label}</span>;
   };
 
   const getTypeIcon = (type: string) => {
-    const normalizedType = type.toLowerCase();
+    const normalizedType = asText(type).toLowerCase();
     switch (normalizedType) {
       case 'message': return <MessageSquare size={16} />;
       case 'notification': return <Bell size={16} />;
@@ -272,7 +331,7 @@ const CommunicationCenter = () => {
   };
 
   const getChannelIcon = (channel: string) => {
-    const normalizedChannel = channel.toLowerCase();
+    const normalizedChannel = asText(channel).toLowerCase();
     switch (normalizedChannel) {
       case 'in_room': return <Home size={16} />;
       case 'email': return <Mail size={16} />;
@@ -290,7 +349,7 @@ const CommunicationCenter = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           to: composeForm.to,
-          toType: composeForm.to_type,
+          toType: composeForm.toType,
           subject: composeForm.subject,
           content: composeForm.content,
           channel: composeForm.channel,
@@ -459,20 +518,20 @@ const CommunicationCenter = () => {
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
                         {msg.status === 'unread' && <div className="w-2 h-2 bg-indigo-600 rounded-full" />}
-                        <div className="font-medium text-slate-900">{msg.from_name}</div>
-                        <div className="text-xs text-slate-500">{msg.from_type}</div>
+                        <div className="font-medium text-slate-900">{asText(msg.from_name)}</div>
+                        <div className="text-xs text-slate-500">{asText(msg.from_type)}</div>
                       </div>
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
                         {getTypeIcon(msg.type)}
-                        <span className="text-slate-900">{msg.subject}</span>
+                        <span className="text-slate-900">{asText(msg.subject)}</span>
                       </div>
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2 text-slate-600">
                         {getChannelIcon(msg.channel)}
-                        <span className="capitalize">{msg.channel.replace('_', ' ')}</span>
+                        <span className="capitalize">{asText(msg.channel).replace('_', ' ')}</span>
                       </div>
                     </td>
                     <td className="px-4 py-3">{getPriorityBadge(msg.priority)}</td>
@@ -508,7 +567,7 @@ const CommunicationCenter = () => {
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-2">Recipient Type</label>
               <select
-                value={composeForm.to_type}
+                value={composeForm.toType}
                 onChange={(e) => setComposeForm({ ...composeForm, toType: e.target.value as 'guest' | 'staff' | 'department' })}
                 className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
               >
@@ -633,9 +692,9 @@ const CommunicationCenter = () => {
               <tbody className="divide-y divide-slate-100">
                 {filteredCommunications.filter(m => m.from_type === 'staff').map((msg) => (
                   <tr key={msg.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-4 py-3 font-medium text-slate-900">{msg.to_name}</td>
-                    <td className="px-4 py-3 text-slate-600">{msg.subject}</td>
-                    <td className="px-4 py-3 text-slate-600 capitalize">{msg.channel.replace('_', ' ')}</td>
+                    <td className="px-4 py-3 font-medium text-slate-900">{asText(msg.to_name)}</td>
+                    <td className="px-4 py-3 text-slate-600">{asText(msg.subject)}</td>
+                    <td className="px-4 py-3 text-slate-600 capitalize">{asText(msg.channel).replace('_', ' ')}</td>
                     <td className="px-4 py-3">{getStatusBadge(msg.status)}</td>
                     <td className="px-4 py-3 text-slate-600">{msg.sent_at}</td>
                   </tr>
@@ -667,9 +726,9 @@ const CommunicationCenter = () => {
               <tbody className="divide-y divide-slate-100">
                 {templates.map((tpl) => (
                   <tr key={tpl.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="px-4 py-3 font-medium text-slate-900">{tpl.name}</td>
-                    <td className="px-4 py-3 text-slate-600">{tpl.description}</td>
-                    <td className="px-4 py-3 text-slate-600 capitalize">{tpl.category.replace('_', ' ')}</td>
+                    <td className="px-4 py-3 font-medium text-slate-900">{asText(tpl.name)}</td>
+                    <td className="px-4 py-3 text-slate-600">{asText(tpl.description)}</td>
+                    <td className="px-4 py-3 text-slate-600 capitalize">{asText(tpl.category).replace('_', ' ')}</td>
                     <td className="px-4 py-3 text-slate-600">{tpl.channels.join(', ')}</td>
                     <td className="px-4 py-3">
                       <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${tpl.active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
@@ -704,11 +763,11 @@ const CommunicationCenter = () => {
                   </div>
                   <div className="flex-1">
                     <div className="flex items-center justify-between">
-                      <span className="font-medium text-slate-900">{msg.subject}</span>
-                      <span className="text-xs text-slate-500">{msg.sent_at}</span>
+                      <span className="font-medium text-slate-900">{asText(msg.subject)}</span>
+                      <span className="text-xs text-slate-500">{asText(msg.sent_at)}</span>
                     </div>
-                    <p className="text-sm text-slate-600 mt-1">{msg.content}</p>
-                    {msg.room_number && <p className="text-xs text-slate-500 mt-2">Room: {msg.room_number}</p>}
+                    <p className="text-sm text-slate-600 mt-1">{asText(msg.content)}</p>
+                    {asText(msg.room_number) && <p className="text-xs text-slate-500 mt-2">Room: {asText(msg.room_number)}</p>}
                   </div>
                 </div>
               </div>
