@@ -105,6 +105,80 @@ const emptyForm = {
   communication_preference: 'Email' as CommPref,
 };
 
+// ── API response hardening helpers ──────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'profiles', 'wellness_profiles', 'guests', 'therapists']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const toTextArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(toText).filter(Boolean);
+  if (typeof v === 'string' && v.trim()) return v.split(',').map((s) => s.trim()).filter(Boolean);
+  return [];
+};
+
+const nullableEnum = <T extends string>(v: any, allowed: readonly T[]): T | null => {
+  const s = toText(v);
+  return s && (allowed as readonly string[]).includes(s) ? (s as T) : null;
+};
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s || null;
+};
+
+function normalizeWellnessProfile(p: any, i: number): WellnessProfile {
+  const o = asObject(p);
+  return {
+    id: toText(o.id) || `profile-${i}`,
+    guest_id: toText(o.guest_id),
+    guest_name: toText(o.guest_name),
+    wellness_goals: toTextArray(o.wellness_goals),
+    medical_notes: nullableText(o.medical_notes),
+    allergies: toTextArray(o.allergies),
+    skin_type: nullableEnum(o.skin_type, SKIN_TYPES),
+    treatment_preferences: toTextArray(o.treatment_preferences),
+    contraindications: toTextArray(o.contraindications),
+    favorite_therapist_id: nullableText(o.favorite_therapist_id),
+    favorite_therapist: nullableText(o.favorite_therapist),
+    preferred_pressure: nullableEnum(o.preferred_pressure, PRESSURES),
+    communication_preference: nullableEnum(o.communication_preference, COMM_PREFS),
+    total_visits: num(o.total_visits, 0),
+    total_spent: num(o.total_spent, 0),
+    last_visit: nullableText(o.last_visit),
+    previous_treatments: asArray(o.previous_treatments).filter((t) => t && typeof t === 'object').map((t, j) => {
+      const to = asObject(t);
+      return { treatment: toText(to.treatment), date: toText(to.date) };
+    }).filter((t) => t.treatment || t.date),
+  };
+}
+
+function normalizeGuestOption(g: any, i: number): GuestOption {
+  const o = asObject(g);
+  return { id: toText(o.id) || `guest-${i}`, name: toText(o.name) };
+}
+
+function normalizeTherapistOption(t: any, i: number): TherapistOption {
+  const o = asObject(t);
+  return { id: toText(o.id) || `therapist-${i}`, name: toText(o.name) };
+}
+
 const GuestWellnessProfilesModule: React.FC<GuestWellnessProfilesModuleProps> = ({
   selectedGuestId,
   onClearSelectedGuestId,
@@ -138,7 +212,7 @@ const GuestWellnessProfilesModule: React.FC<GuestWellnessProfilesModuleProps> = 
       if (currentPropertyId) params.set('propertyId', currentPropertyId);
       const res = await fetch(`/api/spa-wellness/wellness-profiles?${params}`, { credentials: 'include' });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-      setProfiles(await res.json());
+      setProfiles(asArray(await res.json()).filter((p) => p && typeof p === 'object').map(normalizeWellnessProfile));
     } catch (e: any) {
       setError(e.message || 'Failed to load wellness profiles');
     } finally {
@@ -152,8 +226,8 @@ const GuestWellnessProfilesModule: React.FC<GuestWellnessProfilesModuleProps> = 
       fetch('/api/spa-wellness/guests', { credentials: 'include' }),
       fetch(`/api/spa-wellness/therapists${prop}`, { credentials: 'include' }),
     ]);
-    if (gRes.ok) setGuests(await gRes.json());
-    if (tRes.ok) setTherapists(await tRes.json());
+    if (gRes.ok) setGuests(asArray(await gRes.json()).filter((g) => g && typeof g === 'object').map(normalizeGuestOption));
+    if (tRes.ok) setTherapists(asArray(await tRes.json()).filter((t) => t && typeof t === 'object').map(normalizeTherapistOption));
   }, [currentPropertyId]);
 
   useEffect(() => { fetchProfiles(); fetchLookups(); }, [fetchProfiles, fetchLookups]);

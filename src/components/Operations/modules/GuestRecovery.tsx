@@ -52,6 +52,26 @@ import {
   type GuestRecoveryOverview,
 } from '../../../services/operationsService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'cases', 'feedbackQueue']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return isNaN(n) ? 0 : n;
+};
+
 // ── Static maps ──────────────────────────────────────────────────────────
 
 const STATUS_FLOW: RecoveryStatus[] = [
@@ -102,7 +122,19 @@ const GuestRecovery: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setData(await fetchGuestRecovery(currentPropertyId));
+      const raw = asObject(await fetchGuestRecovery(currentPropertyId));
+      const statsRaw = asObject(raw.stats);
+      setData({
+        ...raw,
+        cases: asArray(raw.cases),
+        feedbackQueue: asArray(raw.feedbackQueue),
+        stats: {
+          open: num(statsRaw.open),
+          compensationPending: num(statsRaw.compensationPending),
+          compensationTotal: num(statsRaw.compensationTotal),
+          awaitingFeedbackTriage: num(statsRaw.awaitingFeedbackTriage),
+        },
+      } as GuestRecoveryOverview);
     } catch (e: any) {
       setError(e?.message || 'Failed to load recovery cases');
     } finally {
@@ -112,8 +144,8 @@ const GuestRecovery: React.FC = () => {
 
   useEffect(() => { load(); }, [load]);
 
-  const cases = data?.cases || [];
-  const selectedCase = cases.find((c) => c.id === selectedId) || null;
+  const cases = asArray(data?.cases);
+  const selectedCase = cases.find((c) => c?.id === selectedId) || null;
 
   useEffect(() => {
     if (selectedCase) {
@@ -125,12 +157,12 @@ const GuestRecovery: React.FC = () => {
   }, [selectedId, data]);
 
   const filteredCases = useMemo(() => cases.filter((c) => {
-    const matchesFilter = selectedFilter === 'all' || c.status === selectedFilter;
+    const matchesFilter = selectedFilter === 'all' || c?.status === selectedFilter;
     const q = searchQuery.toLowerCase();
     const matchesSearch = q === '' ||
-      c.guestName.toLowerCase().includes(q) ||
-      c.complaint.toLowerCase().includes(q) ||
-      (c.roomNumber || '').toLowerCase().includes(q);
+      (c?.guestName || '').toLowerCase().includes(q) ||
+      (c?.complaint || '').toLowerCase().includes(q) ||
+      (c?.roomNumber || '').toLowerCase().includes(q);
     return matchesFilter && matchesSearch;
   }), [cases, selectedFilter, searchQuery]);
 
@@ -148,10 +180,10 @@ const GuestRecovery: React.FC = () => {
   };
 
   const advanceStatus = (c: RecoveryCase, status: RecoveryStatus) =>
-    mutate(() => updateRecoveryCase(c.id, { status }), `Case moved to ${STATUS_META[status].label}.`);
+    mutate(() => updateRecoveryCase(c?.id, { status }), `Case moved to ${STATUS_META[status]?.label || status}.`);
 
   const saveDetails = (c: RecoveryCase) =>
-    mutate(() => updateRecoveryCase(c.id, {
+    mutate(() => updateRecoveryCase(c?.id, {
       assignedTo: editAssigned || undefined,
       compensationAmount: editComp === '' ? undefined : Number(editComp),
       correctiveAction: editAction || undefined,
@@ -185,33 +217,33 @@ const GuestRecovery: React.FC = () => {
       )}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard title="Open Cases" value={stats?.open ?? '—'} icon={Heart} tone="accent" />
-        <StatCard title="Comp. Pending" value={stats?.compensationPending ?? '—'} icon={Clock} tone="warning" />
-        <StatCard title="Comp. Exposure" value={stats ? formatAmount(stats.compensationTotal) : '—'} icon={AlertTriangle} tone="danger" />
-        <StatCard title="Feedback to Triage" value={stats?.awaitingFeedbackTriage ?? '—'} icon={MessageSquareWarning} tone="info" />
+        <StatCard title="Open Cases" value={stats ? num(stats.open) : '—'} icon={Heart} tone="accent" />
+        <StatCard title="Comp. Pending" value={stats ? num(stats.compensationPending) : '—'} icon={Clock} tone="warning" />
+        <StatCard title="Comp. Exposure" value={stats ? formatAmount(num(stats.compensationTotal)) : '—'} icon={AlertTriangle} tone="danger" />
+        <StatCard title="Feedback to Triage" value={stats ? num(stats.awaitingFeedbackTriage) : '—'} icon={MessageSquareWarning} tone="info" />
       </div>
 
       {/* Feedback intake queue */}
-      {(data?.feedbackQueue.length || 0) > 0 && (
+      {asArray(data?.feedbackQueue).length > 0 && (
         <SectionCard title="Complaint Intake — Negative Feedback" icon={MessageSquareWarning} tone="warning" pad="md">
           <div className="space-y-2">
-            {data!.feedbackQueue.map((f) => (
-              <div key={f.id} className="flex items-center justify-between gap-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-gray-200 dark:border-slate-700">
+            {asArray(data?.feedbackQueue).map((f, fi) => (
+              <div key={f?.id ?? `fb-${fi}`} className="flex items-center justify-between gap-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-gray-200 dark:border-slate-700">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 text-sm">
-                    <span className="font-medium text-slate-900 dark:text-white">{f.guestName}</span>
-                    {f.roomNumber && <span className="text-slate-500">Room {f.roomNumber}</span>}
-                    <Badge tone="danger" icon={Star}>{f.rating}/5</Badge>
-                    <Badge tone="neutral">{f.category}</Badge>
+                    <span className="font-medium text-slate-900 dark:text-white">{f?.guestName}</span>
+                    {f?.roomNumber && <span className="text-slate-500">Room {f.roomNumber}</span>}
+                    <Badge tone="danger" icon={Star}>{f?.rating}/5</Badge>
+                    <Badge tone="neutral">{f?.category}</Badge>
                   </div>
-                  <p className="text-xs text-slate-500 mt-1 truncate">{f.comments || 'No comment'} · {fmtDateTime(f.submittedAt)}</p>
+                  <p className="text-xs text-slate-500 mt-1 truncate">{f?.comments || 'No comment'} · {fmtDateTime(f?.submittedAt)}</p>
                 </div>
                 <button
                   className={button.secondary}
                   disabled={saving}
                   onClick={() => mutate(
-                    () => createRecoveryFromFeedback(f.id, currentPropertyId),
-                    `Recovery case opened for ${f.guestName}.`,
+                    () => createRecoveryFromFeedback(f?.id, currentPropertyId),
+                    `Recovery case opened for ${f?.guestName}.`,
                   )}
                 >
                   <ArrowRight size={14} /> Open Case
@@ -286,14 +318,14 @@ const GuestRecovery: React.FC = () => {
                 <p className="text-slate-600 dark:text-slate-400">No recovery cases match your filters</p>
               </div>
             ) : (
-              filteredCases.map((c) => {
-                const sm = STATUS_META[c.status];
+              asArray(filteredCases).map((c, ci) => {
+                const sm = STATUS_META[c?.status] || { label: c?.status || '', tone: 'neutral' as StatusTone };
                 return (
                   <div
-                    key={c.id}
-                    onClick={() => setSelectedId(c.id)}
+                    key={c?.id ?? `case-${ci}`}
+                    onClick={() => setSelectedId(c?.id)}
                     className={`p-4 rounded-lg border cursor-pointer transition-all hover:shadow-md ${
-                      selectedId === c.id
+                      selectedId === c?.id
                         ? 'bg-[var(--color-accent-operations)]/5 border-[var(--color-accent-operations)]/40'
                         : 'bg-white dark:bg-slate-800 border-gray-200 dark:border-slate-700'
                     }`}
@@ -301,16 +333,16 @@ const GuestRecovery: React.FC = () => {
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="font-semibold text-slate-900 dark:text-white">{c.guestName}</span>
-                          {c.roomNumber && <span className="text-sm text-slate-500">Room {c.roomNumber}</span>}
-                          <Badge tone={PRIORITY_TONE[c.priority]}>{c.priority}</Badge>
+                          <span className="font-semibold text-slate-900 dark:text-white">{c?.guestName}</span>
+                          {c?.roomNumber && <span className="text-sm text-slate-500">Room {c.roomNumber}</span>}
+                          <Badge tone={PRIORITY_TONE[c?.priority] || 'neutral'}>{c?.priority}</Badge>
                         </div>
-                        <p className="text-sm text-slate-600 dark:text-slate-400 mt-1 line-clamp-2">{c.complaint}</p>
+                        <p className="text-sm text-slate-600 dark:text-slate-400 mt-1 line-clamp-2">{c?.complaint}</p>
                         <div className="flex items-center gap-3 mt-2 text-xs text-slate-500">
-                          <span>{c.category}</span>
+                          <span>{c?.category}</span>
                           <span>·</span>
-                          <span>{fmtDateTime(c.loggedAt)}</span>
-                          {c.workOrderId && <><span>·</span><span className="flex items-center gap-1"><Wrench size={11} /> WO linked</span></>}
+                          <span>{fmtDateTime(c?.loggedAt)}</span>
+                          {c?.workOrderId && <><span>·</span><span className="flex items-center gap-1"><Wrench size={11} /> WO linked</span></>}
                         </div>
                       </div>
                       <Badge tone={sm.tone}>{sm.label}</Badge>
@@ -340,9 +372,9 @@ const GuestRecovery: React.FC = () => {
                   <div className="flex flex-wrap gap-1">
                     {STATUS_FLOW.map((s) => (
                       <span key={s} className={`text-[10px] px-1.5 py-0.5 rounded-full ${
-                        s === selectedCase.status
+                        s === selectedCase?.status
                           ? 'bg-[var(--color-accent-operations)] text-white font-semibold'
-                          : STATUS_FLOW.indexOf(s) < STATUS_FLOW.indexOf(selectedCase.status)
+                          : STATUS_FLOW.indexOf(s) < STATUS_FLOW.indexOf(selectedCase?.status)
                             ? 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400'
                             : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
                       }`}>
@@ -352,35 +384,35 @@ const GuestRecovery: React.FC = () => {
                   </div>
 
                   <div>
-                    <Badge tone={PRIORITY_TONE[selectedCase.priority]}>{selectedCase.priority} priority</Badge>
-                    <h4 className="font-semibold text-slate-900 dark:text-white mt-2">{selectedCase.complaint}</h4>
+                    <Badge tone={PRIORITY_TONE[selectedCase?.priority] || 'neutral'}>{selectedCase?.priority} priority</Badge>
+                    <h4 className="font-semibold text-slate-900 dark:text-white mt-2">{selectedCase?.complaint}</h4>
                   </div>
 
                   <div className="space-y-2 text-sm">
-                    <div className="flex justify-between"><span className="text-slate-500">Guest</span><span className="text-slate-900 dark:text-white">{selectedCase.guestName}</span></div>
-                    <div className="flex justify-between"><span className="text-slate-500">Room</span><span className="text-slate-900 dark:text-white">{selectedCase.roomNumber || '—'}</span></div>
-                    <div className="flex justify-between"><span className="text-slate-500">Category</span><span className="text-slate-900 dark:text-white">{selectedCase.category}</span></div>
-                    <div className="flex justify-between"><span className="text-slate-500">Logged</span><span className="text-slate-900 dark:text-white">{fmtDateTime(selectedCase.loggedAt)}</span></div>
-                    {selectedCase.loggedBy && <div className="flex justify-between"><span className="text-slate-500">Logged by</span><span className="text-slate-900 dark:text-white">{selectedCase.loggedBy}</span></div>}
-                    {selectedCase.closedAt && <div className="flex justify-between"><span className="text-slate-500">Closed</span><span className="text-slate-900 dark:text-white">{fmtDateTime(selectedCase.closedAt)}</span></div>}
+                    <div className="flex justify-between"><span className="text-slate-500">Guest</span><span className="text-slate-900 dark:text-white">{selectedCase?.guestName}</span></div>
+                    <div className="flex justify-between"><span className="text-slate-500">Room</span><span className="text-slate-900 dark:text-white">{selectedCase?.roomNumber || '—'}</span></div>
+                    <div className="flex justify-between"><span className="text-slate-500">Category</span><span className="text-slate-900 dark:text-white">{selectedCase?.category}</span></div>
+                    <div className="flex justify-between"><span className="text-slate-500">Logged</span><span className="text-slate-900 dark:text-white">{fmtDateTime(selectedCase?.loggedAt)}</span></div>
+                    {selectedCase?.loggedBy && <div className="flex justify-between"><span className="text-slate-500">Logged by</span><span className="text-slate-900 dark:text-white">{selectedCase.loggedBy}</span></div>}
+                    {selectedCase?.closedAt && <div className="flex justify-between"><span className="text-slate-500">Closed</span><span className="text-slate-900 dark:text-white">{fmtDateTime(selectedCase.closedAt)}</span></div>}
                   </div>
 
                   {/* Linked work order */}
-                  {selectedCase.workOrder ? (
+                  {selectedCase?.workOrder ? (
                     <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between text-sm">
                       <span className="text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                        <Wrench size={14} className="text-slate-400" /> {selectedCase.workOrder.id}
+                        <Wrench size={14} className="text-slate-400" /> {asObject(selectedCase.workOrder).id}
                       </span>
-                      <Badge tone={selectedCase.workOrder.status === 'Completed' ? 'success' : 'info'}>
-                        {selectedCase.workOrder.status || 'Open'}
+                      <Badge tone={asObject(selectedCase.workOrder).status === 'Completed' ? 'success' : 'info'}>
+                        {asObject(selectedCase.workOrder).status || 'Open'}
                       </Badge>
                     </div>
-                  ) : (selectedCase.category === 'Maintenance' || selectedCase.category === 'Facilities') && (
+                  ) : (selectedCase?.category === 'Maintenance' || selectedCase?.category === 'Facilities') && (
                     <button
                       className={button.secondary}
                       disabled={saving}
                       onClick={() => mutate(
-                        () => createRecoveryWorkOrder(selectedCase.id, { propertyId: currentPropertyId }),
+                        () => createRecoveryWorkOrder(selectedCase?.id, { propertyId: currentPropertyId }),
                         'Work order created in the Engineering portal.',
                       )}
                     >
@@ -396,7 +428,7 @@ const GuestRecovery: React.FC = () => {
                       <input value={editFollowUp} onChange={(e) => setEditFollowUp(e.target.value)} type="date" className="flex-1 px-2 py-1.5 rounded-lg border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm" />
                     </div>
                     <textarea value={editAction} onChange={(e) => setEditAction(e.target.value)} placeholder="Corrective action taken…" rows={2} className="w-full px-2 py-1.5 rounded-lg border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm resize-none" />
-                    <button className={button.secondary} onClick={() => saveDetails(selectedCase)} disabled={saving}>
+                    <button className={button.secondary} onClick={() => saveDetails(selectedCase)} disabled={saving || !selectedCase?.id}>
                       {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} Save Details
                     </button>
                   </div>
@@ -405,7 +437,7 @@ const GuestRecovery: React.FC = () => {
                   <div className="pt-3 border-t border-gray-200 dark:border-slate-700">
                     <h5 className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase mb-2">Advance Status</h5>
                     <div className="flex flex-wrap gap-1.5">
-                      {STATUS_FLOW.filter((s) => s !== selectedCase.status).map((s) => (
+                      {STATUS_FLOW.filter((s) => s !== selectedCase?.status).map((s) => (
                         <button
                           key={s}
                           disabled={saving}
@@ -421,7 +453,7 @@ const GuestRecovery: React.FC = () => {
                   <button
                     className="text-xs text-[var(--color-danger)] flex items-center gap-1 hover:underline"
                     disabled={saving}
-                    onClick={() => mutate(() => deleteRecoveryCase(selectedCase.id), 'Case deleted.').then(() => setSelectedId(null))}
+                    onClick={() => mutate(() => deleteRecoveryCase(selectedCase?.id), 'Case deleted.').then(() => setSelectedId(null))}
                   >
                     <Trash2 size={12} /> Delete case
                   </button>

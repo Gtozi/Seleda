@@ -62,6 +62,9 @@ interface RealtimeDashboard {
   pendingLeaves: { name: string; type: string; dates: string; dept: string }[];
 }
 
+const arr = (v: any): any[] => (Array.isArray(v) ? v : []);
+const obj = (v: any): any | null => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+
 const ICON_MAP: Record<string, any> = {
   'Total Employees': Users, 'Active Employees': UserCheck, 'Vacant Positions': Briefcase,
   'Employee Turnover': TrendingUp, 'Attendance Rate': Clock, 'Overtime Hours': Clock,
@@ -88,26 +91,40 @@ const HRDashboard = () => {
   const { currentPropertyId, formatAmount } = useERP();
   const [data, setData] = useState<RealtimeDashboard | null>(null);
   const [loading, setLoading] = useState(false);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => { setMounted(true); }, []);
 
   const fetchDashboard = useCallback(async () => {
     if (!currentPropertyId) return;
     setLoading(true);
     try {
       const res = await fetch(`/api/hr-portal/dashboard/realtime/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setData(await res.json());
+      if (res.ok) {
+        const d = await res.json();
+        setData(obj(d) ?? obj(d?.data) ?? obj(d?.dashboard) ?? null);
+      }
     } catch { /* non-fatal */ }
     setLoading(false);
   }, [currentPropertyId]);
 
   useEffect(() => { if (currentPropertyId) fetchDashboard(); }, [currentPropertyId, fetchDashboard]);
 
-  const kpis = useMemo(() => data?.kpis || [], [data]);
-  const alerts = useMemo(() => data?.alerts || [], [data]);
-  const deptDistribution = useMemo(() => data?.deptDistribution || [], [data]);
-  const attendanceTrend = useMemo(() => data?.attendanceTrend || [], [data]);
-  const funnel = useMemo(() => data?.recruitmentFunnel || { applications: 1, shortlisted: 0, interviews: 0, offersSent: 0 }, [data]);
-  const trainings = useMemo(() => data?.upcomingTrainings || [], [data]);
-  const pendingLeaves = useMemo(() => data?.pendingLeaves || [], [data]);
+  const kpis = useMemo(() => arr(data?.kpis), [data]);
+  const alerts = useMemo(() => arr(data?.alerts), [data]);
+  const deptDistribution = useMemo(() => arr(data?.deptDistribution), [data]);
+  const attendanceTrend = useMemo(() => arr(data?.attendanceTrend), [data]);
+  const funnel = useMemo(() => {
+    const f = obj(data?.recruitmentFunnel) ?? {};
+    return {
+      applications: Number(f.applications) || 0,
+      shortlisted: Number(f.shortlisted) || 0,
+      interviews: Number(f.interviews) || 0,
+      offersSent: Number(f.offersSent) || 0,
+    };
+  }, [data]);
+  const trainings = useMemo(() => arr(data?.upcomingTrainings), [data]);
+  const pendingLeaves = useMemo(() => arr(data?.pendingLeaves), [data]);
 
   if (!currentPropertyId) {
     return (
@@ -177,6 +194,7 @@ const HRDashboard = () => {
             <div className="flex items-center gap-1.5"><div className="w-2 h-2 rounded-full bg-rose-500" /><span className="text-xs font-medium text-slate-600 dark:text-slate-400">Absent</span></div>
           </div>
           <div className="h-72 w-full px-6 pb-6">
+            {mounted && (
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={attendanceTrend}>
                 <XAxis dataKey="day" axisLine={false} tickLine={false} fontSize={12} fontWeight={500} tick={{ fill: '#64748b' }} />
@@ -186,12 +204,14 @@ const HRDashboard = () => {
                 <Bar dataKey="absent" fill="#f43f5e" radius={[4, 4, 0, 0]} barSize={24} />
               </BarChart>
             </ResponsiveContainer>
+            )}
           </div>
         </SectionCard>
 
         {/* Staff by Department */}
         <SectionCard title="Staff by Department" subtitle="Department distribution" icon={Users} tone="accent" className="lg:col-span-4">
           <div className="h-64 w-full px-6 pt-4">
+            {mounted && (
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie data={deptDistribution} cx="50%" cy="50%" innerRadius={60} outerRadius={80} paddingAngle={5} dataKey="value">
@@ -200,6 +220,7 @@ const HRDashboard = () => {
                 <Tooltip />
               </PieChart>
             </ResponsiveContainer>
+            )}
           </div>
           <div className="space-y-2.5 mt-4 px-6 pb-6">
             {deptDistribution.map((dept, i) => (
@@ -259,7 +280,7 @@ const HRDashboard = () => {
                 {pendingLeaves.map((l, i) => (
                   <div key={i} className="p-3 bg-slate-50 dark:bg-slate-800 rounded-lg border border-slate-100 dark:border-slate-700 flex justify-between items-center group cursor-pointer hover:border-indigo-300 transition-all">
                     <div className="flex items-center gap-3">
-                      <div className="w-8 h-8 bg-slate-200 dark:bg-slate-700 rounded-full flex items-center justify-center text-xs font-semibold text-slate-700 dark:text-slate-300">{l.name.split(' ').map((n) => n[0]).join('')}</div>
+                      <div className="w-8 h-8 bg-slate-200 dark:bg-slate-700 rounded-full flex items-center justify-center text-xs font-semibold text-slate-700 dark:text-slate-300">{(l.name || '').split(' ').map((n) => n[0]).join('')}</div>
                       <div>
                         <h5 className="text-sm font-semibold text-slate-900 dark:text-white">{l.name}</h5>
                         <span className="text-xs text-slate-500">{l.dates}</span>

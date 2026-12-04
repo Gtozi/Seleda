@@ -27,6 +27,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return response.json();
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 // Types
 export interface DemandForecast {
   ingredientId: string;
@@ -87,7 +100,7 @@ export async function generateDemandForecast(
   if (options?.includeEvents) params.append('includeEvents', 'true');
   if (options?.confidenceLevel) params.append('confidenceLevel', options.confidenceLevel.toString());
 
-  return apiRequest<DemandForecast[]>(`/demand-forecasting/generate?${params.toString()}`);
+  return apiArrayRequest<DemandForecast>(`/demand-forecasting/generate?${params.toString()}`);
 }
 
 export async function generateBulkForecasts(
@@ -104,7 +117,7 @@ export async function generateBulkForecasts(
   if (options?.outletId) params.append('outletId', options.outletId);
   if (options?.category) params.append('category', options.category);
 
-  return apiRequest<DemandForecast[]>(`/demand-forecasting/generate-bulk?${params.toString()}`);
+  return apiArrayRequest<DemandForecast>(`/demand-forecasting/generate-bulk?${params.toString()}`);
 }
 
 export async function fetchExistingForecasts(
@@ -118,7 +131,7 @@ export async function fetchExistingForecasts(
   if (endDate) params.append('endDate', endDate);
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<DemandForecast[]>(`/demand-forecasting${queryString}`);
+  return apiArrayRequest<DemandForecast>(`/demand-forecasting${queryString}`);
 }
 
 // Seasonal Pattern Analysis
@@ -126,7 +139,7 @@ export async function analyzeSeasonalPatterns(
   ingredientId: string,
   historicalMonths: number = 24
 ): Promise<SeasonalPattern[]> {
-  return apiRequest<SeasonalPattern[]>(
+  return apiArrayRequest<SeasonalPattern>(
     `/demand-forecasting/seasonal-patterns/${ingredientId}?months=${historicalMonths}`
   );
 }
@@ -146,7 +159,7 @@ export async function getSeasonalIndices(
 export async function trackForecastAccuracy(
   actualData: Array<{ ingredientId: string; date: string; actualQuantity: number }>
 ): Promise<ForecastAccuracy[]> {
-  return apiRequest<ForecastAccuracy[]>('/demand-forecasting/track-accuracy', {
+  return apiArrayRequest<ForecastAccuracy>('/demand-forecasting/track-accuracy', {
     method: 'POST',
     body: JSON.stringify({ actualData }),
   });
@@ -161,7 +174,7 @@ export async function fetchForecastAccuracy(
   if (period) params.append('period', period);
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<ForecastAccuracy[]>(`/demand-forecasting/accuracy${queryString}`);
+  return apiArrayRequest<ForecastAccuracy>(`/demand-forecasting/accuracy${queryString}`);
 }
 
 // Forecast Factors Analysis
@@ -169,7 +182,7 @@ export async function analyzeForecastFactors(
   ingredientId: string,
   forecastDate: string
 ): Promise<ForecastFactor[]> {
-  return apiRequest<ForecastFactor[]>(
+  return apiArrayRequest<ForecastFactor>(
     `/demand-forecasting/factors/${ingredientId}?date=${forecastDate}`
   );
 }
@@ -211,7 +224,7 @@ export async function analyzeEventImpact(
   eventDate: string,
   eventType: 'holiday' | 'conference' | 'weekend' | 'special_event'
 ): Promise<EventImpact[]> {
-  return apiRequest<EventImpact[]>(`/demand-forecasting/event-impact`, {
+  return apiArrayRequest<EventImpact>(`/demand-forecasting/event-impact`, {
     method: 'POST',
     body: JSON.stringify({ eventDate, eventType }),
   });

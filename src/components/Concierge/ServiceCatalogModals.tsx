@@ -29,7 +29,8 @@ const parseJson = async (response: Response) => {
     throw new Error(`Unexpected response (${response.status})`);
   }
   const payload = await response.json();
-  if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+  const errBody = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+  if (!response.ok) throw new Error(errBody.error || `Request failed (${response.status})`);
   return payload;
 };
 

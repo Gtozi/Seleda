@@ -27,6 +27,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return response.json();
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 // Types
 export interface MenuItemTrend {
   id: string;
@@ -119,7 +132,7 @@ export async function fetchMenuItemTrends(
   if (category) params.append('category', category);
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<MenuItemTrend[]>(`/menu-item-trends${queryString}`);
+  return apiArrayRequest<MenuItemTrend>(`/menu-item-trends${queryString}`);
 }
 
 export async function fetchMenuItemTrendById(id: string): Promise<MenuItemTrend> {

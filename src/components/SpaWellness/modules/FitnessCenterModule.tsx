@@ -63,6 +63,53 @@ const EMPTY_FORM: BookingForm = {
   notes: ''
 };
 
+// ── API response hardening helpers ──────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'bookings', 'guests', 'equipment_bookings']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? (s as T) : fallback;
+};
+
+function normalizeBooking(b: any, i: number): EquipmentBooking {
+  const o = asObject(b);
+  return {
+    id: toText(o.id) || `booking-${i}`,
+    equipment: toText(o.equipment),
+    guest_id: o.guest_id == null ? null : toText(o.guest_id),
+    guest_name: toText(o.guest_name),
+    booking_date: toText(o.booking_date),
+    start_time: toText(o.start_time),
+    duration_minutes: num(o.duration_minutes ?? o.duration, 30),
+    status: pickEnum(o.status, BOOKING_STATUSES, 'Confirmed'),
+    notes: o.notes == null ? null : toText(o.notes),
+  };
+}
+
+function normalizeGuestOption(g: any, i: number): GuestOption {
+  const o = asObject(g);
+  return { id: toText(o.id) || `guest-${i}`, name: toText(o.name) };
+}
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -102,7 +149,7 @@ const FitnessCenterModule: React.FC<FitnessCenterModuleProps> = ({
         credentials: 'include'
       });
       if (!res.ok) throw new Error(`Failed to load bookings (${res.status})`);
-      setBookings(await res.json());
+      setBookings(asArray(await res.json()).filter((b) => b && typeof b === 'object').map(normalizeBooking));
     } catch (err: any) {
       setError(err.message || 'Failed to load bookings');
     } finally {
@@ -117,7 +164,7 @@ const FitnessCenterModule: React.FC<FitnessCenterModuleProps> = ({
   useEffect(() => {
     fetch('/api/spa-wellness/guests', { headers: authHeaders(), credentials: 'include' })
       .then(res => (res.ok ? res.json() : []))
-      .then(rows => setGuestOptions(rows || []))
+      .then(rows => setGuestOptions(asArray(rows).filter((g) => g && typeof g === 'object').map(normalizeGuestOption)))
       .catch(() => {});
   }, []);
 
@@ -166,7 +213,7 @@ const FitnessCenterModule: React.FC<FitnessCenterModuleProps> = ({
           body: JSON.stringify(payload)
         }
       );
-      const body = await res.json().catch(() => ({}));
+      const body = asObject(await res.json().catch(() => ({})));
       if (!res.ok) throw new Error(body.error || `Save failed (${res.status})`);
       addNotification(editingId ? `Booking ${editingId} updated` : 'Equipment booking created', 'success', 'Spa');
       setShowFormModal(false);
@@ -188,7 +235,7 @@ const FitnessCenterModule: React.FC<FitnessCenterModuleProps> = ({
         credentials: 'include',
         body: JSON.stringify({ status })
       });
-      const body = await res.json().catch(() => ({}));
+      const body = asObject(await res.json().catch(() => ({})));
       if (!res.ok) throw new Error(body.error || `Update failed (${res.status})`);
       setBookings(bookings.map(b => (b.id === id ? { ...b, status } : b)));
     } catch (err: any) {

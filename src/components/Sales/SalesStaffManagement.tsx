@@ -21,6 +21,148 @@ import {
   type SalesStaffShiftReq, type SalesStaffStaffingReq,
 } from '../../services/salesService';
 
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const dateText = (v: any): string | null => {
+  const s = toText(v);
+  if (!s) return null;
+  return Number.isNaN(new Date(s).getTime()) ? null : s;
+};
+
+const normalizeStaffJoin = (v: any): { name: string; role: string } | undefined => {
+  if (v == null) return undefined;
+  const o = asObject(v);
+  return { name: toText(o.name), role: toText(o.role) };
+};
+
+const normalizeStaff = (s: any, index: number): SalesStaff => {
+  const o = asObject(s);
+  return {
+    ...o,
+    id: toText(o.id) || `staff-${index}`,
+    employee_id: toText(o.employee_id) || null,
+    name: toText(o.name),
+    email: toText(o.email) || null,
+    phone: toText(o.phone) || null,
+    role: toText(o.role) || 'Sales Executive',
+    shift: toText(o.shift) || 'Morning',
+    territory: toText(o.territory) || 'Local Market',
+    status: toText(o.status) || 'Active Duty',
+    workload: num(o.workload),
+    sales_target: num(o.sales_target),
+    ytd_revenue: num(o.ytd_revenue),
+    property_id: toText(o.property_id) || null,
+    created_by: toText(o.created_by) || null,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SalesStaff;
+};
+
+const normalizeEmployee = (e: any, index: number): any => {
+  const o = asObject(e);
+  return {
+    ...o,
+    id: toText(o.id) || `emp-${index}`,
+    name: toText(o.name),
+    email: toText(o.email) || null,
+    phone: toText(o.phone) || null,
+    position: toText(o.position) || null,
+    department: toText(o.department) || null,
+    status: toText(o.status) || null,
+  };
+};
+
+const normalizeAttendance = (a: any, index: number): SalesStaffAttendance => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `att-${index}`,
+    staff_id: toText(o.staff_id),
+    attendance_date: toText(o.attendance_date),
+    status: toText(o.status) || 'Present',
+    check_in: dateText(o.check_in),
+    check_out: dateText(o.check_out),
+    hours_worked: num(o.hours_worked),
+    overtime_hours: num(o.overtime_hours),
+    notes: toText(o.notes) || null,
+    sales_staff: normalizeStaffJoin(o.sales_staff),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SalesStaffAttendance;
+};
+
+const normalizeTraining = (t: any, index: number): SalesStaffTraining => {
+  const o = asObject(t);
+  return {
+    ...o,
+    id: toText(o.id) || `train-${index}`,
+    staff_id: toText(o.staff_id),
+    course: toText(o.course),
+    due_date: dateText(o.due_date),
+    status: toText(o.status) || 'Not Started',
+    sales_staff: normalizeStaffJoin(o.sales_staff),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SalesStaffTraining;
+};
+
+const normalizeProductivity = (p: any, index: number): SalesStaffProductivity => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `prod-${index}`,
+    staff_id: toText(o.staff_id),
+    period: toText(o.period) || 'MTD',
+    calls_made: num(o.calls_made),
+    meetings: num(o.meetings),
+    deals_closed: num(o.deals_closed),
+    revenue: num(o.revenue),
+    sales_staff: normalizeStaffJoin(o.sales_staff),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SalesStaffProductivity;
+};
+
+const normalizeShiftReq = (r: any, index: number): SalesStaffShiftReq => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `shift-${index}`,
+    role: toText(o.role),
+    shift: toText(o.shift),
+    required_count: num(o.required_count),
+    assigned_count: num(o.assigned_count),
+    property_id: toText(o.property_id) || null,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SalesStaffShiftReq;
+};
+
+const normalizeStaffingReq = (r: any, index: number): SalesStaffStaffingReq => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `staffing-${index}`,
+    territory: toText(o.territory),
+    role: toText(o.role),
+    required_count: num(o.required_count),
+    assigned_count: num(o.assigned_count),
+    property_id: toText(o.property_id) || null,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SalesStaffStaffingReq;
+};
+
+const clean = (v: any) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
+
 type SubTab = 'assignments' | 'attendance' | 'shifts' | 'staffing' | 'training' | 'productivity';
 type Shift = 'Morning' | 'Evening' | 'Night';
 type Role = 'Sales Manager' | 'Sales Executive' | 'Account Manager' | 'Business Development' | 'Sales Coordinator';
@@ -238,13 +380,13 @@ export default function SalesStaffManagement() {
         fetchSalesStaffStaffingReqs(),
         currentPropertyId ? fetchSalesStaffEmployees(currentPropertyId).catch(() => []) : Promise.resolve([]),
       ]);
-      setStaff(s);
-      setAttendance(a);
-      setTraining(t);
-      setProductivity(p);
-      setShiftReqs(sr);
-      setStaffingReqs(st);
-      setEmployees(e);
+      setStaff(clean(s).map(normalizeStaff));
+      setAttendance(clean(a).map(normalizeAttendance));
+      setTraining(clean(t).map(normalizeTraining));
+      setProductivity(clean(p).map(normalizeProductivity));
+      setShiftReqs(clean(sr).map(normalizeShiftReq));
+      setStaffingReqs(clean(st).map(normalizeStaffingReq));
+      setEmployees(clean(e).map(normalizeEmployee));
     } catch (e: any) {
       addNotification(e.message || 'Failed to load staff data', 'warning', 'Sales');
     } finally {

@@ -25,6 +25,45 @@ interface Trip {
   assigned_vehicle?: string | null;
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'requests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+function normalizeTrip(raw: any, i: number): Trip {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `trip-${i}`,
+    request_number: toText(o.request_number),
+    guest_name: toText(o.guest_name),
+    room: o.room == null ? null : toText(o.room) || null,
+    type: toText(o.type),
+    source: o.source == null ? undefined : toText(o.source),
+    pickup_location: toText(o.pickup_location),
+    destination: toText(o.destination),
+    scheduled_time: toText(o.scheduled_time),
+    passenger_count: num(o.passenger_count),
+    status: toText(o.status),
+    special_instructions: o.special_instructions == null ? null : toText(o.special_instructions) || null,
+    assigned_vehicle: o.assigned_vehicle == null ? null : toText(o.assigned_vehicle) || null,
+  };
+}
+
 const NEXT_ACTIONS: Record<string, { status: string; label: string; tone: string }[]> = {
   'Assigned': [
     { status: 'Driver En Route', label: 'Start — En Route', tone: 'primary' },
@@ -91,7 +130,7 @@ const MyTrips: React.FC = () => {
       }
       if (!res.ok) throw new Error(`Failed to load trips (${res.status})`);
       const data = await res.json();
-      setTrips(Array.isArray(data) ? data : data.requests || []);
+      setTrips(asArray(data).filter((e) => e && typeof e === 'object').map((e, i) => normalizeTrip(e, i)));
       setNoDriverProfile(false);
     } catch (e: any) {
       setError(e?.message || 'Failed to load trips');

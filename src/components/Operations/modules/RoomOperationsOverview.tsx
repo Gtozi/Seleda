@@ -44,6 +44,80 @@ import {
   ROOM_STATUS_OPTIONS,
 } from '../../../services/operationsService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'rooms']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const normalizeRoom = (r: any, index: number): RoomOpsItem => {
+  const o = asObject(r);
+  const li = asObject(o.lastInspection);
+  return {
+    ...o,
+    id: toText(o.id) || `room-${index}`,
+    roomNumber: toText(o.roomNumber),
+    roomType: toText(o.roomType) || undefined,
+    floor: num(o.floor),
+    rawStatus: toText(o.rawStatus),
+    status: (BOARD_ORDER.includes(o.status) ? o.status : 'vacant') as RoomBoardStatus,
+    cleanliness: o.cleanliness === 'clean' || o.cleanliness === 'dirty' ? o.cleanliness : undefined,
+    rate: o.rate == null ? undefined : num(o.rate),
+    features: asArray(o.features).map(toText).filter(Boolean),
+    guestName: toText(o.guestName) || undefined,
+    reservationId: toText(o.reservationId) || undefined,
+    checkOutDate: toText(o.checkOutDate) || undefined,
+    hkTasks: asArray(o.hkTasks).filter((t) => t && typeof t === 'object').map((t, i) => ({
+      ...asObject(t), id: toText(t.id) || `hkt-${i}`, type: toText(t.type), status: toText(t.status), assignedTo: toText(t.assignedTo) || undefined, priority: toText(t.priority) || undefined,
+    })),
+    workOrders: asArray(o.workOrders).filter((w) => w && typeof w === 'object').map((w, i) => ({
+      ...asObject(w), id: toText(w.id) || `wo-${i}`, title: toText(w.title), status: toText(w.status), priority: toText(w.priority), assignedTo: toText(w.assignedTo) || undefined,
+    })),
+    lastInspection: o.lastInspection && typeof o.lastInspection === 'object'
+      ? { ...li, result: toText(li.result), date: toText(li.date), inspector: toText(li.inspector) || undefined }
+      : undefined,
+    openRequests: num(o.openRequests),
+    needsAttention: !!o.needsAttention,
+  } as RoomOpsItem;
+};
+
+const normalizeRoomOps = (raw: any): RoomOpsOverview => {
+  const o = asObject(raw);
+  const s = asObject(o.stats);
+  const byStatusRaw = asObject(s.byStatus);
+  const byStatus: Record<string, number> = {};
+  for (const [k, v] of Object.entries(byStatusRaw)) byStatus[k] = num(v);
+  return {
+    ...o,
+    generatedAt: typeof o.generatedAt === 'string' ? o.generatedAt : '',
+    rooms: asArray(o.rooms).filter((r) => r && typeof r === 'object').map(normalizeRoom),
+    floors: asArray(o.floors).map(num).filter((n) => n > 0),
+    stats: {
+      total: num(s.total),
+      byStatus,
+      occupied: num(s.occupied),
+      ready: num(s.ready),
+      dirty: num(s.dirty),
+      blocked: num(s.blocked),
+      needsAttention: num(s.needsAttention),
+    },
+  } as RoomOpsOverview;
+};
+
 // ── Static maps ──────────────────────────────────────────────────────────
 
 const BOARD_META: Record<RoomBoardStatus, { label: string; tone: StatusTone; icon: LucideIcon; tile: string }> = {
@@ -79,7 +153,7 @@ const RoomOperationsOverview: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setData(await fetchRoomOperations(currentPropertyId));
+      setData(normalizeRoomOps(await fetchRoomOperations(currentPropertyId)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load room operations');
     } finally {

@@ -32,6 +32,109 @@ const CONTRACT_TONE: Record<string, string> = {
   Pending: 'warning',
 };
 
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeProposal = (p: any, index: number): Proposal => {
+  const o = asObject(p);
+  const sl = asObject(o.sales_leads);
+  const ca = asObject(o.corporate_accounts);
+  return {
+    ...o,
+    id: toText(o.id) || `proposal-${index}`,
+    proposal_number: toText(o.proposal_number) || null,
+    lead_id: toText(o.lead_id) || null,
+    corporate_account_id: toText(o.corporate_account_id) || null,
+    title: toText(o.title),
+    event_type: toText(o.event_type) || null,
+    event_dates: toText(o.event_dates) || null,
+    guest_count: num(o.guest_count),
+    room_nights: num(o.room_nights),
+    proposed_revenue: num(o.proposed_revenue),
+    discount_percent: num(o.discount_percent),
+    terms_conditions: toText(o.terms_conditions) || null,
+    status: toText(o.status) || 'Draft',
+    valid_until: toText(o.valid_until) || null,
+    sent_date: toText(o.sent_date) || null,
+    accepted_date: toText(o.accepted_date) || null,
+    rejected_date: toText(o.rejected_date) || null,
+    contract_id: toText(o.contract_id) || null,
+    notes: toText(o.notes) || null,
+    sales_leads: o.sales_leads == null ? null : { lead_name: toText(sl.lead_name), company: toText(sl.company) },
+    corporate_accounts: o.corporate_accounts == null ? null : { company_name: toText(ca.company_name) },
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as Proposal;
+};
+
+const normalizeContract = (c: any, index: number): Contract => {
+  const o = asObject(c);
+  const sp = asObject(o.sales_proposals);
+  const ca = asObject(o.corporate_accounts);
+  return {
+    ...o,
+    id: toText(o.id) || `contract-${index}`,
+    contract_number: toText(o.contract_number) || null,
+    proposal_id: toText(o.proposal_id) || null,
+    lead_id: toText(o.lead_id) || null,
+    corporate_account_id: toText(o.corporate_account_id) || null,
+    title: toText(o.title),
+    event_type: toText(o.event_type) || null,
+    start_date: toText(o.start_date) || null,
+    end_date: toText(o.end_date) || null,
+    guest_count: num(o.guest_count),
+    room_nights: num(o.room_nights),
+    total_value: num(o.total_value),
+    deposit_amount: num(o.deposit_amount),
+    deposit_paid: !!o.deposit_paid,
+    status: toText(o.status) || 'Pending',
+    group_block_id: toText(o.group_block_id) || null,
+    beo_id: toText(o.beo_id) || null,
+    terms: toText(o.terms) || null,
+    signed_by_client: toText(o.signed_by_client) || null,
+    signed_date: toText(o.signed_date) || null,
+    sales_proposals: o.sales_proposals == null ? null : { proposal_number: toText(sp.proposal_number), title: toText(sp.title) },
+    corporate_accounts: o.corporate_accounts == null ? null : { company_name: toText(ca.company_name) },
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as Contract;
+};
+
+const normalizeLead = (l: any, index: number): SalesLead => {
+  const o = asObject(l);
+  return {
+    ...o,
+    id: toText(o.id) || `lead-${index}`,
+    lead_number: toText(o.lead_number) || null,
+    lead_name: toText(o.lead_name),
+    company: toText(o.company) || null,
+    contact_person: toText(o.contact_person) || null,
+    contact_email: toText(o.contact_email) || null,
+    contact_phone: toText(o.contact_phone) || null,
+    source: toText(o.source) || 'Direct',
+    stage: toText(o.stage) || 'Prospect',
+    opportunity_value: num(o.opportunity_value),
+    expected_close_date: toText(o.expected_close_date) || null,
+    assigned_to: toText(o.assigned_to) || null,
+    corporate_account_id: toText(o.corporate_account_id) || null,
+    priority: toText(o.priority) || 'Medium',
+    notes: toText(o.notes) || null,
+    conversion_date: toText(o.conversion_date) || null,
+    lost_reason: toText(o.lost_reason) || null,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SalesLead;
+};
+
+const cleanArray = (v: any) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
+
 const ProposalContract: React.FC = () => {
   const { addNotification, formatAmount } = useERP();
 
@@ -60,9 +163,9 @@ const ProposalContract: React.FC = () => {
     setError(null);
     try {
       const [p, c, l] = await Promise.all([fetchProposals(), fetchContracts(), fetchLeads()]);
-      setProposals(p);
-      setContracts(c);
-      setLeads(l);
+      setProposals(cleanArray(p).map(normalizeProposal));
+      setContracts(cleanArray(c).map(normalizeContract));
+      setLeads(cleanArray(l).map(normalizeLead));
     } catch (err: any) {
       setError(err.message || 'Failed to load data');
       addNotification('Failed to load proposals and contracts', 'error', 'Sales');

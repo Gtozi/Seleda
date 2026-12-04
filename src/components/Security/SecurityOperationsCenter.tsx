@@ -40,6 +40,16 @@ import {
 
 // ── Static registries ────────────────────────────────────────────────────
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'incidents', 'patrols', 'cameras', 'alarms', 'accessEvents', 'emergencies']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
 type SubTab = 'incidents' | 'patrols' | 'cctv' | 'alarms' | 'access' | 'emergency';
 
 const PRIORITY_TONE: Record<SecPriority, StatusTone> = {
@@ -164,13 +174,14 @@ const SecurityOperationsCenter: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const overview = await fetchSocOverview(currentPropertyId);
-      setIncidents(overview.incidents);
-      setPatrols(overview.patrols);
-      setCameras(overview.cameras);
-      setAlarms(overview.alarms);
-      setAccessEvents(overview.accessEvents);
-      setEmergencies(overview.emergencies);
+      const overview: any = await fetchSocOverview(currentPropertyId);
+      const o = overview && typeof overview === 'object' ? overview : {};
+      setIncidents(asArray(o.incidents));
+      setPatrols(asArray(o.patrols));
+      setCameras(asArray(o.cameras));
+      setAlarms(asArray(o.alarms));
+      setAccessEvents(asArray(o.accessEvents));
+      setEmergencies(asArray(o.emergencies));
     } catch (e: any) {
       setError(e?.message || 'Failed to load security operations data');
     } finally {
@@ -191,7 +202,7 @@ const SecurityOperationsCenter: React.FC = () => {
     setActingOn(id);
     try {
       const res = await updateSecIncident(id, { status });
-      setIncidents(prev => prev.map(i => (i.id === id ? res.incident : i)));
+      if (res?.incident) setIncidents(prev => (Array.isArray(prev) ? prev.map(i => (i.id === id ? res.incident : i)) : prev));
       addNotification(`Incident ${id} → ${status}`, 'task', 'Security');
     } catch (e: any) {
       addNotification(e?.message || 'Incident update failed', 'warning', 'Security');
@@ -204,7 +215,7 @@ const SecurityOperationsCenter: React.FC = () => {
     setActingOn(id);
     try {
       const res = await updateSecPatrol(id, { status: 'Completed' });
-      setPatrols(prev => prev.map(p => (p.id === id ? res.patrol : p)));
+      if (res?.patrol) setPatrols(prev => (Array.isArray(prev) ? prev.map(p => (p.id === id ? res.patrol : p)) : prev));
       addNotification(`Patrol ${id} completed`, 'task', 'Security');
     } catch (e: any) {
       addNotification(e?.message || 'Patrol update failed', 'warning', 'Security');
@@ -217,7 +228,7 @@ const SecurityOperationsCenter: React.FC = () => {
     setActingOn(id);
     try {
       const res = await updateSecAlarm(id, patch);
-      setAlarms(prev => prev.map(a => (a.id === id ? res.alarm : a)));
+      if (res?.alarm) setAlarms(prev => (Array.isArray(prev) ? prev.map(a => (a.id === id ? res.alarm : a)) : prev));
       addNotification(`Alarm ${id} ${label}`, 'task', 'Security');
     } catch (e: any) {
       addNotification(e?.message || 'Alarm update failed', 'warning', 'Security');
@@ -230,7 +241,7 @@ const SecurityOperationsCenter: React.FC = () => {
     setActingOn(id);
     try {
       const res = await updateSecEmergency(id, { status: 'Resolved' });
-      setEmergencies(prev => prev.map(e => (e.id === id ? res.emergency : e)));
+      if (res?.emergency) setEmergencies(prev => (Array.isArray(prev) ? prev.map(e => (e.id === id ? res.emergency : e)) : prev));
       addNotification(`Emergency ${id} resolved`, 'task', 'Security');
     } catch (e: any) {
       addNotification(e?.message || 'Resolve failed', 'warning', 'Security');
@@ -254,8 +265,10 @@ const SecurityOperationsCenter: React.FC = () => {
         assignedTo: incidentForm.assignedTo || null,
         description: incidentForm.description || null,
       });
-      setIncidents(prev => [created, ...prev]);
-      addNotification(`Incident ${created.id} created`, 'task', 'Security');
+      if (created) {
+        setIncidents(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
+        addNotification(`Incident ${created.id} created`, 'task', 'Security');
+      }
       setShowIncidentModal(false);
       setIncidentForm({ ...emptyIncidentForm });
     } catch (e: any) {
@@ -268,14 +281,14 @@ const SecurityOperationsCenter: React.FC = () => {
   // ── Derived data ───────────────────────────────────────────────────────
 
   const stats = useMemo(() => ({
-    activeIncidents: incidents.filter(i => !CLOSED_INCIDENT_STATUSES.includes(i.status)).length,
-    patrolsLive: patrols.filter(p => p.status === 'In Progress').length,
-    camerasOnline: cameras.filter(c => c.status === 'Online').length,
-    camerasTotal: cameras.length,
-    activeAlarms: alarms.filter(a => a.status === 'Active').length,
-    unackedAlarms: alarms.filter(a => !a.acknowledged).length,
-    flaggedAccess: accessEvents.filter(e => e.status === 'Flagged').length,
-    activeEmergencies: emergencies.filter(e => e.status === 'Active').length,
+    activeIncidents: asArray(incidents).filter(i => !CLOSED_INCIDENT_STATUSES.includes(i.status)).length,
+    patrolsLive: asArray(patrols).filter(p => p.status === 'In Progress').length,
+    camerasOnline: asArray(cameras).filter(c => c.status === 'Online').length,
+    camerasTotal: asArray(cameras).length,
+    activeAlarms: asArray(alarms).filter(a => a.status === 'Active').length,
+    unackedAlarms: asArray(alarms).filter(a => !a.acknowledged).length,
+    flaggedAccess: asArray(accessEvents).filter(e => e.status === 'Flagged').length,
+    activeEmergencies: asArray(emergencies).filter(e => e.status === 'Active').length,
   }), [incidents, patrols, cameras, alarms, accessEvents, emergencies]);
 
   const SUB_TABS: { id: SubTab; label: string; icon: LucideIcon; count?: number }[] = [

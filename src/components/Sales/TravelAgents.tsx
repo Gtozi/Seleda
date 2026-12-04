@@ -25,6 +25,40 @@ import {
   type TravelAgentRecord,
 } from '../../services/salesService';
 
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeAgent = (a: any, index: number): TravelAgentRecord => {
+  const o = asObject(a);
+  const model = toText(o.commission_model);
+  return {
+    ...o,
+    id: toText(o.id) || `agent-${index}`,
+    code: toText(o.code),
+    name: toText(o.name),
+    contact_name: toText(o.contact_name) || null,
+    contact_email: toText(o.contact_email) || null,
+    contact_phone: toText(o.contact_phone) || null,
+    payment_terms: toText(o.payment_terms) || 'Net 30',
+    commission_model: (model === 'net' || model === 'commissionable' ? model : 'commissionable') as 'net' | 'commissionable',
+    credit_limit: num(o.credit_limit),
+    is_active: !!(o.is_active ?? o.isActive),
+    notes: toText(o.notes) || null,
+    billing_address: toText(o.billing_address) || null,
+    tax_id: toText(o.tax_id) || null,
+    vat_number: toText(o.vat_number) || null,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as TravelAgentRecord;
+};
+
 interface AgentMetrics {
   commissionRate: number;
   totalBookings: number;
@@ -157,11 +191,14 @@ const TravelAgents: React.FC = () => {
     setError(null);
     try {
       const data = await fetchTravelAgents();
-      const mapped: TravelAgentDisplay[] = (data || []).map((a) => ({
-        ...a,
-        metrics: parseNotes(a.notes),
-        contractStatus: a.is_active ? 'Active' : 'Inactive',
-      }));
+      const mapped: TravelAgentDisplay[] = (Array.isArray(data) ? data : [])
+        .filter((x) => x && typeof x === 'object')
+        .map((a, i) => normalizeAgent(a, i))
+        .map((a) => ({
+          ...a,
+          metrics: parseNotes(a.notes),
+          contractStatus: a.is_active ? 'Active' : 'Inactive',
+        }));
       setAgents(mapped);
     } catch (err: any) {
       setError(err.message || 'Failed to load travel agents');

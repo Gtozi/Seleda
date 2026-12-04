@@ -54,6 +54,66 @@ const BILLING_TYPES = ['Guest Folio', 'Corporate Account', 'Event Master Account
 const CHARGE_STATUSES = ['Pending', 'Posted', 'Failed', 'Refunded'];
 const PAYMENT_METHODS = ['Room Charge', 'Credit Card', 'Cash', 'Corporate Credit', 'Internal Transfer'];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'charges', 'requests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v) || null);
+
+function normalizeCharge(raw: any, i: number): Charge {
+  const o = asObject(raw);
+  const tr = o.transport_requests && typeof o.transport_requests === 'object' ? asObject(o.transport_requests) : null;
+  return {
+    id: toText(o.id) || `charge-${i}`,
+    charge_number: toText(o.charge_number),
+    trip_id: nullableText(o.trip_id),
+    guest_name: nullableText(o.guest_name),
+    room: nullableText(o.room),
+    type: nullableText(o.type),
+    billing_type: toText(o.billing_type),
+    amount: num(o.amount),
+    status: toText(o.status),
+    charge_date: toText(o.charge_date),
+    payment_method: nullableText(o.payment_method),
+    reference: nullableText(o.reference),
+    transport_requests: tr ? {
+      request_number: toText(tr.request_number),
+      guest_name: nullableText(tr.guest_name),
+      room: nullableText(tr.room),
+      type: nullableText(tr.type),
+    } : null,
+  };
+}
+
+function normalizeTrip(raw: any, i: number): Trip {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `trip-${i}`,
+    request_number: toText(o.request_number),
+    guest_name: nullableText(o.guest_name),
+    room: nullableText(o.room),
+    type: nullableText(o.type),
+    amount: o.amount == null || o.amount === '' ? null : num(o.amount),
+    payment_method: nullableText(o.payment_method),
+  };
+}
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -127,8 +187,8 @@ const BillingCharges = () => {
         fetch(`/api/transport/billing/${currentPropertyId}`, { headers: authHeaders() }),
         fetch(`/api/transport/requests/${currentPropertyId}`, { headers: authHeaders() }),
       ]);
-      if (cRes.ok) setCharges(((await cRes.json()) as { charges: Charge[] }).charges || []);
-      if (tRes.ok) setTrips(((await tRes.json()) as { requests: Trip[] }).requests || []);
+      if (cRes.ok) setCharges(asArray(await cRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeCharge(e, i)));
+      if (tRes.ok) setTrips(asArray(await tRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeTrip(e, i)));
     } catch { /* non-fatal */ }
     setLoading(false);
   }, [currentPropertyId]);
@@ -200,7 +260,7 @@ const BillingCharges = () => {
         reference: form.reference || null,
       };
       const res = await fetch(endpoint, { method: editing ? 'PUT' : 'POST', headers: authHeaders(true), body: JSON.stringify(body) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(editing ? 'Charge updated' : 'Charge created', 'success', 'Transportation');
       setShowModal(false); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -212,7 +272,7 @@ const BillingCharges = () => {
       const res = await fetch(`/api/transport/billing/${c.id}`, {
         method: 'PUT', headers: authHeaders(true), body: JSON.stringify({ status }),
       });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(`Charge ${status.toLowerCase()}`, 'success', 'Transportation');
       setShowView(false); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -223,7 +283,7 @@ const BillingCharges = () => {
     setSaving(true);
     try {
       const res = await fetch(`/api/transport/billing/${id}`, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification('Charge deleted', 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }

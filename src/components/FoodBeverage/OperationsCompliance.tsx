@@ -246,6 +246,16 @@ export default function OperationsCompliance() {
   const [loading, setLoading] = useState<Record<string, boolean>>({});
 
   // ── API helper ───────────────────────────────────────────────────
+  const asArray = (v: any): any[] => {
+    if (Array.isArray(v)) return v;
+    if (v && typeof v === 'object') {
+      for (const k of ['data', 'items', 'records', 'rows', 'results']) {
+        if (Array.isArray(v[k])) return v[k];
+      }
+    }
+    return [];
+  };
+
   const apiCall = async (method: string, path: string, body?: any) => {
     const r = await fetch(`${API}${path}`, {
       method,
@@ -263,7 +273,7 @@ export default function OperationsCompliance() {
     setLoadingOutlets(true);
     try {
       const r = await fetch(`${API}/outlets`, { headers: { 'Content-Type': 'application/json' } });
-      if (r.ok) setOutlets(await r.json());
+      if (r.ok) setOutlets(asArray(await r.json()));
     } catch { /* ignore */ } finally { setLoadingOutlets(false); }
   }, []);
 
@@ -271,7 +281,7 @@ export default function OperationsCompliance() {
     setLoading(s => ({ ...s, [resource]: true }));
     try {
       const r = await fetch(`${API}/${resource}`, { headers: { 'Content-Type': 'application/json' } });
-      if (r.ok) setter(await r.json());
+      if (r.ok) setter(asArray(await r.json()));
       else addNotification(`Failed to load ${resource}`, 'warning', 'F&B');
     } catch {
       addNotification(`Failed to load ${resource}`, 'warning', 'F&B');
@@ -356,8 +366,8 @@ export default function OperationsCompliance() {
         const err = await r.json().catch(() => ({}));
         throw new Error(err.error || `Bulk create failed (${r.status})`);
       }
-      const created: CleaningChecklist[] = await r.json();
-      setCleaningChecklists(prev => [...created, ...prev]);
+      const created: CleaningChecklist[] = asArray(await r.json());
+      setCleaningChecklists(prev => [...created, ...(Array.isArray(prev) ? prev : [])]);
       addNotification(`${created.length} checklist task(s) created`, 'success', 'F&B');
       setShowChecklistBulkModal(false);
     } catch (e: any) {
@@ -395,14 +405,18 @@ export default function OperationsCompliance() {
 
   // ── Derived stats ────────────────────────────────────────────────
   const stats = useMemo(() => {
-    const completed = cleaningChecklists.filter(c => c.status === 'completed').length;
-    const total = cleaningChecklists.length;
-    const haccpCount = haccpChecks.length;
-    const avgScore = serviceStandards.length > 0
-      ? Math.round(serviceStandards.reduce((s, x) => s + (x.score / x.max_score) * 100, 0) / serviceStandards.length)
+    const cl = Array.isArray(cleaningChecklists) ? cleaningChecklists : [];
+    const hc = Array.isArray(haccpChecks) ? haccpChecks : [];
+    const ss = Array.isArray(serviceStandards) ? serviceStandards : [];
+    const ei = Array.isArray(expiryItems) ? expiryItems : [];
+    const completed = cl.filter(c => c.status === 'completed').length;
+    const total = cl.length;
+    const haccpCount = hc.length;
+    const avgScore = ss.length > 0
+      ? Math.round(ss.reduce((s, x) => s + ((x.score ?? 0) / (x.max_score || 1)) * 100, 0) / ss.length)
       : 0;
-    const pending = cleaningChecklists.filter(c => c.status === 'overdue' || c.status === 'pending').length
-      + expiryItems.filter(e => e.status === 'expired' || e.status === 'expiring-soon').length;
+    const pending = cl.filter(c => c.status === 'overdue' || c.status === 'pending').length
+      + ei.filter(e => e.status === 'expired' || e.status === 'expiring-soon').length;
     return {
       checklists: total > 0 ? `${completed}/${total}` : '0/0',
       haccp: haccpCount,
@@ -413,21 +427,21 @@ export default function OperationsCompliance() {
 
   // ── Filters ──────────────────────────────────────────────────────
   const q = searchTerm.toLowerCase();
-  const fTemp = temperatureLogs.filter(l =>
-    (l.outlets?.name || '').toLowerCase().includes(q) || l.location.toLowerCase().includes(q));
-  const fHaccp = haccpChecks.filter(c =>
-    (c.outlets?.name || '').toLowerCase().includes(q) || c.checkpoint.toLowerCase().includes(q));
-  const fAllergen = allergenControls.filter(a =>
-    (a.outlets?.name || '').toLowerCase().includes(q) || a.item.toLowerCase().includes(q));
-  const fExpiry = expiryItems.filter(e =>
-    (e.outlets?.name || '').toLowerCase().includes(q) || e.item.toLowerCase().includes(q));
-  const fStandards = serviceStandards.filter(s =>
-    (s.outlets?.name || '').toLowerCase().includes(q) || s.standard.toLowerCase().includes(q));
-  const fCleaning = cleaningChecklists.filter(c =>
+  const fTemp = (Array.isArray(temperatureLogs) ? temperatureLogs : []).filter(l =>
+    (l.outlets?.name || '').toLowerCase().includes(q) || (l.location || '').toLowerCase().includes(q));
+  const fHaccp = (Array.isArray(haccpChecks) ? haccpChecks : []).filter(c =>
+    (c.outlets?.name || '').toLowerCase().includes(q) || (c.checkpoint || '').toLowerCase().includes(q));
+  const fAllergen = (Array.isArray(allergenControls) ? allergenControls : []).filter(a =>
+    (a.outlets?.name || '').toLowerCase().includes(q) || (a.item || '').toLowerCase().includes(q));
+  const fExpiry = (Array.isArray(expiryItems) ? expiryItems : []).filter(e =>
+    (e.outlets?.name || '').toLowerCase().includes(q) || (e.item || '').toLowerCase().includes(q));
+  const fStandards = (Array.isArray(serviceStandards) ? serviceStandards : []).filter(s =>
+    (s.outlets?.name || '').toLowerCase().includes(q) || (s.standard || '').toLowerCase().includes(q));
+  const fCleaning = (Array.isArray(cleaningChecklists) ? cleaningChecklists : []).filter(c =>
     (checklistTypeFilter === 'all' || c.checklist_type === checklistTypeFilter) &&
-    ((c.outlets?.name || '').toLowerCase().includes(q) || c.area.toLowerCase().includes(q) || c.task.toLowerCase().includes(q)));
-  const fAudits = audits.filter(a =>
-    (a.outlets?.name || '').toLowerCase().includes(q) || a.title.toLowerCase().includes(q));
+    ((c.outlets?.name || '').toLowerCase().includes(q) || (c.area || '').toLowerCase().includes(q) || (c.task || '').toLowerCase().includes(q)));
+  const fAudits = (Array.isArray(audits) ? audits : []).filter(a =>
+    (a.outlets?.name || '').toLowerCase().includes(q) || (a.title || '').toLowerCase().includes(q));
 
   // "New Record" options per sub-tab
   const NEW_RECORD_OPTIONS: Record<SubTab, { resource: ResourceType; label: string }[]> = {
@@ -652,9 +666,9 @@ export default function OperationsCompliance() {
             {/* Hygiene Standards — derived summary from service standards in hygiene-related categories */}
             <SectionCard title="Hygiene Standards" subtitle="Staff hygiene and sanitation compliance (derived from service standards)">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <HygieneCard icon={Droplets} label="Hand Hygiene" standards={serviceStandards.filter(s => s.category === 'grooming')} />
-                <HygieneCard icon={CheckCircle2} label="Equipment Sanitization" standards={serviceStandards.filter(s => s.category === 'plate-presentation')} />
-                <HygieneCard icon={ShieldCheck} label="PPE Compliance" standards={serviceStandards.filter(s => s.category === 'presentation')} />
+                <HygieneCard icon={Droplets} label="Hand Hygiene" standards={(Array.isArray(serviceStandards) ? serviceStandards : []).filter(s => s.category === 'grooming')} />
+                <HygieneCard icon={CheckCircle2} label="Equipment Sanitization" standards={(Array.isArray(serviceStandards) ? serviceStandards : []).filter(s => s.category === 'plate-presentation')} />
+                <HygieneCard icon={ShieldCheck} label="PPE Compliance" standards={(Array.isArray(serviceStandards) ? serviceStandards : []).filter(s => s.category === 'presentation')} />
               </div>
             </SectionCard>
           </>
@@ -714,25 +728,25 @@ export default function OperationsCompliance() {
                 icon={CalendarDays}
                 tone="green"
                 title="Outlet Opening Checklist"
-                items={cleaningChecklists.filter(c => c.checklist_type === 'opening')}
+                items={(Array.isArray(cleaningChecklists) ? cleaningChecklists : []).filter(c => c.checklist_type === 'opening')}
               />
               <DailyOpsCard
                 icon={Clock}
                 tone="amber"
                 title="Outlet Closing Checklist"
-                items={cleaningChecklists.filter(c => c.checklist_type === 'closing')}
+                items={(Array.isArray(cleaningChecklists) ? cleaningChecklists : []).filter(c => c.checklist_type === 'closing')}
               />
               <DailyOpsCard
                 icon={ClipboardCheck}
                 tone="green"
                 title="Daily Operations Checklist"
-                items={cleaningChecklists.filter(c => c.checklist_type === 'daily-ops')}
+                items={(Array.isArray(cleaningChecklists) ? cleaningChecklists : []).filter(c => c.checklist_type === 'daily-ops')}
               />
               <DailyOpsCard
                 icon={ShieldCheck}
                 tone="amber"
                 title="Safety & Equipment Checklists"
-                items={cleaningChecklists.filter(c => c.checklist_type === 'safety' || c.checklist_type === 'equipment')}
+                items={(Array.isArray(cleaningChecklists) ? cleaningChecklists : []).filter(c => c.checklist_type === 'safety' || c.checklist_type === 'equipment')}
               />
             </div>
           </SectionCard>

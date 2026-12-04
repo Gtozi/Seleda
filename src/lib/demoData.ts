@@ -307,8 +307,87 @@ export const DEMO_PROC_REQUISITIONS: Record<string, any>[] = [
 ];
 
 export const DEMO_PROC_POS: Record<string, any>[] = [
-  { id: 'PO-2026-088', vendor_id: 'VND-1', vendor_name: 'Addis Highland Roasters', total_amount: 1280, status: 'Received', expected_date: iso(-1), created_at: ts(-4) },
-  { id: 'PO-2026-089', vendor_id: 'VND-2', vendor_name: 'EthioClean Hospitality Supplies', total_amount: 940, status: 'Ordered', expected_date: iso(2), created_at: ts(-1) },
+  { id: 'PO-2026-088', po_number: 'PO-2026-088', vendor_id: 'VND-1', supplier_id: 'VND-1', vendor_name: 'Addis Highland Roasters', total_amount: 1280, status: 'Received', order_date: iso(-4), required_delivery_date: iso(-1), expected_date: iso(-1), created_at: ts(-4) },
+  { id: 'PO-2026-089', po_number: 'PO-2026-089', vendor_id: 'VND-2', supplier_id: 'VND-2', vendor_name: 'EthioClean Hospitality Supplies', total_amount: 940, status: 'Sent to Supplier', order_date: iso(-1), required_delivery_date: iso(2), expected_date: iso(2), created_at: ts(-1) },
+  { id: 'PO-2026-090', po_number: 'PO-2026-090', vendor_id: 'VND-3', supplier_id: 'VND-3', vendor_name: 'Abyssinia MEP Parts', total_amount: 1650, status: 'Pending Approval', order_date: iso(0), required_delivery_date: iso(4), expected_date: iso(4), created_at: ts(0, 9) },
+];
+
+export const DEMO_PROC_RFQS: Record<string, any>[] = [
+  { id: 'RFQ-101', rfq_number: 'RFQ-2026-101', title: 'Q4 Coffee & Tea Supply', department: 'F&B', status: 'Issued', due_date: iso(5), estimated_value: 4800, quotes_received: 2, created_at: ts(-3) },
+  { id: 'RFQ-102', rfq_number: 'RFQ-2026-102', title: 'Guestroom Organic Amenities', department: 'Housekeeping', status: 'Awarded', due_date: iso(-2), estimated_value: 3200, quotes_received: 3, created_at: ts(-10) },
+];
+
+export const DEMO_PROC_CONTRACTS: Record<string, any>[] = [
+  { id: 'CNT-1', contract_number: 'CNT-2026-014', supplier_id: 'VND-1', supplier_name: 'Addis Highland Roasters', title: 'Annual Coffee & Beverage Supply', status: 'Active', start_date: iso(-180), end_date: iso(28), contract_value: 24000 },
+  { id: 'CNT-2', contract_number: 'CNT-2026-019', supplier_id: 'VND-2', supplier_name: 'EthioClean Hospitality Supplies', title: 'Linen & Cleaning Chemicals SLA', status: 'Active', start_date: iso(-90), end_date: iso(275), contract_value: 18500 },
+];
+
+export const DEMO_PROC_BUDGETS: Record<string, any>[] = [
+  { id: 'bu-1', budget_code: 'FB-2026', department: 'Food & Beverage', category: 'Ingredients', budgeted_amount: 25000, committed_amount: 4200, actual_spend: 13800, remaining_budget: 7000, status: 'On Track' },
+  { id: 'bu-2', budget_code: 'HK-2026', department: 'Housekeeping', category: 'Linen & Supplies', budgeted_amount: 12000, committed_amount: 1800, actual_spend: 6900, remaining_budget: 3300, status: 'On Track' },
+  { id: 'bu-3', budget_code: 'ENG-2026', department: 'Engineering', category: 'Spare Parts', budgeted_amount: 10000, committed_amount: 1650, actual_spend: 5400, remaining_budget: 2950, status: 'On Track' },
+];
+
+export const DEMO_PROC_DELIVERIES: Record<string, any>[] = [
+  { id: 'DEL-1', po_id: 'PO-2026-088', po_number: 'PO-2026-088', supplier_name: 'Addis Highland Roasters', expected_date: iso(-1), received_date: iso(-1), total_items: 10, received_quantity: 10, status: 'Fully Received' },
+  { id: 'DEL-2', po_id: 'PO-2026-089', po_number: 'PO-2026-089', supplier_name: 'EthioClean Hospitality Supplies', expected_date: iso(2), received_date: null, total_items: 12, received_quantity: 0, status: 'In Transit' },
+];
+
+export const DEMO_PROC_SAVINGS: Record<string, any>[] = [
+  { id: 'SAV-1', savings_type: 'Negotiation', description: 'Annual coffee volume discount (12%)', amount: 1840, recorded_date: iso(-12) },
+  { id: 'SAV-2', savings_type: 'Competitive Bidding', description: 'Organic amenities RFQ-2026-102', amount: 1580, recorded_date: iso(-4) },
+];
+
+export const DEMO_PROC_REPORTS: Record<string, any>[] = [
+  { id: 'proc-open-pr', category: 'operational', name: 'Open PR Report', description: 'All open and pending purchase requisitions across properties and departments.', frequency: 'Daily 06:00', format: 'Excel', status: 'Ready', last_run: ts(0, 6), summary: [{ label: 'Open Requisitions', value: 2 }, { label: 'Total Requisitions', value: 2 }, { label: 'Pending Approvals', value: 2 }] },
+  { id: 'proc-pending-approval', category: 'operational', name: 'Pending Approval Report', description: 'Requisitions, purchase orders, and contracts currently awaiting approval.', frequency: 'Daily 07:00', format: 'PDF', status: 'Ready', last_run: ts(0, 7), summary: [{ label: 'Pending Approvals', value: 2 }, { label: 'Open Requisitions', value: 2 }, { label: 'Active Alerts', value: 2 }] },
+  { id: 'proc-open-po', category: 'operational', name: 'Open PO Report', description: 'Active purchase orders approved or sent to suppliers and not yet closed.', frequency: 'Daily 08:00', format: 'Excel', status: 'Ready', last_run: ts(0, 8), summary: [{ label: 'Open Purchase Orders', value: 1 }, { label: 'Total POs', value: 3 }, { label: 'Late POs', value: 0 }] },
+  { id: 'proc-late-po', category: 'operational', name: 'Late PO Report', description: 'Purchase orders past their required delivery date.', frequency: 'Daily 08:30', format: 'PDF', status: 'Ready', last_run: ts(0, 8), summary: [{ label: 'Late POs', value: 0 }, { label: 'Open Purchase Orders', value: 1 }, { label: 'Delayed Deliveries', value: 0 }] },
+  { id: 'proc-pending-delivery', category: 'operational', name: 'Pending Delivery Report', description: 'Expected and in-transit deliveries awaiting goods receipt.', frequency: 'Daily 09:00', format: 'Excel', status: 'Ready', last_run: ts(0, 9), summary: [{ label: 'Pending Deliveries', value: 1 }, { label: 'Delayed Deliveries', value: 0 }, { label: 'Fully Received', value: 1 }] },
+  { id: 'proc-total-spend', category: 'spend', name: 'Procurement Spend Summary', description: 'Total, monthly, and annual procurement spend across all categories.', frequency: '1st of month', format: 'Excel', status: 'Ready', last_run: ts(-1, 8), summary: [{ label: 'Total Spend', value: 3870 }, { label: 'Monthly Spend', value: 3870 }, { label: 'Annual Spend', value: 48200 }] },
+  { id: 'proc-budget-utilization', category: 'spend', name: 'Budget Utilization Report', description: 'Budgeted vs. committed and actual spend by department and category.', frequency: 'Monday 08:00', format: 'Excel', status: 'Ready', last_run: ts(-2, 8), summary: [{ label: 'Budgeted Total', value: 47000 }, { label: 'Committed & Actual', value: 33750 }, { label: 'Budget Utilization', value: '72%' }] },
+  { id: 'proc-cost-savings', category: 'spend', name: 'Cost Savings & Avoidance', description: 'Negotiation, competitive bidding, and contract savings achieved.', frequency: '1st of month', format: 'PDF', status: 'Ready', last_run: ts(-1, 9), summary: [{ label: 'Total Savings', value: 3420 }, { label: 'Savings Records', value: 2 }, { label: 'Awarded RFQs', value: 1 }] },
+  { id: 'proc-emergency-purchase', category: 'spend', name: 'Emergency Purchase Report', description: 'Urgent and emergency requisitions raised outside standard lead times.', frequency: 'Daily 17:00', format: 'PDF', status: 'Scheduled', last_run: ts(-1, 17), summary: [{ label: 'Emergency / Urgent PRs', value: 1 }, { label: 'Open Requisitions', value: 2 }, { label: 'Active Alerts', value: 2 }] },
+  { id: 'proc-supplier-performance', category: 'supplier', name: 'Supplier Performance Report', description: 'Overall supplier evaluation scores, quality, and on-time delivery rates.', frequency: '1st of month', format: 'Excel', status: 'Ready', last_run: ts(-1, 10), summary: [{ label: 'Active Suppliers', value: 3 }, { label: 'Avg Supplier Score', value: 94 }, { label: 'Avg On-Time Delivery', value: '95%' }] },
+  { id: 'proc-supplier-concentration', category: 'supplier', name: 'Supplier Concentration', description: 'Spend share per supplier and single-source dependency risk.', frequency: '1st of month', format: 'PDF', status: 'Ready', last_run: ts(-1, 10), summary: [{ label: 'Top Supplier Share', value: '43%' }, { label: 'Active Suppliers', value: 3 }, { label: 'Total Spend', value: 3870 }] },
+  { id: 'proc-rfq-activity', category: 'supplier', name: 'RFQ & Sourcing Activity', description: 'Open, issued, and awarded RFQs and competitive bidding cycle status.', frequency: 'Monday 09:00', format: 'Excel', status: 'Ready', last_run: ts(-2, 9), summary: [{ label: 'Open RFQs', value: 1 }, { label: 'Awarded RFQs', value: 1 }, { label: 'Active Suppliers', value: 3 }] },
+  { id: 'proc-supplier-risk', category: 'supplier', name: 'Supplier Risk & Compliance', description: 'High and critical risk suppliers requiring mitigation or review.', frequency: 'Monday 10:00', format: 'PDF', status: 'Scheduled', last_run: ts(-2, 10), summary: [{ label: 'High / Critical Risk Suppliers', value: 0 }, { label: 'Active Suppliers', value: 3 }, { label: 'Active Alerts', value: 2 }] },
+  { id: 'proc-contract-expiry', category: 'compliance', name: 'Contract Expiry Report', description: 'Active contracts expiring within the next 90 days.', frequency: 'Monday 08:30', format: 'PDF', status: 'Ready', last_run: ts(-2, 8), summary: [{ label: 'Expiring in 90 Days', value: 1 }, { label: 'Active Contracts', value: 2 }] },
+  { id: 'proc-three-way-match', category: 'compliance', name: 'Three-Way Match & Receiving', description: 'Delivery receipt vs. PO reconciliation and receiving discrepancies.', frequency: 'Daily 16:00', format: 'Excel', status: 'Ready', last_run: ts(-1, 16), summary: [{ label: 'Fully Received Deliveries', value: 1 }, { label: 'Pending Deliveries', value: 1 }, { label: 'Open Purchase Orders', value: 1 }] },
+  { id: 'proc-demand-forecast', category: 'compliance', name: 'Demand Forecast Alignment', description: 'Department demand forecasts vs. active requisition coverage.', frequency: '1st of month', format: 'CSV', status: 'Scheduled', last_run: ts(-5, 8), summary: [{ label: 'Demand Forecasts', value: 5 }, { label: 'Open Requisitions', value: 2 }, { label: 'Open Purchase Orders', value: 1 }] },
+];
+
+export const DEMO_HK_REPORTS: Record<string, any>[] = [
+  { id: 'hk-house-status', category: 'operational', name: 'House Status Report', description: 'Snapshot of all room conditions across the property.', frequency: 'Daily 06:00', format: 'Excel', status: 'Ready', last_run: ts(0, 6) },
+  { id: 'hk-room-cleaning', category: 'operational', name: 'Room Cleaning Report', description: 'Cleaning jobs completed, in progress, and pending.', frequency: 'Daily 07:00', format: 'Excel', status: 'Ready', last_run: ts(0, 7) },
+  { id: 'hk-vip-room-status', category: 'operational', name: 'VIP Room Status', description: 'Status of VIP arrival rooms and preparation priority.', frequency: 'Daily 08:30', format: 'PDF', status: 'Ready', last_run: ts(0, 8) },
+  { id: 'hk-attendant-performance', category: 'staff', name: 'Attendant Performance', description: 'Productivity and inspection scores per room attendant.', frequency: '1st of month', format: 'Excel', status: 'Ready', last_run: ts(-1, 8) },
+  { id: 'hk-shift-report', category: 'staff', name: 'Shift Report', description: 'Per-shift summary of rooms cleaned, inspected, and escalated.', frequency: 'Daily 14:00', format: 'PDF', status: 'Ready', last_run: ts(-1, 14) },
+  { id: 'hk-amenity-consumption', category: 'inventory', name: 'Amenity Consumption', description: 'Guest amenity consumption and replenishment trends.', frequency: '1st of month', format: 'Excel', status: 'Ready', last_run: ts(-2, 8) },
+  { id: 'hk-linen-usage', category: 'inventory', name: 'Linen Usage', description: 'Linen issued, returned, and in circulation by type.', frequency: '1st of month', format: 'Excel', status: 'Scheduled', last_run: ts(-3, 8) },
+  { id: 'hk-inspection-report', category: 'quality', name: 'Inspection Report', description: 'All room inspections with scores and pass/fail outcomes.', frequency: 'Monday 10:00', format: 'Excel', status: 'Ready', last_run: ts(-1, 10) },
+];
+
+export const DEMO_ENG_REPORTS: Record<string, any>[] = [
+  { id: 'eng-wo-summary', category: 'operational', name: 'Work Order Summary', description: 'Open, in-progress, and completed maintenance work orders.', frequency: 'Daily 07:00', format: 'Excel', status: 'Ready', last_run: ts(0, 7) },
+  { id: 'eng-pm-compliance', category: 'compliance', name: 'PM Compliance Report', description: 'Preventive maintenance schedule adherence and overdue tasks.', frequency: 'Monday 08:00', format: 'PDF', status: 'Ready', last_run: ts(-1, 8) },
+  { id: 'eng-asset-health', category: 'assets', name: 'Asset Health & Downtime', description: 'Equipment health scores, failures, and MTBF metrics.', frequency: '1st of month', format: 'Excel', status: 'Ready', last_run: ts(-2, 9) },
+  { id: 'eng-tech-productivity', category: 'staff', name: 'Technician Productivity', description: 'Work orders resolved and average turnaround per technician.', frequency: 'Monday 09:00', format: 'PDF', status: 'Scheduled', last_run: ts(-3, 9) },
+];
+
+export const DEMO_FB_REPORTS: Record<string, any>[] = [
+  { id: 'fb-pnl', category: 'pnl', name: 'F&B P&L Summary', description: 'Outlet revenue, COGS, labor, and gross operating profit.', frequency: 'Daily 23:30', format: 'PDF', status: 'Ready', last_run: ts(-1, 23) },
+  { id: 'fb-outlet', category: 'outlet', name: 'Outlet Sales Performance', description: 'Revenue, covers, and average check by outlet and meal period.', frequency: 'Daily 07:00', format: 'Excel', status: 'Ready', last_run: ts(0, 7) },
+  { id: 'fb-menu', category: 'menu', name: 'Menu Engineering Matrix', description: 'Top-selling vs. slow-moving dishes and contribution margin.', frequency: 'Monday 08:00', format: 'Excel', status: 'Ready', last_run: ts(-2, 8) },
+  { id: 'fb-cost', category: 'cost', name: 'Food & Beverage Cost Variance', description: 'Theoretical vs. actual food and beverage cost percentages.', frequency: 'Monday 09:00', format: 'PDF', status: 'Ready', last_run: ts(-2, 9) },
+  { id: 'fb-waste', category: 'waste', name: 'Kitchen Waste & Spoilage', description: 'Recorded food waste, spoilage reasons, and cost impact.', frequency: 'Daily 22:00', format: 'CSV', status: 'Scheduled', last_run: ts(-1, 22) },
+];
+
+export const DEMO_OPS_REPORTS: Record<string, any>[] = [
+  { id: 'ops-rpt-01', category: 'operations', name: 'Daily Operations Summary', description: 'Summary of daily operational activities across all departments.', frequency: 'Daily', format: 'PDF', status: 'Ready', last_run: ts(0, 6), summary: [{ label: 'Occupancy %', value: '78.5%' }, { label: 'Open Work Orders', value: 2 }, { label: 'HK Pending', value: 1 }] },
+  { id: 'ops-rpt-06', category: 'guest', name: 'VIP Report', description: 'VIP guest activity and special requests.', frequency: 'Daily', format: 'PDF', status: 'Ready', last_run: ts(0, 7), summary: [{ label: 'VIP Guests In-House', value: 2 }, { label: 'Arrivals Today', value: 2 }] },
+  { id: 'ops-rpt-10', category: 'approval', name: 'Pending Approvals', description: 'Current pending approval requests across departments.', frequency: 'Daily', format: 'PDF', status: 'Ready', last_run: ts(0, 8), summary: [{ label: 'Pending Approvals', value: 2 }, { label: 'Total Approval Records', value: 6 }] },
+  { id: 'ops-rpt-13', category: 'executive', name: 'Hotel Status', description: 'Overall hotel operational status.', frequency: 'Daily', format: 'PDF', status: 'Ready', last_run: ts(0, 8), summary: [{ label: 'Occupancy %', value: '78.5%' }, { label: 'In-House Guests', value: 5 }, { label: 'Out of Order Rooms', value: 1 }] },
 ];
 
 // ── Finance & Accounting ─────────────────────────────────────────────────
@@ -615,6 +694,59 @@ export const DEMO_FB_EXEC_DASHBOARD = {
   exceptions: { voidRatePct: 0.8, voidThresholdPct: 2.5, lowInventoryCount: 2, serviceDelays: 1 },
 };
 
+// ── Additional Finance, Banquet, B2B, Gift Shop, HK & Inventory Fixtures ─
+
+export const DEMO_FIN_BILLS: Record<string, any>[] = [
+  { id: 'BILL-101', bill_number: 'AP-2026-101', vendor_id: 'VND-1', vendor_name: 'Addis Highland Roasters', bill_date: iso(-4), due_date: iso(26), total_amount: 1280, paid_amount: 0, status: 'Approved', currency: 'USD' },
+  { id: 'BILL-102', bill_number: 'AP-2026-102', vendor_id: 'VND-2', vendor_name: 'EthioClean Hospitality Supplies', bill_date: iso(-12), due_date: iso(18), total_amount: 940, paid_amount: 940, status: 'Paid', currency: 'USD' },
+];
+
+export const DEMO_FIN_FIXED_ASSETS: Record<string, any>[] = [
+  { id: 'FA-1', asset_code: 'FA-GEN-01', name: 'Perkins 350kVA Diesel Generator', category: 'Machinery', purchase_date: '2023-01-15', cost: 48000, accumulated_depreciation: 9600, net_book_value: 38400, status: 'Active' },
+  { id: 'FA-2', asset_code: 'FA-VAN-01', name: 'Toyota HiAce Executive Shuttle', category: 'Vehicles', purchase_date: '2024-03-10', cost: 52000, accumulated_depreciation: 7800, net_book_value: 44200, status: 'Active' },
+];
+
+export const DEMO_BANQUET_BEOS: Record<string, any>[] = [
+  { id: 'BEO-1', beo_number: 'BEO-2026-001', event_id: 'EVT-1', event_name: 'TechCorp Annual Summit', event_date: iso(20), venue_name: 'Axum Grand Ballroom', setup_style: 'Theater + Banquet Lunch', guests_count: 140, status: 'Approved' },
+];
+
+export const DEMO_BANQUET_TASKS: Record<string, any>[] = [
+  { id: 'BT-1', event_id: 'EVT-1', title: 'Confirm AV & Dual Projector Rigging', department: 'Engineering', due_date: iso(18), status: 'In Progress', priority: 'High' },
+  { id: 'BT-2', event_id: 'EVT-2', title: 'Prepare Ethiopian Coffee Ceremony Station', department: 'F&B', due_date: iso(5), status: 'Pending', priority: 'Medium' },
+];
+
+export const DEMO_GIFT_SHOP_ITEMS: Record<string, any>[] = [
+  { id: 'GS-1', sku: 'GS-COF-250', name: 'Yirgacheffe Whole Bean Gift Tin (250g)', category: 'Coffee & Tea', price: 18, stock: 42 },
+  { id: 'GS-2', sku: 'GS-SHW-01', name: 'Handwoven Cotton Netela Scarf', category: 'Artisan Crafts', price: 45, stock: 16 },
+];
+
+export const DEMO_GIFT_SHOP_SALES: Record<string, any>[] = [
+  { id: 'GSS-1', item_name: 'Yirgacheffe Whole Bean Gift Tin (250g)', quantity: 2, total_amount: 36, payment_method: 'Room Charge', room_number: '201', sold_at: ts(0, 10) },
+];
+
+export const DEMO_B2B_OPERATORS: Record<string, any>[] = [
+  { id: 'B2B-1', name: 'Abyssinia Luxury Tours', code: 'ALT', contact_person: 'Dawit Hailu', email: 'bookings@abyssiniatours.et', commission_pct: 12, status: 'Active' },
+  { id: 'B2B-2', name: 'East Africa Safari & MICE', code: 'EASM', contact_person: 'Grace Wanjiku', email: 'groups@easmice.com', commission_pct: 15, status: 'Active' },
+];
+
+export const DEMO_INV_RECIPES: Record<string, any>[] = [
+  { id: 'REC-1', menu_item_id: 'MENU-1', name: 'Special Derek Tibs', category: 'Main Course', portion_cost: 6.2, selling_price: 18, food_cost_pct: 34.4 },
+  { id: 'REC-2', menu_item_id: 'MENU-2', name: 'Grilled Nile Perch', category: 'Main Course', portion_cost: 7.5, selling_price: 22, food_cost_pct: 34.1 },
+];
+
+export const DEMO_HK_INSPECTIONS: Record<string, any>[] = [
+  { id: 'INSP-1', room_number: '104', inspector: 'Bethlehem Girma', attendant: 'Mekdes Alemu', score: 98, result: 'Pass', inspection_date: iso(0), notes: 'VIP standard met' },
+  { id: 'INSP-2', room_number: '301', inspector: 'Bethlehem Girma', attendant: 'Rahel Desta', score: 94, result: 'Pass', inspection_date: iso(-1), notes: 'Clean and ready' },
+];
+
+export const DEMO_HK_LOST_FOUND: Record<string, any>[] = [
+  { id: 'LF-1', item_name: 'USB-C MacBook Charger', found_location: 'Room 103', found_by: 'Mekdes Alemu', found_date: iso(-1), status: 'In Storage', guest_name: 'Samuel Haile' },
+];
+
+export const DEMO_HK_LAUNDRY: Record<string, any>[] = [
+  { id: 'LND-1', name: 'Business Suit Dry Clean', category: 'Guest', service_type: 'Dry Clean', pieces: 2, price: 24, status: 'Ready', guest_name: 'John Carter', room_number: '301', timestamp: ts(0, 9) },
+];
+
 // ── Table registry consumed by the demo supabase mock ────────────────────
 
 // Context fetchers scope rooms/reservations by property_id — tag the demo
@@ -661,10 +793,36 @@ export const DEMO_TABLES: Record<string, Record<string, any>[]> = {
   uinv_stock_ledger: DEMO_UINV_LEDGER,
   uinv_consumption_stats: DEMO_UINV_CONSUMPTION,
   proc_vendors: DEMO_PROC_VENDORS,
+  proc_suppliers: DEMO_PROC_VENDORS,
   proc_requisitions: DEMO_PROC_REQUISITIONS,
   proc_purchase_orders: DEMO_PROC_POS,
+  proc_rfqs: DEMO_PROC_RFQS,
+  proc_contracts: DEMO_PROC_CONTRACTS,
+  proc_budgets: DEMO_PROC_BUDGETS,
+  proc_deliveries: DEMO_PROC_DELIVERIES,
+  proc_savings: DEMO_PROC_SAVINGS,
+  proc_reports: DEMO_PROC_REPORTS,
+  hk_reports: DEMO_HK_REPORTS,
+  hk_staff: DEMO_HK_STAFF,
+  room_inspections: DEMO_HK_INSPECTIONS,
+  hk_lost_found: DEMO_HK_LOST_FOUND,
+  hk_laundry: DEMO_HK_LAUNDRY,
+  eng_reports: DEMO_ENG_REPORTS,
+  fb_reports: DEMO_FB_REPORTS,
+  ops_reports: DEMO_OPS_REPORTS,
   fin_chart_of_accounts: DEMO_COA,
   fin_journals: DEMO_JOURNALS,
+  fin_ap_bills: DEMO_FIN_BILLS,
+  fin_fixed_assets: DEMO_FIN_FIXED_ASSETS,
+  banquet_beos: DEMO_BANQUET_BEOS,
+  banquet_tasks: DEMO_BANQUET_TASKS,
+  gift_shop_items: DEMO_GIFT_SHOP_ITEMS,
+  gift_shop_sales: DEMO_GIFT_SHOP_SALES,
+  b2b_operators: DEMO_B2B_OPERATORS,
+  recipes: DEMO_INV_RECIPES,
+  audit_logs: DEMO_AUDIT_LOGS,
+  cashier_shifts: DEMO_CASHIER_SHIFTS,
+  channels: DEMO_CHANNELS,
   hr_employees: DEMO_EMPLOYEES,
   hr_leave_requests: DEMO_LEAVE_REQUESTS,
   hr_attendance: DEMO_ATTENDANCE,

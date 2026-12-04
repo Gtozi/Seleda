@@ -233,9 +233,9 @@ const StayManagement = () => {
         const targetRoom = availableRooms.find((r) => r.number === newRoomNumber);
         if (targetRoom) updates.room_type = targetRoom.type;
         if (selectedStay.roomNumber && selectedStay.roomNumber !== 'Unassigned') {
-          await supabase.from('rooms').update({ status: 'Dirty' }).eq('number', selectedStay.roomNumber);
+          await (supabase as any).from('rooms').update({ status: 'Dirty' }).eq('number', selectedStay.roomNumber);
         }
-        await supabase.from('rooms').update({ status: 'Occupied' }).eq('number', newRoomNumber);
+        await (supabase as any).from('rooms').update({ status: 'Occupied' }).eq('number', newRoomNumber);
       }
 
       updates.notes = [selectedStay.notes, `${notePrefix} ${newNotes}`.trim()].filter(Boolean).join(' | ');

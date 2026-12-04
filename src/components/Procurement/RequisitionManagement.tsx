@@ -63,6 +63,21 @@ import {
   type Supplier,
 } from '../../services/procurementService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'requisitions', 'suppliers', 'orders', 'quotations', 'contracts', 'invoices', 'tenders', 'budgets', 'approvals']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
 // ── Spec section 8: All 12 demand origin departments ──────────────────────
 const DEPARTMENTS = [
   'Food & Beverage',
@@ -288,8 +303,8 @@ const RequisitionManagement: React.FC = () => {
         }),
         fetchSuppliers({ propertyId: currentPropertyId || undefined }),
       ]);
-      setRequisitions(reqData.requisitions);
-      setSuppliers(supData.suppliers);
+      setRequisitions(asArray(reqData?.requisitions ?? reqData));
+      setSuppliers(asArray(supData?.suppliers ?? supData));
     } catch (e: any) {
       setError(e?.message || 'Failed to load requisitions');
     } finally {
@@ -302,22 +317,23 @@ const RequisitionManagement: React.FC = () => {
   // ── Derived list ──────────────────────────────────────────────────────
   const filtered = useMemo(
     () =>
-      requisitions.filter((r) => {
+      asArray(requisitions).filter((r) => {
+        const q = (search || '').toLowerCase();
         const matchesSearch =
-          !search.trim() ||
-          r.pr_number.toLowerCase().includes(search.toLowerCase()) ||
-          r.department.toLowerCase().includes(search.toLowerCase()) ||
-          r.purpose?.toLowerCase().includes(search.toLowerCase());
+          !q ||
+          String(r.pr_number || '').toLowerCase().includes(q) ||
+          String(r.department || '').toLowerCase().includes(q) ||
+          String(r.purpose || '').toLowerCase().includes(q);
         return matchesSearch;
       }),
     [requisitions, search]
   );
 
   const counts = {
-    draft: requisitions.filter((r) => r.status === 'Draft').length,
-    pending: requisitions.filter((r) => r.status === 'Submitted' || r.status === 'Under Review').length,
-    approved: requisitions.filter((r) => r.status === 'Approved' || r.status === 'Sourcing').length,
-    converted: requisitions.filter((r) => r.status === 'Converted to PO').length,
+    draft: asArray(requisitions).filter((r) => r.status === 'Draft').length,
+    pending: asArray(requisitions).filter((r) => r.status === 'Submitted' || r.status === 'Under Review').length,
+    approved: asArray(requisitions).filter((r) => r.status === 'Approved' || r.status === 'Sourcing').length,
+    converted: asArray(requisitions).filter((r) => r.status === 'Converted to PO').length,
   };
 
   // ── Actions ───────────────────────────────────────────────────────────
@@ -420,7 +436,7 @@ const RequisitionManagement: React.FC = () => {
       addNotification('Please enter a procurement officer name', 'warning', 'Procurement');
       return;
     }
-    const req = requisitions.find((r) => r.id === rfqConvertId);
+    const req = asArray(requisitions).find((r) => r.id === rfqConvertId);
     if (!req) return;
     setRfqConverting(true);
     try {
@@ -448,7 +464,7 @@ const RequisitionManagement: React.FC = () => {
       addNotification('Please enter a procurement officer name', 'warning', 'Procurement');
       return;
     }
-    const req = requisitions.find((r) => r.id === tenderConvertId);
+    const req = asArray(requisitions).find((r) => r.id === tenderConvertId);
     if (!req) return;
     setTenderConverting(true);
     try {
@@ -596,8 +612,8 @@ const RequisitionManagement: React.FC = () => {
               <div key={req.id} className="px-6 py-4 flex items-center justify-between gap-4 hover:bg-gray-50 dark:hover:bg-slate-800/50 transition-colors group">
                 <div className="flex items-center gap-4 min-w-0 flex-1">
                   <div className="flex items-center gap-2 shrink-0">
-                    <Badge tone={STATUS_TONE[req.status]}>{req.status}</Badge>
-                    <Badge tone={PRIORITY_TONE[req.priority]}>{req.priority}</Badge>
+                    <Badge tone={(STATUS_TONE as Record<string, StatusTone>)[req.status] || 'neutral'}>{req.status}</Badge>
+                    <Badge tone={(PRIORITY_TONE as Record<string, StatusTone>)[req.priority] || 'neutral'}>{req.priority}</Badge>
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
@@ -612,7 +628,7 @@ const RequisitionManagement: React.FC = () => {
                 </div>
                 <div className="flex items-center gap-4 shrink-0">
                   <p className="text-sm font-mono text-gray-900 dark:text-white tabular-nums">
-                    ${req.estimated_total.toLocaleString()}
+                    ${(Number(req.estimated_total) || 0).toLocaleString()}
                   </p>
                   <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
                     <button onClick={() => setViewingId(req.id)} className="p-1.5 text-gray-400 hover:text-indigo-600 transition" title="View Details">
@@ -627,14 +643,14 @@ const RequisitionManagement: React.FC = () => {
                 {/* Action Menu */}
                 {menuOpen === req.id && (
                   <div className="absolute right-4 mt-2 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl shadow-lg z-10 min-w-[200px]">
-                    {NEXT_ACTIONS[req.status]?.map((status) => (
+                    {(NEXT_ACTIONS as Record<string, RequisitionStatus[]>)[req.status]?.map((status: RequisitionStatus) => (
                       <button
                         key={status}
                         onClick={() => changeStatus(req.id, status)}
                         disabled={actingOn === req.id}
                         className="w-full text-left px-4 py-2 text-sm hover:bg-gray-50 dark:hover:bg-slate-700 first:rounded-t-xl last:rounded-b-xl disabled:opacity-50"
                       >
-                        {ACTION_LABELS[status] || status}
+                        {(ACTION_LABELS as Record<string, string>)[status] || status}
                       </button>
                     ))}
                     {(req.status === 'Approved' || req.status === 'Sourcing') && (
@@ -732,7 +748,7 @@ const RequisitionManagement: React.FC = () => {
           <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800">
             <p className="text-xs font-bold text-blue-700 dark:text-blue-300 mb-1">Priority: {form.priority}</p>
             <ul className="text-xs text-blue-600 dark:text-blue-400 space-y-0.5">
-              {PRIORITY_EFFECTS[form.priority].map((effect, i) => (
+              {asArray(PRIORITY_EFFECTS[form.priority]).map((effect, i) => (
                 <li key={i} className="flex items-center gap-1">
                   <ArrowRight className="w-3 h-3" /> {effect}
                 </li>
@@ -779,7 +795,7 @@ const RequisitionManagement: React.FC = () => {
                   </div>
                   {line.quantity > 0 && line.unitPrice > 0 && (
                     <p className="text-xs text-right text-gray-500 dark:text-gray-400">
-                      Line total: <span className="font-bold text-gray-700 dark:text-gray-300">${(line.quantity * line.unitPrice).toLocaleString()}</span>
+                      Line total: <span className="font-bold text-gray-700 dark:text-gray-300">${((Number(line.quantity) || 0) * (Number(line.unitPrice) || 0)).toLocaleString()}</span>
                     </p>
                   )}
                 </div>
@@ -787,7 +803,7 @@ const RequisitionManagement: React.FC = () => {
             </div>
             {form.lines.length > 0 && (
               <p className="text-sm text-right mt-2 text-gray-600 dark:text-gray-400">
-                Estimated Total: <span className="font-bold text-gray-900 dark:text-white">${form.lines.reduce((s, l) => s + l.quantity * l.unitPrice, 0).toLocaleString()}</span>
+                Estimated Total: <span className="font-bold text-gray-900 dark:text-white">${asArray(form.lines).reduce((s, l) => s + (Number(l.quantity) || 0) * (Number(l.unitPrice) || 0), 0).toLocaleString()}</span>
               </p>
             )}
           </div>
@@ -804,7 +820,7 @@ const RequisitionManagement: React.FC = () => {
           showFooter={false}
         >
           {(() => {
-            const req = requisitions.find((r) => r.id === viewingId);
+            const req = asArray(requisitions).find((r) => r.id === viewingId);
             if (!req) return null;
             return (
               <div className="space-y-4">
@@ -821,7 +837,7 @@ const RequisitionManagement: React.FC = () => {
                   </div>
                   <div>
                     <p className="text-xs text-gray-500 uppercase">Status</p>
-                    <Badge tone={STATUS_TONE[req.status]}>{req.status}</Badge>
+                    <Badge tone={(STATUS_TONE as Record<string, StatusTone>)[req.status] || 'neutral'}>{req.status}</Badge>
                   </div>
                   <div>
                     <p className="text-xs text-gray-500 uppercase">Department</p>
@@ -841,11 +857,11 @@ const RequisitionManagement: React.FC = () => {
                   </div>
                   <div>
                     <p className="text-xs text-gray-500 uppercase">Priority</p>
-                    <Badge tone={PRIORITY_TONE[req.priority]}>{req.priority}</Badge>
+                    <Badge tone={(PRIORITY_TONE as Record<string, StatusTone>)[req.priority] || 'neutral'}>{req.priority}</Badge>
                   </div>
                   <div>
                     <p className="text-xs text-gray-500 uppercase">Estimated Total</p>
-                    <p className="text-sm font-medium text-gray-900 dark:text-white">${req.estimated_total.toLocaleString()}</p>
+                    <p className="text-sm font-medium text-gray-900 dark:text-white">${(Number(req.estimated_total) || 0).toLocaleString()}</p>
                   </div>
                   {req.cost_center && (
                     <div>
@@ -890,7 +906,7 @@ const RequisitionManagement: React.FC = () => {
                 <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800">
                   <p className="text-xs font-bold text-blue-700 dark:text-blue-300 mb-1">Priority Effects: {req.priority}</p>
                   <ul className="text-xs text-blue-600 dark:text-blue-400 space-y-0.5">
-                    {PRIORITY_EFFECTS[req.priority].map((effect, i) => (
+                    {asArray((PRIORITY_EFFECTS as Record<string, string[]>)[req.priority]).map((effect, i) => (
                       <li key={i} className="flex items-center gap-1">
                         <ArrowRight className="w-3 h-3" /> {effect}
                       </li>
@@ -899,7 +915,7 @@ const RequisitionManagement: React.FC = () => {
                 </div>
 
                 {/* Lines (spec section 10 - all line fields) */}
-                {req.proc_requisition_lines && req.proc_requisition_lines.length > 0 && (
+                {asArray(req.proc_requisition_lines).length > 0 && (
                   <div>
                     <p className="text-xs text-gray-500 uppercase mb-2">Line Items</p>
                     <div className="border border-gray-200 dark:border-slate-700 rounded-xl overflow-hidden">
@@ -915,7 +931,7 @@ const RequisitionManagement: React.FC = () => {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-100 dark:divide-slate-700">
-                          {req.proc_requisition_lines.map((line) => (
+                          {asArray(req.proc_requisition_lines).map((line) => (
                             <tr key={line.id}>
                               <td className="px-3 py-2 text-gray-500">{line.line_number}</td>
                               <td className="px-3 py-2">
@@ -925,8 +941,8 @@ const RequisitionManagement: React.FC = () => {
                               </td>
                               <td className="px-3 py-2 text-gray-600 dark:text-gray-400">{line.category || '—'}</td>
                               <td className="px-3 py-2 text-right tabular-nums">{line.quantity} {line.unit_of_measure}</td>
-                              <td className="px-3 py-2 text-right tabular-nums">${line.estimated_unit_price.toFixed(2)}</td>
-                              <td className="px-3 py-2 text-right tabular-nums font-medium">${line.estimated_total.toFixed(2)}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">${(Number(line.estimated_unit_price) || 0).toFixed(2)}</td>
+                              <td className="px-3 py-2 text-right tabular-nums font-medium">${(Number(line.estimated_total) || 0).toFixed(2)}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -1003,13 +1019,13 @@ const RequisitionManagement: React.FC = () => {
         onConfirm={handleConvertToRFQ}
       >
         {rfqConvertId && (() => {
-          const req = requisitions.find((r) => r.id === rfqConvertId);
+          const req = asArray(requisitions).find((r) => r.id === rfqConvertId);
           if (!req) return null;
           return (
             <div className="space-y-4">
               <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800">
                 <p className="text-xs text-blue-600 dark:text-blue-400">
-                  This will create a new RFQ from {req.pr_number} with {req.proc_requisition_lines?.length || 0} line item(s) in the {req.department} department.
+                  This will create a new RFQ from {req.pr_number} with {asArray(req.proc_requisition_lines).length} line item(s) in the {req.department} department.
                 </p>
               </div>
               <Field label="Procurement Officer" required>
@@ -1017,7 +1033,7 @@ const RequisitionManagement: React.FC = () => {
               </Field>
               <Field label="Invite Suppliers (optional)">
                 <div className="max-h-32 overflow-y-auto border border-gray-200 dark:border-slate-700 rounded-xl divide-y divide-gray-100 dark:divide-slate-700">
-                  {suppliers.filter(s => !['Suspended', 'Disqualified', 'Restricted', 'Inactive'].includes(s.status)).map((s) => (
+                  {asArray(suppliers).filter(s => !['Suspended', 'Disqualified', 'Restricted', 'Inactive'].includes(s.status)).map((s) => (
                     <label key={s.id} className="flex items-center gap-2 px-3 py-2 hover:bg-gray-50 dark:hover:bg-slate-800 cursor-pointer">
                       <input
                         type="checkbox"
@@ -1050,13 +1066,13 @@ const RequisitionManagement: React.FC = () => {
         onConfirm={handleConvertToTender}
       >
         {tenderConvertId && (() => {
-          const req = requisitions.find((r) => r.id === tenderConvertId);
+          const req = asArray(requisitions).find((r) => r.id === tenderConvertId);
           if (!req) return null;
           return (
             <div className="space-y-4">
               <div className="p-3 rounded-xl bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800">
                 <p className="text-xs text-purple-600 dark:text-purple-400">
-                  This will create a new Open tender from {req.pr_number} with {req.proc_requisition_lines?.length || 0} line item(s) in the {req.department} department. The tender will be in Draft status.
+                  This will create a new Open tender from {req.pr_number} with {asArray(req.proc_requisition_lines).length} line item(s) in the {req.department} department. The tender will be in Draft status.
                 </p>
               </div>
               <Field label="Procurement Officer" required>

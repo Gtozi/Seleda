@@ -88,10 +88,23 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return data as T;
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 // ── Modifier Groups ──────────────────────────────────────────────────────
 export async function fetchModifierGroups(outletId?: string): Promise<ModifierGroup[]> {
   const qs = outletId ? `?outlet_id=${outletId}` : '';
-  return apiRequest<ModifierGroup[]>(`/modifier-groups${qs}`);
+  return apiArrayRequest<ModifierGroup>(`/modifier-groups${qs}`);
 }
 
 export async function createModifierGroup(data: Omit<ModifierGroup, 'id' | 'options'>): Promise<ModifierGroup> {
@@ -130,11 +143,11 @@ export async function unlinkMenuItemModifier(menuItemId: string, modifierGroupId
 
 // ── Allergens ────────────────────────────────────────────────────────────
 export async function fetchAllergens(): Promise<Allergen[]> {
-  return apiRequest<Allergen[]>('/allergens');
+  return apiArrayRequest<Allergen>('/allergens');
 }
 
 export async function fetchMenuItemAllergens(menuItemId: string): Promise<any[]> {
-  return apiRequest<any[]>(`/menu-items/${menuItemId}/allergens`);
+  return apiArrayRequest<any>(`/menu-items/${menuItemId}/allergens`);
 }
 
 export async function setMenuItemAllergens(menuItemId: string, allergens: Array<{ allergen_id: string; contains: boolean; may_contain: boolean }>): Promise<void> {
@@ -153,7 +166,7 @@ export async function upsertNutrition(menuItemId: string, data: Omit<NutritionIn
 // ── Time-Based Pricing ───────────────────────────────────────────────────
 export async function fetchPricingRules(outletId?: string): Promise<TimeBasedPricingRule[]> {
   const qs = outletId ? `?outlet_id=${outletId}` : '';
-  return apiRequest<TimeBasedPricingRule[]>(`/pricing-rules${qs}`);
+  return apiArrayRequest<TimeBasedPricingRule>(`/pricing-rules${qs}`);
 }
 
 export async function createPricingRule(data: Omit<TimeBasedPricingRule, 'id'>): Promise<TimeBasedPricingRule> {

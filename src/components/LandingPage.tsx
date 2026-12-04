@@ -38,6 +38,7 @@ import {
   type LandingModuleIcon,
   type LandingPricingPlan,
 } from '../config/landingConfig';
+import { LandingHero3D } from './LandingHero3D';
 
 const MODULE_ICON_MAP: Record<LandingModuleIcon, LucideIcon> = {
   hotel: Hotel,
@@ -317,56 +318,8 @@ export default function LandingPage() {
         )}
       </header>
 
-      {/* Hero */}
-      <section className="min-h-[calc(100vh-4rem)] flex flex-col justify-center py-16 sm:py-20 border-b border-white/[0.06]">
-        <div className="w-full px-4 sm:px-6 text-center">
-          <p className="text-xs font-mono uppercase tracking-[0.2em] text-amber-400 mb-5">
-            {config.heroBadge}
-          </p>
-          <h1 className="text-4xl sm:text-6xl font-serif font-semibold tracking-tight text-white leading-[1.1] max-w-5xl mx-auto">
-            {config.heroTitle}
-          </h1>
-          <p className="mt-6 text-base sm:text-lg text-slate-400 max-w-3xl mx-auto leading-relaxed">
-            {config.heroSubtitle}
-          </p>
-
-          <div className="mt-10 flex flex-wrap items-center justify-center gap-3.5">
-            <a
-              href={config.subscribeEnabled ? '#subscribe' : '#contact'}
-              className="px-6 py-3 bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold text-sm rounded-lg transition inline-flex items-center gap-2"
-            >
-              {config.heroPrimaryCta} <ArrowRight size={15} />
-            </a>
-            <Link
-              to="/login?demo=1"
-              className="px-6 py-3 bg-white/[0.05] hover:bg-white/[0.09] text-white border border-white/10 font-medium text-sm rounded-lg transition"
-            >
-              Try Live Demo
-            </Link>
-            <a
-              href="#pricing"
-              className="px-5 py-3 text-slate-300 hover:text-white font-medium text-sm transition"
-            >
-              {config.heroSecondaryCta}
-            </a>
-          </div>
-
-          {config.heroStats.length > 0 && (
-            <div className="mt-16 pt-10 border-t border-white/[0.07] grid grid-cols-2 sm:grid-cols-4 gap-6 text-left">
-              {config.heroStats.map((stat, idx) => (
-                <div key={`${stat.label}-${idx}`}>
-                  <div className="text-[11px] text-slate-500 uppercase tracking-wider font-mono">
-                    {stat.label}
-                  </div>
-                  <div className="mt-1 text-sm sm:text-base font-semibold text-white">
-                    {stat.value}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </section>
+      {/* Living Interactive 3D Hero */}
+      <LandingHero3D config={config} />
 
       {/* Modules — Interactive Explorer */}
       <section id="modules" className="py-20 sm:py-28 border-b border-white/[0.06]">

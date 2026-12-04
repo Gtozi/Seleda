@@ -178,7 +178,7 @@ export default function PreventiveCleaningModule() {
         const matchesType = typeFilter === 'All' || t.type === typeFilter;
         const s = search.toLowerCase();
         const matchesSearch =
-          t.location.toLowerCase().includes(s) ||
+          (t.location?.toLowerCase().includes(s) ?? false) ||
           (t.assignedTo?.toLowerCase().includes(s) ?? false);
         return matchesStatus && matchesType && matchesSearch;
       }),
@@ -335,8 +335,8 @@ export default function PreventiveCleaningModule() {
       {/* Task list */}
       <SectionCard pad="none" bodyClassName="divide-y divide-gray-100 dark:divide-slate-700">
         {filtered.map(t => {
-          const Icon = TYPE_ICON[t.type];
-          const tone = STATUS_TONE[t.status];
+          const Icon = TYPE_ICON[t.type] || TYPE_ICON['General'];
+          const tone = STATUS_TONE[t.status] || 'neutral';
           return (
             <div key={t.id} className="p-4 flex flex-col md:flex-row md:items-center gap-4">
               <div className="flex items-center gap-3 md:w-64 shrink-0">
@@ -344,17 +344,17 @@ export default function PreventiveCleaningModule() {
                   <Icon size={16} className={statusTone[tone].text} />
                 </div>
                 <div>
-                  <h4 className="text-[11px] font-black text-gray-900 dark:text-white uppercase">{t.type}</h4>
-                  <p className="text-[9px] text-gray-400 font-mono">{t.id} · {t.frequency}</p>
+                  <h4 className="text-[11px] font-black text-gray-900 dark:text-white uppercase">{t.type || 'Unknown'}</h4>
+                  <p className="text-[9px] text-gray-400 font-mono">{t.id} · {t.frequency || 'N/A'}</p>
                 </div>
               </div>
               <div className="flex-1 grid grid-cols-2 md:grid-cols-3 gap-3 text-[10px] font-mono">
-                <div><span className="block text-[8px] font-black text-gray-400 uppercase">Location</span><span className="font-bold text-gray-700 dark:text-gray-200">{t.location}</span></div>
-                <div><span className="block text-[8px] font-black text-gray-400 uppercase">Due</span><span className="font-bold text-gray-700 dark:text-gray-200">{t.dueDate}</span></div>
+                <div><span className="block text-[8px] font-black text-gray-400 uppercase">Location</span><span className="font-bold text-gray-700 dark:text-gray-200">{t.location || 'N/A'}</span></div>
+                <div><span className="block text-[8px] font-black text-gray-400 uppercase">Due</span><span className="font-bold text-gray-700 dark:text-gray-200">{t.dueDate || 'N/A'}</span></div>
                 <div><span className="block text-[8px] font-black text-gray-400 uppercase">Last Done</span><span className="font-bold text-gray-700 dark:text-gray-200">{t.lastDone || '—'}</span></div>
               </div>
               <div className="flex items-center gap-3 md:w-40 shrink-0 justify-between md:justify-end">
-                <Badge tone={tone} variant="soft">{t.status}</Badge>
+                <Badge tone={tone} variant="soft">{t.status || 'Pending'}</Badge>
                 {t.status !== 'Completed' && (
                   <button
                     onClick={() => advance(t.id)}

@@ -86,6 +86,78 @@ const ALL_FORMATS: ReportFormat[] = ['PDF', 'Excel', 'CSV'];
 
 const API = '/api/concierge/reports';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reports', 'sections', 'columns']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  if (v == null || v === '') return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const normalizeReport = (raw: any, i: number): Report => {
+  const o = asObject(raw);
+  const statusRaw = toText(o.status);
+  const status: ReportStatus = (ALL_STATUSES as string[]).includes(statusRaw) ? (statusRaw as ReportStatus) : 'Ready';
+  const formatRaw = toText(o.format);
+  const format: ReportFormat = (ALL_FORMATS as string[]).includes(formatRaw) ? (formatRaw as ReportFormat) : 'PDF';
+  const categoryRaw = toText(o.category);
+  const category: ReportCategory = (CATEGORY_ORDER as string[]).includes(categoryRaw) ? (categoryRaw as ReportCategory) : 'operational';
+  return {
+    id: toText(o.id) || `report-${i}`,
+    category,
+    name: toText(o.name),
+    description: toText(o.description),
+    last_run: toText(o.last_run) || null,
+    status,
+    format,
+    frequency: toText(o.frequency) || 'Manual',
+    updated_at: toText(o.updated_at) || undefined,
+  };
+};
+
+const normalizeStats = (raw: any): ReportStats | null => {
+  const o = asObject(raw);
+  if (Object.keys(o).length === 0) return null;
+  const by = asObject(o.byCategory ?? o.by_category);
+  const byCategory: Record<string, number> = {};
+  for (const [k, v] of Object.entries(by)) byCategory[k] = num(v);
+  return {
+    total: num(o.total),
+    ready: num(o.ready),
+    scheduled: num(o.scheduled),
+    failed: num(o.failed),
+    byCategory,
+  };
+};
+
+const normalizeReportData = (raw: any): ReportData => {
+  const o = asObject(raw);
+  const sections: ReportSection[] = asArray(o.sections)
+    .filter((s) => s && typeof s === 'object')
+    .map((s) => {
+      const so = asObject(s);
+      return {
+        title: toText(so.title),
+        columns: asArray(so.columns).map(toText).filter(Boolean),
+        rows: asArray(so.rows).filter((r) => r && typeof r === 'object') as Record<string, any>[],
+      } as ReportSection;
+    });
+  return { sections, summary: asObject(o.summary) };
+};
+
 const DEPT_TAG = 'CON';
 const taggedId = (id: string) => `${DEPT_TAG}-${id}`;
 
@@ -186,7 +258,7 @@ export default function ConciergeReportsModule() {
     const r = await conciergeFetch(`${API}${path}`, { json: true });
     if (!r.ok) {
       const err = await r.json().catch(() => ({}));
-      throw new Error(err.error || `Request failed (${r.status})`);
+      throw new Error(asObject(err).error || `Request failed (${r.status})`);
     }
     return r.json();
   };
@@ -195,7 +267,7 @@ export default function ConciergeReportsModule() {
     const r = await conciergeFetch(`${API}${path}`, { method: 'POST', json: true });
     if (!r.ok) {
       const err = await r.json().catch(() => ({}));
-      throw new Error(err.error || `Request failed (${r.status})`);
+      throw new Error(asObject(err).error || `Request failed (${r.status})`);
     }
     return r.json();
   };
@@ -204,7 +276,7 @@ export default function ConciergeReportsModule() {
     const r = await conciergeFetch(`${API}${path}`, { method: 'PATCH', json: true, body: JSON.stringify(body) });
     if (!r.ok) {
       const err = await r.json().catch(() => ({}));
-      throw new Error(err.error || `Request failed (${r.status})`);
+      throw new Error(asObject(err).error || `Request failed (${r.status})`);
     }
     return r.json();
   };
@@ -213,8 +285,8 @@ export default function ConciergeReportsModule() {
     setLoading(true);
     try {
       const [reports, s] = await Promise.all([apiGet(''), apiGet('/stats')]);
-      setAllReports(reports as Report[]);
-      setStats(s as ReportStats);
+      setAllReports(asArray(reports).filter((r) => r && typeof r === 'object').map(normalizeReport));
+      setStats(normalizeStats(s));
     } catch (e: any) {
       addNotification(e.message || 'Failed to load concierge reports', 'warning', 'Concierge');
     } finally {
@@ -259,7 +331,7 @@ export default function ConciergeReportsModule() {
     setRunningId(r.id);
     setAllReports(prev => prev.map(x => (x.id === r.id ? { ...x, status: 'Generating' } : x)));
     try {
-      const updated: Report = await apiPost(`/${encodeURIComponent(r.id)}/run?from=${activeRange.from}&to=${activeRange.to}`);
+      const updated: Report = normalizeReport(await apiPost(`/${encodeURIComponent(r.id)}/run?from=${activeRange.from}&to=${activeRange.to}`), 0);
       setAllReports(prev => prev.map(x => (x.id === r.id ? updated : x)));
       setViewReport(prev => (prev && prev.id === r.id ? updated : prev));
       setStats(prev =>
@@ -286,7 +358,7 @@ export default function ConciergeReportsModule() {
     try {
       const result = await apiPost('/run-all');
       await fetchAll();
-      addNotification(`${result.refreshed || 0} report(s) queued for refresh`, 'info', 'Concierge');
+      addNotification(`${num(asObject(result).refreshed)} report(s) queued for refresh`, 'info', 'Concierge');
     } catch (e: any) {
       addNotification(e.message || 'Failed to run all reports', 'warning', 'Concierge');
     } finally {
@@ -297,7 +369,7 @@ export default function ConciergeReportsModule() {
   // ── Real report data (live sections from /reports/:id/data) ───────
   const fetchReportData = async (r: Report): Promise<ReportData | null> => {
     try {
-      return (await apiGet(`/${encodeURIComponent(r.id)}/data?from=${activeRange.from}&to=${activeRange.to}`)) as ReportData;
+      return normalizeReportData(await apiGet(`/${encodeURIComponent(r.id)}/data?from=${activeRange.from}&to=${activeRange.to}`));
     } catch {
       return null;
     }

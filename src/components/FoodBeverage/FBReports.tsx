@@ -382,6 +382,16 @@ export default function FBReports() {
   const [scheduleSaving, setScheduleSaving] = useState(false);
 
   // ── API helpers ───────────────────────────────────────────────────
+  const asArray = (v: any): any[] => {
+    if (Array.isArray(v)) return v;
+    if (v && typeof v === 'object') {
+      for (const k of ['data', 'items', 'records', 'rows', 'results', 'reports']) {
+        if (Array.isArray(v[k])) return v[k];
+      }
+    }
+    return [];
+  };
+
   const apiGet = async (base: string, path: string) => {
     const r = await fetch(`${base}${path}`, { headers: { 'Content-Type': 'application/json' } });
     if (!r.ok) {
@@ -420,8 +430,8 @@ export default function FBReports() {
     setLoading(true);
     try {
       const [reports, s] = await Promise.all([apiGet(API, ''), apiGet(API, '/stats')]);
-      setAllReports(reports as Report[]);
-      setStats(s as ReportStats);
+      setAllReports(asArray(reports));
+      setStats(s && typeof s === 'object' && !Array.isArray(s) ? s : null);
     } catch (e: any) {
       addNotification(e.message || 'Failed to load F&B reports', 'warning', 'F&B');
     } finally {
@@ -439,7 +449,7 @@ export default function FBReports() {
     setSummaryLoading(true);
     try {
       const data = await apiGet(ANALYTICS_API, `/summary?period=${apiPeriod(p)}`);
-      setSummary(data as AnalyticsSummary);
+      setSummary(data && typeof data === 'object' && !Array.isArray(data) ? data : null);
     } catch {
       setSummary(null);
     } finally {
@@ -456,13 +466,13 @@ export default function FBReports() {
   // Flat list of all reports, filtered only by search.
   const reports = useMemo(
     () =>
-      allReports
+      (Array.isArray(allReports) ? allReports : [])
         .slice()
-        .sort((a, b) => a.id.localeCompare(b.id))
+        .sort((a, b) => (a.id || '').localeCompare(b.id || ''))
         .filter(
           r =>
-            r.name.toLowerCase().includes(search.toLowerCase()) ||
-            r.description.toLowerCase().includes(search.toLowerCase()),
+            (r.name || '').toLowerCase().includes(search.toLowerCase()) ||
+            (r.description || '').toLowerCase().includes(search.toLowerCase()),
         ),
     [allReports, search],
   );
@@ -476,10 +486,11 @@ export default function FBReports() {
     return map;
   }, [reports]);
 
-  const totalReports = stats?.total ?? allReports.length;
-  const ready = stats?.ready ?? allReports.filter(r => r.status === 'Ready').length;
-  const scheduled = stats?.scheduled ?? allReports.filter(r => r.status === 'Scheduled').length;
-  const failed = stats?.failed ?? allReports.filter(r => r.status === 'Failed').length;
+  const ar = Array.isArray(allReports) ? allReports : [];
+  const totalReports = stats?.total ?? ar.length;
+  const ready = stats?.ready ?? ar.filter(r => r.status === 'Ready').length;
+  const scheduled = stats?.scheduled ?? ar.filter(r => r.status === 'Scheduled').length;
+  const failed = stats?.failed ?? ar.filter(r => r.status === 'Failed').length;
 
   // ── Actions ───────────────────────────────────────────────────────
   const runReport = async (r: Report) => {
@@ -686,9 +697,9 @@ export default function FBReports() {
       let data: any[] = [];
       const path = analyticsPath(kind, period, activeRange);
       if (path) {
-        data = await apiGet(ANALYTICS_API, path);
+        data = asArray(await apiGet(ANALYTICS_API, path));
       }
-      const doc = buildReportDoc(r, data || []);
+      const doc = buildReportDoc(r, data);
       if (r.format === 'PDF') {
         exportReportToPDF(doc);
       } else if (r.format === 'Excel') {
@@ -720,7 +731,7 @@ export default function FBReports() {
     setPreviewLoading(true);
     try {
       const data = await apiGet(ANALYTICS_API, path);
-      setPreviewData(data || []);
+      setPreviewData(asArray(data));
     } catch (e: any) {
       setPreviewData([]);
     } finally {
@@ -732,7 +743,7 @@ export default function FBReports() {
   // ── Schedule modal ────────────────────────────────────────────────
   const openSchedule = () => {
     const draft: Record<string, { frequency: string; format: ReportFormat; status: ReportStatus }> = {};
-    for (const r of allReports) {
+    for (const r of (Array.isArray(allReports) ? allReports : [])) {
       draft[r.id] = { frequency: r.frequency, format: r.format, status: r.status };
     }
     setScheduleDraft(draft);
@@ -740,14 +751,14 @@ export default function FBReports() {
   };
 
   const scheduleDirty = useMemo(() => {
-    return allReports.some(r => {
+    return (Array.isArray(allReports) ? allReports : []).some(r => {
       const d = scheduleDraft[r.id];
       return d && (d.frequency !== r.frequency || d.format !== r.format || d.status !== r.status);
     });
   }, [allReports, scheduleDraft]);
 
   const saveSchedule = async () => {
-    const changed = allReports.filter(r => {
+    const changed = (Array.isArray(allReports) ? allReports : []).filter(r => {
       const d = scheduleDraft[r.id];
       return d && (d.frequency !== r.frequency || d.format !== r.format || d.status !== r.status);
     });

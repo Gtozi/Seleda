@@ -44,18 +44,38 @@ import {
   type CoordEventStatus,
 } from '../../../services/operationsService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'events', 'departments', 'checklist']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return isNaN(n) ? 0 : n;
+};
+
 const typeLabel = (t: CoordEventType): string =>
-  ({ conference: 'Conference', wedding: 'Wedding', banquet: 'Banquet', 'group-checkin': 'Group Check-in', 'group-checkout': 'Group Check-out', event: 'Event' }[t]);
+  ({ conference: 'Conference', wedding: 'Wedding', banquet: 'Banquet', 'group-checkin': 'Group Check-in', 'group-checkout': 'Group Check-out', event: 'Event' }[t] || String(t || ''));
 
 const typeTone = (t: CoordEventType): 'info' | 'danger' | 'warning' | 'success' | 'neutral' =>
-  ({ conference: 'info', wedding: 'danger', banquet: 'warning', 'group-checkin': 'success', 'group-checkout': 'neutral', event: 'info' }[t] as any);
+  ({ conference: 'info', wedding: 'danger', banquet: 'warning', 'group-checkin': 'success', 'group-checkout': 'neutral', event: 'info' }[t] as any || 'neutral');
 
 const statusTone = (s: CoordEventStatus): 'info' | 'warning' | 'success' | 'neutral' =>
-  ({ planning: 'info', setup: 'warning', 'in-progress': 'success', completed: 'neutral' }[s]);
+  ({ planning: 'info', setup: 'warning', 'in-progress': 'success', completed: 'neutral' }[s] || 'neutral');
 
 const EVENT_TYPE_OPTIONS = ['Conference', 'Wedding', 'Banquet', 'Meeting', 'CorporateEvent', 'ProductLaunch', 'Exhibition', 'Seminar', 'Birthday', 'Other'];
 
-const toTitle = (s: string) => s.split('-').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
+const toTitle = (s: string) => (s || '').split('-').map((w) => (w ? w[0].toUpperCase() + w.slice(1) : '')).join(' ');
 
 const inputCls =
   'px-3 py-2 rounded-lg border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[var(--color-accent-operations)]';
@@ -79,8 +99,17 @@ const EventGroupCoordination: React.FC = () => {
     try {
       setError(null);
       const data = await fetchEventCoordination(currentPropertyId);
-      setEvents(data.events);
-      setStats(data.stats);
+      const raw = asObject(data);
+      const statsRaw = asObject(raw.stats);
+      setEvents(asArray(raw.events));
+      setStats({
+        total: num(statsRaw.total),
+        upcoming: num(statsRaw.upcoming),
+        inProgress: num(statsRaw.inProgress),
+        attendees: num(statsRaw.attendees),
+        checklistDone: num(statsRaw.checklistDone),
+        checklistTotal: num(statsRaw.checklistTotal),
+      });
     } catch (e: any) {
       setError(e?.message || 'Failed to load events');
     } finally {
@@ -90,17 +119,17 @@ const EventGroupCoordination: React.FC = () => {
 
   useEffect(() => { setLoading(true); load(); }, [load]);
 
-  const filtered = useMemo(() => events.filter((e) => {
-    if (typeFilter !== 'all' && e.type !== typeFilter) return false;
-    if (statusFilter !== 'all' && e.status !== statusFilter) return false;
+  const filtered = useMemo(() => asArray(events).filter((e) => {
+    if (typeFilter !== 'all' && e?.type !== typeFilter) return false;
+    if (statusFilter !== 'all' && e?.status !== statusFilter) return false;
     if (query) {
       const q = query.toLowerCase();
-      if (![e.name, e.location, e.coordinator].some((v) => v?.toLowerCase().includes(q))) return false;
+      if (![e?.name, e?.location, e?.coordinator].some((v) => (v || '').toLowerCase().includes(q))) return false;
     }
     return true;
   }), [events, typeFilter, statusFilter, query]);
 
-  const selected = filtered.find((e) => e.id === selectedId) || filtered[0] || null;
+  const selected = filtered.find((e) => e?.id === selectedId) || filtered[0] || null;
 
   const act = async (key: string, fn: () => Promise<any>) => {
     setBusy(key);
@@ -158,7 +187,7 @@ const EventGroupCoordination: React.FC = () => {
         <StatCard title="Upcoming Events" icon={Calendar} tone="accent" value={stats.upcoming}
           caption={`${stats.total} total on board`} />
         <StatCard title="In Progress" icon={Clock} tone="success" value={stats.inProgress} />
-        <StatCard title="Expected Attendees" icon={Users} tone="info" value={stats.attendees.toLocaleString()} />
+        <StatCard title="Expected Attendees" icon={Users} tone="info" value={num(stats.attendees).toLocaleString()} />
         <StatCard title="Checklist Progress" icon={ListChecks} tone="warning"
           value={stats.checklistTotal ? `${Math.round((stats.checklistDone / stats.checklistTotal) * 100)}%` : '—'}
           caption={stats.checklistTotal ? `${stats.checklistDone} of ${stats.checklistTotal} items done` : undefined} />
@@ -218,7 +247,7 @@ const EventGroupCoordination: React.FC = () => {
           </div>
         }
       >
-        {loading && events.length === 0 ? (
+        {loading && asArray(events).length === 0 ? (
           <div className="flex items-center justify-center py-16 text-slate-400 gap-2">
             <Loader2 size={20} className="animate-spin" /> Loading events…
           </div>
@@ -228,26 +257,26 @@ const EventGroupCoordination: React.FC = () => {
           <div className="grid grid-cols-1 lg:grid-cols-[minmax(300px,380px)_1fr] gap-4 items-start">
             {/* Event list */}
             <div className="flex flex-col gap-2 max-h-[620px] overflow-y-auto pr-1">
-              {filtered.map((e) => (
-                <button key={e.id} onClick={() => setSelectedId(e.id)}
+              {asArray(filtered).map((e, ei) => (
+                <button key={e?.id ?? `ev-${ei}`} onClick={() => setSelectedId(e?.id)}
                   className={`text-left p-3 rounded-lg border transition-all hover:shadow-md ${
-                    selected?.id === e.id
+                    selected?.id === e?.id
                       ? 'border-[var(--color-accent-operations)] bg-[var(--color-accent-operations)]/5 ring-1 ring-[var(--color-accent-operations)]'
                       : 'border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800'
                   }`}>
                   <div className="flex items-start justify-between gap-2">
-                    <span className="font-semibold text-sm text-slate-900 dark:text-white">{e.name}</span>
+                    <span className="font-semibold text-sm text-slate-900 dark:text-white">{e?.name}</span>
                     <ChevronRight size={14} className="text-slate-400 shrink-0 mt-0.5" />
                   </div>
                   <div className="flex gap-1.5 flex-wrap mt-1.5">
-                    <Badge tone={typeTone(e.type)}>{typeLabel(e.type)}</Badge>
-                    <Badge tone={statusTone(e.status)}>{toTitle(e.status)}</Badge>
-                    {e.source === 'group' && <Badge tone="neutral">Group</Badge>}
+                    <Badge tone={typeTone(e?.type)}>{typeLabel(e?.type)}</Badge>
+                    <Badge tone={statusTone(e?.status)}>{toTitle(e?.status)}</Badge>
+                    {e?.source === 'group' && <Badge tone="neutral">Group</Badge>}
                   </div>
                   <div className="flex gap-3 text-xs text-slate-500 dark:text-slate-400 mt-1.5">
-                    <span className="inline-flex items-center gap-1"><Calendar size={12} /> {e.date}</span>
-                    {e.location && <span className="inline-flex items-center gap-1 truncate"><MapPin size={12} /> {e.location}</span>}
-                    <span className="inline-flex items-center gap-1"><Users size={12} /> {e.attendees}</span>
+                    <span className="inline-flex items-center gap-1"><Calendar size={12} /> {e?.date}</span>
+                    {e?.location && <span className="inline-flex items-center gap-1 truncate"><MapPin size={12} /> {e.location}</span>}
+                    <span className="inline-flex items-center gap-1"><Users size={12} /> {e?.attendees}</span>
                   </div>
                 </button>
               ))}
@@ -258,74 +287,80 @@ const EventGroupCoordination: React.FC = () => {
               <div className="p-4 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800">
                 <div className="flex items-start justify-between gap-3 mb-4">
                   <div>
-                    <h3 className="text-base font-bold text-slate-900 dark:text-white mb-1">{selected.name}</h3>
+                    <h3 className="text-base font-bold text-slate-900 dark:text-white mb-1">{selected?.name}</h3>
                     <div className="flex gap-1.5 flex-wrap">
-                      <Badge tone={typeTone(selected.type)}>{typeLabel(selected.type)}</Badge>
-                      <Badge tone={statusTone(selected.status)}>{selected.rawStatus}</Badge>
-                      {selected.menuPackage && <Badge tone="neutral">Menu: {selected.menuPackage}</Badge>}
+                      <Badge tone={typeTone(selected?.type)}>{typeLabel(selected?.type)}</Badge>
+                      <Badge tone={statusTone(selected?.status)}>{selected?.rawStatus}</Badge>
+                      {selected?.menuPackage && <Badge tone="neutral">Menu: {selected.menuPackage}</Badge>}
                     </div>
                   </div>
-                  {selected.revenue != null && (
+                  {selected?.revenue != null && (
                     <span className="text-base font-bold text-slate-900 dark:text-white shrink-0">{formatAmount(selected.revenue)}</span>
                   )}
                 </div>
 
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4 text-sm">
-                  <div><p className="text-xs text-slate-500">Date</p><p className="text-slate-900 dark:text-white font-medium">{selected.date}{selected.endDate && selected.endDate !== selected.date ? ` → ${selected.endDate}` : ''}</p></div>
-                  <div><p className="text-xs text-slate-500">Venue</p><p className="text-slate-900 dark:text-white font-medium">{selected.location || 'TBD'}</p></div>
-                  <div><p className="text-xs text-slate-500">Attendees</p><p className="text-slate-900 dark:text-white font-medium">{selected.attendees}</p></div>
-                  <div><p className="text-xs text-slate-500">Coordinator</p><p className="text-slate-900 dark:text-white font-medium">{selected.coordinator}</p></div>
+                  <div><p className="text-xs text-slate-500">Date</p><p className="text-slate-900 dark:text-white font-medium">{selected?.date}{selected?.endDate && selected.endDate !== selected.date ? ` → ${selected.endDate}` : ''}</p></div>
+                  <div><p className="text-xs text-slate-500">Venue</p><p className="text-slate-900 dark:text-white font-medium">{selected?.location || 'TBD'}</p></div>
+                  <div><p className="text-xs text-slate-500">Attendees</p><p className="text-slate-900 dark:text-white font-medium">{selected?.attendees}</p></div>
+                  <div><p className="text-xs text-slate-500">Coordinator</p><p className="text-slate-900 dark:text-white font-medium">{selected?.coordinator}</p></div>
                 </div>
 
                 <div className="mb-4">
                   <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5">Departments</p>
                   <div className="flex gap-1.5 flex-wrap">
-                    {selected.departments.map((d) => <Badge key={d} tone="neutral">{d}</Badge>)}
+                    {asArray(selected?.departments).map((d) => <Badge key={d} tone="neutral">{d}</Badge>)}
                   </div>
                 </div>
 
-                {selected.checklist.total > 0 && (
+                {num(asObject(selected?.checklist).total) > 0 && (() => {
+                  const checklist = asObject(selected?.checklist);
+                  const items = asArray(checklist.items);
+                  const done = num(checklist.done);
+                  const total = num(checklist.total);
+                  return (
                   <div className="mb-4">
                     <div className="flex items-center justify-between mb-1.5">
                       <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
-                        Setup Checklist — {selected.checklist.done}/{selected.checklist.total} done
+                        Setup Checklist — {done}/{total} done
                       </p>
                     </div>
                     <div className="w-full bg-slate-200 dark:bg-slate-700 rounded-full h-1.5 mb-2">
                       <div className="h-1.5 rounded-full bg-[var(--color-accent-operations)] transition-all"
-                        style={{ width: `${(selected.checklist.done / selected.checklist.total) * 100}%` }} />
+                        style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
                     </div>
                     <div className="flex flex-col gap-0.5 max-h-44 overflow-y-auto">
-                      {selected.checklist.items.map((item) => (
-                        <button key={item.id} disabled={busy === `cl-${item.id}`}
-                          onClick={() => act(`cl-${item.id}`, () => toggleChecklistItem(item.id, !item.completed))}
+                      {items.map((item, ii) => (
+                        <button key={item?.id ?? `cl-${ii}`} disabled={busy === `cl-${item?.id}`}
+                          onClick={() => act(`cl-${item?.id}`, () => toggleChecklistItem(item?.id, !item?.completed))}
                           className="flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700/50 text-left text-sm text-slate-700 dark:text-slate-300 disabled:opacity-50">
-                          {item.completed
+                          {item?.completed
                             ? <CheckSquare size={14} className="text-emerald-500 shrink-0" />
                             : <Square size={14} className="text-slate-400 shrink-0" />}
-                          <span className={item.completed ? 'line-through opacity-60' : ''}>{item.name}</span>
-                          {item.category && <Badge tone="neutral">{item.category}</Badge>}
+                          <span className={item?.completed ? 'line-through opacity-60' : ''}>{item?.name}</span>
+                          {item?.category && <Badge tone="neutral">{item.category}</Badge>}
                         </button>
                       ))}
                     </div>
                   </div>
-                )}
+                  );
+                })()}
 
                 <div className="flex items-center gap-2 flex-wrap pt-3 border-t border-gray-100 dark:border-slate-700">
-                  {selected.source === 'banquet' ? (
+                  {selected?.source === 'banquet' ? (
                     <>
-                      <select className={inputCls} value={selected.rawStatus}
-                        disabled={busy === `st-${selected.id}`}
-                        onChange={(e) => act(`st-${selected.id}`, () => updateCoordinationEvent(selected.id, { status: e.target.value }))}>
-                        {BANQUET_EVENT_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+                      <select className={inputCls} value={selected?.rawStatus || ''}
+                        disabled={busy === `st-${selected?.id}`}
+                        onChange={(e) => act(`st-${selected?.id}`, () => updateCoordinationEvent(selected?.id, { status: e.target.value }))}>
+                        {asArray(BANQUET_EVENT_STATUSES).map((s) => <option key={s} value={s}>{s}</option>)}
                       </select>
-                      {selected.linkedTask ? (
-                        <Badge tone="info" icon={ListChecks}>Coordination task: {selected.linkedTask.status}</Badge>
+                      {selected?.linkedTask ? (
+                        <Badge tone="info" icon={ListChecks}>Coordination task: {selected.linkedTask?.status}</Badge>
                       ) : (
                         <button className={button.secondary}
-                          disabled={busy === `task-${selected.id}`}
-                          onClick={() => act(`task-${selected.id}`, () => createEventCoordinationTask(selected.id, { propertyId: currentPropertyId }))}>
-                          {busy === `task-${selected.id}` ? <Loader2 size={14} className="animate-spin" /> : <AlertTriangle size={14} />}
+                          disabled={busy === `task-${selected?.id}`}
+                          onClick={() => act(`task-${selected?.id}`, () => createEventCoordinationTask(selected?.id, { propertyId: currentPropertyId }))}>
+                          {busy === `task-${selected?.id}` ? <Loader2 size={14} className="animate-spin" /> : <AlertTriangle size={14} />}
                           Create Coordination Task
                         </button>
                       )}

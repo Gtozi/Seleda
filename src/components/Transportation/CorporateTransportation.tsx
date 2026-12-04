@@ -100,6 +100,121 @@ const BILLING_CYCLES = ['Monthly', 'Weekly', 'Per Trip'];
 const TRIP_STATUSES = ['Requested', 'Confirmed', 'In Progress', 'Completed', 'Cancelled'];
 const INVOICE_STATUSES = ['Draft', 'Issued', 'Paid', 'Overdue', 'Cancelled'];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'contracts', 'trips', 'drivers', 'invoices']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v) || null);
+
+const normalizeContractRef = (raw: any): { contract_number: string; company: string } | null => {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = asObject(raw);
+  return { contract_number: toText(o.contract_number), company: toText(o.company) };
+};
+
+const normalizeDriverRef = (raw: any): { id: string; employees: { name: string } | null } | null => {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = asObject(raw);
+  const emp = o.employees && typeof o.employees === 'object' ? asObject(o.employees) : null;
+  return { id: toText(o.id), employees: emp ? { name: toText(emp.name) } : null };
+};
+
+function normalizeContract(raw: any, i: number): Contract {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `contract-${i}`,
+    contract_number: toText(o.contract_number),
+    company: toText(o.company),
+    contact: toText(o.contact),
+    email: nullableText(o.email),
+    phone: nullableText(o.phone),
+    type: toText(o.type),
+    status: toText(o.status),
+    start_date: nullableText(o.start_date),
+    end_date: nullableText(o.end_date),
+    monthly_volume: num(o.monthly_volume),
+    rate_type: toText(o.rate_type),
+    standard_rate: num(o.standard_rate),
+    billing_cycle: toText(o.billing_cycle),
+    credit_limit: num(o.credit_limit),
+    current_balance: num(o.current_balance),
+  };
+}
+
+function normalizeCorporateTrip(raw: any, i: number): CorporateTrip {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `trip-${i}`,
+    trip_number: toText(o.trip_number),
+    contract_id: nullableText(o.contract_id),
+    company: nullableText(o.company),
+    guest_name: toText(o.guest_name),
+    type: nullableText(o.type),
+    pickup: toText(o.pickup),
+    destination: toText(o.destination),
+    scheduled_time: toText(o.scheduled_time),
+    assigned_vehicle: nullableText(o.assigned_vehicle),
+    driver_id: nullableText(o.driver_id),
+    passenger_count: num(o.passenger_count),
+    status: toText(o.status),
+    amount: numOrNull(o.amount),
+    billed_to: nullableText(o.billed_to),
+    transport_corporate_contracts: normalizeContractRef(o.transport_corporate_contracts),
+    transport_drivers: normalizeDriverRef(o.transport_drivers),
+  };
+}
+
+function normalizeDriver(raw: any, i: number): Driver {
+  const o = asObject(raw);
+  const emp = o.employees && typeof o.employees === 'object' ? asObject(o.employees) : null;
+  return {
+    id: toText(o.id) || `driver-${i}`,
+    assigned_vehicle: nullableText(o.assigned_vehicle),
+    employees: emp ? { name: toText(emp.name) } : null,
+  };
+}
+
+function normalizeCorporateInvoice(raw: any, i: number): CorporateInvoice {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `invoice-${i}`,
+    invoice_number: toText(o.invoice_number),
+    contract_id: nullableText(o.contract_id),
+    company: nullableText(o.company),
+    period_start: toText(o.period_start),
+    period_end: toText(o.period_end),
+    charge_count: num(o.charge_count),
+    total_amount: num(o.total_amount),
+    status: toText(o.status),
+    issued_at: nullableText(o.issued_at),
+    due_date: nullableText(o.due_date),
+    paid_at: nullableText(o.paid_at),
+    transport_corporate_contracts: normalizeContractRef(o.transport_corporate_contracts),
+  };
+}
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -204,12 +319,12 @@ const CorporateTransportation = () => {
         fetch(`/api/transport/corporate/${currentPropertyId}/invoices`, { headers: authHeaders() }),
       ]);
       if (cRes.ok) {
-        const data = (await cRes.json()) as { contracts: Contract[]; trips: CorporateTrip[] };
-        setContracts(data.contracts || []);
-        setTrips(data.trips || []);
+        const data = asObject(await cRes.json());
+        setContracts(asArray(data.contracts).filter((e) => e && typeof e === 'object').map((e, i) => normalizeContract(e, i)));
+        setTrips(asArray(data.trips).filter((e) => e && typeof e === 'object').map((e, i) => normalizeCorporateTrip(e, i)));
       }
-      if (dRes.ok) setDrivers(((await dRes.json()) as { drivers: Driver[] }).drivers || []);
-      if (iRes.ok) setInvoices(((await iRes.json()) as { invoices: CorporateInvoice[] }).invoices || []);
+      if (dRes.ok) setDrivers(asArray(await dRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeDriver(e, i)));
+      if (iRes.ok) setInvoices(asArray(await iRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeCorporateInvoice(e, i)));
     } catch { /* non-fatal */ }
     setLoading(false);
   }, [currentPropertyId]);
@@ -275,7 +390,7 @@ const CorporateTransportation = () => {
         method: editingId ? 'PUT' : 'POST', headers: authHeaders(true),
         body: JSON.stringify({ propertyId: currentPropertyId, ...contractForm }),
       });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(editingId ? 'Contract updated' : 'Contract created', 'success', 'Transportation');
       setContractModal(false); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -304,7 +419,7 @@ const CorporateTransportation = () => {
         billedTo: 'Corporate Account',
       };
       const res = await fetch(endpoint, { method: editingId ? 'PUT' : 'POST', headers: authHeaders(true), body: JSON.stringify(body) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(editingId ? 'Trip updated' : 'Trip created', 'success', 'Transportation');
       setTripModal(false); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -316,7 +431,7 @@ const CorporateTransportation = () => {
       const res = await fetch(`/api/transport/corporate/trips/${t.id}`, {
         method: 'PUT', headers: authHeaders(true), body: JSON.stringify({ status }),
       });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(`Trip ${status.toLowerCase()}`, 'success', 'Transportation');
       setViewingTrip(null); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -344,7 +459,7 @@ const CorporateTransportation = () => {
           notes: invoiceForm.notes || null,
         }),
       });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification('Invoice generated', 'success', 'Transportation');
       setInvoiceModal(false); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -356,7 +471,7 @@ const CorporateTransportation = () => {
       const res = await fetch(`/api/transport/corporate/invoices/${inv.id}`, {
         method: 'PUT', headers: authHeaders(true), body: JSON.stringify({ status }),
       });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(`Invoice ${status.toLowerCase()}`, 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -367,7 +482,7 @@ const CorporateTransportation = () => {
     setSaving(true);
     try {
       const res = await fetch(`/api/transport/corporate/${kind}/${id}`, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification('Deleted', 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }

@@ -25,13 +25,70 @@ const ICONS: Record<string, any> = {
 
 const fmt = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 
-function parseChange(value: string | null | undefined): number | undefined {
-  if (!value) return undefined;
-  const m = value.match(/([+-]?\d+(?:\.\d+)?)/);
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+function parseChange(value: any): number | undefined {
+  const s = toText(value);
+  if (!s) return undefined;
+  const m = s.match(/([+-]?\d+(?:\.\d+)?)/);
   if (!m) return undefined;
-  const num = parseFloat(m[1]);
-  return Number.isNaN(num) ? undefined : num;
+  const n = parseFloat(m[1]);
+  return Number.isNaN(n) ? undefined : n;
 }
+
+const normalizeLead = (l: any, index: number): any => {
+  const o = asObject(l);
+  return {
+    ...o,
+    id: toText(o.id) || `lead-${index}`,
+    lead_name: toText(o.lead_name),
+    company: toText(o.company) || null,
+    source: toText(o.source) || null,
+    stage: toText(o.stage) || 'Prospect',
+    opportunity_value: num(o.opportunity_value),
+  };
+};
+
+const normalizeAccount = (a: any, index: number): any => {
+  const o = asObject(a);
+  return { ...o, id: toText(o.id) || `account-${index}` };
+};
+
+const normalizeWidget = (w: any, index: number): SalesDashboardWidget => {
+  const o = asObject(w);
+  const metadata = asObject(o.metadata);
+  return {
+    ...o,
+    id: toText(o.id) || `widget-${index}`,
+    widget_type: toText(o.widget_type),
+    category: toText(o.category) || null,
+    title: toText(o.title),
+    value: toText(o.value) || null,
+    change_value: o.change_value == null ? null : toText(o.change_value),
+    sequence: num(o.sequence),
+    metadata,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SalesDashboardWidget;
+};
 
 const SalesDashboard: React.FC = () => {
   const { addNotification } = useERP();
@@ -54,10 +111,10 @@ const SalesDashboard: React.FC = () => {
         fetchCorporateAccounts().catch(() => []),
         fetchSalesDashboard().catch(() => []),
       ]);
-      setAnalytics(a);
-      setLeads(l);
-      setAccounts(c);
-      setWidgets(w);
+      setAnalytics(a && typeof a === 'object' && !Array.isArray(a) ? a : null);
+      setLeads(asArray(l).filter((x) => x && typeof x === 'object').map(normalizeLead));
+      setAccounts(asArray(c).filter((x) => x && typeof x === 'object').map(normalizeAccount));
+      setWidgets(asArray(w).filter((x) => x && typeof x === 'object').map(normalizeWidget));
       // Show a soft error if all data sources failed
       if (!a && l.length === 0 && c.length === 0 && w.length === 0) {
         setError('Unable to load dashboard data. Check your connection and try again.');
@@ -89,8 +146,8 @@ const SalesDashboard: React.FC = () => {
   const trendWidget = useMemo(() => widgets.find(w => w.widget_type === 'trend' && w.title === 'Revenue Trend'), [widgets]);
   const segmentWidget = useMemo(() => widgets.find(w => w.widget_type === 'segment' && w.title === 'Customer Segments'), [widgets]);
 
-  const revenueTrendData = useMemo(() => trendWidget?.metadata?.data || [], [trendWidget]);
-  const customerTypeData = useMemo(() => segmentWidget?.metadata?.data || [], [segmentWidget]);
+  const revenueTrendData = useMemo(() => asArray(trendWidget?.metadata?.data), [trendWidget]);
+  const customerTypeData = useMemo(() => asArray(segmentWidget?.metadata?.data), [segmentWidget]);
 
   const pipelineData = useMemo(() => [
     { stage: 'Prospect', count: leads.filter((l: any) => l.stage === 'Prospect').length || 0, value: 0 },

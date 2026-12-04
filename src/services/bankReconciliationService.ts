@@ -15,6 +15,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return data as T;
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(endpoint: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(endpoint, options));
+}
+
+
 export interface BankAccount {
   id: string;
   account_number: string;
@@ -189,7 +202,7 @@ export function mapCashTransactionFromDb(row: any): CashTransaction {
 
 export async function fetchBankAccounts(propertyId?: string): Promise<BankAccount[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/accounts${qs}`);
+  const data = await apiArrayRequest<any>(`/accounts${qs}`);
   return data.map(mapBankAccountFromDb);
 }
 
@@ -212,7 +225,7 @@ export async function fetchStatementLines(bankAccountId?: string, status?: strin
   if (bankAccountId) params.set('bankAccountId', bankAccountId);
   if (status) params.set('status', status);
   if (propertyId) params.set('propertyId', propertyId);
-  const data = await apiRequest<any[]>(`/statement-lines?${params.toString()}`);
+  const data = await apiArrayRequest<any>(`/statement-lines?${params.toString()}`);
   return data.map(mapStatementLineFromDb);
 }
 
@@ -241,7 +254,7 @@ export async function matchStatementLine(statementLineId: string, journalLineId:
 export async function fetchReconciliationBatches(bankAccountId?: string): Promise<ReconciliationBatch[]> {
   const params = new URLSearchParams();
   if (bankAccountId) params.set('bankAccountId', bankAccountId);
-  const data = await apiRequest<any[]>(`/batches?${params.toString()}`);
+  const data = await apiArrayRequest<any>(`/batches?${params.toString()}`);
   return data.map(mapReconciliationBatchFromDb);
 }
 
@@ -265,7 +278,7 @@ export async function finalizeReconciliationBatch(batchId: string): Promise<{ su
 
 export async function fetchPettyCashFloats(propertyId?: string): Promise<PettyCashFloat[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/petty-cash${qs}`);
+  const data = await apiArrayRequest<any>(`/petty-cash${qs}`);
   return data.map(mapPettyCashFromDb);
 }
 
@@ -293,7 +306,7 @@ export async function fetchCashTransactions(type?: string, propertyId?: string):
   const params = new URLSearchParams();
   if (type) params.set('type', type);
   if (propertyId) params.set('propertyId', propertyId);
-  const data = await apiRequest<any[]>(`/cash-transactions?${params.toString()}`);
+  const data = await apiArrayRequest<any>(`/cash-transactions?${params.toString()}`);
   return data.map(mapCashTransactionFromDb);
 }
 

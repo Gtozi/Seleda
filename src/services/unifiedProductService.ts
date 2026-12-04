@@ -54,6 +54,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return data as T;
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 export async function fetchUnifiedProducts(
   outletId?: string,
   source?: UnifiedProduct['source_table'],
@@ -64,12 +77,12 @@ export async function fetchUnifiedProducts(
   if (source) params.set('source', source);
   if (activeOnly) params.set('is_active', 'true');
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<UnifiedProduct[]>(`/items${qs}`);
+  return apiArrayRequest<UnifiedProduct>(`/items${qs}`);
 }
 
 export async function fetchUnifiedProductSummary(outletId?: string): Promise<UnifiedProductSummary[]> {
   const qs = outletId ? `?outlet_id=${outletId}` : '';
-  return apiRequest<UnifiedProductSummary[]>(`/summary${qs}`);
+  return apiArrayRequest<UnifiedProductSummary>(`/summary${qs}`);
 }
 
 export async function fetchUnifiedProductSearch(
@@ -79,5 +92,5 @@ export async function fetchUnifiedProductSearch(
   const params = new URLSearchParams();
   params.set('q', query);
   if (outletId) params.set('outlet_id', outletId);
-  return apiRequest<UnifiedProduct[]>(`/search?${params.toString()}`);
+  return apiArrayRequest<UnifiedProduct>(`/search?${params.toString()}`);
 }

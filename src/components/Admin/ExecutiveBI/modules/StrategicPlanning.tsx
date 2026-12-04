@@ -44,6 +44,21 @@ import {
   type StratStatus,
 } from '../../../../services/executiveService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
 const CATEGORIES: { id: StratCategory | 'all'; label: string; icon: typeof Target }[] = [
   { id: 'all', label: 'All Items', icon: Target },
   { id: 'business_plan', label: 'Business Plan', icon: Briefcase },
@@ -127,7 +142,18 @@ const StrategicPlanning = () => {
     setLoading(true);
     setError(null);
     try {
-      setData(await fetchStrategicPlanning(currentPropertyId, days));
+      const res = await fetchStrategicPlanning(currentPropertyId, days);
+      setData({
+        items: asArray(res?.items ?? res),
+        summary: asObject(res?.summary) || {
+          total: 0, onTrack: 0, atRisk: 0, behind: 0, completed: 0, avgProgress: 0, byCategory: []
+        },
+        panels: asObject(res?.panels) || {
+          capitalProjects: [],
+          upcomingDeadlines: [],
+          departmentGoals: [],
+        },
+      });
     } catch (e: any) {
       setError(e?.message || 'Failed to load strategic planning data');
     } finally {
@@ -217,7 +243,7 @@ const StrategicPlanning = () => {
     if (!data) return;
     const rows: string[][] = [
       ['Title', 'Category', 'Status', 'Progress %', 'Metric', 'Due Date', 'Source', 'Department', 'Description'],
-      ...data.items.map(i => [
+      ...itemsArr.map(i => [
         i.title, i.category, i.status, String(i.progress), METRIC_LABEL[i.metric] ?? i.metric, i.dueDate ?? '',
         i.source, i.department ?? '', i.description,
       ]),
@@ -230,12 +256,22 @@ const StrategicPlanning = () => {
     URL.revokeObjectURL(a.href);
   };
 
-  const filtered = (data?.items ?? []).filter(i =>
+  const itemsArr = asArray(data?.items ?? []);
+  const summary = asObject(data?.summary) || { total: 0, onTrack: 0, atRisk: 0, behind: 0, completed: 0, avgProgress: 0, byCategory: [] };
+  const panels = asObject(data?.panels) || {
+    capitalProjects: [],
+    upcomingDeadlines: [],
+    departmentBudgets: [],
+    campaigns: [],
+  };
+  const generatedAt = data?.generatedAt || null;
+
+  const filtered = itemsArr.filter(i =>
     (category === 'all' || i.category === category) &&
     (status === 'all' || i.status === status));
 
-  const catCount = (c: StratCategory) => data?.items.filter(i => i.category === c).length ?? 0;
-  const catAvg = (c: StratCategory) => data?.summary.byCategory.find(x => x.category === c)?.avgProgress ?? 0;
+  const catCount = (c: StratCategory) => itemsArr.filter(i => i.category === c).length;
+  const catAvg = (c: StratCategory) => summary.byCategory?.find((x: any) => x.category === c)?.avgProgress ?? 0;
 
   if (loading && !data) {
     return (
@@ -266,7 +302,7 @@ const StrategicPlanning = () => {
           </p>
           {data && (
             <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">
-              Updated {new Date(data.generatedAt).toLocaleTimeString()}
+              Updated {generatedAt ? new Date(generatedAt).toLocaleTimeString() : ''}
             </p>
           )}
         </div>
@@ -314,8 +350,8 @@ const StrategicPlanning = () => {
       <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-3">
         {CATEGORIES.map(cat => {
           const Icon = cat.icon;
-          const count = cat.id === 'all' ? (data?.summary.total ?? 0) : catCount(cat.id);
-          const avg = cat.id === 'all' ? (data?.summary.avgProgress ?? 0) : catAvg(cat.id);
+          const count = cat.id === 'all' ? (summary.total ?? 0) : catCount(cat.id);
+          const avg = cat.id === 'all' ? (summary.avgProgress ?? 0) : catAvg(cat.id);
           const active = category === cat.id;
           return (
             <button
@@ -341,9 +377,9 @@ const StrategicPlanning = () => {
       {/* Summary tiles */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
         {(['on_track', 'at_risk', 'behind', 'completed'] as StratStatus[]).map(s => {
-          const count = s === 'on_track' ? data?.summary.onTrack
-            : s === 'at_risk' ? data?.summary.atRisk
-            : s === 'behind' ? data?.summary.behind : data?.summary.completed;
+          const count = s === 'on_track' ? summary.onTrack
+            : s === 'at_risk' ? summary.atRisk
+            : s === 'behind' ? summary.behind : summary.completed;
           return (
             <div key={s} className="p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 text-center">
               <div className={`w-3 h-3 rounded-full ${STATUS_META[s].dot} mx-auto mb-2`} />
@@ -356,8 +392,8 @@ const StrategicPlanning = () => {
         <div className="p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 text-center">
           <TrendingUp className="w-4 h-4 mx-auto mb-2 text-indigo-500" />
           <p className="text-sm font-medium text-gray-900 dark:text-white">Avg Score</p>
-          <p className="text-2xl font-bold text-gray-900 dark:text-white mt-1">{data?.summary.avgProgress ?? 0}%</p>
-          <p className="text-xs text-gray-500 dark:text-gray-400">{data?.summary.total ?? 0} items</p>
+          <p className="text-2xl font-bold text-gray-900 dark:text-white mt-1">{summary.avgProgress ?? 0}%</p>
+          <p className="text-xs text-gray-500 dark:text-gray-400">{summary.total ?? 0} items</p>
         </div>
       </div>
 
@@ -438,18 +474,18 @@ const StrategicPlanning = () => {
           <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4 flex items-center gap-2">
             <DollarSign className="w-5 h-5 text-indigo-500" /> Capital Projects
           </h3>
-          {data && data.panels.capitalProjects.length > 0 ? (
+          {panels.capitalProjects && panels.capitalProjects.length > 0 ? (
             <div className="space-y-4">
-              {data.panels.capitalProjects.map((p, i) => (
+              {panels.capitalProjects.map((p, i) => (
                 <div key={i}>
                   <div className="flex items-center justify-between mb-1">
                     <div>
                       <p className="text-sm font-medium text-gray-900 dark:text-white">{p.name}</p>
                       <p className="text-xs text-gray-500 dark:text-gray-400">
-                        {p.source} · {p.status} · {formatAmount(p.spent)} / {formatAmount(p.budget)}
+                        {p.source} · {p.status} · {formatAmount(Number(p.spent) || 0)} / {formatAmount(Number(p.budget) || 0)}
                       </p>
                     </div>
-                    <span className="text-sm font-semibold text-gray-900 dark:text-white">{p.progress}%</span>
+                    <span className="text-sm font-semibold text-gray-900 dark:text-white">{Number(p.progress) || 0}%</span>
                   </div>
                   <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
                     <div className={`h-2 rounded-full ${progressBar(p.progress)}`} style={{ width: `${Math.min(p.progress, 100)}%` }} />
@@ -466,9 +502,9 @@ const StrategicPlanning = () => {
           <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4 flex items-center gap-2">
             <Calendar className="w-5 h-5 text-indigo-500" /> Upcoming Deadlines (60 days)
           </h3>
-          {data && data.panels.upcomingDeadlines.length > 0 ? (
+          {panels.upcomingDeadlines && panels.upcomingDeadlines.length > 0 ? (
             <div className="space-y-3">
-              {data.panels.upcomingDeadlines.map((d, i) => (
+              {panels.upcomingDeadlines.map((d, i) => (
                 <div key={i} className="flex items-center justify-between">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className={`w-2 h-2 rounded-full shrink-0 ${STATUS_META[d.status].dot}`} />
@@ -496,14 +532,14 @@ const StrategicPlanning = () => {
           <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4 flex items-center gap-2">
             <Building2 className="w-5 h-5 text-indigo-500" /> Department Budget Utilization
           </h3>
-          {data && data.panels.departmentBudgets.length > 0 ? (
+          {panels.departmentBudgets && panels.departmentBudgets.length > 0 ? (
             <div className="space-y-4">
-              {data.panels.departmentBudgets.map((d, i) => (
+              {panels.departmentBudgets.map((d, i) => (
                 <div key={i}>
                   <div className="flex items-center justify-between mb-1">
                     <p className="text-sm font-medium text-gray-900 dark:text-white">{d.department}</p>
                     <p className="text-xs text-gray-500 dark:text-gray-400">
-                      {formatAmount(d.actual + d.committed)} / {formatAmount(d.budgeted)} · {d.utilization}%
+                      {formatAmount((Number(d.actual) || 0) + (Number(d.committed) || 0))} / {formatAmount(Number(d.budgeted) || 0)} · {Number(d.utilization) || 0}%
                     </p>
                   </div>
                   <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
@@ -524,9 +560,9 @@ const StrategicPlanning = () => {
           <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4 flex items-center gap-2">
             <TrendingUp className="w-5 h-5 text-indigo-500" /> Growth Campaigns
           </h3>
-          {data && data.panels.campaigns.length > 0 ? (
+          {panels.campaigns && panels.campaigns.length > 0 ? (
             <div className="space-y-3">
-              {data.panels.campaigns.map((c, i) => (
+              {panels.campaigns.map((c, i) => (
                 <div key={i} className="flex items-center justify-between">
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{c.name}</p>

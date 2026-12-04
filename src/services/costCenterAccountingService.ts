@@ -16,6 +16,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return data as T;
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(endpoint: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(endpoint, options));
+}
+
+
 // ── Types ──────────────────────────────────────────────────────────────────
 
 export interface CostCenter {
@@ -150,25 +163,25 @@ export function mapProfitabilityAnalysisFromDb(row: any): ProfitabilityAnalysis 
 
 export async function fetchCostCenters(propertyId?: string): Promise<CostCenter[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/cost-centers${qs}`);
+  const data = await apiArrayRequest<any>(`/cost-centers${qs}`);
   return Array.isArray(data) ? data.map(mapCostCenterFromDb) : [];
 }
 
 export async function fetchDepartmentPL(propertyId?: string): Promise<DepartmentPL[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/department-pl${qs}`);
+  const data = await apiArrayRequest<any>(`/department-pl${qs}`);
   return Array.isArray(data) ? data.map(mapDepartmentPLFromDb) : [];
 }
 
 export async function fetchProfitCenters(propertyId?: string): Promise<ProfitCenter[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/profit-centers${qs}`);
+  const data = await apiArrayRequest<any>(`/profit-centers${qs}`);
   return Array.isArray(data) ? data.map(mapProfitCenterFromDb) : [];
 }
 
 export async function fetchProfitabilityAnalysis(propertyId?: string): Promise<ProfitabilityAnalysis[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/profitability-analysis${qs}`);
+  const data = await apiArrayRequest<any>(`/profitability-analysis${qs}`);
   return Array.isArray(data) ? data.map(mapProfitabilityAnalysisFromDb) : [];
 }
 
@@ -241,7 +254,7 @@ export function mapRevenueAllocationRuleFromDb(row: any): RevenueAllocationRule 
 
 export async function fetchRevenueAllocationRules(propertyId?: string): Promise<RevenueAllocationRule[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/revenue-allocation-rules${qs}`);
+  const data = await apiArrayRequest<any>(`/revenue-allocation-rules${qs}`);
   return Array.isArray(data) ? data.map(mapRevenueAllocationRuleFromDb) : [];
 }
 
@@ -292,7 +305,7 @@ export function mapTaxRateFromDb(row: any): TaxRate {
 
 export async function fetchTaxRates(propertyId?: string): Promise<TaxRate[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/tax-rates${qs}`);
+  const data = await apiArrayRequest<any>(`/tax-rates${qs}`);
   return Array.isArray(data) ? data.map(mapTaxRateFromDb) : [];
 }
 
@@ -342,7 +355,7 @@ export function mapSpendingLimitFromDb(row: any): SpendingLimit {
 
 export async function fetchSpendingLimits(propertyId?: string): Promise<SpendingLimit[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/spending-limits${qs}`);
+  const data = await apiArrayRequest<any>(`/spending-limits${qs}`);
   return Array.isArray(data) ? data.map(mapSpendingLimitFromDb) : [];
 }
 

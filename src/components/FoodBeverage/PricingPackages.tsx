@@ -269,13 +269,34 @@ export default function PricingPackages() {
         fetch('/api/fb/outlets'),
         fetch('/api/fb/menu-items'),
       ]);
-      if (plRes.ok) setPriceLists(await plRes.json());
-      if (mpRes.ok) setMealPlans(await mpRes.json());
-      if (pkgRes.ok) setPackages(await pkgRes.json());
-      if (promoRes.ok) setPromotions(await promoRes.json());
-      if (soRes.ok) setSpecialOffers(await soRes.json());
-      if (olRes.ok) setOutlets(await olRes.json());
-      if (miRes.ok) setMenuItems(await miRes.json());
+      if (plRes.ok) {
+        const data = await plRes.json();
+        setPriceLists(Array.isArray(data) ? data : []);
+      }
+      if (mpRes.ok) {
+        const data = await mpRes.json();
+        setMealPlans(Array.isArray(data) ? data : []);
+      }
+      if (pkgRes.ok) {
+        const data = await pkgRes.json();
+        setPackages(Array.isArray(data) ? data : []);
+      }
+      if (promoRes.ok) {
+        const data = await promoRes.json();
+        setPromotions(Array.isArray(data) ? data : []);
+      }
+      if (soRes.ok) {
+        const data = await soRes.json();
+        setSpecialOffers(Array.isArray(data) ? data : []);
+      }
+      if (olRes.ok) {
+        const data = await olRes.json();
+        setOutlets(Array.isArray(data) ? data : []);
+      }
+      if (miRes.ok) {
+        const data = await miRes.json();
+        setMenuItems(Array.isArray(data) ? data : []);
+      }
     } catch (err) {
       console.error('Failed to fetch pricing data:', err);
       addNotification('Failed to load pricing data', 'warning', 'F&B');
@@ -294,9 +315,18 @@ export default function PricingPackages() {
         fetch('/api/fb/packages/cost-analysis'),
         fetch('/api/fb/special-offers/cost-analysis'),
       ]);
-      if (mpcRes.ok) setMealPlanCosts(await mpcRes.json());
-      if (pcRes.ok) setPackageCosts(await pcRes.json());
-      if (soRes.ok) setSpecialOfferCosts(await soRes.json());
+      if (mpcRes.ok) {
+        const data = await mpcRes.json();
+        setMealPlanCosts(Array.isArray(data) ? data : []);
+      }
+      if (pcRes.ok) {
+        const data = await pcRes.json();
+        setPackageCosts(Array.isArray(data) ? data : []);
+      }
+      if (soRes.ok) {
+        const data = await soRes.json();
+        setSpecialOfferCosts(Array.isArray(data) ? data : []);
+      }
     } catch (err) {
       console.error('Failed to fetch cost analysis:', err);
       addNotification('Failed to load cost analysis', 'warning', 'F&B');
@@ -308,25 +338,28 @@ export default function PricingPackages() {
   const toggleCostAnalysis = () => {
     const next = !showCostAnalysis;
     setShowCostAnalysis(next);
-    if (next && mealPlanCosts.length === 0 && packageCosts.length === 0 && specialOfferCosts.length === 0) {
+    const mpcEmpty = !Array.isArray(mealPlanCosts) || mealPlanCosts.length === 0;
+    const pcEmpty = !Array.isArray(packageCosts) || packageCosts.length === 0;
+    const soEmpty = !Array.isArray(specialOfferCosts) || specialOfferCosts.length === 0;
+    if (next && mpcEmpty && pcEmpty && soEmpty) {
       fetchCostAnalysis();
     }
   };
 
   const counts = useMemo(() => ({
-    priceLists: priceLists.filter(p => p.status === 'Active').length,
-    mealPlans: mealPlans.filter(m => m.status === 'Active').length,
-    packages: packages.filter(p => p.status === 'Active').length,
-    promotions: promotions.filter(p => p.status === 'Active').length,
+    priceLists: (Array.isArray(priceLists) ? priceLists : []).filter(p => p.status === 'Active').length,
+    mealPlans: (Array.isArray(mealPlans) ? mealPlans : []).filter(m => m.status === 'Active').length,
+    packages: (Array.isArray(packages) ? packages : []).filter(p => p.status === 'Active').length,
+    promotions: (Array.isArray(promotions) ? promotions : []).filter(p => p.status === 'Active').length,
   }), [priceLists, mealPlans, packages, promotions]);
 
-  const filteredPriceLists = priceLists.filter(p =>
+  const filteredPriceLists = (Array.isArray(priceLists) ? priceLists : []).filter(p =>
     p.name.toLowerCase().includes(search.toLowerCase()) || p.outlet_name?.toLowerCase().includes(search.toLowerCase())
   );
-  const filteredMealPlans = mealPlans.filter(m => m.name.toLowerCase().includes(search.toLowerCase()));
-  const filteredPackages = packages.filter(p => p.name.toLowerCase().includes(search.toLowerCase()));
-  const filteredPromotions = promotions.filter(p => p.name.toLowerCase().includes(search.toLowerCase()));
-  const filteredOffers = specialOffers.filter(o => o.name.toLowerCase().includes(search.toLowerCase()));
+  const filteredMealPlans = (Array.isArray(mealPlans) ? mealPlans : []).filter(m => m.name.toLowerCase().includes(search.toLowerCase()));
+  const filteredPackages = (Array.isArray(packages) ? packages : []).filter(p => p.name.toLowerCase().includes(search.toLowerCase()));
+  const filteredPromotions = (Array.isArray(promotions) ? promotions : []).filter(p => p.name.toLowerCase().includes(search.toLowerCase()));
+  const filteredOffers = (Array.isArray(specialOffers) ? specialOffers : []).filter(o => o.name.toLowerCase().includes(search.toLowerCase()));
 
   const endpointFor = (type: SubTab) =>
     type === 'price-lists' ? 'price-lists' : type === 'meal-plans' ? 'meal-plans' : type === 'packages' ? 'packages' : type === 'promotions' ? 'promotions' : 'special-offers';
@@ -545,9 +578,9 @@ export default function PricingPackages() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-200 dark:divide-slate-700">
-                  {mealPlanCosts.length === 0 ? (
+                  {(Array.isArray(mealPlanCosts) ? mealPlanCosts : []).length === 0 ? (
                     <tr><td colSpan={9} className="px-4 py-4 text-center text-slate-500">No cost data available</td></tr>
-                  ) : mealPlanCosts.map(mp => {
+                  ) : (Array.isArray(mealPlanCosts) ? mealPlanCosts : []).map(mp => {
                     const foodCostPct = mp.adult_price > 0 ? (mp.total_cost / mp.adult_price) * 100 : 0;
                     return (
                       <React.Fragment key={mp.id}>
@@ -630,9 +663,9 @@ export default function PricingPackages() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-200 dark:divide-slate-700">
-                  {packageCosts.length === 0 ? (
+                  {(Array.isArray(packageCosts) ? packageCosts : []).length === 0 ? (
                     <tr><td colSpan={7} className="px-4 py-4 text-center text-slate-500">No cost data available</td></tr>
-                  ) : packageCosts.map(p => {
+                  ) : (Array.isArray(packageCosts) ? packageCosts : []).map(p => {
                     const foodCostPct = p.price_per_person > 0 ? (p.total_cost / p.price_per_person) * 100 : 0;
                     return (
                       <React.Fragment key={p.id}>
@@ -713,9 +746,9 @@ export default function PricingPackages() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-200 dark:divide-slate-700">
-                  {specialOfferCosts.length === 0 ? (
+                  {(Array.isArray(specialOfferCosts) ? specialOfferCosts : []).length === 0 ? (
                     <tr><td colSpan={9} className="px-4 py-4 text-center text-slate-500">No cost data available</td></tr>
-                  ) : specialOfferCosts.map(o => {
+                  ) : (Array.isArray(specialOfferCosts) ? specialOfferCosts : []).map(o => {
                     const foodCostPct = o.price > 0 ? (o.total_cost / o.price) * 100 : 0;
                     return (
                       <React.Fragment key={o.id}>

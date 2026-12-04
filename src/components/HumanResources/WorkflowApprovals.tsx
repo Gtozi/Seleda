@@ -94,6 +94,19 @@ const CATEGORY_COLORS: Record<string, string> = {
 
 const PRIORITY_TONE: Record<string, statusTone.StatusTone> = { High: 'danger', Normal: 'neutral', Low: 'success' };
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'requests', 'templates']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -140,7 +153,7 @@ const WorkflowApprovals = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/workflow/statistics/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setStats(await res.json());
+      if (res.ok) setStats(asObject(await res.json()) ?? { pendingApprovals: 0, approvedToday: 0, rejectedToday: 0, avgApprovalTime: '0' });
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -148,7 +161,7 @@ const WorkflowApprovals = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/workflow/requests/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setRequests(((await res.json()) as { requests: ApprovalRequest[] }).requests || []);
+      if (res.ok) setRequests(asArray(await res.json()));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -156,7 +169,7 @@ const WorkflowApprovals = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/workflow/templates/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setTemplates(((await res.json()) as { templates: WorkflowTemplate[] }).templates || []);
+      if (res.ok) setTemplates(asArray(await res.json()));
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -199,7 +212,7 @@ const WorkflowApprovals = () => {
     setModalType('workflow'); setEditingId(w.id);
     setWorkflowForm({
       name: w.name, description: w.description || '',
-      stages: (w.stages || []).join(', '), averageDuration: w.average_duration || '',
+      stages: Array.isArray(w.stages) ? w.stages.join(', ') : (w.stages || ''), averageDuration: w.average_duration || '',
       isActive: w.is_active,
     });
     setShowModal(true);
@@ -283,17 +296,19 @@ const WorkflowApprovals = () => {
   };
 
   const filteredRequests = useMemo(() => {
-    const byStatus = requests.filter((r) => r.request_status.toLowerCase() === activeTab);
+    const reqArr = Array.isArray(requests) ? requests : [];
+    const byStatus = reqArr.filter((r) => (r.request_status || '').toLowerCase() === activeTab);
     if (!search.trim()) return byStatus;
     const q = search.toLowerCase();
-    return byStatus.filter((r) => r.employee.toLowerCase().includes(q) || r.request_type.toLowerCase().includes(q) || (r.details || '').toLowerCase().includes(q));
+    return byStatus.filter((r) => (r.employee || '').toLowerCase().includes(q) || (r.request_type || '').toLowerCase().includes(q) || (r.details || '').toLowerCase().includes(q));
   }, [requests, activeTab, search]);
 
   const filteredTemplates = useMemo(() => {
     if (activeTab !== 'history') return [];
-    if (!search.trim()) return templates;
+    const tplArr = Array.isArray(templates) ? templates : [];
+    if (!search.trim()) return tplArr;
     const q = search.toLowerCase();
-    return templates.filter((w) => w.name.toLowerCase().includes(q) || (w.description || '').toLowerCase().includes(q));
+    return tplArr.filter((w) => (w.name || '').toLowerCase().includes(q) || (w.description || '').toLowerCase().includes(q));
   }, [templates, activeTab, search]);
 
   if (!currentPropertyId) {

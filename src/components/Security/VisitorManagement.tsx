@@ -124,6 +124,16 @@ function LoadingRow() {
 
 const actionBtn = 'px-3 py-1 rounded-lg text-xs font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'visitors', 'staff']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
 // ── Component ────────────────────────────────────────────────────────────
 
 const VisitorManagement: React.FC = () => {
@@ -160,7 +170,7 @@ const VisitorManagement: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setVisitors(await fetchSecVisitors(currentPropertyId));
+      setVisitors(asArray(await fetchSecVisitors(currentPropertyId)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load visitors');
     } finally {
@@ -170,7 +180,7 @@ const VisitorManagement: React.FC = () => {
 
   const loadStaff = useCallback(async () => {
     try {
-      setStaff(await fetchSecStaff(currentPropertyId));
+      setStaff(asArray(await fetchSecStaff(currentPropertyId)));
     } catch { /* non-fatal — host datalist stays empty */ }
   }, [currentPropertyId]);
 
@@ -183,21 +193,23 @@ const VisitorManagement: React.FC = () => {
 
   // ── Derived data ───────────────────────────────────────────────────────
 
+  const visitorsArr = Array.isArray(visitors) ? visitors : [];
+
   const stats = useMemo(() => ({
-    onSite: visitors.filter(v => v.status === 'Checked In').length,
-    today: visitors.filter(v => isToday(v.check_in_at) || isToday(v.expected_arrival_at) || isToday(v.created_at)).length,
-    badges: visitors.filter(v => v.badge_number).length,
-    blacklisted: visitors.filter(v => v.blacklist_status !== 'Clear' || v.status === 'Blacklisted').length,
+    onSite: visitorsArr.filter(v => v.status === 'Checked In').length,
+    today: visitorsArr.filter(v => isToday(v.check_in_at) || isToday(v.expected_arrival_at) || isToday(v.created_at)).length,
+    badges: visitorsArr.filter(v => v.badge_number).length,
+    blacklisted: visitorsArr.filter(v => v.blacklist_status !== 'Clear' || v.status === 'Blacklisted').length,
   }), [visitors]);
 
   const filtered = useMemo(() => {
     const q = search.toLowerCase();
-    return visitors.filter(v => {
+    return visitorsArr.filter(v => {
       const matchesStatus = filterStatus === 'all' || v.status === filterStatus;
       const matchesType = filterType === 'all' || v.visitor_type === filterType;
       const matchesSearch = !q ||
-        v.id.toLowerCase().includes(q) ||
-        v.name.toLowerCase().includes(q) ||
+        (v.id || '').toLowerCase().includes(q) ||
+        (v.name || '').toLowerCase().includes(q) ||
         (v.company?.toLowerCase().includes(q) ?? false) ||
         (v.host?.toLowerCase().includes(q) ?? false) ||
         (v.badge_number?.toLowerCase().includes(q) ?? false);
@@ -249,13 +261,17 @@ const VisitorManagement: React.FC = () => {
       };
       if (editing) {
         const res = await updateSecVisitor(editing.id, payload);
-        setVisitors(prev => prev.map(v => (v.id === editing.id ? res.visitor : v)));
-        if (detail?.id === editing.id) setDetail(res.visitor);
+        if (res?.visitor) {
+          setVisitors(prev => (Array.isArray(prev) ? prev.map(v => (v.id === editing.id ? res.visitor : v)) : prev));
+          if (detail?.id === editing.id) setDetail(res.visitor);
+        }
         addNotification(`Visitor ${editing.id} updated`, 'task', 'Security');
       } else {
         const created = await createSecVisitor({ propertyId: currentPropertyId, ...payload });
-        setVisitors(prev => [created, ...prev]);
-        addNotification(`Visitor ${created.name} registered — badge ${created.badge_number}`, 'task', 'Security');
+        if (created) {
+          setVisitors(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
+          addNotification(`Visitor ${created.name} registered — badge ${created.badge_number}`, 'task', 'Security');
+        }
       }
       setShowForm(false);
       setEditing(null);
@@ -271,8 +287,10 @@ const VisitorManagement: React.FC = () => {
     setActingOn(v.id);
     try {
       const res = await updateSecVisitor(v.id, { status, ...(blacklistStatus !== undefined ? { blacklistStatus } : {}) });
-      setVisitors(prev => prev.map(x => (x.id === v.id ? res.visitor : x)));
-      if (detail?.id === v.id) setDetail(res.visitor);
+      if (res?.visitor) {
+        setVisitors(prev => (Array.isArray(prev) ? prev.map(x => (x.id === v.id ? res.visitor : x)) : prev));
+        if (detail?.id === v.id) setDetail(res.visitor);
+      }
       const verb = status === 'Checked In' ? 'checked in' : status === 'Checked Out' ? 'checked out' : `marked ${status}`;
       addNotification(`${v.name} ${verb}`, 'task', 'Security');
     } catch (e: any) {
@@ -287,7 +305,7 @@ const VisitorManagement: React.FC = () => {
     setActingOn(deleteTarget.id);
     try {
       await deleteSecVisitor(deleteTarget.id);
-      setVisitors(prev => prev.filter(v => v.id !== deleteTarget.id));
+      setVisitors(prev => (Array.isArray(prev) ? prev.filter(v => v.id !== deleteTarget.id) : prev));
       if (detail?.id === deleteTarget.id) setDetail(null);
       addNotification(`Visitor ${deleteTarget.id} deleted`, 'task', 'Security');
       setDeleteTarget(null);
@@ -372,7 +390,7 @@ const VisitorManagement: React.FC = () => {
               <div className="flex items-center gap-3">
                 <div className="w-8 h-8 rounded-lg bg-[var(--color-accent-operations)]/10 flex items-center justify-center shrink-0">
                   <span className="text-[10px] font-black text-[var(--color-accent-operations)]">
-                    {v.name.split(' ').map(p => p[0]).join('').slice(0, 2).toUpperCase()}
+                    {(v.name || '').split(' ').map(p => p[0] || '').join('').slice(0, 2).toUpperCase()}
                   </span>
                 </div>
                 <div className="min-w-0">

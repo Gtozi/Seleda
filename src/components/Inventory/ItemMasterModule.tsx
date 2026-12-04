@@ -35,6 +35,16 @@ const CATEGORIES = ['Food & Beverage', 'Housekeeping', 'Engineering', 'Office Su
 const ITEM_TYPES = ['Inventory Item', 'Non-Inventory Item', 'Consumable', 'Spare Part', 'Asset', 'Food', 'Beverage', 'Service'];
 const COSTING_METHODS = ['Weighted Average', 'FIFO', 'Standard Cost'];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
 const EMPTY_FORM = {
   item_code: '', item_name: '', description: '', category: 'Food & Beverage', subcategory: '',
   secondary_categories: [] as string[],
@@ -63,7 +73,7 @@ const ItemMasterModule: React.FC = () => {
     setError(null);
     try {
       const data = await fetchItems({ propertyId: currentPropertyId || undefined });
-      setItems(data);
+      setItems(asArray(data));
     } catch (e: any) {
       setError(e?.message || 'Failed to load items');
     } finally {
@@ -73,22 +83,25 @@ const ItemMasterModule: React.FC = () => {
 
   useEffect(() => { load(); }, [load]);
 
+  const itemsArr = Array.isArray(items) ? items : [];
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return items.filter(it => {
+    return itemsArr.filter(it => {
+      const secCats = Array.isArray(it.secondary_categories) ? it.secondary_categories : [];
       // Match primary category OR any secondary category
-      const allCats = [it.category, ...(it.secondary_categories || [])];
+      const allCats = [it.category, ...secCats];
       const matchesCat = categoryFilter === 'All' || allCats.includes(categoryFilter);
-      const matchesSearch = !q || it.item_name.toLowerCase().includes(q) || it.item_code.toLowerCase().includes(q) || (it.sku || '').toLowerCase().includes(q);
+      const matchesSearch = !q || (it.item_name || '').toLowerCase().includes(q) || (it.item_code || '').toLowerCase().includes(q) || (it.sku || '').toLowerCase().includes(q);
       return matchesCat && matchesSearch;
     });
   }, [items, search, categoryFilter]);
 
   const counts = {
-    total: items.length,
-    active: items.filter(i => i.is_active).length,
-    batchControlled: items.filter(i => i.batch_controlled).length,
-    expiryControlled: items.filter(i => i.expiry_controlled).length,
+    total: itemsArr.length,
+    active: itemsArr.filter(i => i.is_active).length,
+    batchControlled: itemsArr.filter(i => i.batch_controlled).length,
+    expiryControlled: itemsArr.filter(i => i.expiry_controlled).length,
   };
 
   const openCreate = () => {
@@ -122,12 +135,16 @@ const ItemMasterModule: React.FC = () => {
       const payload = { ...form, property_id: currentPropertyId };
       if (editing) {
         const updated = await updateItem(editing.id, payload);
-        setItems(prev => prev.map(i => (i.id === editing.id ? updated : i)));
-        addNotification(`Item ${updated.item_name} updated.`, 'success', 'Inventory');
+        if (updated) {
+          setItems(prev => (Array.isArray(prev) ? prev.map(i => (i.id === editing.id ? updated : i)) : prev));
+          addNotification(`Item ${updated.item_name} updated.`, 'success', 'Inventory');
+        }
       } else {
         const created = await createItem(payload);
-        setItems(prev => [created, ...prev]);
-        addNotification(`Item ${created.item_name} created.`, 'success', 'Inventory');
+        if (created) {
+          setItems(prev => (Array.isArray(prev) ? [created, ...prev] : [created]));
+          addNotification(`Item ${created.item_name} created.`, 'success', 'Inventory');
+        }
       }
       setShowForm(false);
       setForm(EMPTY_FORM);
@@ -144,7 +161,7 @@ const ItemMasterModule: React.FC = () => {
     setMenuOpen(null);
     try {
       await deleteItem(id);
-      setItems(prev => prev.filter(i => i.id !== id));
+      setItems(prev => (Array.isArray(prev) ? prev.filter(i => i.id !== id) : prev));
       addNotification('Item deleted.', 'warning', 'Inventory');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to delete item', 'error', 'Inventory');
@@ -212,7 +229,7 @@ const ItemMasterModule: React.FC = () => {
         loadingMessage="Loading items…"
         error={error}
         onRetry={load}
-        emptyMessage={items.length === 0 ? 'No items defined yet.' : 'No items match the filters.'}
+        emptyMessage={itemsArr.length === 0 ? 'No items defined yet.' : 'No items match the filters.'}
         columns={[
           {
             key: 'item',
@@ -235,7 +252,7 @@ const ItemMasterModule: React.FC = () => {
             render: (it) => (
               <div className="flex flex-wrap items-center gap-1">
                 <Badge tone="neutral">{it.category}</Badge>
-                {(it.secondary_categories || []).map((c, i) => (
+                {(Array.isArray(it.secondary_categories) ? it.secondary_categories : []).map((c, i) => (
                   <Badge key={i} tone="info" variant="soft">{c}</Badge>
                 ))}
               </div>
@@ -286,7 +303,7 @@ const ItemMasterModule: React.FC = () => {
             header: 'Avg Cost',
             widthClass: 'md:w-24 shrink-0',
             align: 'right',
-            render: (it) => <span className="text-slate-700 dark:text-slate-300 tabular-nums font-medium">${it.avg_cost.toFixed(2)}</span>,
+            render: (it) => <span className="text-slate-700 dark:text-slate-300 tabular-nums font-medium">${(Number(it.avg_cost) || 0).toFixed(2)}</span>,
           },
           {
             key: 'status',

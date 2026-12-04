@@ -27,6 +27,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return response.json();
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 // Types
 export interface ReportTemplate {
   id: string;
@@ -109,7 +122,7 @@ export async function fetchReportTemplates(
   if (isPublic !== undefined) params.append('isPublic', isPublic.toString());
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<ReportTemplate[]>(`/report-templates${queryString}`);
+  return apiArrayRequest<ReportTemplate>(`/report-templates${queryString}`);
 }
 
 export async function fetchReportTemplateById(id: string): Promise<ReportTemplate> {
@@ -165,7 +178,7 @@ export async function fetchReportExecutions(
   if (status) params.append('status', status);
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<ReportExecution[]>(`/report-executions${queryString}`);
+  return apiArrayRequest<ReportExecution>(`/report-executions${queryString}`);
 }
 
 export async function fetchReportExecutionById(id: string): Promise<ReportExecution> {

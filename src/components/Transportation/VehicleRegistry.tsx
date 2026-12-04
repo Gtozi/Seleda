@@ -57,6 +57,66 @@ const VEHICLE_STATUSES = ['Active', 'In Use', 'Maintenance', 'Out of Service', '
 const VEHICLE_CONDITIONS = ['Excellent', 'Good', 'Fair', 'Service Required'];
 const FUEL_TYPES = ['Gasoline', 'Diesel', 'Electric', 'Hybrid'];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'vehicles']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v) || null);
+
+function normalizeVehicle(raw: any, i: number): Vehicle {
+  const o = asObject(raw);
+  const td = o.transport_drivers && typeof o.transport_drivers === 'object' ? asObject(o.transport_drivers) : null;
+  const emp = td && td.employees && typeof td.employees === 'object' ? asObject(td.employees) : null;
+  return {
+    id: toText(o.id) || `vehicle-${i}`,
+    vehicle_number: toText(o.vehicle_number),
+    registration_number: nullableText(o.registration_number),
+    vin: nullableText(o.vin),
+    make: nullableText(o.make),
+    model: nullableText(o.model),
+    year: numOrNull(o.year),
+    color: nullableText(o.color),
+    category: toText(o.category),
+    capacity: num(o.capacity),
+    fuel_type: toText(o.fuel_type),
+    insurance_provider: nullableText(o.insurance_provider),
+    insurance_policy: nullableText(o.insurance_policy),
+    insurance_expiry: nullableText(o.insurance_expiry),
+    registration_expiry: nullableText(o.registration_expiry),
+    status: toText(o.status),
+    purchase_date: nullableText(o.purchase_date),
+    purchase_price: num(o.purchase_price),
+    current_value: num(o.current_value),
+    condition: toText(o.condition),
+    transport_drivers: td ? {
+      id: toText(td.id),
+      employees: emp ? { name: toText(emp.name) } : null,
+    } : null,
+  };
+}
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -136,7 +196,10 @@ const VehicleRegistry = () => {
     setLoading(true);
     try {
       const res = await fetch(`/api/transport/vehicles/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setVehicles(((await res.json()) as { vehicles: Vehicle[] }).vehicles || []);
+      if (res.ok) {
+        const vdata = asObject(await res.json());
+        setVehicles(asArray(vdata.vehicles ?? vdata.data).filter((e) => e && typeof e === 'object').map((e, i) => normalizeVehicle(e, i)));
+      }
     } catch { /* non-fatal */ }
     setLoading(false);
   }, [currentPropertyId]);
@@ -210,7 +273,7 @@ const VehicleRegistry = () => {
         condition: form.condition,
       };
       const res = await fetch(endpoint, { method: editingId ? 'PUT' : 'POST', headers: authHeaders(true), body: JSON.stringify(body) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(editingId ? 'Vehicle updated' : 'Vehicle registered', 'success', 'Transportation');
       setShowModal(false); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -221,7 +284,7 @@ const VehicleRegistry = () => {
     setSaving(true);
     try {
       const res = await fetch(`/api/transport/vehicles/${id}`, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification('Vehicle removed', 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }

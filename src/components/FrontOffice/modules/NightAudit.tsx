@@ -248,10 +248,10 @@ const NightAudit = () => {
 
       {/* Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard label="Total Rooms" value={String(summary.totalRooms)} icon={BedDouble} variant="primary" />
-        <StatCard label="Occupied" value={String(summary.occupiedRooms)} icon={Users} variant="rooms" />
-        <StatCard label="Expected Revenue" value={`$${summary.expectedRevenue.toLocaleString()}`} icon={DollarSign} variant="revenue" />
-        <StatCard label="Transactions" value={String(summary.transactions)} icon={Receipt} variant="primary" />
+        <StatCard label="Total Rooms" value={String(summary.totalRooms ?? 0)} icon={BedDouble} variant="primary" />
+        <StatCard label="Occupied" value={String(summary.occupiedRooms ?? 0)} icon={Users} variant="rooms" />
+        <StatCard label="Expected Revenue" value={`$${(summary.expectedRevenue ?? 0).toLocaleString()}`} icon={DollarSign} variant="revenue" />
+        <StatCard label="Transactions" value={String(summary.transactions ?? 0)} icon={Receipt} variant="primary" />
       </div>
 
       {/* Tabs */}
@@ -363,32 +363,32 @@ const NightAudit = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             <div className="p-4 bg-slate-50 rounded-lg">
               <p className="text-xs text-slate-500 uppercase tracking-wider">Occupancy</p>
-              <p className="text-2xl font-bold text-slate-900 mt-1">{((summary.occupiedRooms / summary.totalRooms) * 100).toFixed(1)}%</p>
-              <p className="text-sm text-slate-500">{summary.occupiedRooms} of {summary.totalRooms} rooms</p>
+              <p className="text-2xl font-bold text-slate-900 mt-1">{summary.totalRooms > 0 ? ((summary.occupiedRooms / summary.totalRooms) * 100).toFixed(1) : '0.0'}%</p>
+              <p className="text-sm text-slate-500">{summary.occupiedRooms ?? 0} of {summary.totalRooms ?? 0} rooms</p>
             </div>
             <div className="p-4 bg-slate-50 rounded-lg">
               <p className="text-xs text-slate-500 uppercase tracking-wider">Expected Revenue</p>
-              <p className="text-2xl font-bold text-slate-900 mt-1">${summary.expectedRevenue.toLocaleString()}</p>
-              <p className="text-sm text-slate-500">Posted: ${summary.postedRevenue.toLocaleString()}</p>
+              <p className="text-2xl font-bold text-slate-900 mt-1">${(summary.expectedRevenue ?? 0).toLocaleString()}</p>
+              <p className="text-sm text-slate-500">Posted: ${(summary.postedRevenue ?? 0).toLocaleString()}</p>
             </div>
             <div className="p-4 bg-slate-50 rounded-lg">
               <p className="text-xs text-slate-500 uppercase tracking-wider">Variance</p>
-              <p className={`text-2xl font-bold mt-1 ${summary.variance === 0 ? 'text-emerald-600' : 'text-rose-600'}`}>${summary.variance}</p>
-              <p className="text-sm text-slate-500">{summary.variance === 0 ? 'Balanced' : 'Review required'}</p>
+              <p className={`text-2xl font-bold mt-1 ${(summary.variance ?? 0) === 0 ? 'text-emerald-600' : 'text-rose-600'}`}>${summary.variance ?? 0}</p>
+              <p className="text-sm text-slate-500">{(summary.variance ?? 0) === 0 ? 'Balanced' : 'Review required'}</p>
             </div>
             <div className="p-4 bg-slate-50 rounded-lg">
               <p className="text-xs text-slate-500 uppercase tracking-wider">Check-ins</p>
-              <p className="text-2xl font-bold text-slate-900 mt-1">{summary.checkedIn}</p>
-              <p className="text-sm text-slate-500">Walk-ins: {summary.walkIns}</p>
+              <p className="text-2xl font-bold text-slate-900 mt-1">{summary.checkedIn ?? 0}</p>
+              <p className="text-sm text-slate-500">Walk-ins: {summary.walkIns ?? 0}</p>
             </div>
             <div className="p-4 bg-slate-50 rounded-lg">
               <p className="text-xs text-slate-500 uppercase tracking-wider">Check-outs</p>
-              <p className="text-2xl font-bold text-slate-900 mt-1">{summary.checkedOut}</p>
-              <p className="text-sm text-slate-500">No-shows: {summary.noShows}</p>
+              <p className="text-2xl font-bold text-slate-900 mt-1">{summary.checkedOut ?? 0}</p>
+              <p className="text-sm text-slate-500">No-shows: {summary.noShows ?? 0}</p>
             </div>
             <div className="p-4 bg-slate-50 rounded-lg">
               <p className="text-xs text-slate-500 uppercase tracking-wider">Transactions</p>
-              <p className="text-2xl font-bold text-slate-900 mt-1">{summary.transactions}</p>
+              <p className="text-2xl font-bold text-slate-900 mt-1">{summary.transactions ?? 0}</p>
               <p className="text-sm text-slate-500">Total for day</p>
             </div>
           </div>
@@ -429,10 +429,10 @@ const NightAudit = () => {
                     </td>
                     <td className="px-4 py-3 text-slate-600">{record.startedAt || '-'}</td>
                     <td className="px-4 py-3 text-slate-600">{record.completedAt || '-'}</td>
-                    <td className="px-4 py-3 text-right text-slate-900">${record.postedRevenue.toLocaleString()}</td>
+                    <td className="px-4 py-3 text-right text-slate-900">${(record.postedRevenue ?? 0).toLocaleString()}</td>
                     <td className="px-4 py-3 text-right">
-                      <span className={record.variance === 0 ? 'text-emerald-600' : 'text-rose-600'}>
-                        ${record.variance}
+                      <span className={(record.variance ?? 0) === 0 ? 'text-emerald-600' : 'text-rose-600'}>
+                        ${record.variance ?? 0}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-center">

@@ -23,6 +23,21 @@ import {
   fetchConfig, updateConfig, fetchCategories, createCategory, deleteCategory, type Config,
 } from '../../services/procurementService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'categories', 'config']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
 // Spec section 68: Master data types
 const MASTER_DATA = [
   { key: 'categories', label: 'Procurement Categories', icon: Tag, items: ['Food', 'Beverage', 'Cleaning Supplies', 'Linen', 'Amenities', 'Equipment', 'Maintenance', 'Office Supplies', 'IT Equipment', 'Furniture', 'Utilities', 'Services', 'Other'] },
@@ -60,12 +75,22 @@ const ProcurementConfig: React.FC = () => {
     setError(null);
     try {
       const [configData, categoriesData] = await Promise.all([fetchConfig(), fetchCategories()]);
-      setConfig(configData.config);
-      setCategories(categoriesData.categories);
-      if (configData.config.approval_thresholds) setApprovalThresholds(configData.config.approval_thresholds);
-      if (configData.config.alert_settings) setAlertSettings(configData.config.alert_settings);
-      if (configData.config.default_payment_terms) setDefaultPaymentTerms(configData.config.default_payment_terms);
-      if (configData.config.default_lead_time) setDefaultLeadTime(configData.config.default_lead_time);
+      const cfg = asObject(configData?.config ?? configData);
+      setConfig(cfg);
+      setCategories(asArray(categoriesData?.categories ?? categoriesData));
+      const at = asObject(cfg.approval_thresholds);
+      if (Object.keys(at).length > 0) setApprovalThresholds({
+        requisition: Number(at.requisition) || 0,
+        po: Number(at.po) || 0,
+        contract: Number(at.contract) || 0,
+      });
+      const al = asObject(cfg.alert_settings);
+      if (Object.keys(al).length > 0) setAlertSettings({
+        contract_expiry_days: Number(al.contract_expiry_days) || 0,
+        qualification_expiry_days: Number(al.qualification_expiry_days) || 0,
+      });
+      if (cfg.default_payment_terms != null) setDefaultPaymentTerms(Number(cfg.default_payment_terms) || 0);
+      if (cfg.default_lead_time != null) setDefaultLeadTime(Number(cfg.default_lead_time) || 0);
     } catch (e: any) {
       setError(e?.message || 'Failed to load configuration');
     } finally {
@@ -242,7 +267,7 @@ const ProcurementConfig: React.FC = () => {
               </div>
             </div>
             <div className="space-y-2">
-              {categories.map((cat) => (
+              {asArray(categories).map((cat) => (
                 <div key={cat.id} className="p-3 border border-gray-200 dark:border-slate-700 rounded-xl flex items-center justify-between">
                   <div>
                     <p className="text-sm font-medium text-gray-900 dark:text-white">{cat.name}</p>
@@ -261,7 +286,7 @@ const ProcurementConfig: React.FC = () => {
                   </div>
                 </div>
               ))}
-              {categories.length === 0 && <p className="text-sm text-gray-500">No categories found</p>}
+              {asArray(categories).length === 0 && <p className="text-sm text-gray-500">No categories found</p>}
             </div>
           </SectionCard>
         </>

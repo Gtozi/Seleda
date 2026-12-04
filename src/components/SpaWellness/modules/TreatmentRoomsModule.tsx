@@ -101,6 +101,60 @@ function LoadingRow() {
   );
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'facilities', 'rooms']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const toTextArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(toText).filter(Boolean);
+  if (typeof v === 'string' && v.trim()) return v.split(',').map((s) => s.trim()).filter(Boolean);
+  return [];
+};
+
+const FACILITY_STATUSES: FacilityStatus[] = ['Available', 'In Use', 'Cleaning', 'Maintenance', 'Out of Service'];
+const FACILITY_CATEGORIES: FacilityCategory[] = ['Treatment Room', 'Thermal & Hydro'];
+
+const normalizeFacility = (f: any, i: number): Facility => {
+  const o = asObject(f);
+  const status = toText(o.status);
+  const category = toText(o.category);
+  return {
+    ...o,
+    id: toText(o.id) || `facility-${i}`,
+    name: toText(o.name),
+    room_type: toText(o.room_type),
+    category: (FACILITY_CATEGORIES as string[]).includes(category) ? (category as FacilityCategory) : 'Treatment Room',
+    capacity: num(o.capacity, 1),
+    current_occupancy: num(o.current_occupancy, 0),
+    status: (FACILITY_STATUSES as string[]).includes(status) ? (status as FacilityStatus) : 'Available',
+    equipment: toTextArray(o.equipment),
+    features: toTextArray(o.features),
+    temperature: o.temperature == null || o.temperature === '' ? null : num(o.temperature),
+    target_temperature: o.target_temperature == null || o.target_temperature === '' ? null : num(o.target_temperature),
+    last_maintenance: toText(o.last_maintenance) || null,
+    next_maintenance: toText(o.next_maintenance) || null,
+    last_cleaning: toText(o.last_cleaning) || null,
+    is_bookable: o.is_bookable !== false,
+    property_id: toText(o.property_id) || null,
+  } as Facility;
+};
+
 const emptyForm = {
   name: '',
   room_type: 'Massage Room',
@@ -151,7 +205,7 @@ const TreatmentRoomsModule: React.FC = () => {
       const prop = currentPropertyId ? `?propertyId=${currentPropertyId}` : '';
       const res = await fetch(`/api/spa-wellness/rooms${prop}`, { credentials: 'include' });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-      setFacilities(await res.json());
+      setFacilities(asArray(await res.json()).filter((f) => f && typeof f === 'object').map(normalizeFacility));
     } catch (e: any) {
       setError(e.message || 'Failed to load facilities');
     } finally {
@@ -193,7 +247,7 @@ const TreatmentRoomsModule: React.FC = () => {
         body: JSON.stringify(updates),
       });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-      const saved = await res.json();
+      const saved = normalizeFacility(await res.json(), 0);
       setFacilities(prev => prev.map(f => (f.id === id ? saved : f)));
     } catch (e: any) {
       if (revert) setFacilities(prev => prev.map(f => (f.id === id ? { ...f, ...revert } : f)));
@@ -261,7 +315,7 @@ const TreatmentRoomsModule: React.FC = () => {
         body: JSON.stringify(payload),
       });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-      const saved = await res.json();
+      const saved = normalizeFacility(await res.json(), 0);
       setFacilities(prev => editing ? prev.map(f => (f.id === editing.id ? saved : f)) : [...prev, saved]);
       setShowForm(false);
       setEditing(null);

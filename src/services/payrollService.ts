@@ -11,6 +11,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return data as T;
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 export interface Employee {
   id: string;
   name: string;
@@ -103,19 +116,19 @@ export interface Payslip {
 }
 
 export async function fetchEmployees(): Promise<Employee[]> {
-  return apiRequest<Employee[]>('/employees');
+  return apiArrayRequest<Employee>('/employees');
 }
 
 export async function fetchTaxBands(): Promise<TaxBand[]> {
-  return apiRequest<TaxBand[]>('/tax-bands');
+  return apiArrayRequest<TaxBand>('/tax-bands');
 }
 
 export async function fetchPensionRates(): Promise<PensionRate[]> {
-  return apiRequest<PensionRate[]>('/pension-rates');
+  return apiArrayRequest<PensionRate>('/pension-rates');
 }
 
 export async function fetchPayrollRuns(): Promise<PayrollRun[]> {
-  return apiRequest<PayrollRun[]>('/payroll-runs');
+  return apiArrayRequest<PayrollRun>('/payroll-runs');
 }
 
 export async function createPayrollRun(period: string, employeeIds?: string[]): Promise<{ success: boolean; runId: string; employeeCount: number; totalGross: number; totalNet: number }> {
@@ -127,7 +140,7 @@ export async function updatePayrollRunStatus(id: string, status: string): Promis
 }
 
 export async function fetchPayslips(runId: string): Promise<Payslip[]> {
-  return apiRequest<Payslip[]>(`/payroll-runs/${runId}/payslips`);
+  return apiArrayRequest<Payslip>(`/payroll-runs/${runId}/payslips`);
 }
 
 export async function fetchPayslip(id: string): Promise<Payslip> {

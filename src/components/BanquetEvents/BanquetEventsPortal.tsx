@@ -272,6 +272,295 @@ const banquetHeaders = (withJson = false): Record<string, string> => ({
   'X-Property-Id': localStorage.getItem('erp_property_id') || '',
 });
 
+// ── API payload hardening helpers ──────────────────────────────────────────
+// Banquet-events endpoints return raw PostgREST rows; a malformed/null payload
+// must never crash render. These helpers coerce payloads into the shapes the
+// views assume (arrays stay arrays, objects stay objects, strings stay strings).
+
+const asArray = <T = any>(v: any): T[] => (Array.isArray(v) ? v : []);
+
+const asObject = (v: any): Record<string, any> =>
+  (v !== null && typeof v === 'object' && !Array.isArray(v) ? v : {});
+
+const toText = (v: any): string => {
+  if (v == null) return '';
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'bigint') return String(v);
+  if (v instanceof Date) return v.toISOString();
+  try { return JSON.stringify(v); } catch { return String(v); }
+};
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = typeof v === 'number' ? v : parseFloat(String(v ?? ''));
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const optNum = (v: any): number | undefined => (v == null || v === '' ? undefined : num(v));
+
+const bool = (v: any): boolean => v === true || v === 'true' || v === 1 || v === '1';
+
+const toTextArray = (v: any): string[] =>
+  asArray(v).map((x) => toText(x)).filter((s) => s !== '');
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T =>
+  (typeof v === 'string' && (allowed as readonly string[]).includes(v) ? (v as T) : fallback);
+
+const sanitizeApiValue = (v: any): any => {
+  if (v == null) return v;
+  if (v instanceof Date) return v.toISOString();
+  if (Array.isArray(v)) return v.map((x) => sanitizeApiValue(x));
+  if (typeof v === 'object') {
+    const o: Record<string, any> = {};
+    for (const [k, val] of Object.entries(v)) o[k] = sanitizeApiValue(val);
+    return o;
+  }
+  return v;
+};
+
+// Common identifier keys used as React keys / row ids across the portal views.
+const API_ID_KEYS = [
+  'id', 'eventId', 'venueId', 'taskId', 'alertId', 'beoId', 'itemId',
+  'checklistId', 'scheduleId', 'issueId', 'blockId', 'roomingId', 'requestId',
+  'resourceId', 'guestId', 'registrationId', 'tableId', 'equipmentId',
+  'catalogId', 'vendorId', 'transportId', 'transportationId', 'messageId',
+  'commId', 'reportId', 'templateId', 'chargeId', 'paymentId', 'budgetId',
+  'versionId', 'blackoutId', 'responseId', 'feedbackId', 'detailId',
+  'planId', 'tripId', 'entryId', 'milestoneId', 'snapshotId'
+] as const;
+
+// Deep-sanitize an arbitrary API row into a plain object, preserving every
+// field (including snake_case extras the UI may read) while guaranteeing nested
+// values are plain objects/arrays/primitives. Pins a fallback `id` when the row
+// carries no recognizable identifier so `key={row.id}` never renders undefined.
+const sanitizeApiRow = (row: any, index = 0): Record<string, any> => {
+  const src = asObject(row);
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(src)) {
+    out[k] = sanitizeApiValue(v);
+  }
+  const hasId = API_ID_KEYS.some((k) => out[k] !== undefined && out[k] !== null && out[k] !== '');
+  if (!hasId) out.id = `row-${index}`;
+  return out;
+};
+
+const normalizeApiRows = (data: any): Record<string, any>[] =>
+  asArray(data).map((row, i) => sanitizeApiRow(row, i));
+
+// Safe date helpers — `new Date(x).toISOString()` throws RangeError on invalid
+// input, so route every API-date conversion through these.
+const safeISODate = (v: any): string => {
+  if (v == null || v === '') return '';
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? '' : d.toISOString();
+};
+
+const safeISODateTimeLocal = (v: any): string => safeISODate(v).slice(0, 16);
+
+// ── Entity normalizers (typed portal models) ───────────────────────────────
+
+const EVENT_STATUSES: readonly EventStatus[] = ['Inquiry', 'Tentative', 'Confirmed', 'Planning', 'InProgress', 'Completed', 'Cancelled'];
+const EVENT_TYPES: readonly EventType[] = ['Wedding', 'Conference', 'Seminar', 'Meeting', 'GalaDinner', 'Birthday', 'Anniversary', 'Graduation', 'ReligiousEvent', 'Exhibition', 'CocktailReception', 'ProductLaunch', 'CorporateEvent'];
+const VENUE_TYPES: readonly VenueType[] = ['Ballroom', 'ConferenceRoom', 'MeetingRoom', 'OutdoorGarden', 'Poolside', 'Rooftop', 'Restaurant', 'VIPLounge', 'ExhibitionHall'];
+const BEO_STATUSES: readonly BEOStatus[] = ['Draft', 'Review', 'Approved', 'Distributed', 'Revised', 'Final', 'Completed'];
+const TASK_STATUSES: readonly TaskStatus[] = ['Pending', 'InProgress', 'Completed', 'Overdue'];
+const PRIORITIES: readonly Priority[] = ['Low', 'Normal', 'High', 'Urgent'];
+const ALERT_TYPES: readonly Alert['type'][] = ['DepositDue', 'ContractPending', 'MenuApprovalPending', 'RoomSetupDelay', 'EquipmentShortage', 'VendorDelay', 'VIPEvent', 'LastMinuteChange'];
+const ALERT_SEVERITIES: readonly Alert['severity'][] = ['Info', 'Warning', 'Critical'];
+const DEPT_READINESS_STATUSES: readonly DepartmentReadiness['status'][] = ['NotStarted', 'InProgress', 'Ready', 'Blocked'];
+
+const normalizeEvent = (row: any, i = 0): Event => {
+  const r = sanitizeApiRow(row, i);
+  return {
+    ...r,
+    eventId: toText(r.eventId) || `event-${i}`,
+    eventName: toText(r.eventName),
+    eventType: pickEnum(r.eventType, EVENT_TYPES, 'Meeting'),
+    clientId: toText(r.clientId),
+    clientName: toText(r.clientName),
+    organizerName: toText(r.organizerName),
+    startDate: toText(r.startDate),
+    endDate: toText(r.endDate),
+    venueIds: toTextArray(r.venueIds),
+    venueName: toText(r.venueName),
+    expectedAttendance: num(r.expectedAttendance),
+    status: pickEnum(r.status, EVENT_STATUSES, 'Inquiry'),
+    estimatedRevenue: num(r.estimatedRevenue),
+    actualRevenue: r.actualRevenue == null ? null : num(r.actualRevenue),
+    depositAmount: num(r.depositAmount),
+    depositPaid: bool(r.depositPaid),
+    finalBalance: num(r.finalBalance),
+    finalPaid: bool(r.finalPaid),
+    packageId: nullableText(r.packageId),
+    notes: toText(r.notes),
+    createdAt: toText(r.createdAt),
+    updatedAt: toText(r.updatedAt),
+    // Billing fields (migration 444/445) — keep optional semantics
+    quotedAmount: optNum(r.quotedAmount),
+    contractedAmount: optNum(r.contractedAmount),
+    chargesSubtotal: optNum(r.chargesSubtotal),
+    discountTotal: optNum(r.discountTotal),
+    serviceChargeTotal: optNum(r.serviceChargeTotal),
+    taxTotal: optNum(r.taxTotal),
+    grandTotal: optNum(r.grandTotal),
+    depositRequired: optNum(r.depositRequired),
+    depositPaidAmount: optNum(r.depositPaidAmount),
+    paidTotal: optNum(r.paidTotal),
+    balanceDue: optNum(r.balanceDue),
+    billingMode: nullableText(r.billingMode) ?? undefined,
+    billingStatus: nullableText(r.billingStatus) ?? undefined,
+    folioId: nullableText(r.folioId),
+    invoiceId: nullableText(r.invoiceId),
+    currency: nullableText(r.currency) ?? undefined,
+    beoGenerated: bool(r.beoGenerated),
+    // Execution fields read by the execution view (not on the interface)
+    actualAttendance: optNum(r.actualAttendance),
+    actualStartTime: nullableText(r.actualStartTime),
+    actualEndTime: nullableText(r.actualEndTime),
+    satisfactionScore: optNum(r.satisfactionScore),
+  } as Event;
+};
+
+const normalizeVenue = (row: any, i = 0): Venue => {
+  const r = sanitizeApiRow(row, i);
+  return {
+    ...r,
+    venueId: toText(r.venueId) || `venue-${i}`,
+    venueName: toText(r.venueName),
+    venueType: pickEnum(r.venueType, VENUE_TYPES, 'ConferenceRoom'),
+    capacity: num(r.capacity),
+    area: num(r.area),
+    floor: toText(r.floor),
+    features: toTextArray(r.features),
+    layouts: toTextArray(r.layouts),
+    hourlyRate: num(r.hourlyRate),
+    dailyRate: num(r.dailyRate),
+    isActive: bool(r.isActive),
+  } as Venue;
+};
+
+const normalizeBEO = (row: any, i = 0): BEO => {
+  const r = sanitizeApiRow(row, i);
+  return {
+    ...r,
+    beoId: toText(r.beoId) || `beo-${i}`,
+    eventId: toText(r.eventId),
+    eventName: toText(r.eventName),
+    clientName: toText(r.clientName),
+    eventDate: toText(r.eventDate),
+    venueIds: toTextArray(r.venueIds),
+    setupTime: toText(r.setupTime),
+    eventStartTime: toText(r.eventStartTime),
+    eventEndTime: toText(r.eventEndTime),
+    breakdownTime: toText(r.breakdownTime),
+    status: pickEnum(r.status, BEO_STATUSES, 'Draft'),
+    menuItems: toTextArray(r.menuItems),
+    beverageItems: toTextArray(r.beverageItems),
+    equipment: toTextArray(r.equipment),
+    staffing: asArray(r.staffing).map((s: any, j: number) => {
+      const o = asObject(s);
+      return { role: toText(o.role ?? o.name), count: num(o.count ?? o.quantity, 1) };
+    }),
+    specialRequests: toTextArray(r.specialRequests),
+    vipInformation: toTextArray(r.vipInformation),
+    distributedTo: toTextArray(r.distributedTo),
+    distributedAt: nullableText(r.distributedAt),
+    createdAt: toText(r.createdAt),
+    updatedAt: toText(r.updatedAt),
+  } as BEO;
+};
+
+const normalizeTask = (row: any, i = 0): Task => {
+  const r = sanitizeApiRow(row, i);
+  return {
+    ...r,
+    taskId: toText(r.taskId) || `task-${i}`,
+    eventId: toText(r.eventId),
+    eventName: toText(r.eventName),
+    title: toText(r.title),
+    description: toText(r.description),
+    assignedTo: toText(r.assignedTo),
+    department: toText(r.department),
+    dueDate: toText(r.dueDate),
+    status: pickEnum(r.status, TASK_STATUSES, 'Pending'),
+    priority: pickEnum(r.priority, PRIORITIES, 'Normal'),
+    createdAt: toText(r.createdAt),
+    completedAt: nullableText(r.completedAt),
+  } as Task;
+};
+
+const normalizeAlert = (row: any, i = 0): Alert => {
+  const r = sanitizeApiRow(row, i);
+  return {
+    ...r,
+    alertId: toText(r.alertId) || `alert-${i}`,
+    type: pickEnum(r.type, ALERT_TYPES, 'VIPEvent'),
+    eventId: toText(r.eventId),
+    eventName: toText(r.eventName),
+    message: toText(r.message),
+    severity: pickEnum(r.severity, ALERT_SEVERITIES, 'Info'),
+    isRead: bool(r.isRead),
+    createdAt: toText(r.createdAt),
+  } as Alert;
+};
+
+const normalizeKPIData = (v: any): KPIData => {
+  const o = asObject(v);
+  const base = sanitizeApiValue(o) as Record<string, any>;
+  return {
+    ...base,
+    eventsToday: num(o.eventsToday),
+    eventsThisWeek: num(o.eventsThisWeek),
+    eventsThisMonth: num(o.eventsThisMonth),
+    confirmedBookings: num(o.confirmedBookings),
+    tentativeBookings: num(o.tentativeBookings),
+    cancelledBookings: num(o.cancelledBookings),
+    totalRevenue: num(o.totalRevenue),
+    pendingDeposits: num(o.pendingDeposits),
+    beoCompletion: num(o.beoCompletion),
+    taskCompletion: num(o.taskCompletion),
+    departmentReadiness: num(o.departmentReadiness),
+  } as KPIData;
+};
+
+const normalizeDepartmentReadiness = (row: any, i = 0): DepartmentReadiness => {
+  const r = sanitizeApiRow(row, i);
+  return {
+    ...r,
+    department: toText(r.department),
+    eventId: toText(r.eventId),
+    eventName: toText(r.eventName),
+    status: pickEnum(r.status, DEPT_READINESS_STATUSES, 'NotStarted'),
+    completedTasks: num(r.completedTasks),
+    totalTasks: num(r.totalTasks),
+    notes: toText(r.notes),
+    updatedAt: toText(r.updatedAt),
+  } as DepartmentReadiness;
+};
+
+// Banquet-events report definitions (ReportsView) — keeps the TONE lookups
+// total by coercing category/status/format into their literal unions.
+const BE_REPORT_CATEGORIES: readonly BEReportCategory[] = ['event_summary', 'revenue', 'occupancy', 'vendor', 'resource', 'guest_feedback'];
+const BE_REPORT_STATUSES: readonly BEReportStatus[] = ['Ready', 'Scheduled', 'Generating', 'Failed'];
+const BE_REPORT_FORMATS: readonly BEReportFormat[] = ['PDF', 'Excel', 'CSV'];
+
+const normalizeBEReport = (row: any, i = 0): BEReport => {
+  const r = sanitizeApiRow(row, i);
+  return {
+    ...r,
+    id: toText(r.id) || `report-${i}`,
+    category: pickEnum(r.category, BE_REPORT_CATEGORIES, 'event_summary'),
+    name: toText(r.name),
+    description: toText(r.description),
+    last_run: nullableText(r.last_run ?? r.lastRun),
+    status: pickEnum(r.status, BE_REPORT_STATUSES, 'Ready'),
+    format: pickEnum(r.format, BE_REPORT_FORMATS, 'PDF'),
+    frequency: toText(r.frequency),
+    updated_at: nullableText(r.updated_at ?? r.updatedAt) ?? undefined,
+  } as BEReport;
+};
+
 const BanquetEventsPortal: React.FC<BanquetEventsPortalProps> = ({ activeTab, embedded = false }) => {
   const { addNotification: addERPNotification } = useERP();
   // Phase 4: prefer activeTab (URL-driven), fall back to internal state
@@ -349,12 +638,12 @@ const BanquetEventsPortal: React.FC<BanquetEventsPortalProps> = ({ activeTab, em
       const alerts = alertsRes.ok ? await safeJson(alertsRes) : null;
       const kpi = kpiRes.ok ? await safeJson(kpiRes) : null;
 
-      if (events) setEvents(events);
-      if (venues) setVenues(venues);
-      if (beos) setBEOs(beos);
-      if (tasks) setTasks(tasks);
-      if (alerts) setAlerts(alerts);
-      if (kpi) setKpiData(kpi);
+      if (events) setEvents(asArray(events).map((e, i) => normalizeEvent(e, i)));
+      if (venues) setVenues(asArray(venues).map((v, i) => normalizeVenue(v, i)));
+      if (beos) setBEOs(asArray(beos).map((b, i) => normalizeBEO(b, i)));
+      if (tasks) setTasks(asArray(tasks).map((t, i) => normalizeTask(t, i)));
+      if (alerts) setAlerts(asArray(alerts).map((a, i) => normalizeAlert(a, i)));
+      if (kpi) setKpiData(normalizeKPIData(kpi));
     } catch (error) {
       console.error('Failed to fetch banquet events data:', error);
     } finally {
@@ -640,10 +929,10 @@ const useEventTypeData = (type: string, itemsPath: string) => {
       fetch(`/api/banquet-events/event-type-checklists?type=${type}`, { headers })
     ]);
     if (itemsRes.ok) {
-      try { setItems(await itemsRes.json()); } catch (e) { console.error(`Failed to parse ${itemsPath}:`, e); }
+      try { setItems(normalizeApiRows(await itemsRes.json())); } catch (e) { console.error(`Failed to parse ${itemsPath}:`, e); }
     }
     if (checklistRes.ok) {
-      try { setChecklists(await checklistRes.json()); } catch (e) { console.error('Failed to parse checklists:', e); }
+      try { setChecklists(normalizeApiRows(await checklistRes.json())); } catch (e) { console.error('Failed to parse checklists:', e); }
     }
     setItemsLoading(false);
   }, [type, itemsPath]);
@@ -1233,7 +1522,7 @@ const formatEventRowValue = (item: any, col: EventTypeRowColumn): string => {
     case 'datetime': return raw ? new Date(raw).toLocaleString() : '—';
     case 'currency': return raw ? `ETB ${Number(raw).toLocaleString()}` : '—';
     case 'minutes': return raw ? `${raw} min` : '—';
-    default: return raw || '—';
+    default: return raw == null || raw === '' ? '—' : toText(raw);
   }
 };
 
@@ -1338,7 +1627,7 @@ const GenericEventTypeView = ({ config, events, loading, onRefresh, getStatusCol
             <div key={col.key}>
               <span className="text-[10px] text-slate-400">{col.label}</span>
               {col.badge ? (
-                <div><span className={`px-2 py-1 rounded-lg text-[10px] font-bold ${col.badge.colorMap[item[col.key]] || col.badge.fallback}`}>{item[col.key] || '—'}</span></div>
+                <div><span className={`px-2 py-1 rounded-lg text-[10px] font-bold ${col.badge.colorMap[item[col.key]] || col.badge.fallback}`}>{toText(item[col.key]) || '—'}</span></div>
               ) : (
                 <div className={idx === 0 ? 'font-medium text-slate-900 dark:text-white' : 'text-slate-600 dark:text-slate-400'}>{formatEventRowValue(item, col)}</div>
               )}
@@ -1447,7 +1736,7 @@ const EventTypeManagementView = ({ events, loading, onRefresh, getStatusColor, a
 };
 
 const beverageCategories = ['Beer', 'Wine', 'Cocktail', 'Spirits', 'Soft Drinks', 'SoftDrinks', 'Juice', 'Water', 'Coffee', 'Tea', 'Beverage'];
-const isFbBeverage = (category?: string) => beverageCategories.some((c) => category?.toLowerCase() === c.toLowerCase());
+const isFbBeverage = (category?: string) => beverageCategories.some((c) => toText(category).toLowerCase() === c.toLowerCase());
 
 // Catering Planning View — unified Menu and Beverage planning per event, integrated with F&B catalog
 const CateringPlanningView = ({ events, loading, onRefresh, getStatusColor, addNotification }: any) => {
@@ -1496,15 +1785,15 @@ const CateringPlanningView = ({ events, loading, onRefresh, getStatusColor, addN
       ]);
       if (mRes.ok) {
         const data = await mRes.json();
-        setMenuItems(Array.isArray(data) ? data : []);
+        setMenuItems(normalizeApiRows(data));
       }
       if (bRes.ok) {
         const data = await bRes.json();
-        setBeverages(Array.isArray(data) ? data : []);
+        setBeverages(normalizeApiRows(data));
       }
       if (fbRes.ok) {
         const data = await fbRes.json();
-        setFbMenuItems(Array.isArray(data) ? data : []);
+        setFbMenuItems(normalizeApiRows(data));
       }
     } catch (e) {
       console.error('Failed to load catering data:', e);
@@ -1519,7 +1808,7 @@ const CateringPlanningView = ({ events, loading, onRefresh, getStatusColor, addN
   const fbBeverages = fbMenuItems.filter((i: any) => isFbBeverage(i.category));
 
   const mapFbCategoryToCourse = (cat?: string) => {
-    const c = (cat || '').toLowerCase();
+    const c = toText(cat).toLowerCase();
     if (c.includes('appetizer') || c.includes('bar bite') || c.includes('starter')) return 'Appetizer';
     if (c.includes('soup')) return 'Soup';
     if (c.includes('salad')) return 'Salad';
@@ -1530,18 +1819,18 @@ const CateringPlanningView = ({ events, loading, onRefresh, getStatusColor, addN
   };
 
   const mapFbCategoryToBeverage = (cat?: string) => {
-    const c = (cat || '').toLowerCase().replace(/\s/g, '');
+    const c = toText(cat).toLowerCase().replace(/\s/g, '');
     if (c === 'cocktail' || c === 'cocktails') return 'Cocktails';
     if (c === 'softdrink' || c === 'softdrinks' || c === 'soft') return 'SoftDrinks';
     if (c === 'tea') return 'Coffee';
     if (['beer', 'wine', 'spirits', 'cocktails', 'softdrinks', 'juice', 'water', 'coffee'].includes(c)) {
       return c.charAt(0).toUpperCase() + c.slice(1);
     }
-    return cat || '';
+    return toText(cat);
   };
 
   const inferBeverageType = (cat?: string) => {
-    const c = (cat || '').toLowerCase();
+    const c = toText(cat).toLowerCase();
     if (['beer', 'wine', 'spirits', 'cocktail'].some(k => c.includes(k))) return 'Alcoholic';
     if (c.includes('non')) return 'NonAlcoholic';
     return 'NonAlcoholic';
@@ -1640,8 +1929,8 @@ const CateringPlanningView = ({ events, loading, onRefresh, getStatusColor, addN
         fetchData();
         onRefresh();
       } else {
-        const err = await res.json().catch(() => ({}));
-        addNotification(err.error || 'Failed to update menu status', 'warning');
+        const err = asObject(await res.json().catch(() => null));
+        addNotification(toText(err.error) || 'Failed to update menu status', 'warning');
       }
     } catch (e) {
       addNotification('Failed to update menu status', 'warning');
@@ -1687,7 +1976,7 @@ const CateringPlanningView = ({ events, loading, onRefresh, getStatusColor, addN
   };
 
   const getCategoryTone = (c: string): 'success' | 'warning' | 'info' | 'neutral' => {
-    const v = (c || '').toLowerCase().replace(/\s/g, '');
+    const v = toText(c).toLowerCase().replace(/\s/g, '');
     if (v === 'wine' || v === 'spirits') return 'warning';
     if (v === 'cocktails') return 'info';
     if (['softdrinks', 'softdrink', 'water', 'juice', 'coffee', 'tea', 'nonalcoholic'].includes(v)) return 'success';
@@ -2183,7 +2472,7 @@ const GuestFeedbackView = ({ events, loading, onRefresh, addNotification }: any)
   const fetchResponses = useCallback(async () => {
     try {
       const res = await fetch('/api/banquet-events/feedback', { headers: banquetHeaders() });
-      if (res.ok) setResponses(await res.json());
+      if (res.ok) setResponses(normalizeApiRows(await res.json()));
     } catch (e) {
       console.error('Failed to load guest responses:', e);
     }
@@ -2262,8 +2551,8 @@ const GuestFeedbackView = ({ events, loading, onRefresh, addNotification }: any)
         setFeedbackForm({ eventId: '', satisfactionScore: '5', feedback: '' });
         onRefresh();
       } else {
-        const err = await res.json().catch(() => ({}));
-        addNotification(err.error || 'Failed to record feedback', 'warning');
+        const err = asObject(await res.json().catch(() => null));
+        addNotification(toText(err.error) || 'Failed to record feedback', 'warning');
       }
     } catch (e) {
       addNotification('Failed to record feedback', 'warning');
@@ -2582,11 +2871,11 @@ const EventExecutionView = ({ events, beos, loading, onRefresh, getStatusColor, 
       ]);
       if (sRes.ok) {
         const sData = await sRes.json();
-        setSchedules(Array.isArray(sData) ? sData.filter((s: any) => s.eventId === eventId) : []);
+        setSchedules(normalizeApiRows(sData).filter((s: any) => s.eventId === eventId));
       }
       if (iRes.ok) {
         const iData = await iRes.json();
-        setIssues(Array.isArray(iData) ? iData : []);
+        setIssues(normalizeApiRows(iData));
       }
       // Pre-fill actuals form from event data
       const evt = events.find((e: Event) => e.eventId === eventId);
@@ -2594,8 +2883,8 @@ const EventExecutionView = ({ events, beos, loading, onRefresh, getStatusColor, 
         setActualsForm({
           actualAttendance: evt.actualAttendance != null ? String(evt.actualAttendance) : '',
           actualRevenue: evt.actualRevenue != null ? String(evt.actualRevenue) : '',
-          actualStartTime: evt.actualStartTime ? new Date(evt.actualStartTime).toISOString().slice(0, 16) : '',
-          actualEndTime: evt.actualEndTime ? new Date(evt.actualEndTime).toISOString().slice(0, 16) : ''
+          actualStartTime: evt.actualStartTime ? safeISODateTimeLocal(evt.actualStartTime) : '',
+          actualEndTime: evt.actualEndTime ? safeISODateTimeLocal(evt.actualEndTime) : ''
         });
       }
     } catch (e) {
@@ -2672,7 +2961,7 @@ const EventExecutionView = ({ events, beos, loading, onRefresh, getStatusColor, 
     if (eventBeo.breakdownTime) timelineMilestones.push({ time: eventBeo.breakdownTime, label: 'Breakdown', source: 'BEO', status: 'Pending' });
   }
   // Add department readiness tasks from distributed BEO
-  const beoScheduleTasks = schedules.filter((s: any) => s.taskName && s.taskName.includes('BEO '));
+  const beoScheduleTasks = schedules.filter((s: any) => typeof s.taskName === 'string' && s.taskName.includes('BEO '));
   beoScheduleTasks.forEach((s: any) => {
     timelineMilestones.push({
       time: s.startTime || s.endTime || '',
@@ -2689,7 +2978,7 @@ const EventExecutionView = ({ events, beos, loading, onRefresh, getStatusColor, 
   });
 
   // Department readiness from BEO-distributed schedules
-  const deptTasks = schedules.filter((s: any) => s.taskName && s.taskName.includes('BEO '));
+  const deptTasks = schedules.filter((s: any) => typeof s.taskName === 'string' && s.taskName.includes('BEO '));
   const departments = ['Kitchen', 'Bar', 'Housekeeping', 'Engineering', 'Service', 'AV'];
   const deptReadiness = departments.map(dept => {
     const task = deptTasks.find((t: any) => t.department === dept);
@@ -2937,7 +3226,7 @@ const RoomBlocksView = ({ events, loading, onRefresh, addNotification }: any) =>
       });
       if (res.ok) {
         const data = await res.json();
-        setBlocks(Array.isArray(data) ? data : []);
+        setBlocks(normalizeApiRows(data));
       }
     } catch (e) {
       console.error('Failed to load room blocks:', e);
@@ -2963,8 +3252,8 @@ const RoomBlocksView = ({ events, loading, onRefresh, addNotification }: any) =>
         fetchBlocks();
         onRefresh();
       } else {
-        const err = await res.json().catch(() => ({}));
-        addNotification(err.error || 'Failed to create room block', 'warning');
+        const err = asObject(await res.json().catch(() => null));
+        addNotification(toText(err.error) || 'Failed to create room block', 'warning');
       }
     } catch (e) {
       addNotification('Failed to create room block', 'warning');
@@ -3001,7 +3290,7 @@ const RoomBlocksView = ({ events, loading, onRefresh, addNotification }: any) =>
   const fetchRooming = useCallback(async () => {
     try {
       const res = await fetch('/api/banquet-events/rooming-list', { headers: banquetHeaders() });
-      if (res.ok) setRooming(await res.json());
+      if (res.ok) setRooming(normalizeApiRows(await res.json()));
     } catch (e) {
       console.error('Failed to load rooming list:', e);
     }
@@ -3268,7 +3557,7 @@ const DepartmentCoordinationView = ({ events, loading, onRefresh, getStatusColor
     setRequestsLoading(true);
     try {
       const res = await fetch('/api/banquet-events/department-coordination', { headers: banquetHeaders() });
-      if (res.ok) setRequests(await res.json());
+      if (res.ok) setRequests(normalizeApiRows(await res.json()));
     } catch (e) {
       console.error('Failed to load coordination requests:', e);
     } finally {
@@ -3769,11 +4058,14 @@ const EventCalendarView = ({ events, venues, loading, onRefresh, getStatusColor,
   };
 
   const getEventsForDate = (date: Date) => {
-    if (!date) return [];
+    if (!date || isNaN(date.getTime())) return [];
     const dateStr = date.toISOString().split('T')[0];
     return filteredEvents.filter((e: Event) => {
-      const eventStart = new Date(e.startDate).toISOString().split('T')[0];
-      const eventEnd = new Date(e.endDate).toISOString().split('T')[0];
+      const start = new Date(e.startDate);
+      const end = new Date(e.endDate);
+      if (isNaN(start.getTime()) || isNaN(end.getTime())) return false;
+      const eventStart = start.toISOString().split('T')[0];
+      const eventEnd = end.toISOString().split('T')[0];
       return dateStr >= eventStart && dateStr <= eventEnd;
     });
   };
@@ -4350,8 +4642,8 @@ const EventBookingView = ({ venues, events, loading, onRefresh, addNotification 
         addNotification(`Event advanced to ${newStatus}`, 'success');
         onRefresh();
       } else {
-        const err = await response.json().catch(() => ({}));
-        addNotification(err.error || 'Failed to update event status', 'warning');
+        const err = asObject(await response.json().catch(() => null));
+        addNotification(toText(err.error) || 'Failed to update event status', 'warning');
       }
     } catch (error) {
       console.error('Failed to update event status:', error);
@@ -4366,12 +4658,12 @@ const EventBookingView = ({ venues, events, loading, onRefresh, addNotification 
         headers: banquetHeaders()
       });
       if (response.ok) {
-        const data = await response.json().catch(() => ({}));
+        const data = asObject(await response.json().catch(() => null));
         addNotification(data.created ? 'BEO generated from event data' : 'BEO already exists', 'success');
         onRefresh();
       } else {
-        const err = await response.json().catch(() => ({}));
-        addNotification(err.error || 'Failed to generate BEO', 'warning');
+        const err = asObject(await response.json().catch(() => null));
+        addNotification(toText(err.error) || 'Failed to generate BEO', 'warning');
       }
     } catch (error) {
       console.error('Failed to generate BEO:', error);
@@ -4399,8 +4691,8 @@ const EventBookingView = ({ venues, events, loading, onRefresh, addNotification 
         setFormData({ ...initialFormData });
         onRefresh();
       } else {
-        const err = await response.json().catch(() => ({}));
-        addNotification(err.error || 'Failed to create event', 'warning');
+        const err = asObject(await response.json().catch(() => null));
+        addNotification(toText(err.error) || 'Failed to create event', 'warning');
       }
     } catch (error) {
       console.error('Failed to book event:', error);
@@ -4739,7 +5031,7 @@ const FunctionSpaceView = ({ venues, loading, onRefresh, addNotification }: any)
   const fetchBlackouts = useCallback(async () => {
     try {
       const res = await fetch('/api/banquet-events/venue-blackouts', { headers: banquetHeaders() });
-      if (res.ok) setBlackouts(await res.json());
+      if (res.ok) setBlackouts(normalizeApiRows(await res.json()));
     } catch (e) {
       console.error('Failed to load venue blackouts:', e);
     }
@@ -4755,14 +5047,14 @@ const FunctionSpaceView = ({ venues, loading, onRefresh, addNotification }: any)
         headers: banquetHeaders(true),
         body: JSON.stringify(blackoutForm)
       });
-      const data = await res.json().catch(() => ({}));
+      const data = asObject(await res.json().catch(() => null));
       if (res.ok) {
         addNotification('Blackout window added', 'success');
         setShowBlackoutForm(false);
         setBlackoutForm({ venueId: '', startDate: '', endDate: '', reason: '' });
         fetchBlackouts();
       } else {
-        addNotification(data.error || 'Failed to add blackout', 'warning');
+        addNotification(toText(data.error) || 'Failed to add blackout', 'warning');
       }
     } catch (e) {
       addNotification('Failed to add blackout', 'warning');
@@ -4857,8 +5149,8 @@ const FunctionSpaceView = ({ venues, loading, onRefresh, addNotification }: any)
         addNotification('Venue deleted', 'success');
         onRefresh();
       } else {
-        const err = await res.json().catch(() => ({}));
-        addNotification(err.error || 'Failed to delete venue', 'warning');
+        const err = asObject(await res.json().catch(() => null));
+        addNotification(toText(err.error) || 'Failed to delete venue', 'warning');
       }
     } catch (e) {
       addNotification('Failed to delete venue', 'warning');
@@ -5196,7 +5488,7 @@ const EventPlanningView = ({ events, beos, loading, onRefresh, addNotification }
       });
       if (res.ok) {
         const data = await res.json();
-        setTypeDetails(prev => ({ ...prev, [eventId]: Array.isArray(data) ? data : [] }));
+        setTypeDetails(prev => ({ ...prev, [eventId]: normalizeApiRows(data) }));
       }
     } catch (e) {
       console.error('Failed to load type details:', e);
@@ -5228,8 +5520,8 @@ const EventPlanningView = ({ events, beos, loading, onRefresh, addNotification }
         fetchTypeDetails(eventId);
         onRefresh();
       } else {
-        const err = await res.json().catch(() => ({}));
-        addNotification(err.error || 'Failed to save details', 'warning');
+        const err = asObject(await res.json().catch(() => null));
+        addNotification(toText(err.error) || 'Failed to save details', 'warning');
       }
     } catch (e) {
       addNotification('Failed to save details', 'warning');
@@ -5347,11 +5639,11 @@ const EventPlanningView = ({ events, beos, loading, onRefresh, addNotification }
       ]);
       if (sRes.ok) {
         const data = await safeJson(sRes);
-        setSchedules(Array.isArray(data) ? data : []);
+        setSchedules(normalizeApiRows(data));
       }
       if (cRes.ok) {
         const data = await safeJson(cRes);
-        setChecklists(Array.isArray(data) ? data : []);
+        setChecklists(normalizeApiRows(data));
       }
     } catch (error) {
       console.error('Failed to load planning data:', error);
@@ -5405,8 +5697,8 @@ const EventPlanningView = ({ events, beos, loading, onRefresh, addNotification }
         onRefresh();
         fetchPlanningData();
       } else {
-        const err = await response.json().catch(() => ({}));
-        addNotification(err.error || 'Failed to update event status', 'warning');
+        const err = asObject(await response.json().catch(() => null));
+        addNotification(toText(err.error) || 'Failed to update event status', 'warning');
       }
     } catch (error) {
       console.error('Failed to update event status:', error);
@@ -5488,8 +5780,8 @@ const EventPlanningView = ({ events, beos, loading, onRefresh, addNotification }
         addNotification('Session expired. Please log in again.', 'warning');
         window.location.href = '/login';
       } else {
-        const err = await response.json().catch(() => ({}));
-        addNotification(err.error || 'Failed to update checklist item', 'warning');
+        const err = asObject(await response.json().catch(() => null));
+        addNotification(toText(err.error) || 'Failed to update checklist item', 'warning');
       }
     } catch (error) {
       addNotification('Failed to update checklist item', 'warning');
@@ -5507,8 +5799,8 @@ const EventPlanningView = ({ events, beos, loading, onRefresh, addNotification }
       if (res.ok) {
         fetchPlanningData();
       } else {
-        const err = await res.json().catch(() => ({}));
-        addNotification(err.error || 'Failed to update task status', 'warning');
+        const err = asObject(await res.json().catch(() => null));
+        addNotification(toText(err.error) || 'Failed to update task status', 'warning');
       }
     } catch (e) {
       addNotification('Failed to update task status', 'warning');
@@ -6244,12 +6536,12 @@ const BEOView = ({ beos, events, loading, onRefresh, addNotification }: any) => 
         headers: banquetHeaders()
       });
       if (response.ok) {
-        const data = await response.json().catch(() => ({}));
+        const data = asObject(await response.json().catch(() => null));
         addNotification(data.created ? 'BEO generated from event catering & logistics' : 'BEO already exists for this event', 'success');
         onRefresh();
       } else {
-        const err = await response.json().catch(() => ({}));
-        addNotification(err.error || 'Failed to generate BEO', 'warning');
+        const err = asObject(await response.json().catch(() => null));
+        addNotification(toText(err.error) || 'Failed to generate BEO', 'warning');
       }
     } catch (error) {
       console.error('Failed to generate BEO:', error);
@@ -6282,12 +6574,12 @@ const BEOView = ({ beos, events, loading, onRefresh, addNotification }: any) => 
         body: JSON.stringify({ status: 'Distributed' })
       });
       if (response.ok) {
-        const data = await response.json().catch(() => ({}));
+        const data = asObject(await response.json().catch(() => null));
         addNotification(`BEO distributed to departments${data.tasksCreated ? ` (${data.tasksCreated} tasks created)` : ''}`, 'success');
         onRefresh();
       } else {
-        const err = await response.json().catch(() => ({}));
-        addNotification(err.error || 'Failed to distribute BEO', 'warning');
+        const err = asObject(await response.json().catch(() => null));
+        addNotification(toText(err.error) || 'Failed to distribute BEO', 'warning');
       }
     } catch (error) {
       console.error('Failed to distribute BEO:', error);
@@ -6305,8 +6597,8 @@ const BEOView = ({ beos, events, loading, onRefresh, addNotification }: any) => 
         addNotification('Draft BEO deleted', 'success');
         onRefresh();
       } else {
-        const err = await res.json().catch(() => ({}));
-        addNotification(err.error || 'Failed to delete BEO', 'warning');
+        const err = asObject(await res.json().catch(() => null));
+        addNotification(toText(err.error) || 'Failed to delete BEO', 'warning');
       }
     } catch (e) {
       addNotification('Failed to delete BEO', 'warning');
@@ -6318,8 +6610,8 @@ const BEOView = ({ beos, events, loading, onRefresh, addNotification }: any) => 
     const w = window.open('', '_blank', 'width=900,height=700');
     if (!w) return;
     const esc = (s: any) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const list = (items: any[]) => (items || []).length
-      ? `<ul>${items.map(i => `<li>${esc(typeof i === 'object' ? `${i.role || i.name || ''} ${i.count ? '× ' + i.count : ''}` : i)}</li>`).join('')}</ul>`
+    const list = (items: any) => asArray(items).length
+      ? `<ul>${asArray(items).map(i => `<li>${esc(typeof i === 'object' && i !== null ? `${i.role || i.name || ''} ${i.count ? '× ' + i.count : ''}` : i)}</li>`).join('')}</ul>`
       : '<em>None</em>';
     const t = (d: any) => d ? new Date(d).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '—';
     w.document.write(`<!DOCTYPE html><html><head><title>BEO — ${esc(beo.eventName)}</title>
@@ -6360,7 +6652,7 @@ const BEOView = ({ beos, events, loading, onRefresh, addNotification }: any) => 
     setVersionsLoading(true);
     try {
       const res = await fetch(`/api/banquet-events/beos/${beoId}/versions`, { headers: banquetHeaders() });
-      if (res.ok) setBeoVersions(await res.json());
+      if (res.ok) setBeoVersions(normalizeApiRows(await res.json()));
     } catch (e) {
       console.error('Failed to load BEO versions:', e);
     } finally {
@@ -6642,7 +6934,7 @@ const BEOView = ({ beos, events, loading, onRefresh, addNotification }: any) => 
                             <span>{new Date(v.createdAt).toLocaleString()}</span>
                             <span className="text-slate-400">
                               setup {v.snapshot?.setup_time ? new Date(v.snapshot.setup_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
-                              · {(v.snapshot?.menu_items || []).length} menu items
+                              · {asArray(v.snapshot?.menu_items).length} menu items
                             </span>
                           </div>
                         ))}
@@ -6678,7 +6970,7 @@ const ResourceManagementView = ({ events, loading, onRefresh, getStatusColor, ad
     setResourcesLoading(true);
     try {
       const res = await fetch('/api/banquet-events/resources', { headers: banquetHeaders() });
-      if (res.ok) setResources(await res.json());
+      if (res.ok) setResources(normalizeApiRows(await res.json()));
     } catch (e) {
       console.error('Failed to load resources:', e);
     } finally {
@@ -6902,7 +7194,7 @@ const GuestManagementView = ({ events, loading, onRefresh, getStatusColor, addNo
       });
       if (res.ok) {
         const data = await res.json();
-        setGuests(Array.isArray(data) ? data : []);
+        setGuests(normalizeApiRows(data));
       }
     } catch (e) {
       console.error('Failed to load guests:', e);
@@ -7116,7 +7408,7 @@ const RegistrationManagementView = ({ events, loading, onRefresh, getStatusColor
       });
       if (res.ok) {
         const data = await res.json();
-        setRegistrations(Array.isArray(data) ? data : []);
+        setRegistrations(normalizeApiRows(data));
       }
     } catch (e) {
       console.error('Failed to load registrations:', e);
@@ -7236,7 +7528,7 @@ const RegistrationManagementView = ({ events, loading, onRefresh, getStatusColor
         headers: banquetHeaders(true),
         body: JSON.stringify({ code })
       });
-      const data = await res.json().catch(() => ({}));
+      const data = asObject(await res.json().catch(() => null));
       if (res.ok) {
         addNotification(
           data.alreadyCheckedIn
@@ -7247,7 +7539,7 @@ const RegistrationManagementView = ({ events, loading, onRefresh, getStatusColor
         setScanCode('');
         fetchRegistrations();
       } else {
-        addNotification(data.error || 'Code not found', 'warning');
+        addNotification(toText(data.error) || 'Code not found', 'warning');
       }
     } catch (err) {
       addNotification('Failed to check in by code', 'warning');
@@ -7431,7 +7723,7 @@ const SeatingManagementView = ({ events, loading, onRefresh, getStatusColor, add
       });
       if (res.ok) {
         const data = await res.json();
-        setTables(Array.isArray(data) ? data : []);
+        setTables(normalizeApiRows(data));
       }
     } catch (e) {
       console.error('Failed to load seating:', e);
@@ -7682,7 +7974,7 @@ const EquipmentManagementView = ({ events, loading, onRefresh, getStatusColor, a
     setEquipmentLoading(true);
     try {
       const res = await fetch('/api/banquet-events/equipment', { headers: banquetHeaders() });
-      if (res.ok) setEquipment(await res.json());
+      if (res.ok) setEquipment(normalizeApiRows(await res.json()));
     } catch (e) {
       console.error('Failed to load equipment:', e);
     } finally {
@@ -7694,7 +7986,7 @@ const EquipmentManagementView = ({ events, loading, onRefresh, getStatusColor, a
     setCatalogLoading(true);
     try {
       const res = await fetch('/api/banquet-events/equipment-catalog', { headers: banquetHeaders() });
-      if (res.ok) setCatalog(await res.json());
+      if (res.ok) setCatalog(normalizeApiRows(await res.json()));
     } catch (e) {
       console.error('Failed to load equipment catalog:', e);
     } finally {
@@ -8086,7 +8378,7 @@ const VendorCoordinationView = ({ events, loading, onRefresh, getStatusColor, ad
     setVendorsLoading(true);
     try {
       const res = await fetch('/api/banquet-events/vendors', { headers: banquetHeaders() });
-      if (res.ok) setVendors(await res.json());
+      if (res.ok) setVendors(normalizeApiRows(await res.json()));
     } catch (e) {
       console.error('Failed to load vendors:', e);
     } finally {
@@ -8097,7 +8389,7 @@ const VendorCoordinationView = ({ events, loading, onRefresh, getStatusColor, ad
   const fetchRegistry = useCallback(async () => {
     try {
       const res = await fetch('/api/banquet-events/vendor-registry', { headers: banquetHeaders() });
-      if (res.ok) setVendorRegistry(await res.json());
+      if (res.ok) setVendorRegistry(normalizeApiRows(await res.json()));
     } catch (e) {
       console.error('Failed to load vendor registry:', e);
     }
@@ -8479,7 +8771,7 @@ const TransportationCoordinationView = ({ events, loading, onRefresh, getStatusC
     setTransportationLoading(true);
     try {
       const res = await fetch('/api/banquet-events/transportation', { headers: banquetHeaders() });
-      if (res.ok) setTransportation(await res.json());
+      if (res.ok) setTransportation(normalizeApiRows(await res.json()));
     } catch (e) {
       console.error('Failed to load transportation:', e);
     } finally {
@@ -8752,7 +9044,7 @@ const CommunicationCenterView = ({ events, loading, onRefresh, getStatusColor, a
       });
       if (res.ok) {
         const data = await res.json();
-        setMessages(Array.isArray(data) ? data : []);
+        setMessages(normalizeApiRows(data));
       }
     } catch (e) {
       console.error('Failed to load messages:', e);
@@ -8952,7 +9244,7 @@ const CommunicationCenterView = ({ events, loading, onRefresh, getStatusColor, a
                             eventId: msg.eventId || '',
                             recipient: msg.recipient || '',
                             recipientType: msg.recipientType || 'Guest',
-                            subject: msg.subject?.startsWith('Re:') ? msg.subject : `Re: ${msg.subject || 'message'}`,
+                            subject: typeof msg.subject === 'string' && msg.subject.startsWith('Re:') ? msg.subject : `Re: ${toText(msg.subject) || 'message'}`,
                             message: '',
                             communicationType: 'In-App',
                             priority: 'Normal',
@@ -9103,14 +9395,21 @@ const ReportsView = ({ events, loading, onRefresh, getStatusColor, addNotificati
       ]);
       if (reportsRes.ok) {
         const data = await reportsRes.json();
-        setAllReports(Array.isArray(data) ? data : []);
+        setAllReports(asArray(data).map((r, i) => normalizeBEReport(r, i)));
       }
       if (statsRes.ok) {
-        setStats(await statsRes.json());
+        const s = asObject(await statsRes.json());
+        setStats({
+          total: num(s.total),
+          ready: num(s.ready),
+          scheduled: num(s.scheduled),
+          failed: num(s.failed),
+          byCategory: asObject(s.byCategory) as Record<string, number>,
+        });
       }
       if (generatedRes.ok) {
         const data = await generatedRes.json();
-        setGeneratedReports(Array.isArray(data) ? data : []);
+        setGeneratedReports(normalizeApiRows(data));
       }
     } catch (e) {
       console.error('Failed to load reports:', e);
@@ -9165,8 +9464,8 @@ const ReportsView = ({ events, loading, onRefresh, getStatusColor, addNotificati
     try {
       const res = await fetch(`${API}/${encodeURIComponent(r.id)}/run`, { method: 'POST', headers });
       if (res.ok) {
-        const updated = await res.json();
-        setAllReports(prev => prev.map(x => (x.id === r.id ? updated : x)));
+        const updated = normalizeBEReport(await res.json(), 0);
+        setAllReports(prev => prev.map(x => (x.id === r.id ? { ...x, ...updated, id: x.id } : x)));
         addNotification(`${r.name} refreshed`, 'success');
       } else {
         setAllReports(prev => prev.map(x => (x.id === r.id ? { ...x, status: r.status } : x)));
@@ -9185,9 +9484,9 @@ const ReportsView = ({ events, loading, onRefresh, getStatusColor, addNotificati
     try {
       const res = await fetch(`${API}/run-all`, { method: 'POST', headers });
       if (res.ok) {
-        const result = await res.json();
+        const result = asObject(await res.json());
         await fetchAll();
-        addNotification(`${result.refreshed || 0} report(s) refreshed`, 'success');
+        addNotification(`${num(result.refreshed) || 0} report(s) refreshed`, 'success');
       } else {
         addNotification('Failed to run all reports', 'warning');
       }
@@ -9438,7 +9737,7 @@ const ReportsView = ({ events, loading, onRefresh, getStatusColor, addNotificati
                           const blob = await res.blob();
                           const a = document.createElement('a');
                           a.href = URL.createObjectURL(blob);
-                          a.download = `${(g.report_name || 'report').replace(/[^a-z0-9]+/gi, '_')}.csv`;
+                          a.download = `${toText(g.report_name || 'report').replace(/[^a-z0-9]+/gi, '_') || 'report'}.csv`;
                           a.click();
                           URL.revokeObjectURL(a.href);
                         }}
@@ -9494,7 +9793,10 @@ const ConfigurationView = ({ events, loading, onRefresh, getStatusColor, addNoti
       const res = await fetch('/api/banquet-events/config', { headers });
       if (res.ok) {
         const data = await res.json();
-        setConfig(data || {});
+        const cfg = asObject(data);
+        const clean: Record<string, string> = {};
+        for (const [k, v] of Object.entries(cfg)) clean[k] = toText(v);
+        setConfig(clean);
       }
     } catch (e) {
       console.error('Failed to load config:', e);
@@ -9509,7 +9811,7 @@ const ConfigurationView = ({ events, loading, onRefresh, getStatusColor, addNoti
       const res = await fetch('/api/banquet-events/checklist-templates', { headers });
       if (res.ok) {
         const data = await res.json();
-        setTemplates(Array.isArray(data) ? data : []);
+        setTemplates(normalizeApiRows(data));
       }
     } catch (e) {
       console.error('Failed to load checklist templates:', e);
@@ -9566,8 +9868,8 @@ const ConfigurationView = ({ events, loading, onRefresh, getStatusColor, addNoti
         setEditingTemplateId(null);
         fetchTemplates();
       } else {
-        const err = await res.json().catch(() => ({}));
-        addNotification(err.error || 'Failed to save template', 'warning');
+        const err = asObject(await res.json().catch(() => null));
+        addNotification(toText(err.error) || 'Failed to save template', 'warning');
       }
     } catch (e) {
       addNotification('Failed to save template', 'warning');
@@ -9986,12 +10288,12 @@ const BillingDepositsView = ({ events, loading, onRefresh, addNotification }: an
       const invData = invRes.ok ? await invRes.json() : [];
       const budData = budRes.ok ? await budRes.json() : [];
       const budLines = budLinesRes.ok ? await budLinesRes.json() : [];
-      setCharges(prev => ({ ...prev, [eventId]: Array.isArray(chargesData) ? chargesData : [] }));
-      setPayments(prev => ({ ...prev, [eventId]: Array.isArray(paymentsData) ? paymentsData : [] }));
-      setDepositSchedules(prev => ({ ...prev, [eventId]: Array.isArray(schedData) ? schedData : [] }));
-      setInvoices(prev => ({ ...prev, [eventId]: Array.isArray(invData) ? invData : [] }));
-      setBudgets(prev => ({ ...prev, [eventId]: Array.isArray(budData) ? budData : [] }));
-      setBudgetLines(prev => ({ ...prev, [eventId]: Array.isArray(budLines) ? budLines : [] }));
+      setCharges(prev => ({ ...prev, [eventId]: normalizeApiRows(chargesData) }));
+      setPayments(prev => ({ ...prev, [eventId]: normalizeApiRows(paymentsData) }));
+      setDepositSchedules(prev => ({ ...prev, [eventId]: normalizeApiRows(schedData) }));
+      setInvoices(prev => ({ ...prev, [eventId]: normalizeApiRows(invData) }));
+      setBudgets(prev => ({ ...prev, [eventId]: normalizeApiRows(budData) }));
+      setBudgetLines(prev => ({ ...prev, [eventId]: normalizeApiRows(budLines) }));
     } catch (e) {
       console.error('Failed to load event details:', e);
     } finally {
@@ -10035,8 +10337,8 @@ const BillingDepositsView = ({ events, loading, onRefresh, addNotification }: an
         onRefresh();
         if (expandedEvent) fetchEventDetails(expandedEvent);
       } else {
-        const err = await response.json().catch(() => ({}));
-        addNotification(err.error || `Payment failed (${response.status})`, 'warning');
+        const err = asObject(await response.json().catch(() => null));
+        addNotification(toText(err.error) || `Payment failed (${response.status})`, 'warning');
       }
     } catch (error) {
       console.error('Failed to record payment:', error);
@@ -10058,13 +10360,13 @@ const BillingDepositsView = ({ events, loading, onRefresh, addNotification }: an
           referenceNumber: payment.referenceNumber || null,
         })
       });
-      const data = await response.json().catch(() => ({}));
+      const data = asObject(await response.json().catch(() => null));
       if (response.ok) {
         addNotification('Refund recorded', 'success');
         onRefresh();
         fetchEventDetails(eventId);
       } else {
-        addNotification(data.error || `Refund failed (${response.status})`, 'warning');
+        addNotification(toText(data.error) || `Refund failed (${response.status})`, 'warning');
       }
     } catch {
       addNotification('Failed to record refund', 'warning');
@@ -10080,13 +10382,13 @@ const BillingDepositsView = ({ events, loading, onRefresh, addNotification }: an
         headers: banquetHeaders(true),
         body: JSON.stringify({ reason: reason || 'Recorded in error' })
       });
-      const data = await response.json().catch(() => ({}));
+      const data = asObject(await response.json().catch(() => null));
       if (response.ok) {
         addNotification('Payment voided', 'success');
         onRefresh();
         fetchEventDetails(eventId);
       } else {
-        addNotification(data.error || `Void failed (${response.status})`, 'warning');
+        addNotification(toText(data.error) || `Void failed (${response.status})`, 'warning');
       }
     } catch {
       addNotification('Failed to void payment', 'warning');
@@ -10099,13 +10401,13 @@ const BillingDepositsView = ({ events, loading, onRefresh, addNotification }: an
         headers: banquetHeaders()
       });
       if (response.ok) {
-        const data = await response.json().catch(() => ({}));
-        addNotification(data.message || 'Event settled — invoice generated', 'success');
+        const data = asObject(await response.json().catch(() => null));
+        addNotification(toText(data.message) || 'Event settled — invoice generated', 'success');
         onRefresh();
         if (expandedEvent === eventId) fetchEventDetails(eventId);
       } else {
-        const err = await response.json().catch(() => ({}));
-        addNotification(err.error || `Settlement failed (${response.status})`, 'warning');
+        const err = asObject(await response.json().catch(() => null));
+        addNotification(toText(err.error) || `Settlement failed (${response.status})`, 'warning');
       }
     } catch (error) {
       console.error('Failed to settle event:', error);
@@ -10124,8 +10426,8 @@ const BillingDepositsView = ({ events, loading, onRefresh, addNotification }: an
         onRefresh();
         if (expandedEvent === eventId) fetchEventDetails(eventId);
       } else {
-        const err = await response.json().catch(() => ({}));
-        addNotification(err.error || `Post charges failed (${response.status})`, 'warning');
+        const err = asObject(await response.json().catch(() => null));
+        addNotification(toText(err.error) || `Post charges failed (${response.status})`, 'warning');
       }
     } catch (error) {
       console.error('Failed to post charges:', error);
@@ -10144,8 +10446,8 @@ const BillingDepositsView = ({ events, loading, onRefresh, addNotification }: an
         fetchEventDetails(eventId);
         onRefresh();
       } else {
-        const err = await response.json().catch(() => ({}));
-        addNotification(err.error || `Rebuild failed (${response.status})`, 'warning');
+        const err = asObject(await response.json().catch(() => null));
+        addNotification(toText(err.error) || `Rebuild failed (${response.status})`, 'warning');
       }
     } catch (error) {
       console.error('Failed to rebuild charges:', error);
@@ -10172,8 +10474,8 @@ const BillingDepositsView = ({ events, loading, onRefresh, addNotification }: an
         setDepositForm(null);
         fetchEventDetails(depositForm.eventId);
       } else {
-        const err = await res.json().catch(() => ({}));
-        addNotification(err.error || 'Failed to add deposit milestone', 'warning');
+        const err = asObject(await res.json().catch(() => null));
+        addNotification(toText(err.error) || 'Failed to add deposit milestone', 'warning');
       }
     } catch (err) {
       addNotification('Failed to add deposit milestone', 'warning');
@@ -10202,13 +10504,13 @@ const BillingDepositsView = ({ events, loading, onRefresh, addNotification }: an
         method: 'POST',
         headers: banquetHeaders()
       });
-      const data = await res.json().catch(() => ({}));
+      const data = asObject(await res.json().catch(() => null));
       if (res.ok) {
-        addNotification(`Interim invoice ${data.invoiceNumber || ''} issued — ${fmt(data.invoiceTotal)}`, 'success');
+        addNotification(`Interim invoice ${toText(data.invoiceNumber)} issued — ${fmt(data.invoiceTotal)}`, 'success');
         fetchEventDetails(eventId);
         onRefresh();
       } else {
-        addNotification(data.error || `Interim invoice failed (${res.status})`, 'warning');
+        addNotification(toText(data.error) || `Interim invoice failed (${res.status})`, 'warning');
       }
     } catch (e) {
       addNotification('Failed to issue interim invoice', 'warning');
@@ -10234,8 +10536,8 @@ const BillingDepositsView = ({ events, loading, onRefresh, addNotification }: an
         setBudgetForm(null);
         fetchEventDetails(budgetForm.eventId);
       } else {
-        const err = await res.json().catch(() => ({}));
-        addNotification(err.error || 'Failed to add budget line', 'warning');
+        const err = asObject(await res.json().catch(() => null));
+        addNotification(toText(err.error) || 'Failed to add budget line', 'warning');
       }
     } catch (err) {
       addNotification('Failed to add budget line', 'warning');

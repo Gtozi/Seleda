@@ -27,6 +27,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return response.json();
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 // Types
 export interface StaffTask {
   id: string;
@@ -101,7 +114,7 @@ export async function fetchStaffTasks(
   if (isActive !== undefined) params.append('isActive', isActive.toString());
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<StaffTask[]>(`/staff-tasks${queryString}`);
+  return apiArrayRequest<StaffTask>(`/staff-tasks${queryString}`);
 }
 
 export async function fetchStaffTaskById(id: string): Promise<StaffTask> {
@@ -142,7 +155,7 @@ export async function fetchTaskAssignments(
   if (status) params.append('status', status);
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<TaskAssignment[]>(`/task-assignments${queryString}`);
+  return apiArrayRequest<TaskAssignment>(`/task-assignments${queryString}`);
 }
 
 export async function fetchTaskAssignmentById(id: string): Promise<TaskAssignment> {
@@ -201,7 +214,7 @@ export async function assignTasksForDate(
   outletId: string,
   date: string
 ): Promise<TaskAssignment[]> {
-  return apiRequest<TaskAssignment[]>('/task-assignments/assign-for-date', {
+  return apiArrayRequest<TaskAssignment>('/task-assignments/assign-for-date', {
     method: 'POST',
     body: JSON.stringify({ outletId, date }),
   });
@@ -215,7 +228,7 @@ export async function autoAssignTasks(
     considerSkills?: boolean;
   }
 ): Promise<TaskAssignment[]> {
-  return apiRequest<TaskAssignment[]>('/task-assignments/auto-assign', {
+  return apiArrayRequest<TaskAssignment>('/task-assignments/auto-assign', {
     method: 'POST',
     body: JSON.stringify({ outletId, date, options }),
   });

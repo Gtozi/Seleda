@@ -29,6 +29,19 @@ async function apiRequest<T = any>(url: string, options?: RequestInit): Promise<
   return res.json();
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 // ── Command Center ───────────────────────────────────────────────────────
 
 export type CommandCenterSeverity = 'critical' | 'warning' | 'info';
@@ -1670,7 +1683,7 @@ export async function fetchOpsReports(propertyId?: string, category?: string): P
   if (propertyId) params.set('propertyId', propertyId);
   if (category) params.set('category', category);
   const qs = params.toString() ? `?${params}` : '';
-  return apiRequest<OpsReport[]>(`${API_BASE}/reports${qs}`);
+  return apiArrayRequest<OpsReport>(`${API_BASE}/reports${qs}`);
 }
 
 export async function fetchOpsReportStats(propertyId?: string): Promise<OpsReportStats> {

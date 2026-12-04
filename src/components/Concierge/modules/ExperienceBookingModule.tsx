@@ -77,6 +77,78 @@ const STATUS_TONE: Record<string, StatusTone> = {
   Cancelled: 'neutral',
 };
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'services', 'requests', 'guests', 'inHouse', 'arriving', 'departing']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  if (v == null || v === '') return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v) || null);
+
+const normalizeService = (raw: any, i: number): GuestService => {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `service-${i}`,
+    name: toText(o.name),
+    description: toText(o.description),
+    category: toText(o.category),
+    price: num(o.price),
+    available: o.available === undefined ? true : !!o.available,
+  };
+};
+
+const normalizeRequest = (raw: any, i: number): ExperienceRequest => {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `request-${i}`,
+    request_number: toText(o.request_number),
+    guest_name: toText(o.guest_name),
+    room_number: nullableText(o.room_number),
+    description: toText(o.description),
+    priority: toText(o.priority) || 'Normal',
+    status: toText(o.status) || 'Open',
+    submitted_at: toText(o.submitted_at),
+    guest_id: nullableText(o.guest_id),
+  };
+};
+
+const normalizeOverviewGuest = (raw: any): OverviewGuest => {
+  const o = asObject(raw);
+  return {
+    reservationId: toText(o.reservationId || o.reservation_id || o.id),
+    name: toText(o.name || o.guest_name),
+    roomNumber: toText(o.roomNumber || o.room_number),
+    isVIP: !!o.isVIP || !!o.is_vip || undefined,
+  };
+};
+
+const normalizeOverviewGuests = (raw: any): OverviewGuest[] => {
+  const o = asObject(raw);
+  const seen = new Set<string>();
+  return [...asArray(o.inHouse), ...asArray(o.arriving), ...asArray(o.departing)]
+    .map(normalizeOverviewGuest)
+    .filter((g) => {
+      if (!g.reservationId || seen.has(g.reservationId)) return false;
+      seen.add(g.reservationId);
+      return true;
+    });
+};
+
 // Catalog icons share the operations accent — one primary accent per brandTheme
 const ACCENT_CHIP = 'bg-[var(--color-accent-operations)]/10 text-[var(--color-accent-operations)]';
 const DIMMED_CHIP = 'bg-slate-100 text-slate-400 dark:bg-slate-700 dark:text-slate-500';
@@ -132,7 +204,8 @@ const ExperienceBookingModule: React.FC<ExperienceBookingModuleProps> = ({ onVie
       throw new Error(`Unexpected response (${response.status})`);
     }
     const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+    const errBody = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+    if (!response.ok) throw new Error(errBody.error || `Request failed (${response.status})`);
     return payload;
   };
 
@@ -145,19 +218,9 @@ const ExperienceBookingModule: React.FC<ExperienceBookingModuleProps> = ({ onVie
         conciergeFetch('/api/concierge/requests?request_type=Experience Booking&department=Concierge'),
         conciergeFetch('/api/concierge/service-center/overview'),
       ]);
-      setServices(await parseJson(servicesRes));
-      setRequests(await parseJson(requestsRes));
-      const overview = await parseJson(overviewRes);
-      const seen = new Set<string>();
-      setGuests(
-        [...(overview.inHouse || []), ...(overview.arriving || []), ...(overview.departing || [])]
-          .map((g: any) => ({ reservationId: g.reservationId, name: g.name, roomNumber: g.roomNumber, isVIP: g.isVIP }))
-          .filter((g: OverviewGuest) => {
-            if (!g.reservationId || seen.has(g.reservationId)) return false;
-            seen.add(g.reservationId);
-            return true;
-          })
-      );
+      setServices(asArray(await parseJson(servicesRes)).filter((s) => s && typeof s === 'object').map(normalizeService));
+      setRequests(asArray(await parseJson(requestsRes)).filter((r) => r && typeof r === 'object').map(normalizeRequest));
+      setGuests(normalizeOverviewGuests(await parseJson(overviewRes)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load experiences');
     } finally {

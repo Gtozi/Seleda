@@ -70,6 +70,63 @@ const STATUS_TONE: Record<string, StatusTone> = {
 
 const MESSAGE_TYPES = ['Request', 'Booking', 'Inquiry', 'Complaint', 'Other'];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'communications', 'messages', 'guests', 'inHouse', 'arriving', 'departing']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v) || null);
+
+const normalizeCommunication = (raw: any, i: number): Communication => {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `comm-${i}`,
+    guest_id: nullableText(o.guest_id),
+    guest_name: nullableText(o.guest_name),
+    reservation_id: nullableText(o.reservation_id),
+    room_number: nullableText(o.room_number),
+    message: toText(o.message),
+    message_type: toText(o.message_type) || 'Other',
+    status: toText(o.status) || 'Pending',
+    reply: nullableText(o.reply),
+    created_at: toText(o.created_at),
+    replied_at: nullableText(o.replied_at),
+    replied_by: nullableText(o.replied_by),
+  };
+};
+
+const normalizeOverviewGuest = (raw: any): OverviewGuest => {
+  const o = asObject(raw);
+  return {
+    reservationId: toText(o.reservationId || o.reservation_id || o.id),
+    name: toText(o.name || o.guest_name),
+    roomNumber: toText(o.roomNumber || o.room_number),
+    guestId: toText(o.guestId ?? o.guest_id ?? o.id) || undefined,
+  };
+};
+
+const normalizeOverviewGuests = (raw: any): OverviewGuest[] => {
+  const o = asObject(raw);
+  const seen = new Set<string>();
+  return [...asArray(o.inHouse), ...asArray(o.arriving), ...asArray(o.departing)]
+    .map(normalizeOverviewGuest)
+    .filter((g) => {
+      if (!g.reservationId || seen.has(g.reservationId)) return false;
+      seen.add(g.reservationId);
+      return true;
+    });
+};
+
 function timeAgo(iso?: string | null): string {
   if (!iso) return '—';
   const mins = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
@@ -101,7 +158,8 @@ const GuestCommunicationModule: React.FC<GuestCommunicationModuleProps> = ({ onV
       throw new Error(`Unexpected response (${response.status})`);
     }
     const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+    const errBody = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+    if (!response.ok) throw new Error(errBody.error || `Request failed (${response.status})`);
     return payload;
   };
 
@@ -115,18 +173,8 @@ const GuestCommunicationModule: React.FC<GuestCommunicationModuleProps> = ({ onV
         conciergeFetch(`/api/concierge/communications?${params}`),
         conciergeFetch('/api/concierge/service-center/overview'),
       ]);
-      setCommunications(await parseJson(commsRes));
-      const overview = await parseJson(overviewRes);
-      const seen = new Set<string>();
-      setGuests(
-        [...(overview.inHouse || []), ...(overview.arriving || []), ...(overview.departing || [])]
-          .map((g: any) => ({ reservationId: g.reservationId, name: g.name, roomNumber: g.roomNumber, guestId: g.id }))
-          .filter((g: OverviewGuest) => {
-            if (!g.reservationId || seen.has(g.reservationId)) return false;
-            seen.add(g.reservationId);
-            return true;
-          })
-      );
+      setCommunications(asArray(await parseJson(commsRes)).filter((c) => c && typeof c === 'object').map(normalizeCommunication));
+      setGuests(normalizeOverviewGuests(await parseJson(overviewRes)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load communications');
     } finally {

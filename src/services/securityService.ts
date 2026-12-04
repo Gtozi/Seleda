@@ -23,6 +23,19 @@ async function apiRequest<T = any>(url: string, options?: RequestInit): Promise<
   return res.json();
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 // ── Types ────────────────────────────────────────────────────────────────
 
 export type SecPriority = 'Critical' | 'High' | 'Medium' | 'Low';
@@ -393,7 +406,7 @@ export function fetchSecIncidents(propertyId?: string | null, filters?: { status
   if (filters?.status) params.set('status', filters.status);
   if (filters?.priority) params.set('priority', filters.priority);
   const qs = params.toString();
-  return apiRequest<SecIncident[]>(`${API_BASE}/soc/incidents${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecIncident>(`${API_BASE}/soc/incidents${qs ? `?${qs}` : ''}`);
 }
 
 export function createSecIncident(body: {
@@ -426,7 +439,7 @@ export function deleteSecIncident(id: string) {
 
 export function fetchSecPatrols(propertyId?: string | null) {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  return apiRequest<SecPatrol[]>(`${API_BASE}/soc/patrols${qs}`);
+  return apiArrayRequest<SecPatrol>(`${API_BASE}/soc/patrols${qs}`);
 }
 
 export function fetchSecPatrol(id: string) {
@@ -469,7 +482,7 @@ export function deleteSecPatrol(id: string) {
 
 export function fetchSecCameras(propertyId?: string | null) {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  return apiRequest<SecCamera[]>(`${API_BASE}/soc/cctv${qs}`);
+  return apiArrayRequest<SecCamera>(`${API_BASE}/soc/cctv${qs}`);
 }
 
 export function fetchSecCamera(id: string) {
@@ -511,7 +524,7 @@ export function deleteSecCamera(id: string) {
 
 export function fetchSecAlarms(propertyId?: string | null) {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  return apiRequest<SecAlarm[]>(`${API_BASE}/soc/alarms${qs}`);
+  return apiArrayRequest<SecAlarm>(`${API_BASE}/soc/alarms${qs}`);
 }
 
 export function createSecAlarm(body: { propertyId?: string | null; alarmType: string; location: string; status?: SecAlarmStatus }) {
@@ -532,7 +545,7 @@ export function deleteSecAlarm(id: string) {
 
 export function fetchSecAccessEvents(propertyId?: string | null) {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  return apiRequest<SecAccessEvent[]>(`${API_BASE}/soc/access-events${qs}`);
+  return apiArrayRequest<SecAccessEvent>(`${API_BASE}/soc/access-events${qs}`);
 }
 
 export function createSecAccessEvent(body: { propertyId?: string | null; eventType: string; location: string; userName?: string | null; status?: SecAccessStatus }) {
@@ -553,7 +566,7 @@ export function deleteSecAccessEvent(id: string) {
 
 export function fetchSecEmergencies(propertyId?: string | null) {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  return apiRequest<SecEmergency[]>(`${API_BASE}/soc/emergency${qs}`);
+  return apiArrayRequest<SecEmergency>(`${API_BASE}/soc/emergency${qs}`);
 }
 
 export function fetchSecEmergency(id: string) {
@@ -601,7 +614,7 @@ export function fetchSecStaff(propertyId?: string | null, filters?: { role?: str
   if (filters?.shift) params.set('shift', filters.shift);
   if (filters?.status) params.set('status', filters.status);
   const qs = params.toString();
-  return apiRequest<SecStaff[]>(`${API_BASE}/staff${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecStaff>(`${API_BASE}/staff${qs ? `?${qs}` : ''}`);
 }
 
 export function createSecStaff(body: {
@@ -641,7 +654,7 @@ export function fetchSecInvestigations(propertyId?: string | null, filters?: { s
   if (filters?.status) params.set('status', filters.status);
   if (filters?.priority) params.set('priority', filters.priority);
   const qs = params.toString();
-  return apiRequest<SecInvestigation[]>(`${API_BASE}/investigations${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecInvestigation>(`${API_BASE}/investigations${qs ? `?${qs}` : ''}`);
 }
 
 export function fetchSecInvestigation(id: string) {
@@ -701,7 +714,7 @@ export function fetchSecVisitors(propertyId?: string | null, filters?: { status?
   if (filters?.status) params.set('status', filters.status);
   if (filters?.type) params.set('type', filters.type);
   const qs = params.toString();
-  return apiRequest<SecVisitor[]>(`${API_BASE}/visitors${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecVisitor>(`${API_BASE}/visitors${qs ? `?${qs}` : ''}`);
 }
 
 export function createSecVisitor(body: {
@@ -741,7 +754,7 @@ export function fetchSecAccessGrants(propertyId?: string | null, filters?: { sta
   if (filters?.status) params.set('status', filters.status);
   if (filters?.type) params.set('type', filters.type);
   const qs = params.toString();
-  return apiRequest<SecAccessGrant[]>(`${API_BASE}/access-grants${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecAccessGrant>(`${API_BASE}/access-grants${qs ? `?${qs}` : ''}`);
 }
 
 export function createSecAccessGrant(body: {
@@ -782,7 +795,7 @@ export function fetchSecKeys(propertyId?: string | null, filters?: { status?: st
   if (filters?.status) params.set('status', filters.status);
   if (filters?.type) params.set('type', filters.type);
   const qs = params.toString();
-  return apiRequest<SecKey[]>(`${API_BASE}/keys${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecKey>(`${API_BASE}/keys${qs ? `?${qs}` : ''}`);
 }
 
 export function fetchSecKey(id: string) {
@@ -884,7 +897,7 @@ export function fetchSecLostFound(propertyId?: string | null, filters?: { status
   if (filters?.status) params.set('status', filters.status);
   if (filters?.category) params.set('category', filters.category);
   const qs = params.toString();
-  return apiRequest<SecLostFoundCase[]>(`${API_BASE}/lostfound${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecLostFoundCase>(`${API_BASE}/lostfound${qs ? `?${qs}` : ''}`);
 }
 
 export function fetchSecLostFoundCase(id: string) {
@@ -993,7 +1006,7 @@ export function fetchSecFireEquipment(propertyId?: string | null, filters?: { st
   if (filters?.status) params.set('status', filters.status);
   if (filters?.type) params.set('type', filters.type);
   const qs = params.toString();
-  return apiRequest<SecFireEquipment[]>(`${API_BASE}/fire-equipment${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecFireEquipment>(`${API_BASE}/fire-equipment${qs ? `?${qs}` : ''}`);
 }
 
 export function createSecFireEquipment(body: {
@@ -1034,7 +1047,7 @@ export function fetchSecFireActivities(propertyId?: string | null, filters?: { s
   if (filters?.type) params.set('type', filters.type);
   if (filters?.equipmentId) params.set('equipmentId', filters.equipmentId);
   const qs = params.toString();
-  return apiRequest<SecFireActivity[]>(`${API_BASE}/fire-activities${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecFireActivity>(`${API_BASE}/fire-activities${qs ? `?${qs}` : ''}`);
 }
 
 export function createSecFireActivity(body: {
@@ -1123,7 +1136,7 @@ export function fetchSecRisks(propertyId?: string | null, filters?: { status?: s
   if (filters?.level) params.set('level', filters.level);
   if (filters?.category) params.set('category', filters.category);
   const qs = params.toString();
-  return apiRequest<SecRisk[]>(`${API_BASE}/risks${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecRisk>(`${API_BASE}/risks${qs ? `?${qs}` : ''}`);
 }
 
 export function fetchSecRisk(id: string) {
@@ -1233,7 +1246,7 @@ export function fetchSecBcpPlans(propertyId?: string | null, filters?: { status?
   if (filters?.status) params.set('status', filters.status);
   if (filters?.type) params.set('type', filters.type);
   const qs = params.toString();
-  return apiRequest<SecBcpPlan[]>(`${API_BASE}/bcp/plans${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecBcpPlan>(`${API_BASE}/bcp/plans${qs ? `?${qs}` : ''}`);
 }
 
 export function fetchSecBcpPlan(id: string) {
@@ -1279,7 +1292,7 @@ export function fetchSecBcpExercises(propertyId?: string | null, filters?: { sta
   if (filters?.status) params.set('status', filters.status);
   if (filters?.planId) params.set('planId', filters.planId);
   const qs = params.toString();
-  return apiRequest<SecBcpExercise[]>(`${API_BASE}/bcp/exercises${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecBcpExercise>(`${API_BASE}/bcp/exercises${qs ? `?${qs}` : ''}`);
 }
 
 export function createSecBcpExercise(planId: string, body: {
@@ -1359,7 +1372,7 @@ export function fetchSecCrises(propertyId?: string | null, filters?: { status?: 
   if (filters?.status) params.set('status', filters.status);
   if (filters?.severity) params.set('severity', filters.severity);
   const qs = params.toString();
-  return apiRequest<SecCrisis[]>(`${API_BASE}/crises${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecCrisis>(`${API_BASE}/crises${qs ? `?${qs}` : ''}`);
 }
 
 export function fetchSecCrisis(id: string) {
@@ -1458,7 +1471,7 @@ export function fetchSecSafetyInspections(propertyId?: string | null, filters?: 
   if (filters?.status) params.set('status', filters.status);
   if (filters?.type) params.set('type', filters.type);
   const qs = params.toString();
-  return apiRequest<SecSafetyInspection[]>(`${API_BASE}/safety-inspections${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecSafetyInspection>(`${API_BASE}/safety-inspections${qs ? `?${qs}` : ''}`);
 }
 
 export function createSecSafetyInspection(body: {
@@ -1493,7 +1506,7 @@ export function fetchSecSafetyHazards(propertyId?: string | null, filters?: { st
   if (filters?.severity) params.set('severity', filters.severity);
   if (filters?.type) params.set('type', filters.type);
   const qs = params.toString();
-  return apiRequest<SecSafetyHazard[]>(`${API_BASE}/safety-hazards${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecSafetyHazard>(`${API_BASE}/safety-hazards${qs ? `?${qs}` : ''}`);
 }
 
 export function createSecSafetyHazard(body: {
@@ -1577,7 +1590,7 @@ export function fetchSecComplianceItems(propertyId?: string | null, filters?: { 
   if (filters?.status) params.set('status', filters.status);
   if (filters?.category) params.set('category', filters.category);
   const qs = params.toString();
-  return apiRequest<SecComplianceItem[]>(`${API_BASE}/compliance-items${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecComplianceItem>(`${API_BASE}/compliance-items${qs ? `?${qs}` : ''}`);
 }
 
 export function createSecComplianceItem(body: {
@@ -1615,7 +1628,7 @@ export function fetchSecComplianceAudits(propertyId?: string | null, filters?: {
   if (filters?.status) params.set('status', filters.status);
   if (filters?.type) params.set('type', filters.type);
   const qs = params.toString();
-  return apiRequest<SecComplianceAudit[]>(`${API_BASE}/compliance-audits${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecComplianceAudit>(`${API_BASE}/compliance-audits${qs ? `?${qs}` : ''}`);
 }
 
 export function createSecComplianceAudit(body: {
@@ -1696,7 +1709,7 @@ export function fetchSecAssets(propertyId?: string | null, filters?: { status?: 
   if (filters?.type) params.set('type', filters.type);
   if (filters?.level) params.set('level', filters.level);
   const qs = params.toString();
-  return apiRequest<SecAsset[]>(`${API_BASE}/assets${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecAsset>(`${API_BASE}/assets${qs ? `?${qs}` : ''}`);
 }
 
 export function fetchSecAsset(id: string) {
@@ -1804,7 +1817,7 @@ export function fetchSecFraudCases(propertyId?: string | null, filters?: { statu
   if (filters?.type) params.set('type', filters.type);
   if (filters?.severity) params.set('severity', filters.severity);
   const qs = params.toString();
-  return apiRequest<SecFraudCase[]>(`${API_BASE}/fraud-cases${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecFraudCase>(`${API_BASE}/fraud-cases${qs ? `?${qs}` : ''}`);
 }
 
 export function createSecFraudCase(body: {
@@ -1842,7 +1855,7 @@ export function fetchSecFraudAlerts(propertyId?: string | null, filters?: { stat
   if (filters?.type) params.set('type', filters.type);
   if (filters?.severity) params.set('severity', filters.severity);
   const qs = params.toString();
-  return apiRequest<SecFraudAlert[]>(`${API_BASE}/fraud-alerts${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecFraudAlert>(`${API_BASE}/fraud-alerts${qs ? `?${qs}` : ''}`);
 }
 
 export function createSecFraudAlert(body: {
@@ -1936,7 +1949,7 @@ export function fetchSecEvidenceItems(propertyId?: string | null, filters?: { st
   if (filters?.status) params.set('status', filters.status);
   if (filters?.type) params.set('type', filters.type);
   const qs = params.toString();
-  return apiRequest<SecEvidenceItem[]>(`${API_BASE}/evidence${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecEvidenceItem>(`${API_BASE}/evidence${qs ? `?${qs}` : ''}`);
 }
 
 export function fetchSecEvidenceItem(id: string) {
@@ -2029,7 +2042,7 @@ export function fetchSecMessages(propertyId?: string | null, filters?: { status?
   if (filters?.type) params.set('type', filters.type);
   if (filters?.priority) params.set('priority', filters.priority);
   const qs = params.toString();
-  return apiRequest<SecMessage[]>(`${API_BASE}/messages${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecMessage>(`${API_BASE}/messages${qs ? `?${qs}` : ''}`);
 }
 
 export function fetchSecMessage(id: string) {
@@ -2161,7 +2174,7 @@ export interface SecPerformance {
 
 export function fetchSecShiftDefs(propertyId?: string | null) {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  return apiRequest<SecShiftDef[]>(`${API_BASE}/staff/shifts${qs}`);
+  return apiArrayRequest<SecShiftDef>(`${API_BASE}/staff/shifts${qs}`);
 }
 
 export function createSecShiftDef(body: {
@@ -2183,7 +2196,7 @@ export function deleteSecShiftDef(id: string) {
 
 export function fetchSecCoverage(propertyId?: string | null) {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  return apiRequest<SecStaffingReq[]>(`${API_BASE}/staff/coverage${qs}`);
+  return apiArrayRequest<SecStaffingReq>(`${API_BASE}/staff/coverage${qs}`);
 }
 
 export function createSecCoverage(body: {
@@ -2209,7 +2222,7 @@ export function fetchSecTraining(propertyId?: string | null, filters?: { staffId
   if (filters?.staffId) params.set('staffId', filters.staffId);
   if (filters?.status) params.set('status', filters.status);
   const qs = params.toString();
-  return apiRequest<SecTraining[]>(`${API_BASE}/staff/training${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecTraining>(`${API_BASE}/staff/training${qs ? `?${qs}` : ''}`);
 }
 
 export function createSecTraining(body: {
@@ -2236,7 +2249,7 @@ export function fetchSecAttendance(propertyId?: string | null, filters?: { date?
   if (filters?.date) params.set('date', filters.date);
   if (filters?.staffId) params.set('staffId', filters.staffId);
   const qs = params.toString();
-  return apiRequest<SecAttendance[]>(`${API_BASE}/staff/attendance${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecAttendance>(`${API_BASE}/staff/attendance${qs ? `?${qs}` : ''}`);
 }
 
 export function fetchSecAttendanceSummary(propertyId?: string | null) {
@@ -2268,7 +2281,7 @@ export function fetchSecPerformance(propertyId?: string | null, staffId?: string
   if (propertyId) params.set('propertyId', propertyId);
   if (staffId) params.set('staffId', staffId);
   const qs = params.toString();
-  return apiRequest<SecPerformance[]>(`${API_BASE}/staff/performance${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecPerformance>(`${API_BASE}/staff/performance${qs ? `?${qs}` : ''}`);
 }
 
 export function createSecPerformance(body: {
@@ -2325,7 +2338,7 @@ export function fetchSecReports(propertyId?: string | null, category?: string) {
   if (propertyId) params.set('propertyId', propertyId);
   if (category) params.set('category', category);
   const qs = params.toString();
-  return apiRequest<SecReport[]>(`${API_BASE}/reports${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SecReport>(`${API_BASE}/reports${qs ? `?${qs}` : ''}`);
 }
 
 export function fetchSecReportStats(propertyId?: string | null) {

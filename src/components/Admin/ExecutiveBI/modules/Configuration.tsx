@@ -32,6 +32,21 @@ import {
   ConfigurationResponse,
 } from '../../../../services/executiveService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'metrics', 'kpiMetrics', 'alertRules']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
 type CfgCategory = 'dashboard' | 'kpi' | 'analytics';
 
 const CFG_CATEGORIES: { id: CfgCategory | 'all'; label: string; icon: any }[] = [
@@ -56,7 +71,16 @@ const Configuration = () => {
     setLoading(true);
     setError(null);
     try {
-      setData(await fetchConfiguration(currentPropertyId));
+      const res = await fetchConfiguration(currentPropertyId);
+      setData({
+        items: asArray(res?.items ?? res),
+        kpiMetrics: asArray(res?.kpiMetrics),
+        alertRules: asArray(res?.alertRules),
+        properties: asArray(res?.properties),
+        summary: asObject(res?.summary) || {
+          total: 0, active: 0, inactive: 0, byCategory: []
+        },
+      });
     } catch (e: any) {
       setError(e?.message || 'Failed to load configuration');
     } finally {
@@ -115,23 +139,23 @@ const Configuration = () => {
   };
 
   const filteredItems = useMemo(() => {
-    if (!data) return [];
-    let items = data.items;
+    const itemsArr = asArray(data?.items ?? []);
+    let items = itemsArr;
     if (selectedCategory !== 'all') items = items.filter(i => i.category === selectedCategory);
     if (statusFilter !== 'all') items = items.filter(i => i.status === statusFilter);
     if (search.trim()) {
       const q = search.toLowerCase();
       items = items.filter(i =>
-        i.name.toLowerCase().includes(q) ||
-        i.description.toLowerCase().includes(q) ||
-        i.source.toLowerCase().includes(q));
+        (i.name || '').toLowerCase().includes(q) ||
+        (i.description || '').toLowerCase().includes(q) ||
+        (i.source || '').toLowerCase().includes(q));
     }
     return items;
   }, [data, selectedCategory, statusFilter, search]);
 
   const categoryCounts = useMemo(() => {
     const m = new Map<string, number>();
-    (data?.items || []).forEach(i => m.set(i.category, (m.get(i.category) || 0) + 1));
+    asArray(data?.items ?? []).forEach(i => m.set(i.category, (m.get(i.category) || 0) + 1));
     return m;
   }, [data]);
 
@@ -171,7 +195,10 @@ const Configuration = () => {
 
   if (!data) return null;
 
-  const { summary } = data;
+  const summary = asObject(data?.summary) || {
+    total: 0, active: 0, inactive: 0, byCategory: []
+  };
+  const propertiesArr = asArray(data?.properties ?? []);
 
   return (
     <div className="space-y-6">
@@ -206,7 +233,7 @@ const Configuration = () => {
           { label: 'Total Settings', value: summary.total, color: 'text-indigo-600' },
           { label: 'Active', value: summary.active, color: 'text-emerald-600' },
           { label: 'Inactive', value: summary.inactive, color: 'text-gray-500' },
-          { label: 'KPI Metrics', value: data.kpiMetrics.length, color: 'text-blue-600' },
+          { label: 'KPI Metrics', value: asArray(data?.kpiMetrics ?? []).length, color: 'text-blue-600' },
         ].map(t => (
           <div key={t.label} className="bg-white dark:bg-gray-800 rounded-lg p-4 border border-gray-200 dark:border-gray-700">
             <p className={`text-2xl font-bold ${t.color}`}>{t.value}</p>
@@ -310,9 +337,9 @@ const Configuration = () => {
         </div>
       )}
 
-      {data.properties.length > 0 && (
+      {propertiesArr.length > 0 && (
         <p className="text-xs text-gray-500 dark:text-gray-400">
-          Scope: {data.properties.map(p => p.name).join(', ')}
+          Scope: {propertiesArr.map(p => p.name).join(', ')}
         </p>
       )}
 

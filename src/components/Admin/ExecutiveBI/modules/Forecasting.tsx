@@ -36,6 +36,18 @@ import {
   FcCategory,
 } from '../../../../services/executiveService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'metrics', 'accuracyBySource', 'upcomingEvents', 'cashForecast', 'deptLabor', 'procForecast', 'liquidityWeeks']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+
 const FC_CATEGORIES: { id: FcCategory | 'all'; label: string; icon: any }[] = [
   { id: 'all', label: 'All Forecasts', icon: BarChart3 },
   { id: 'revenue', label: 'Revenue', icon: DollarSign },
@@ -83,14 +95,14 @@ const Forecasting = () => {
     try {
       const res = await fetchForecasting(currentPropertyId, days);
       setData({
-        metrics: res.metrics,
-        accuracyBySource: res.accuracyBySource,
-        upcomingEvents: res.upcomingEvents,
-        heatMapByType: res.heatMapByType,
-        cashForecast: res.cashForecast,
-        deptLabor: res.deptLabor,
-        procForecast: res.procForecast,
-        liquidityWeeks: res.liquidityWeeks,
+        metrics: asArray(res?.metrics ?? res),
+        accuracyBySource: asArray(res?.accuracyBySource),
+        upcomingEvents: asArray(res?.upcomingEvents),
+        heatMapByType: asObject(res?.heatMapByType),
+        cashForecast: asArray(res?.cashForecast),
+        deptLabor: asArray(res?.deptLabor),
+        procForecast: asArray(res?.procForecast),
+        liquidityWeeks: asArray(res?.liquidityWeeks),
       });
       setGeneratedAt(res.generatedAt);
     } catch (e: any) {
@@ -106,30 +118,41 @@ const Forecasting = () => {
   }, [currentPropertyId, days]);
 
   const formatValue = (value: number | null, unit: string): string => {
-    if (value === null) return '—';
+    if (value === null || value === undefined) return '—';
+    const n = typeof value === 'number' && isFinite(value) ? value : 0;
     switch (unit) {
-      case 'currency': return formatAmount(value);
-      case '%': return `${value.toFixed(1)}%`;
-      case 'hrs': return `${value.toLocaleString()} hrs`;
-      case 'room-nights': return `${Math.round(value).toLocaleString()} rn`;
-      case 'staff-days': return `${Math.round(value).toLocaleString()} sd`;
-      case 'count': return Math.round(value).toLocaleString();
-      case 'units': return `${value.toLocaleString()} units`;
-      default: return `${value.toLocaleString()} ${unit}`.trim();
+      case 'currency': return formatAmount(n);
+      case '%': return `${n.toFixed(1)}%`;
+      case 'hrs': return `${n.toLocaleString()} hrs`;
+      case 'room-nights': return `${Math.round(n).toLocaleString()} rn`;
+      case 'staff-days': return `${Math.round(n).toLocaleString()} sd`;
+      case 'count': return Math.round(n).toLocaleString();
+      case 'units': return `${n.toLocaleString()} units`;
+      default: return `${n.toLocaleString()} ${unit || ''}`.trim();
     }
   };
 
+  const metricsArr = Array.isArray(data?.metrics) ? data.metrics : [];
+  const accuracyBySourceArr = Array.isArray(data?.accuracyBySource) ? data.accuracyBySource : [];
+  const upcomingEventsArr = Array.isArray(data?.upcomingEvents) ? data.upcomingEvents : [];
+  const cashForecastArr = Array.isArray(data?.cashForecast) ? data.cashForecast : [];
+  const deptLaborArr = Array.isArray(data?.deptLabor) ? data.deptLabor : [];
+  const procForecastArr = Array.isArray(data?.procForecast) ? data.procForecast : [];
+  const liquidityWeeksArr = Array.isArray(data?.liquidityWeeks) ? data.liquidityWeeks : [];
+  const heatMapByType = asObject(data?.heatMapByType);
+
   const getAccuracyColor = (accuracy: number | null) => {
-    if (accuracy === null) return 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400';
-    if (accuracy >= 95) return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400';
-    if (accuracy >= 90) return 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400';
-    if (accuracy >= 85) return 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400';
+    if (accuracy === null || accuracy === undefined) return 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-400';
+    const a = Number(accuracy) || 0;
+    if (a >= 95) return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400';
+    if (a >= 90) return 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400';
+    if (a >= 85) return 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400';
     return 'bg-rose-100 text-rose-800 dark:bg-rose-900/30 dark:text-rose-400';
   };
 
   const exportCsv = () => {
     const header = 'Metric,Category,Forecast,Actual,Accuracy %,Confidence %,Unit';
-    const rows = data.metrics.map(m =>
+    const rows = metricsArr.map(m =>
       [m.name, m.category, m.forecast, m.actual ?? '', m.accuracy ?? '', m.confidence ?? '', m.unit]
         .map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
     const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv' });
@@ -142,16 +165,16 @@ const Forecasting = () => {
   };
 
   const filteredMetrics = selectedCategory === 'all'
-    ? data.metrics
-    : data.metrics.filter(m => m.category === selectedCategory);
+    ? metricsArr
+    : metricsArr.filter(m => m.category === selectedCategory);
 
   const categoriesWithData = useMemo(
-    () => new Set(data.metrics.filter(m => m.forecast !== 0 || m.actual !== null).map(m => m.category)),
-    [data.metrics],
+    () => new Set(metricsArr.filter(m => (Number(m.forecast) || 0) !== 0 || m.actual != null).map(m => m.category || '')),
+    [metricsArr],
   );
 
   const accSummary = useMemo(() => {
-    const accs = data.metrics.map(m => m.accuracy).filter((a): a is number => a !== null);
+    const accs = metricsArr.map(m => m.accuracy).filter((a): a is number => a !== null && a !== undefined);
     return {
       excellent: accs.filter(a => a >= 95).length,
       good: accs.filter(a => a >= 90 && a < 95).length,
@@ -159,11 +182,11 @@ const Forecasting = () => {
       poor: accs.filter(a => a < 85).length,
       total: accs.length,
     };
-  }, [data.metrics]);
+  }, [metricsArr]);
 
-  const heatTypes = Object.keys(data.heatMapByType);
+  const heatTypes = Object.keys(heatMapByType);
   const maxIntensity = Math.max(
-    ...heatTypes.flatMap(t => Object.values(data.heatMapByType[t])),
+    ...heatTypes.flatMap(t => Object.values(asObject(heatMapByType[t]))),
     1,
   );
 
@@ -204,7 +227,7 @@ const Forecasting = () => {
           </button>
           <button
             onClick={exportCsv}
-            disabled={data.metrics.length === 0}
+            disabled={metricsArr.length === 0}
             className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50"
           >
             <Download className="w-4 h-4" />
@@ -214,7 +237,7 @@ const Forecasting = () => {
       </div>
 
       {/* Loading / Error */}
-      {loading && data.metrics.length === 0 && (
+      {loading && metricsArr.length === 0 && (
         <div className="flex items-center justify-center py-20">
           <RefreshCw className="w-6 h-6 animate-spin text-indigo-500" />
           <span className="ml-3 text-gray-500 dark:text-gray-400">Loading forecasts…</span>
@@ -231,7 +254,7 @@ const Forecasting = () => {
         </div>
       )}
 
-      {data.metrics.length > 0 && (
+      {metricsArr.length > 0 && (
         <>
           {/* Forecast Types */}
           <div className="grid grid-cols-3 md:grid-cols-5 lg:grid-cols-9 gap-3">
@@ -267,10 +290,10 @@ const Forecasting = () => {
                     <h3 className="font-semibold text-gray-900 dark:text-white">{metric.name}</h3>
                     <p className="text-sm text-gray-500 dark:text-gray-400 mt-1 capitalize">{metric.category}</p>
                   </div>
-                  {metric.accuracy !== null && (
+                  {metric.accuracy !== null && metric.accuracy !== undefined && (
                     <div className={`flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium ${getAccuracyColor(metric.accuracy)}`}>
                       <TrendingUp className="w-4 h-4" />
-                      <span>{metric.accuracy}%</span>
+                      <span>{Number(metric.accuracy) || 0}%</span>
                     </div>
                   )}
                 </div>
@@ -291,22 +314,22 @@ const Forecasting = () => {
                     </div>
                   </div>
 
-                  {metric.accuracy !== null && (
+                  {metric.accuracy !== null && metric.accuracy !== undefined && (
                     <>
                       <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
                         <div
                           className="bg-indigo-500 h-2 rounded-full"
-                          style={{ width: `${Math.min(metric.accuracy, 100)}%` }}
+                          style={{ width: `${Math.min(Number(metric.accuracy) || 0, 100)}%` }}
                         />
                       </div>
                       <p className="text-xs text-gray-500 dark:text-gray-400">
-                        Forecast accuracy{metric.confidence !== null ? ` · ${metric.confidence}% confidence` : ''}
+                        Forecast accuracy{metric.confidence !== null && metric.confidence !== undefined ? ` · ${Number(metric.confidence) || 0}% confidence` : ''}
                       </p>
                     </>
                   )}
-                  {metric.accuracy === null && metric.confidence !== null && (
+                  {(metric.accuracy === null || metric.accuracy === undefined) && metric.confidence !== null && metric.confidence !== undefined && (
                     <p className="text-xs text-gray-500 dark:text-gray-400">
-                      {metric.confidence}% model confidence
+                      {Number(metric.confidence) || 0}% model confidence
                     </p>
                   )}
                 </div>
@@ -342,11 +365,11 @@ const Forecasting = () => {
                 </div>
               ))}
             </div>
-            {data.accuracyBySource.length > 0 && (
+            {accuracyBySourceArr.length > 0 && (
               <div className="flex flex-wrap gap-2 mt-4">
-                {data.accuracyBySource.map(a => (
-                  <span key={a.source} className={`px-3 py-1 rounded-full text-xs font-medium ${getAccuracyColor(a.accuracy)}`}>
-                    {a.source}: {a.accuracy}%
+                {accuracyBySourceArr.map((a, ai) => (
+                  <span key={a.source || ai} className={`px-3 py-1 rounded-full text-xs font-medium ${getAccuracyColor(a.accuracy)}`}>
+                    {a.source}: {Number(a.accuracy) || 0}%
                   </span>
                 ))}
               </div>
@@ -359,24 +382,24 @@ const Forecasting = () => {
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Upcoming Demand Events
               </h3>
-              {data.upcomingEvents.length === 0 ? (
+              {upcomingEventsArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No active demand events scheduled.
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {data.upcomingEvents.map(e => (
-                    <div key={e.name} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                  {upcomingEventsArr.map((e, ei) => (
+                    <div key={e.name || ei} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
                       <div className="flex-1 min-w-0">
                         <p className="font-medium text-gray-900 dark:text-white truncate">{e.name}</p>
                         <p className="text-xs text-gray-500 dark:text-gray-400">
                           {e.type} · {new Date(e.start).toLocaleDateString()} → {new Date(e.end).toLocaleDateString()}
-                          {e.attendees > 0 ? ` · ${e.attendees.toLocaleString()} attendees` : ''}
+                          {(Number(e.attendees) || 0) > 0 ? ` · ${(Number(e.attendees) || 0).toLocaleString()} attendees` : ''}
                         </p>
                       </div>
                       <div className="text-right ml-3">
-                        <p className="text-sm font-bold text-indigo-600 dark:text-indigo-400">+{e.roomNights} rn</p>
-                        <p className="text-xs text-gray-500 dark:text-gray-400">impact {e.impact}</p>
+                        <p className="text-sm font-bold text-indigo-600 dark:text-indigo-400">+{Number(e.roomNights) || 0} rn</p>
+                        <p className="text-xs text-gray-500 dark:text-gray-400">impact {Number(e.impact) || 0}</p>
                       </div>
                     </div>
                   ))}
@@ -389,15 +412,15 @@ const Forecasting = () => {
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Cash Flow Forecast
               </h3>
-              {data.cashForecast.length === 0 && data.liquidityWeeks.length === 0 ? (
+              {cashForecastArr.length === 0 && liquidityWeeksArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No treasury forecasts recorded.
                 </p>
               ) : (
                 <>
                   <div className="space-y-3">
-                    {data.cashForecast.map(c => (
-                      <div key={c.period} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                    {cashForecastArr.map((c, ci) => (
+                      <div key={c.period || ci} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
                         <div className="flex-1 min-w-0">
                           <p className="font-medium text-gray-900 dark:text-white truncate">{c.period}</p>
                           <p className="text-xs text-gray-500 dark:text-gray-400">
@@ -405,19 +428,19 @@ const Forecasting = () => {
                           </p>
                         </div>
                         <div className="text-right ml-3">
-                          <p className={`text-sm font-bold ${c.net >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
-                            {c.net >= 0 ? '+' : ''}{formatAmount(c.net)}
+                          <p className={`text-sm font-bold ${(Number(c.net) || 0) >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                            {(Number(c.net) || 0) >= 0 ? '+' : ''}{formatAmount(Number(c.net) || 0)}
                           </p>
-                          <p className="text-xs text-gray-500 dark:text-gray-400">close {formatAmount(c.closing)}</p>
+                          <p className="text-xs text-gray-500 dark:text-gray-400">close {formatAmount(Number(c.closing) || 0)}</p>
                         </div>
                       </div>
                     ))}
                   </div>
-                  {data.liquidityWeeks.length > 0 && (
+                  {liquidityWeeksArr.length > 0 && (
                     <div className="flex flex-wrap gap-2 mt-4">
-                      {data.liquidityWeeks.map(l => (
-                        <span key={l.week} className={`px-3 py-1 rounded-full text-xs font-medium ${LIQ_COLORS[l.status] || LIQ_COLORS.Watch}`}>
-                          {l.week}: {formatAmount(l.closing)} ({l.status})
+                      {liquidityWeeksArr.map((l, li) => (
+                        <span key={l.week || li} className={`px-3 py-1 rounded-full text-xs font-medium ${LIQ_COLORS[l.status] || LIQ_COLORS.Watch}`}>
+                          {l.week}: {formatAmount(Number(l.closing) || 0)} ({l.status})
                         </span>
                       ))}
                     </div>
@@ -433,26 +456,30 @@ const Forecasting = () => {
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Labor Cost Forecast by Department
               </h3>
-              {data.deptLabor.length === 0 ? (
+              {deptLaborArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No labor forecasts generated.
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {data.deptLabor.map(l => (
-                    <div key={l.department} className="p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                  {deptLaborArr.map((l, li) => {
+                    const variancePct = Number(l.variancePct) || 0;
+                    const confidence = Number(l.confidence) || 0;
+                    return (
+                    <div key={l.department || li} className="p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
                       <div className="flex items-center justify-between">
                         <p className="font-medium text-gray-900 dark:text-white">{l.department}</p>
-                        <span className={`text-xs font-medium ${l.variancePct > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                          {l.variancePct >= 0 ? '+' : ''}{l.variancePct}% vs budget
+                        <span className={`text-xs font-medium ${variancePct > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                          {variancePct >= 0 ? '+' : ''}{variancePct}% vs budget
                         </span>
                       </div>
                       <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                        Projected {formatAmount(l.projected)} · Budget {formatAmount(l.budget)}
-                        {l.confidence > 0 ? ` · ${Math.round(l.confidence * (l.confidence <= 1 ? 100 : 1))}% conf` : ''}
+                        Projected {formatAmount(Number(l.projected) || 0)} · Budget {formatAmount(Number(l.budget) || 0)}
+                        {confidence > 0 ? ` · ${Math.round(confidence * (confidence <= 1 ? 100 : 1))}% conf` : ''}
                       </p>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -463,17 +490,17 @@ const Forecasting = () => {
                 <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                   Procurement Demand by Department
                 </h3>
-                {data.procForecast.length === 0 ? (
+                {procForecastArr.length === 0 ? (
                   <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                     No procurement demand forecasts.
                   </p>
                 ) : (
                   <div className="space-y-3">
-                    {data.procForecast.map(p => (
-                      <div key={p.department} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                    {procForecastArr.map((p, pi) => (
+                      <div key={p.department || pi} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
                         <p className="font-medium text-gray-900 dark:text-white truncate">{p.department}</p>
                         <p className="text-sm text-gray-500 dark:text-gray-400 ml-3">
-                          {p.qty.toLocaleString()} units · {p.items} lines
+                          {(Number(p.qty) || 0).toLocaleString()} units · {Number(p.items) || 0} lines
                         </p>
                       </div>
                     ))}
@@ -492,7 +519,7 @@ const Forecasting = () => {
                         <p className="text-sm font-medium text-gray-900 dark:text-white mb-2">{t}</p>
                         <div className="grid grid-cols-12 gap-1">
                           {MONTHS.map((m, i) => {
-                            const v = data.heatMapByType[t][i + 1] || 0;
+                            const v = Number(asObject(heatMapByType[t])[i + 1]) || 0;
                             const pct = v / maxIntensity;
                             return (
                               <div key={m} className="text-center" title={`${m}: ${v}`}>
@@ -518,7 +545,7 @@ const Forecasting = () => {
         </>
       )}
 
-      {!loading && !error && data.metrics.length === 0 && (
+      {!loading && !error && metricsArr.length === 0 && (
         <div className="text-center py-16 text-gray-500 dark:text-gray-400">
           <Database className="w-10 h-10 mx-auto mb-3 opacity-50" />
           <p className="font-medium">No forecast data available.</p>

@@ -104,6 +104,70 @@ const emptyForm = {
   payment_method: 'Credit Card',
 };
 
+// ── API response hardening helpers ──────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'memberships', 'members', 'guests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const toTextArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(toText).filter(Boolean);
+  if (typeof v === 'string' && v.trim()) return v.split(',').map((s) => s.trim()).filter(Boolean);
+  return [];
+};
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? (s as T) : fallback;
+};
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s || null;
+};
+
+const asBool = (v: any): boolean => v === true || v === 'true' || v === 1;
+
+function normalizeMembership(m: any, i: number): Membership {
+  const o = asObject(m);
+  return {
+    id: toText(o.id) || `membership-${i}`,
+    guest_id: toText(o.guest_id),
+    member_name: toText(o.member_name),
+    membership_type: pickEnum(o.membership_type, MEMBERSHIP_TYPES, 'Monthly'),
+    status: pickEnum(o.status, MEMBERSHIP_STATUSES, 'Active'),
+    start_date: toText(o.start_date),
+    end_date: toText(o.end_date),
+    price: num(o.price, 0),
+    benefits: toTextArray(o.benefits),
+    visits_remaining: o.visits_remaining == null || o.visits_remaining === '' ? null : num(o.visits_remaining, 0),
+    auto_renew: asBool(o.auto_renew),
+    payment_method: nullableText(o.payment_method),
+    total_visits: num(o.total_visits, 0),
+  };
+}
+
+function normalizeGuestOption(g: any, i: number): GuestOption {
+  const o = asObject(g);
+  return { id: toText(o.id) || `guest-${i}`, name: toText(o.name) };
+}
+
 const MembershipManagementModule: React.FC<MembershipManagementModuleProps> = ({ onViewGuestProfile }) => {
   const { currentPropertyId, addNotification } = useERP();
 
@@ -133,7 +197,7 @@ const MembershipManagementModule: React.FC<MembershipManagementModuleProps> = ({
       const prop = currentPropertyId ? `?propertyId=${currentPropertyId}` : '';
       const res = await fetch(`/api/spa-wellness/memberships${prop}`, { credentials: 'include' });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-      setMemberships(await res.json());
+      setMemberships(asArray(await res.json()).filter((m) => m && typeof m === 'object').map(normalizeMembership));
     } catch (e: any) {
       setError(e.message || 'Failed to load memberships');
     } finally {
@@ -145,7 +209,7 @@ const MembershipManagementModule: React.FC<MembershipManagementModuleProps> = ({
     fetchMemberships();
     fetch('/api/spa-wellness/guests', { credentials: 'include' })
       .then(r => (r.ok ? r.json() : []))
-      .then(setGuests)
+      .then(data => setGuests(asArray(data).filter((g) => g && typeof g === 'object').map(normalizeGuestOption)))
       .catch(() => {});
   }, [fetchMemberships]);
 
@@ -181,7 +245,7 @@ const MembershipManagementModule: React.FC<MembershipManagementModuleProps> = ({
         body: JSON.stringify(updates),
       });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-      const saved = await res.json();
+      const saved = normalizeMembership({ id, ...asObject(await res.json()) }, 0);
       setMemberships(prev => prev.map(m => (m.id === id ? { ...saved, total_visits: m.total_visits } : m)));
     } catch (e: any) {
       if (revert) setMemberships(prev => prev.map(m => (m.id === id ? { ...m, ...revert } : m)));

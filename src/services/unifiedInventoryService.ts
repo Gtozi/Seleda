@@ -46,12 +46,25 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return data as T;
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 export async function fetchUnifiedInventory(outletId?: string, source?: 'core' | 'kitchen' | 'bar'): Promise<UnifiedInventoryItem[]> {
   const params = new URLSearchParams();
   if (outletId) params.set('outlet_id', outletId);
   if (source) params.set('source', source);
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<UnifiedInventoryItem[]>(`/items${qs}`);
+  return apiArrayRequest<UnifiedInventoryItem>(`/items${qs}`);
 }
 
 export async function fetchUnifiedStorageLocations(outletId?: string, source?: 'core' | 'kitchen' | 'bar'): Promise<UnifiedStorageLocation[]> {
@@ -59,10 +72,10 @@ export async function fetchUnifiedStorageLocations(outletId?: string, source?: '
   if (outletId) params.set('outlet_id', outletId);
   if (source) params.set('source', source);
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<UnifiedStorageLocation[]>(`/locations${qs}`);
+  return apiArrayRequest<UnifiedStorageLocation>(`/locations${qs}`);
 }
 
 export async function fetchUnifiedLowStock(outletId?: string): Promise<UnifiedInventoryItem[]> {
   const qs = outletId ? `?outlet_id=${outletId}` : '';
-  return apiRequest<UnifiedInventoryItem[]>(`/low-stock${qs}`);
+  return apiArrayRequest<UnifiedInventoryItem>(`/low-stock${qs}`);
 }

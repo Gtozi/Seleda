@@ -40,6 +40,21 @@ import {
   type Contract, type ContractStatus, type ContractType, type Supplier,
 } from '../../services/procurementService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'contracts', 'suppliers']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
 // Spec section 31: Contract types
 const CONTRACT_TYPES: ContractType[] = [
   'Supplier Contract', 'Framework Agreement', 'Rate Agreement',
@@ -75,7 +90,7 @@ const ALERT_PERIODS = ['90 days', '60 days', '30 days', 'Renewal date', 'SLA bre
 // Spec section 34: Pricing types
 const PRICING_TYPES = ['Current Price', 'Contract Price', 'Negotiated Price', 'Historical Price', 'Market Reference Price'];
 
-const fmtMoney = (n: number, currency = 'ETB') => `${currency} ${(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+const fmtMoney = (n: number, currency = 'ETB') => `${currency} ${(Number(n) || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 
 const isExpiringSoon = (endDate: string, days = 90) => {
   if (!endDate) return false;
@@ -112,8 +127,8 @@ const ContractManagement: React.FC = () => {
         fetchContracts({ propertyId: currentPropertyId || undefined }),
         fetchSuppliers({ status: 'Active', propertyId: currentPropertyId || undefined }),
       ]);
-      setContracts(conData.contracts);
-      setSuppliers(supData.suppliers);
+      setContracts(asArray(conData?.contracts ?? conData));
+      setSuppliers(asArray(supData?.suppliers ?? supData));
     } catch (e: any) {
       setError(e?.message || 'Failed to load contracts');
     } finally {
@@ -124,11 +139,11 @@ const ContractManagement: React.FC = () => {
   useEffect(() => { load(); }, [load]);
 
   const filtered = useMemo(() => {
-    return contracts.filter((c) => {
+    return asArray(contracts).filter((c) => {
       if (statusFilter !== 'All' && c.status !== statusFilter) return false;
       if (typeFilter !== 'All' && c.contract_type !== typeFilter) return false;
-      const q = search.trim().toLowerCase();
-      return !q || (c.contract_number || '').toLowerCase().includes(q) || (c.category || '').toLowerCase().includes(q) || (c.proc_suppliers?.legal_name || '').toLowerCase().includes(q);
+      const q = (search || '').trim().toLowerCase();
+      return !q || String(c.contract_number || '').toLowerCase().includes(q) || String(c.category || '').toLowerCase().includes(q) || String(asObject(c.proc_suppliers)?.legal_name || '').toLowerCase().includes(q);
     });
   }, [contracts, search, statusFilter, typeFilter]);
 
@@ -172,10 +187,10 @@ const ContractManagement: React.FC = () => {
   };
 
   const counts = {
-    active: contracts.filter((c) => c.status === 'Active').length,
-    pending: contracts.filter((c) => c.status === 'Draft' || c.status === 'Review' || c.status === 'Approval').length,
-    renewal: contracts.filter((c) => c.status === 'Renewal Review').length,
-    expiringSoon: contracts.filter((c) => isExpiringSoon(c.end_date)).length,
+    active: asArray(contracts).filter((c) => c.status === 'Active').length,
+    pending: asArray(contracts).filter((c) => c.status === 'Draft' || c.status === 'Review' || c.status === 'Approval').length,
+    renewal: asArray(contracts).filter((c) => c.status === 'Renewal Review').length,
+    expiringSoon: asArray(contracts).filter((c) => isExpiringSoon(c.end_date)).length,
   };
 
   return (
@@ -271,10 +286,10 @@ const ContractManagement: React.FC = () => {
             {filtered.map((c) => (
               <div key={c.id} className="px-6 py-4 flex items-center justify-between gap-4 hover:bg-gray-50 dark:hover:bg-slate-800/50 transition-colors">
                 <div className="flex items-center gap-4 min-w-0 flex-1">
-                  <Badge tone={STATUS_TONE[c.status]}>{c.status}</Badge>
+                  <Badge tone={(STATUS_TONE as Record<string, StatusTone>)[c.status] || 'neutral'}>{c.status}</Badge>
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{c.contract_number}</p>
-                    <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{c.proc_suppliers?.legal_name || c.supplier_id} · {c.contract_type} · {c.category}</p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{asObject(c.proc_suppliers)?.legal_name || c.supplier_id} · {c.contract_type} · {c.category}</p>
                     <p className="text-xs text-gray-400 dark:text-gray-500 truncate">{c.start_date} → {c.end_date}</p>
                     {isExpiringSoon(c.end_date) && <p className="text-xs text-amber-500">Expiring soon</p>}
                   </div>
@@ -284,9 +299,9 @@ const ContractManagement: React.FC = () => {
                   <button onClick={() => setViewing(c)} className="p-1.5 text-gray-400 hover:text-indigo-600 transition" title="View">
                     <Eye className="w-4 h-4" />
                   </button>
-                  {NEXT_STATUS[c.status] && (
-                    <button onClick={() => changeStatus(c.id, NEXT_STATUS[c.status]!)} disabled={actingOn === c.id} className="text-xs bg-indigo-600 text-white px-3 py-1.5 rounded-lg hover:bg-indigo-700 disabled:opacity-50">
-                      {ACTION_LABELS[c.status]}
+                  {(NEXT_STATUS as Record<string, ContractStatus | null>)[c.status] != null && (
+                    <button onClick={() => changeStatus(c.id, (NEXT_STATUS as Record<string, ContractStatus | null>)[c.status]!)} disabled={actingOn === c.id} className="text-xs bg-indigo-600 text-white px-3 py-1.5 rounded-lg hover:bg-indigo-700 disabled:opacity-50">
+                      {(ACTION_LABELS as Record<string, string>)[c.status] || c.status}
                     </button>
                   )}
                 </div>
@@ -304,7 +319,7 @@ const ContractManagement: React.FC = () => {
               <label className="block text-xs font-bold text-gray-500 mb-1">Supplier *</label>
               <select className={inputClass} value={form.supplierId} onChange={(e) => setForm({ ...form, supplierId: e.target.value })}>
                 <option value="">Select supplier...</option>
-                {suppliers.map((s) => <option key={s.id} value={s.id}>{s.legal_name}</option>)}
+                {asArray(suppliers).map((s) => <option key={s.id} value={s.id}>{s.legal_name}</option>)}
               </select>
             </div>
             <div>
@@ -374,10 +389,10 @@ const ContractManagement: React.FC = () => {
             <div className="grid grid-cols-2 gap-4">
               <div><p className="text-xs text-gray-500 uppercase">Contract Number</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.contract_number}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Status</p><Badge tone={STATUS_TONE[viewing.status]}>{viewing.status}</Badge></div>
-              <div><p className="text-xs text-gray-500 uppercase">Supplier</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.proc_suppliers?.legal_name || viewing.supplier_id}</p></div>
+              <div><p className="text-xs text-gray-500 uppercase">Supplier</p><p className="text-sm font-medium text-gray-900 dark:text-white">{asObject(viewing.proc_suppliers)?.legal_name || viewing.supplier_id}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Type</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.contract_type}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Category</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.category}</p></div>
-              <div><p className="text-xs text-gray-500 uppercase">Value</p><p className="text-sm font-bold text-gray-900 dark:text-white tabular-nums">{fmtMoney(viewing.contract_value, viewing.currency)}</p></div>
+              <div><p className="text-xs text-gray-500 uppercase">Value</p><p className="text-sm font-bold text-gray-900 dark:text-white tabular-nums">{fmtMoney(Number(viewing.contract_value) || 0, viewing.currency)}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Start Date</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.start_date}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">End Date</p><p className={`text-sm font-medium ${isExpiringSoon(viewing.end_date) ? 'text-amber-500' : 'text-gray-900 dark:text-white'}`}>{viewing.end_date}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Renewal Date</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.renewal_date || '—'}</p></div>

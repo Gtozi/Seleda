@@ -8,7 +8,7 @@ import GoodsReceiving from './GoodsReceiving';
 import ContractManagement from './ContractManagement';
 import BudgetControl from './BudgetControl';
 import ApprovalCenter from './ApprovalCenter';
-import DepartmentReportsModule from '../Shared/DepartmentReportsModule';
+import ProcurementReportsModule from './ProcurementReportsModule';
 import DemandPlanning from './DemandPlanning';
 import ProcurementRisk from './ProcurementRisk';
 import ProcurementAnalytics from './ProcurementAnalytics';
@@ -47,7 +47,7 @@ const ProcurementPortal = ({ activeModule = 'dashboard' }: { activeModule?: stri
         {activeModule === 'receiving' && <GoodsReceiving />}
         {activeModule === 'risk' && <ProcurementRisk />}
         {activeModule === 'analytics' && <ProcurementAnalytics />}
-        {activeModule === 'reports' && <DepartmentReportsModule departmentName="Procurement" />}
+        {activeModule === 'reports' && <ProcurementReportsModule />}
         {activeModule === 'config' && <ProcurementConfig />}
       </div>
     </div>

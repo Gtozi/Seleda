@@ -36,6 +36,34 @@ const EMPTY_FORM = {
   feedbackDate: '',
 };
 
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeFeedback = (f: any, index: number): Feedback => {
+  const o = asObject(f);
+  return {
+    ...o,
+    id: toText(o.id) || `feedback-${index}`,
+    feedback_type: toText(o.feedback_type) || null,
+    guest_name: toText(o.guest_name),
+    rating: num(o.rating),
+    comments: toText(o.comments) || null,
+    status: toText(o.status) || 'Pending',
+    resolution: toText(o.resolution) || null,
+    feedback_date: toText(o.feedback_date) || null,
+    created_by: toText(o.created_by) || null,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as Feedback;
+};
+
 const GuestFeedbackComponent: React.FC = () => {
   const { addNotification } = useERP();
 
@@ -50,7 +78,8 @@ const GuestFeedbackComponent: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setFeedback(await fetchGuestFeedback());
+      const res = await fetchGuestFeedback();
+      setFeedback((Array.isArray(res) ? res : []).filter((x) => x && typeof x === 'object').map(normalizeFeedback));
     } catch (err: any) {
       setError(err.message || 'Failed to load guest feedback');
       addNotification('Failed to load guest feedback', 'error', 'Sales');

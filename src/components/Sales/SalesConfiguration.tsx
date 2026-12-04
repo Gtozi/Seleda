@@ -127,19 +127,23 @@ const SETTING_TYPES: Record<keyof Config, 'string' | 'number' | 'boolean'> = {
   campaignCompletionAlert: 'boolean',
 };
 
-function parseSetting(type: string, value: string | null): any {
+function parseSetting(type: string, value: any): any {
   if (value === null || value === undefined) return '';
-  if (type === 'boolean') return value === 'true';
-  if (type === 'number') return Number(value);
-  return value;
+  if (type === 'boolean') return value === 'true' || value === true;
+  if (type === 'number') {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : '';
+  }
+  return typeof value === 'object' ? '' : String(value);
 }
 
 function settingsToConfig(settings: SalesSetting[]): Config {
   const config = { ...DEFAULT_CONFIG };
-  settings.forEach((s) => {
-    const key = s.setting_key as keyof Config;
+  (Array.isArray(settings) ? settings : []).forEach((raw) => {
+    const s = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : ({} as SalesSetting);
+    const key = String(s.setting_key ?? '') as keyof Config;
     if (key in DEFAULT_CONFIG) {
-      (config as any)[key] = parseSetting(s.setting_type || 'string', s.setting_value);
+      (config as any)[key] = parseSetting(String(s.setting_type || 'string'), s.setting_value);
     }
   });
   return config;

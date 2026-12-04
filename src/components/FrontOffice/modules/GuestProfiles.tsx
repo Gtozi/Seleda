@@ -396,8 +396,39 @@ const GuestProfiles = ({ selectedGuestId, selectedGroupId }: { selectedGuestId?:
       if (!response.ok) throw new Error('Failed to fetch guests');
 
       const data = await response.json();
-      setGuests(data.guests || []);
-      setTotal(data.total ?? (data.guests || []).length);
+      const rawGuests = Array.isArray(data?.guests) ? data.guests : Array.isArray(data) ? data : [];
+      const normalizedGuests = rawGuests.map((g: any) => {
+        const nameParts = String(g.name || '').trim().split(/\s+/);
+        const firstName = g.firstName || g.first_name || nameParts[0] || 'Guest';
+        const lastName = g.lastName || g.last_name || nameParts.slice(1).join(' ') || '';
+        const pts = Number(g.history?.loyaltyPoints ?? g.loyalty_points ?? 0);
+        const tier: LoyaltyTier =
+          g.history?.loyaltyTier ||
+          (pts >= 10000 ? 'diamond' : pts >= 5000 ? 'platinum' : pts >= 2500 ? 'gold' : pts >= 1000 ? 'silver' : 'none');
+        return {
+          ...g,
+          firstName,
+          lastName,
+          status: g.status || 'Regular',
+          contact: g.contact || { email: g.email || '', phone: g.phone || '', address: g.address || {} },
+          preferences: g.preferences || {},
+          identification: g.identification || {},
+          history: {
+            totalStays: Number(g.history?.totalStays ?? g.total_stays ?? 0),
+            totalNights: Number(g.history?.totalNights ?? g.total_nights ?? 0),
+            totalRevenue: Number(g.history?.totalRevenue ?? g.total_spent ?? 0),
+            lastStay: g.history?.lastStay ?? g.last_stay ?? '',
+            loyaltyPoints: pts,
+            loyaltyTier: tier,
+            blacklistStatus: Boolean(g.history?.blacklistStatus ?? g.blacklisted ?? false),
+            blacklistReason: g.history?.blacklistReason ?? g.blacklist_reason ?? '',
+            ...(g.history || {}),
+          },
+          notes: Array.isArray(g.notes) ? g.notes : [],
+        };
+      });
+      setGuests(normalizedGuests);
+      setTotal(data?.total ?? normalizedGuests.length);
     } catch (err: any) {
       if (err.name !== 'AbortError') {
         console.error('Error fetching guests:', err);

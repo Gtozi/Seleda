@@ -181,7 +181,7 @@ const GuestCommunicationHub = () => {
     const content = newMessage.trim();
     setNewMessage('');
     const channel = selectedConversation.channels.find(c => c.preferred)?.type || 'in_app';
-    await supabase.from('guest_communications').insert({
+    await (supabase as any).from('guest_communications').insert({
       type: 'message',
       from_name: 'Front Desk',
       from_type: 'staff',

@@ -34,6 +34,16 @@ import {
   SecCategory,
 } from '../../../../services/executiveService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'metrics', 'incidentByType', 'locationHotspots', 'riskRegister', 'recentIncidents']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
 const SEC_CATEGORIES: { id: SecCategory | 'all'; label: string; icon: any }[] = [
   { id: 'all', label: 'All Analytics', icon: BarChart3 },
   { id: 'incidents', label: 'Incidents', icon: AlertTriangle },
@@ -78,12 +88,17 @@ const SecurityIntelligence = () => {
     try {
       const res = await fetchSecurityIntelligence(currentPropertyId, days);
       setData({
-        metrics: res.metrics,
-        incidentByType: res.incidentByType,
-        locationHotspots: res.locationHotspots,
-        riskRegister: res.riskRegister,
-        recentIncidents: res.recentIncidents,
-        patrolSummary: res.patrolSummary,
+        metrics: asArray(res?.metrics ?? res),
+        incidentByType: asArray(res?.incidentByType),
+        locationHotspots: asArray(res?.locationHotspots),
+        riskRegister: asArray(res?.riskRegister),
+        recentIncidents: asArray(res?.recentIncidents),
+        patrolSummary: {
+          total: Number(res?.patrolSummary?.total) || 0,
+          completed: Number(res?.patrolSummary?.completed) || 0,
+          inProgress: Number(res?.patrolSummary?.inProgress) || 0,
+          checkpointsScanned: Number(res?.patrolSummary?.checkpointsScanned) || 0,
+        },
       });
       setGeneratedAt(res.generatedAt);
     } catch (e: any) {
@@ -99,21 +114,29 @@ const SecurityIntelligence = () => {
   }, [currentPropertyId, days]);
 
   const formatValue = (value: number, unit: string): string => {
+    const n = typeof value === 'number' && isFinite(value) ? value : 0;
     switch (unit) {
-      case 'currency': return formatAmount(value);
-      case '%': return `${value.toLocaleString()}%`;
-      case '/day': return `${value.toFixed(2)}/day`;
-      case '/25': return `${value.toFixed(1)}/25`;
-      case 'hrs': return `${value.toFixed(1)} hrs`;
-      case 'min': return `${value.toFixed(1)} min`;
-      case 'count': return Math.round(value).toLocaleString();
-      default: return `${value.toLocaleString()} ${unit}`.trim();
+      case 'currency': return formatAmount(n);
+      case '%': return `${n.toLocaleString()}%`;
+      case '/day': return `${n.toFixed(2)}/day`;
+      case '/25': return `${n.toFixed(1)}/25`;
+      case 'hrs': return `${n.toFixed(1)} hrs`;
+      case 'min': return `${n.toFixed(1)} min`;
+      case 'count': return Math.round(n).toLocaleString();
+      default: return `${n.toLocaleString()} ${unit || ''}`.trim();
     }
   };
 
+  const metricsArr = Array.isArray(data?.metrics) ? data.metrics : [];
+  const incidentByTypeArr = Array.isArray(data?.incidentByType) ? data.incidentByType : [];
+  const locationHotspotsArr = Array.isArray(data?.locationHotspots) ? data.locationHotspots : [];
+  const riskRegisterArr = Array.isArray(data?.riskRegister) ? data.riskRegister : [];
+  const recentIncidentsArr = Array.isArray(data?.recentIncidents) ? data.recentIncidents : [];
+  const patrolSummary = data?.patrolSummary && typeof data.patrolSummary === 'object' ? data.patrolSummary : { total: 0, completed: 0, inProgress: 0, checkpointsScanned: 0 };
+
   const exportCsv = () => {
     const header = 'Metric,Category,Current,Previous,Target,Unit,Trend %,Status';
-    const rows = data.metrics.map(m =>
+    const rows = metricsArr.map(m =>
       [m.name, m.category, m.value, m.previousValue ?? '', m.target, m.unit, m.trend ?? '', m.status]
         .map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
     const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv' });
@@ -126,16 +149,16 @@ const SecurityIntelligence = () => {
   };
 
   const filteredMetrics = selectedCategory === 'all'
-    ? data.metrics
-    : data.metrics.filter(m => m.category === selectedCategory);
+    ? metricsArr
+    : metricsArr.filter(m => m.category === selectedCategory);
 
   const categoriesWithData = useMemo(
-    () => new Set(data.metrics.map(m => m.category)),
-    [data.metrics],
+    () => new Set(metricsArr.map(m => m.category || '')),
+    [metricsArr],
   );
 
-  const totalTypeCount = data.incidentByType.reduce((s, t) => s + t.count, 0);
-  const maxHotspot = Math.max(...data.locationHotspots.map(h => h.score), 1);
+  const totalTypeCount = incidentByTypeArr.reduce((s, t) => s + (Number(t.count) || 0), 0);
+  const maxHotspot = Math.max(...locationHotspotsArr.map(h => Number(h.score) || 0), 1);
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -147,7 +170,7 @@ const SecurityIntelligence = () => {
   };
 
   const trendColor = (trend: number | null, lowerIsBetter: boolean) => {
-    if (trend === null) return 'text-gray-500 dark:text-gray-400';
+    if (trend === null || trend === undefined) return 'text-gray-500 dark:text-gray-400';
     const good = lowerIsBetter ? trend <= 0 : trend >= 0;
     return good ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400';
   };
@@ -189,7 +212,7 @@ const SecurityIntelligence = () => {
           </button>
           <button
             onClick={exportCsv}
-            disabled={data.metrics.length === 0}
+            disabled={metricsArr.length === 0}
             className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50"
           >
             <Download className="w-4 h-4" />
@@ -199,7 +222,7 @@ const SecurityIntelligence = () => {
       </div>
 
       {/* Loading / Error */}
-      {loading && data.metrics.length === 0 && (
+      {loading && metricsArr.length === 0 && (
         <div className="flex items-center justify-center py-20">
           <RefreshCw className="w-6 h-6 animate-spin text-indigo-500" />
           <span className="ml-3 text-gray-500 dark:text-gray-400">Loading security metrics…</span>
@@ -216,7 +239,7 @@ const SecurityIntelligence = () => {
         </div>
       )}
 
-      {data.metrics.length > 0 && (
+      {metricsArr.length > 0 && (
         <>
           {/* Categories */}
           <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4">
@@ -254,7 +277,7 @@ const SecurityIntelligence = () => {
                   </div>
                   {metric.target !== 0 && (
                     <div className={`flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(metric.status)}`}>
-                      <span className="capitalize">{metric.status.replace('-', ' ')}</span>
+                      <span className="capitalize">{(metric.status || '').replace('-', ' ')}</span>
                     </div>
                   )}
                 </div>
@@ -281,21 +304,21 @@ const SecurityIntelligence = () => {
                         className={`h-2 rounded-full transition-all ${
                           metric.status === 'on-track' ? 'bg-emerald-500' : metric.status === 'at-risk' ? 'bg-amber-500' : 'bg-rose-500'
                         }`}
-                        style={{ width: `${Math.min(Math.abs(metric.value / metric.target) * 100, 100)}%` }}
+                        style={{ width: `${Math.min(Math.abs((Number(metric.value) || 0) / (Number(metric.target) || 1)) * 100, 100)}%` }}
                       />
                     </div>
                   )}
 
                   <div className={`flex items-center gap-1 text-xs ${trendColor(metric.trend, metric.lowerIsBetter)}`}>
-                    {metric.trend === null ? (
+                    {metric.trend === null || metric.trend === undefined ? (
                       <>
                         <Minus className="w-3 h-3" />
                         <span>No prior baseline</span>
                       </>
                     ) : (
                       <>
-                        {metric.trend >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
-                        <span>{metric.trend >= 0 ? '+' : ''}{metric.trend}% vs previous period</span>
+                        {(Number(metric.trend) || 0) >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
+                        <span>{(Number(metric.trend) || 0) >= 0 ? '+' : ''}{Number(metric.trend) || 0}% vs previous period</span>
                       </>
                     )}
                   </div>
@@ -316,19 +339,19 @@ const SecurityIntelligence = () => {
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Incident Breakdown by Type
               </h3>
-              {data.incidentByType.length === 0 ? (
+              {incidentByTypeArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No incidents recorded in this period.
                 </p>
               ) : (
                 <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-                  {data.incidentByType.map((inc, i) => (
-                    <div key={inc.type} className="p-4 bg-gray-50 dark:bg-gray-700 rounded-lg text-center">
+                  {incidentByTypeArr.map((inc, i) => (
+                    <div key={inc.type || i} className="p-4 bg-gray-50 dark:bg-gray-700 rounded-lg text-center">
                       <div className={`w-3 h-3 rounded-full ${TYPE_COLORS[i % TYPE_COLORS.length]} mx-auto mb-2`} />
                       <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{inc.type}</p>
-                      <p className="text-2xl font-bold text-gray-900 dark:text-white mt-1">{inc.count}</p>
+                      <p className="text-2xl font-bold text-gray-900 dark:text-white mt-1">{Number(inc.count) || 0}</p>
                       <span className="text-xs text-gray-500 dark:text-gray-400">
-                        {totalTypeCount ? Math.round((inc.count / totalTypeCount) * 100) : 0}% of total
+                        {totalTypeCount ? Math.round(((Number(inc.count) || 0) / totalTypeCount) * 100) : 0}% of total
                       </span>
                     </div>
                   ))}
@@ -341,26 +364,29 @@ const SecurityIntelligence = () => {
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Location Hotspots
               </h3>
-              {data.locationHotspots.length === 0 ? (
+              {locationHotspotsArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No incident or alarm locations recorded in this period.
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {data.locationHotspots.map(h => (
-                    <div key={h.location} className="space-y-1">
+                  {locationHotspotsArr.map(h => {
+                    const hScore = Number(h.score) || 0;
+                    return (
+                    <div key={h.location || 'loc'} className="space-y-1">
                       <div className="flex items-center justify-between">
                         <span className="text-sm font-medium text-gray-900 dark:text-white truncate">{h.location}</span>
-                        <span className="text-xs text-gray-500 dark:text-gray-400">score {h.score}</span>
+                        <span className="text-xs text-gray-500 dark:text-gray-400">score {hScore}</span>
                       </div>
                       <div className="w-full bg-gray-200 dark:bg-gray-600 rounded-full h-2">
                         <div
-                          className={`h-2 rounded-full ${h.score >= maxHotspot * 0.6 ? 'bg-rose-500' : h.score >= maxHotspot * 0.3 ? 'bg-amber-500' : 'bg-emerald-500'}`}
-                          style={{ width: `${(h.score / maxHotspot) * 100}%` }}
+                          className={`h-2 rounded-full ${hScore >= maxHotspot * 0.6 ? 'bg-rose-500' : hScore >= maxHotspot * 0.3 ? 'bg-amber-500' : 'bg-emerald-500'}`}
+                          style={{ width: `${(hScore / maxHotspot) * 100}%` }}
                         />
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -372,14 +398,14 @@ const SecurityIntelligence = () => {
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Top Open Risks
               </h3>
-              {data.riskRegister.length === 0 ? (
+              {riskRegisterArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No open risks in the register.
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {data.riskRegister.map(r => (
-                    <div key={r.title} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                  {riskRegisterArr.map(r => (
+                    <div key={r.title || 'risk'} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
                       <div className="flex-1 min-w-0">
                         <p className="font-medium text-gray-900 dark:text-white truncate">{r.title}</p>
                         <p className="text-xs text-gray-500 dark:text-gray-400">{r.category} · {r.status}</p>
@@ -389,7 +415,7 @@ const SecurityIntelligence = () => {
                           {r.level}
                         </span>
                         <span className="text-sm font-bold text-gray-900 dark:text-white w-10 text-right">
-                          {r.score}/25
+                          {Number(r.score) || 0}/25
                         </span>
                       </div>
                     </div>
@@ -403,18 +429,18 @@ const SecurityIntelligence = () => {
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Recent Incidents
               </h3>
-              {data.recentIncidents.length === 0 ? (
+              {recentIncidentsArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No incidents reported in this period.
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {data.recentIncidents.map((i, idx) => (
-                    <div key={idx} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                  {recentIncidentsArr.map((i, idx) => (
+                    <div key={i.at || idx} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
                       <div className="flex-1 min-w-0">
                         <p className="font-medium text-gray-900 dark:text-white truncate">{i.type}</p>
                         <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
-                          {i.location} · {new Date(i.at).toLocaleDateString()}
+                          {i.location} · {i.at ? new Date(i.at).toLocaleDateString() : ''}
                         </p>
                       </div>
                       <div className="flex items-center gap-2 ml-3">
@@ -439,10 +465,10 @@ const SecurityIntelligence = () => {
             </h3>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               {[
-                { label: 'Patrols Scheduled', value: data.patrolSummary.total },
-                { label: 'Completed', value: data.patrolSummary.completed },
-                { label: 'In Progress', value: data.patrolSummary.inProgress },
-                { label: 'Checkpoints Scanned', value: data.patrolSummary.checkpointsScanned },
+                { label: 'Patrols Scheduled', value: patrolSummary.total },
+                { label: 'Completed', value: patrolSummary.completed },
+                { label: 'In Progress', value: patrolSummary.inProgress },
+                { label: 'Checkpoints Scanned', value: patrolSummary.checkpointsScanned },
               ].map(item => (
                 <div key={item.label} className="p-4 bg-gray-50 dark:bg-gray-700 rounded-lg text-center">
                   <Clock className="w-5 h-5 mx-auto mb-2 text-indigo-500" />
@@ -457,7 +483,7 @@ const SecurityIntelligence = () => {
         </>
       )}
 
-      {!loading && !error && data.metrics.length === 0 && (
+      {!loading && !error && metricsArr.length === 0 && (
         <div className="text-center py-16 text-gray-500 dark:text-gray-400">
           <Database className="w-10 h-10 mx-auto mb-3 opacity-50" />
           <p className="font-medium">No security data available for the selected period.</p>

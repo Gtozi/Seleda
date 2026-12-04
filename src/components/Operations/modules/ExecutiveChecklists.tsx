@@ -46,6 +46,26 @@ import {
   type ExecChecklistFrequency,
 } from '../../../services/operationsService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'checklists']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return isNaN(n) ? 0 : n;
+};
+
 const CATEGORY_META: Record<string, { label: string; icon: React.ElementType }> = {
   walkthrough: { label: 'Walkthrough', icon: MapPin },
   inspection: { label: 'Inspection', icon: Building2 },
@@ -59,7 +79,7 @@ const CATEGORY_META: Record<string, { label: string; icon: React.ElementType }> 
 const CATEGORY_OPTIONS = Object.keys(CATEGORY_META);
 
 const statusTone = (s: ExecChecklistItem['status']): 'success' | 'info' | 'neutral' =>
-  ({ completed: 'success', 'in-progress': 'info', pending: 'neutral' } as const)[s];
+  ({ completed: 'success', 'in-progress': 'info', pending: 'neutral' } as const)[s] || 'neutral';
 
 const fmtTs = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : null;
@@ -87,8 +107,18 @@ const ExecutiveChecklists: React.FC = () => {
     setError(null);
     try {
       const data = await fetchExecutiveChecklists(currentPropertyId || undefined);
-      setItems(data.items);
-      setStats(data.stats);
+      const raw = asObject(data);
+      const statsRaw = asObject(raw.stats);
+      setItems(asArray(raw.items));
+      setStats({
+        total: num(statsRaw.total),
+        completed: num(statsRaw.completed),
+        inProgress: num(statsRaw.inProgress),
+        pending: num(statsRaw.pending),
+        daily: num(statsRaw.daily),
+        weekly: num(statsRaw.weekly),
+        monthly: num(statsRaw.monthly),
+      });
     } catch (e: any) {
       setError(e?.message || 'Failed to load executive checklists');
     } finally {
@@ -145,17 +175,17 @@ const ExecutiveChecklists: React.FC = () => {
     }
   };
 
-  const filtered = useMemo(() => items.filter(item => {
-    if (frequency !== 'all' && item.frequency !== frequency) return false;
-    if (statusFilter !== 'all' && item.status !== statusFilter) return false;
+  const filtered = useMemo(() => asArray(items).filter(item => {
+    if (frequency !== 'all' && item?.frequency !== frequency) return false;
+    if (statusFilter !== 'all' && item?.status !== statusFilter) return false;
     if (search) {
       const q = search.toLowerCase();
-      if (!item.title.toLowerCase().includes(q) && !(item.assignedTo || '').toLowerCase().includes(q)) return false;
+      if (!(item?.title || '').toLowerCase().includes(q) && !(item?.assignedTo || '').toLowerCase().includes(q)) return false;
     }
     return true;
   }), [items, frequency, statusFilter, search]);
 
-  const completionPct = stats.total ? Math.round((stats.completed / stats.total) * 100) : 0;
+  const completionPct = stats.total ? Math.round((num(stats.completed) / num(stats.total)) * 100) : 0;
 
   return (
     <div className={layout.sectionStack}>
@@ -175,10 +205,10 @@ const ExecutiveChecklists: React.FC = () => {
       />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard label="Completion" value={`${completionPct}%`} caption={`${stats.completed} of ${stats.total} items`} icon={CheckSquare} tone={completionPct >= 80 ? 'success' : completionPct >= 40 ? 'info' : 'warning'} />
-        <StatCard label="Completed" value={stats.completed} caption="this period" icon={CheckCircle2} tone="success" />
-        <StatCard label="In Progress" value={stats.inProgress} caption="started, not finished" icon={Clock} tone="info" />
-        <StatCard label="Pending" value={stats.pending} caption={`${stats.daily}D · ${stats.weekly}W · ${stats.monthly}M`} icon={AlertTriangle} tone={stats.pending > 0 ? 'warning' : 'neutral'} />
+        <StatCard label="Completion" value={`${completionPct}%`} caption={`${num(stats.completed)} of ${num(stats.total)} items`} icon={CheckSquare} tone={completionPct >= 80 ? 'success' : completionPct >= 40 ? 'info' : 'warning'} />
+        <StatCard label="Completed" value={num(stats.completed)} caption="this period" icon={CheckCircle2} tone="success" />
+        <StatCard label="In Progress" value={num(stats.inProgress)} caption="started, not finished" icon={Clock} tone="info" />
+        <StatCard label="Pending" value={num(stats.pending)} caption={`${num(stats.daily)}D · ${num(stats.weekly)}W · ${num(stats.monthly)}M`} icon={AlertTriangle} tone={num(stats.pending) > 0 ? 'warning' : 'neutral'} />
       </div>
 
       {error && (
@@ -212,7 +242,7 @@ const ExecutiveChecklists: React.FC = () => {
 
       <SectionCard
         title="Checklists"
-        subtitle={`${filtered.length} of ${items.length} items`}
+        subtitle={`${asArray(filtered).length} of ${asArray(items).length} items`}
         actions={
           <div className="flex items-center gap-2 flex-wrap">
             <div className="relative">
@@ -249,38 +279,38 @@ const ExecutiveChecklists: React.FC = () => {
           <div className="text-center py-12 text-slate-400 text-sm">No checklist items match the filters.</div>
         ) : (
           <div className="space-y-3">
-            {filtered.map(item => {
-              const meta = CATEGORY_META[item.category] || CATEGORY_META.operational;
-              const CategoryIcon = meta.icon;
-              const isBusy = busy === item.id;
+            {asArray(filtered).map((item, ii) => {
+              const meta = CATEGORY_META[item?.category] || CATEGORY_META.operational;
+              const CategoryIcon = meta?.icon || CheckSquare;
+              const isBusy = busy === item?.id;
               return (
-                <div key={item.id} className="rounded-xl border border-gray-200 dark:border-slate-700 p-4 bg-white dark:bg-slate-800/60">
+                <div key={item?.id ?? `chk-${ii}`} className="rounded-xl border border-gray-200 dark:border-slate-700 p-4 bg-white dark:bg-slate-800/60">
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex items-start gap-3 min-w-0">
                       <div className={`p-2 rounded-lg shrink-0 ${
-                        item.status === 'completed' ? 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400'
-                        : item.status === 'in-progress' ? 'bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400'
+                        item?.status === 'completed' ? 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400'
+                        : item?.status === 'in-progress' ? 'bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400'
                         : 'bg-slate-100 dark:bg-slate-700/60 text-slate-500 dark:text-slate-400'
                       }`}>
                         <CategoryIcon size={18} />
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-semibold text-slate-900 dark:text-white">{item.title}</span>
-                          <Badge tone={statusTone(item.status)}>{item.status.replace('-', ' ')}</Badge>
-                          <Badge tone="neutral">{meta.label}</Badge>
+                          <span className="font-semibold text-slate-900 dark:text-white">{item?.title}</span>
+                          <Badge tone={statusTone(item?.status)}>{(item?.status || '').replace('-', ' ')}</Badge>
+                          <Badge tone="neutral">{meta?.label}</Badge>
                         </div>
                         <div className="flex items-center gap-3 mt-2 text-sm text-slate-600 dark:text-slate-400 flex-wrap">
-                          <span className="flex items-center gap-1"><Calendar size={14} />{item.frequency}</span>
-                          {item.dueBy && <span className="flex items-center gap-1"><Clock size={14} />{item.dueBy}</span>}
-                          {item.assignedTo && <span>Assigned to: {item.assignedTo}</span>}
+                          <span className="flex items-center gap-1"><Calendar size={14} />{item?.frequency}</span>
+                          {item?.dueBy && <span className="flex items-center gap-1"><Clock size={14} />{item.dueBy}</span>}
+                          {item?.assignedTo && <span>Assigned to: {item.assignedTo}</span>}
                         </div>
-                        {item.context && (
+                        {item?.context && (
                           <p className="text-xs text-amber-600 dark:text-amber-400 mt-1.5 flex items-center gap-1">
                             <AlertTriangle size={12} /> {item.context}
                           </p>
                         )}
-                        {item.lastCompleted && (
+                        {item?.lastCompleted && (
                           <p className="text-xs text-slate-500 dark:text-slate-500 mt-1">
                             Last completed: {fmtTs(item.lastCompleted)}{item.completedBy ? ` by ${item.completedBy}` : ''}
                           </p>
@@ -288,22 +318,22 @@ const ExecutiveChecklists: React.FC = () => {
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      {item.status === 'pending' && (
-                        <button className={button.secondary} onClick={() => act(item.id, 'start')} disabled={isBusy}>
+                      {item?.status === 'pending' && (
+                        <button className={button.secondary} onClick={() => act(item?.id, 'start')} disabled={isBusy}>
                           {isBusy ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />} Start
                         </button>
                       )}
-                      {item.status !== 'completed' && (
-                        <button className={button.primary} onClick={() => act(item.id, 'complete')} disabled={isBusy}>
+                      {item?.status !== 'completed' && (
+                        <button className={button.primary} onClick={() => act(item?.id, 'complete')} disabled={isBusy}>
                           {isBusy ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />} Complete
                         </button>
                       )}
-                      {item.status !== 'pending' && (
-                        <button className={button.ghost} onClick={() => act(item.id, 'reset')} disabled={isBusy} title="Reset this period">
+                      {item?.status !== 'pending' && (
+                        <button className={button.ghost} onClick={() => act(item?.id, 'reset')} disabled={isBusy} title="Reset this period">
                           <RotateCcw size={14} />
                         </button>
                       )}
-                      <button className={button.ghost} onClick={() => remove(item.id)} disabled={isBusy} title="Delete">
+                      <button className={button.ghost} onClick={() => remove(item?.id)} disabled={isBusy} title="Delete">
                         <Trash2 size={14} />
                       </button>
                     </div>

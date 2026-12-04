@@ -84,6 +84,72 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 const money = (n: number) => `$${Number(n || 0).toFixed(2)}`;
 
+// ── API response hardening helpers ──────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'transactions', 'guests', 'payments']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? (s as T) : fallback;
+};
+
+function normalizeTransaction(t: any, i: number): Transaction {
+  const o = asObject(t);
+  const amount = num(o.amount, 0);
+  const tax = num(o.tax, 0);
+  const serviceCharge = num(o.service_charge, 0);
+  const tip = num(o.tip, 0);
+  return {
+    id: toText(o.id) || `txn-${i}`,
+    guest_id: o.guest_id == null ? null : toText(o.guest_id),
+    guest_name: o.guest_name == null ? null : toText(o.guest_name),
+    appointment_id: o.appointment_id == null ? null : toText(o.appointment_id),
+    description: toText(o.description),
+    amount,
+    tax,
+    service_charge: serviceCharge,
+    tip,
+    total: o.total == null || o.total === '' ? amount + tax + serviceCharge + tip : num(o.total, amount + tax + serviceCharge + tip),
+    payment_method: toText(o.payment_method),
+    status: pickEnum(o.status, TXN_STATUSES, 'Pending'),
+    transaction_date: toText(o.transaction_date),
+    room_number: o.room_number == null ? null : toText(o.room_number),
+  };
+}
+
+function normalizeGuestOption(g: any, i: number): GuestOption {
+  const o = asObject(g);
+  return { id: toText(o.id) || `guest-${i}`, name: toText(o.name) };
+}
+
+function normalizeSummary(s: any) {
+  const o = asObject(s);
+  return {
+    revenue: num(o.revenue, 0),
+    pending: num(o.pending, 0),
+    refunded: num(o.refunded, 0),
+    count: num(o.count ?? o.total, 0),
+  };
+}
+
 const emptyForm = {
   guest_id: '',
   appointment_id: '',
@@ -131,8 +197,9 @@ const BillingPaymentsModule: React.FC<BillingPaymentsModuleProps> = ({
       const res = await fetch(`/api/spa-wellness/transactions${prop}`, { credentials: 'include' });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
       const json = await res.json();
-      setTransactions(json.transactions || []);
-      if (json.summary) setSummary(json.summary);
+      const payload = asObject(json);
+      setTransactions(asArray(payload.transactions ?? json).filter((t) => t && typeof t === 'object').map(normalizeTransaction));
+      if (payload.summary) setSummary(normalizeSummary(payload.summary));
     } catch (e: any) {
       setError(e.message || 'Failed to load transactions');
     } finally {
@@ -144,7 +211,7 @@ const BillingPaymentsModule: React.FC<BillingPaymentsModuleProps> = ({
     fetchTransactions();
     fetch('/api/spa-wellness/guests', { credentials: 'include' })
       .then(r => (r.ok ? r.json() : []))
-      .then(setGuests)
+      .then(data => setGuests(asArray(data).filter((g) => g && typeof g === 'object').map(normalizeGuestOption)))
       .catch(() => {});
   }, [fetchTransactions]);
 

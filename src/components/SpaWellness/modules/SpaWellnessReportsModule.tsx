@@ -150,6 +150,86 @@ function periodLabel(p: Period, from: string, to: string): string {
   return p === 'Custom' ? `${range.from} → ${range.to}` : `${p} (${range.from} → ${range.to})`;
 }
 
+// ── API response hardening helpers ──────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reports']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s || null;
+};
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? (s as T) : fallback;
+};
+
+const REPORT_CATEGORIES = ['operational', 'financial', 'inventory', 'performance', 'executive'] as const;
+const REPORT_STATUSES = ['Ready', 'Scheduled', 'Generating', 'Failed'] as const;
+const REPORT_FORMATS = ['PDF', 'Excel', 'CSV'] as const;
+
+function normalizeReport(r: any, i: number): Report {
+  const o = asObject(r);
+  const lr = o.last_result;
+  const lrObj = lr && typeof lr === 'object' && !Array.isArray(lr) ? asObject(lr) : null;
+  const summary = lrObj?.summary;
+  const rows = lrObj?.rows;
+  return {
+    ...o,
+    id: toText(o.id) || `report-${i}`,
+    category: pickEnum(o.category, REPORT_CATEGORIES, 'operational'),
+    name: toText(o.name),
+    description: toText(o.description),
+    last_run: nullableText(o.last_run),
+    status: pickEnum(o.status, REPORT_STATUSES, 'Ready'),
+    format: pickEnum(o.format, REPORT_FORMATS, 'PDF'),
+    frequency: toText(o.frequency),
+    updated_at: nullableText(o.updated_at) || undefined,
+    last_result: lrObj
+      ? {
+          generated_at: nullableText(lrObj.generated_at) || undefined,
+          period: nullableText(lrObj.period) || undefined,
+          summary: summary && typeof summary === 'object' ? summary : undefined,
+          rows: rows && typeof rows === 'object' ? rows : undefined,
+        }
+      : null,
+  };
+}
+
+function normalizeStats(s: any): ReportStats | null {
+  const o = asObject(s);
+  if (Object.keys(o).length === 0) return null;
+  const byCategory: Record<string, number> = {};
+  for (const [k, v] of Object.entries(asObject(o.byCategory))) {
+    byCategory[k] = num(v, 0);
+  }
+  return {
+    total: num(o.total, 0),
+    ready: num(o.ready, 0),
+    scheduled: num(o.scheduled, 0),
+    failed: num(o.failed, 0),
+    byCategory,
+  };
+}
+
 export default function SpaWellnessReportsModule() {
   const { currentPropertyId, addNotification } = useERP();
   const [search, setSearch] = useState('');
@@ -186,8 +266,8 @@ export default function SpaWellnessReportsModule() {
   const apiGet = async (path: string) => {
     const r = await fetch(`${API}${path}${propQuery()}`, { credentials: 'include' });
     if (!r.ok) {
-      const err = await r.json().catch(() => ({}));
-      throw new Error(err.error || `Request failed (${r.status})`);
+      const err = asObject(await r.json().catch(() => ({})));
+      throw new Error(toText(err.error) || `Request failed (${r.status})`);
     }
     return r.json();
   };
@@ -195,8 +275,8 @@ export default function SpaWellnessReportsModule() {
   const apiPost = async (path: string) => {
     const r = await fetch(`${API}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include' });
     if (!r.ok) {
-      const err = await r.json().catch(() => ({}));
-      throw new Error(err.error || `Request failed (${r.status})`);
+      const err = asObject(await r.json().catch(() => ({})));
+      throw new Error(toText(err.error) || `Request failed (${r.status})`);
     }
     return r.json();
   };
@@ -204,8 +284,8 @@ export default function SpaWellnessReportsModule() {
   const apiPatch = async (path: string, body: any) => {
     const r = await fetch(`${API}${path}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify(body) });
     if (!r.ok) {
-      const err = await r.json().catch(() => ({}));
-      throw new Error(err.error || `Request failed (${r.status})`);
+      const err = asObject(await r.json().catch(() => ({})));
+      throw new Error(toText(err.error) || `Request failed (${r.status})`);
     }
     return r.json();
   };
@@ -214,8 +294,8 @@ export default function SpaWellnessReportsModule() {
     setLoading(true);
     try {
       const [reports, s] = await Promise.all([apiGet(''), apiGet('/stats')]);
-      setAllReports(reports as Report[]);
-      setStats(s as ReportStats);
+      setAllReports(asArray(reports).filter((r) => r && typeof r === 'object').map(normalizeReport));
+      setStats(normalizeStats(s));
     } catch (e: any) {
       addNotification(e.message || 'Failed to load spa reports', 'warning', 'Spa');
     } finally {
@@ -260,7 +340,7 @@ export default function SpaWellnessReportsModule() {
     setRunningId(r.id);
     setAllReports(prev => prev.map(x => (x.id === r.id ? { ...x, status: 'Generating' } : x)));
     try {
-      const updated: Report = await apiPost(`/${encodeURIComponent(r.id)}/run`);
+      const updated = normalizeReport({ id: r.id, ...asObject(await apiPost(`/${encodeURIComponent(r.id)}/run`)) }, 0);
       setAllReports(prev => prev.map(x => (x.id === r.id ? { ...x, ...updated } : x)));
       setViewReport(prev => (prev?.id === r.id ? { ...prev, ...updated } : prev));
       setStats(prev =>
@@ -285,9 +365,9 @@ export default function SpaWellnessReportsModule() {
   const runAll = async () => {
     setRunningAll(true);
     try {
-      const result = await apiPost('/run-all');
+      const result = asObject(await apiPost('/run-all'));
       await fetchAll();
-      addNotification(`${result.refreshed || 0} report(s) queued for refresh`, 'info', 'Spa');
+      addNotification(`${num(result.refreshed, 0)} report(s) queued for refresh`, 'info', 'Spa');
     } catch (e: any) {
       addNotification(e.message || 'Failed to run all reports', 'warning', 'Spa');
     } finally {
@@ -299,7 +379,7 @@ export default function SpaWellnessReportsModule() {
   const openReport = async (r: Report) => {
     setViewReport(r);
     try {
-      const full: Report = await apiGet(`/${encodeURIComponent(r.id)}`);
+      const full = normalizeReport({ id: r.id, ...asObject(await apiGet(`/${encodeURIComponent(r.id)}`)) }, 0);
       setViewReport(prev => (prev?.id === r.id ? { ...r, ...full } : prev));
     } catch {
       // Keep the list-level row if the detail fetch fails.
@@ -364,7 +444,7 @@ export default function SpaWellnessReportsModule() {
     try {
       // Pull the freshest row so the export embeds the latest result payload.
       let full = r;
-      try { full = { ...r, ...(await apiGet(`/${encodeURIComponent(r.id)}`)) }; } catch {}
+      try { full = { ...r, ...normalizeReport({ id: r.id, ...asObject(await apiGet(`/${encodeURIComponent(r.id)}`)) }, 0) }; } catch {}
       const doc = buildReportDoc(full);
       const filename = `${DEPT_TAG}-${r.id}.${r.format === 'Excel' ? 'csv' : r.format.toLowerCase()}`;
       if (r.format === 'PDF') {

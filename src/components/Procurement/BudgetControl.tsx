@@ -30,6 +30,16 @@ import {
   fetchBudgets, createBudget, type Budget, type BudgetType, type ControlType,
 } from '../../services/procurementService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'budgets']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
 // Spec section 37: Budget types
 const BUDGET_TYPES: BudgetType[] = ['Annual', 'Monthly', 'Quarterly', 'Project'];
 
@@ -58,11 +68,13 @@ const CONTROL_TONE: Record<ControlType, any> = {
 
 const inputClass = 'w-full px-3 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-operations)]';
 
-const fmtMoney = (n: number, currency = 'ETB') => `${currency} ${(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+const fmtMoney = (n: number, currency = 'ETB') => `${currency} ${(Number(n) || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 
 const utilizationPct = (b: Budget) => {
-  if (b.budgeted_amount <= 0) return 0;
-  return Math.min(100, ((b.actual_spend + b.committed_amount) / b.budgeted_amount) * 100);
+  const budgeted = Number(b.budgeted_amount) || 0;
+  if (budgeted <= 0) return 0;
+  const used = (Number(b.actual_spend) || 0) + (Number(b.committed_amount) || 0);
+  return Math.min(100, (used / budgeted) * 100);
 };
 
 const BudgetControl: React.FC = () => {
@@ -88,7 +100,7 @@ const BudgetControl: React.FC = () => {
     setError(null);
     try {
       const data = await fetchBudgets({ propertyId: currentPropertyId || undefined });
-      setBudgets(data.budgets);
+      setBudgets(asArray(data?.budgets ?? data));
     } catch (e: any) {
       setError(e?.message || 'Failed to load budgets');
     } finally {
@@ -99,10 +111,10 @@ const BudgetControl: React.FC = () => {
   useEffect(() => { load(); }, [load]);
 
   const filtered = useMemo(() => {
-    return budgets.filter((b) => {
+    return asArray(budgets).filter((b) => {
       if (typeFilter !== 'All' && b.budget_type !== typeFilter) return false;
       if (statusFilter !== 'All' && b.status !== statusFilter) return false;
-      const q = search.trim().toLowerCase();
+      const q = (search || '').trim().toLowerCase();
       return !q || (b.budget_code || '').toLowerCase().includes(q) || (b.department || '').toLowerCase().includes(q) || (b.category || '').toLowerCase().includes(q);
     });
   }, [budgets, search, typeFilter, statusFilter]);
@@ -133,11 +145,11 @@ const BudgetControl: React.FC = () => {
   };
 
   const totals = useMemo(() => {
-    return budgets.reduce((acc, b) => ({
-      budgeted: acc.budgeted + b.budgeted_amount,
-      committed: acc.committed + b.committed_amount,
-      actual: acc.actual + b.actual_spend,
-      remaining: acc.remaining + b.remaining_budget,
+    return asArray(budgets).reduce((acc, b) => ({
+      budgeted: acc.budgeted + (Number(b.budgeted_amount) || 0),
+      committed: acc.committed + (Number(b.committed_amount) || 0),
+      actual: acc.actual + (Number(b.actual_spend) || 0),
+      remaining: acc.remaining + (Number(b.remaining_budget) || 0),
     }), { budgeted: 0, committed: 0, actual: 0, remaining: 0 });
   }, [budgets]);
 
@@ -236,7 +248,7 @@ const BudgetControl: React.FC = () => {
                   <div className="flex items-center justify-between gap-4 mb-2">
                     <div className="flex items-center gap-3 min-w-0 flex-1">
                       <Badge tone={STATUS_TONE[b.status] || 'neutral'}>{b.status}</Badge>
-                      <Badge tone={CONTROL_TONE[b.control_type]}>{b.control_type} Control</Badge>
+                      <Badge tone={(CONTROL_TONE as Record<string, any>)[b.control_type] || 'neutral'}>{b.control_type} Control</Badge>
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{b.budget_code} · {b.department} / {b.category}</p>
                         <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{b.budget_type} · FY{b.fiscal_year} · {b.period_start} → {b.period_end}</p>
@@ -348,7 +360,7 @@ const BudgetControl: React.FC = () => {
                 <div><p className="text-xs text-gray-500">Budgeted</p><p className="text-lg font-bold text-gray-900 dark:text-white tabular-nums">{fmtMoney(viewing.budgeted_amount, viewing.currency)}</p></div>
                 <div><p className="text-xs text-gray-500">Committed (PO)</p><p className="text-lg font-bold text-amber-600 tabular-nums">{fmtMoney(viewing.committed_amount, viewing.currency)}</p></div>
                 <div><p className="text-xs text-gray-500">Actual Spend</p><p className="text-lg font-bold text-indigo-600 tabular-nums">{fmtMoney(viewing.actual_spend, viewing.currency)}</p></div>
-                <div><p className="text-xs text-gray-500">Remaining</p><p className={`text-lg font-bold tabular-nums ${viewing.remaining_budget < 0 ? 'text-red-500' : 'text-green-600'}`}>{fmtMoney(viewing.remaining_budget, viewing.currency)}</p></div>
+                <div><p className="text-xs text-gray-500">Remaining</p><p className={`text-lg font-bold tabular-nums ${(Number(viewing.remaining_budget) || 0) < 0 ? 'text-red-500' : 'text-green-600'}`}>{fmtMoney(viewing.remaining_budget, viewing.currency)}</p></div>
               </div>
               <div className="mt-3">
                 <div className="flex items-center justify-between text-xs mb-1">

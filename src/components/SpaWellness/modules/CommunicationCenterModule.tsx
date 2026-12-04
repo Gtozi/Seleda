@@ -95,6 +95,49 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 const fmtDate = (d?: string | null) => (d ? new Date(d).toLocaleString() : '—');
 
+// ── API response hardening helpers ──────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'communications', 'messages', 'guests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? (s as T) : fallback;
+};
+
+function normalizeCommunication(c: any, i: number): Communication {
+  const o = asObject(c);
+  return {
+    id: toText(o.id) || `comm-${i}`,
+    comm_type: pickEnum(o.comm_type, COMM_TYPES, 'Email'),
+    recipient_id: o.recipient_id == null ? null : toText(o.recipient_id),
+    recipient_name: toText(o.recipient_name),
+    subject: o.subject == null ? null : toText(o.subject),
+    message: toText(o.message),
+    category: toText(o.category),
+    status: pickEnum(o.status, COMM_STATUSES, 'Sent'),
+    sent_at: o.sent_at == null ? null : toText(o.sent_at),
+    scheduled_for: o.scheduled_for == null ? null : toText(o.scheduled_for),
+  };
+}
+
+function normalizeGuestOption(g: any, i: number): GuestOption {
+  const o = asObject(g);
+  return { id: toText(o.id) || `guest-${i}`, name: toText(o.name) };
+}
+
 const emptyForm = {
   comm_type: 'Email' as typeof COMM_TYPES[number],
   recipient_id: '',
@@ -134,7 +177,7 @@ const CommunicationCenterModule: React.FC<CommunicationCenterModuleProps> = ({ o
       const prop = currentPropertyId ? `?propertyId=${currentPropertyId}` : '';
       const res = await fetch(`/api/spa-wellness/communications${prop}`, { credentials: 'include' });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-      setCommunications(await res.json());
+      setCommunications(asArray(await res.json()).filter((c) => c && typeof c === 'object').map(normalizeCommunication));
     } catch (e: any) {
       setError(e.message || 'Failed to load communications');
     } finally {
@@ -146,7 +189,7 @@ const CommunicationCenterModule: React.FC<CommunicationCenterModuleProps> = ({ o
     fetchCommunications();
     fetch('/api/spa-wellness/guests', { credentials: 'include' })
       .then(r => (r.ok ? r.json() : []))
-      .then(setGuests)
+      .then(data => setGuests(asArray(data).filter((g) => g && typeof g === 'object').map(normalizeGuestOption)))
       .catch(() => {});
   }, [fetchCommunications]);
 
@@ -182,7 +225,7 @@ const CommunicationCenterModule: React.FC<CommunicationCenterModuleProps> = ({ o
         body: JSON.stringify(updates),
       });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-      const saved = await res.json();
+      const saved = normalizeCommunication({ id, ...asObject(await res.json()) }, 0);
       setCommunications(prev => prev.map(c => (c.id === id ? saved : c)));
       return saved;
     } catch (e: any) {
@@ -226,11 +269,13 @@ const CommunicationCenterModule: React.FC<CommunicationCenterModuleProps> = ({ o
         }),
       });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-      const saved = await res.json();
+      const saved = normalizeCommunication(await res.json(), 0);
       setShowForm(false);
       setForm({ ...emptyForm });
       addNotification(
-        saved.status === 'Scheduled' ? `Message scheduled for ${new Date(saved.scheduled_for).toLocaleString()}` : `Message sent to ${saved.recipient_name}`,
+        saved.status === 'Scheduled'
+          ? `Message scheduled${saved.scheduled_for ? ` for ${new Date(saved.scheduled_for).toLocaleString()}` : ''}`
+          : `Message sent to ${saved.recipient_name || 'guest'}`,
         'success', 'Spa'
       );
       fetchCommunications();

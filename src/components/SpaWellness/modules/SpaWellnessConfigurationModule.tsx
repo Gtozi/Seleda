@@ -59,6 +59,53 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+// ── API response hardening helpers ──────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'settings', 'config']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? (s as T) : fallback;
+};
+
+const SETTING_STATUSES = ['Configured', 'Not Configured'] as const;
+
+function normalizeSetting(s: any, i: number): Setting {
+  const o = asObject(s);
+  const val = asObject(o.value);
+  const fields: Record<string, string> = {};
+  for (const [k, v] of Object.entries(asObject(val.fields))) {
+    fields[k] = toText(v);
+  }
+  const scalar = val.value;
+  return {
+    ...o,
+    id: toText(o.id) || `setting-${i}`,
+    section: toText(o.section) as Section,
+    name: toText(o.name),
+    description: toText(o.description),
+    value: {
+      ...val,
+      value: scalar == null || typeof scalar === 'object' ? '' : scalar,
+      fields,
+    },
+    status: pickEnum(o.status, SETTING_STATUSES, 'Not Configured'),
+  };
+}
+
 const SpaWellnessConfigurationModule: React.FC = () => {
   const { currentPropertyId, addNotification } = useERP();
 
@@ -90,7 +137,7 @@ const SpaWellnessConfigurationModule: React.FC = () => {
       const prop = currentPropertyId ? `?propertyId=${currentPropertyId}` : '';
       const res = await fetch(`/api/spa-wellness/settings${prop}`, { credentials: 'include' });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-      const rows: Setting[] = await res.json();
+      const rows = asArray(await res.json()).filter((r) => r && typeof r === 'object').map(normalizeSetting);
       setSettings(rows);
       const draft: Record<string, any> = {};
       for (const s of rows.filter(r => r.section === 'general')) {

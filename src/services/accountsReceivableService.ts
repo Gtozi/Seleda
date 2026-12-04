@@ -16,6 +16,18 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return data as T;
 }
 
+function toArray<T>(data: any): T[] {
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.data)) return data.data;
+  if (Array.isArray(data?.items)) return data.items;
+  if (Array.isArray(data?.rows)) return data.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(endpoint: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(endpoint, options));
+}
+
 export interface ArCustomer {
   id: string;
   customer_code?: string;
@@ -104,7 +116,7 @@ export interface AgingSummary {
 }
 
 export async function fetchCustomers(): Promise<ArCustomer[]> {
-  return apiRequest<ArCustomer[]>('/customers');
+  return apiArrayRequest<ArCustomer>('/customers');
 }
 
 export async function createCustomer(customer: Partial<ArCustomer>): Promise<{ success: boolean; customer: ArCustomer }> {
@@ -115,7 +127,7 @@ export async function createCustomer(customer: Partial<ArCustomer>): Promise<{ s
 }
 
 export async function fetchFoliosWithAging(): Promise<FolioWithAging[]> {
-  return apiRequest<FolioWithAging[]>('/folios');
+  return apiArrayRequest<FolioWithAging>('/folios');
 }
 
 // ── Credit/Debit Notes ──────────────────────────────────────────────────
@@ -125,7 +137,7 @@ export async function fetchCreditNotes(params: { noteType?: string; status?: str
   if (params.status) qs.set('status', params.status);
   if (params.propertyId) qs.set('propertyId', params.propertyId);
   const q = qs.toString();
-  return apiRequest<ArCreditNote[]>(`/credit-notes${q ? `?${q}` : ''}`);
+  return apiArrayRequest<ArCreditNote>(`/credit-notes${q ? `?${q}` : ''}`);
 }
 
 export async function createCreditNote(payload: {
@@ -160,7 +172,7 @@ export async function fetchCollections(params: { status?: string; propertyId?: s
   if (params.status) qs.set('status', params.status);
   if (params.propertyId) qs.set('propertyId', params.propertyId);
   const q = qs.toString();
-  return apiRequest<ArCollection[]>(`/collections${q ? `?${q}` : ''}`);
+  return apiArrayRequest<ArCollection>(`/collections${q ? `?${q}` : ''}`);
 }
 
 export async function createCollection(payload: {
@@ -202,7 +214,7 @@ export function computeAgingSummary(folios: FolioWithAging[]): AgingSummary {
     bucket_90_plus: 0,
     total_outstanding: 0,
   };
-  for (const f of folios) {
+  for (const f of (Array.isArray(folios) ? folios : [])) {
     if (f.balance <= 0) continue;
     summary.total_outstanding += f.balance;
     switch (f.aging_bucket) {

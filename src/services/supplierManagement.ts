@@ -27,6 +27,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return response.json();
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 // Types
 export interface Supplier {
   id: string;
@@ -98,7 +111,7 @@ export async function fetchSuppliers(options?: {
   if (options?.category) params.append('category', options.category);
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<Supplier[]>(`/suppliers${queryString}`);
+  return apiArrayRequest<Supplier>(`/suppliers${queryString}`);
 }
 
 export async function fetchSupplierById(id: string): Promise<Supplier> {
@@ -127,7 +140,7 @@ export async function deleteSupplier(id: string): Promise<void> {
 
 // Supplier Contact operations
 export async function fetchSupplierContacts(supplierId: string): Promise<SupplierContact[]> {
-  return apiRequest<SupplierContact[]>(`/suppliers/${supplierId}/contacts`);
+  return apiArrayRequest<SupplierContact>(`/suppliers/${supplierId}/contacts`);
 }
 
 export async function createSupplierContact(
@@ -159,7 +172,7 @@ export async function deleteSupplierContact(supplierId: string, contactId: strin
 
 // Supplier Category operations
 export async function fetchSupplierCategories(): Promise<SupplierCategory[]> {
-  return apiRequest<SupplierCategory[]>('/supplier-categories');
+  return apiArrayRequest<SupplierCategory>('/supplier-categories');
 }
 
 export async function createSupplierCategory(
@@ -216,7 +229,7 @@ export async function fetchSupplierPerformance(
   if (endDate) params.append('endDate', endDate);
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<SupplierPerformance[]>(`/suppliers/${supplierId}/performance${queryString}`);
+  return apiArrayRequest<SupplierPerformance>(`/suppliers/${supplierId}/performance${queryString}`);
 }
 
 export async function calculateSupplierPerformance(
@@ -232,15 +245,15 @@ export async function calculateSupplierPerformance(
 
 // Supplier search and filtering
 export async function searchSuppliers(query: string): Promise<Supplier[]> {
-  return apiRequest<Supplier[]>(`/suppliers/search?q=${encodeURIComponent(query)}`);
+  return apiArrayRequest<Supplier>(`/suppliers/search?q=${encodeURIComponent(query)}`);
 }
 
 export async function getTopSuppliersBySpend(limit: number = 10): Promise<Supplier[]> {
-  return apiRequest<Supplier[]>(`/suppliers/top-spend?limit=${limit}`);
+  return apiArrayRequest<Supplier>(`/suppliers/top-spend?limit=${limit}`);
 }
 
 export async function getSuppliersNeedingAttention(): Promise<Supplier[]> {
-  return apiRequest<Supplier[]>('/suppliers/needs-attention');
+  return apiArrayRequest<Supplier>('/suppliers/needs-attention');
 }
 
 // Supplier statistics

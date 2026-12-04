@@ -109,6 +109,66 @@ const STATUS_LABEL: Record<CommandCenterDeptStatus, string> = {
 
 const POLL_MS = 30_000;
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'departments', 'alerts']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeDept = (d: any, index: number): CommandCenterDepartment => {
+  const o = asObject(d);
+  return {
+    ...o,
+    key: toText(o.key) || `dept-${index}`,
+    deptKey: toText(o.deptKey),
+    name: toText(o.name),
+    status: (['operational', 'degraded', 'critical', 'offline'].includes(o.status) ? o.status : 'operational') as CommandCenterDeptStatus,
+    statusText: toText(o.statusText),
+    activeIssues: num(o.activeIssues),
+    lastUpdate: toText(o.lastUpdate) || null,
+  } as CommandCenterDepartment;
+};
+
+const normalizeAlert = (a: any, index: number): CommandCenterAlert => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `alert-${index}`,
+    type: (['critical', 'warning', 'info'].includes(o.type) ? o.type : 'info') as CommandCenterSeverity,
+    category: toText(o.category),
+    message: toText(o.message),
+    department: toText(o.department),
+    acknowledged: !!o.acknowledged,
+    acknowledgedBy: toText(o.acknowledgedBy) || null,
+    timestamp: toText(o.timestamp),
+    source: o.source === 'seed' ? 'seed' : 'generated',
+  } as CommandCenterAlert;
+};
+
+const normalizeOverview = (raw: any): CommandCenterOverview => {
+  const o = asObject(raw);
+  return {
+    ...o,
+    generatedAt: typeof o.generatedAt === 'string' ? o.generatedAt : '',
+    departments: asArray(o.departments).filter((d) => d && typeof d === 'object').map(normalizeDept),
+    alerts: asArray(o.alerts).filter((a) => a && typeof a === 'object').map(normalizeAlert),
+  } as CommandCenterOverview;
+};
+
 // ── Helpers ──────────────────────────────────────────────────────────────
 
 function timeAgo(iso: string | null | undefined): string {
@@ -147,7 +207,7 @@ const OperationsCommandCenter: React.FC = () => {
     else setLoading(true);
     try {
       const data = await fetchCommandCenterOverview(currentPropertyId || undefined);
-      setOverview(data);
+      setOverview(normalizeOverview(data));
       setError(null);
     } catch (e: any) {
       setError(e?.message || 'Failed to load command center');
@@ -177,9 +237,9 @@ const OperationsCommandCenter: React.FC = () => {
         const q = search.trim().toLowerCase();
         const matchesSearch =
           !q ||
-          a.message.toLowerCase().includes(q) ||
-          a.department.toLowerCase().includes(q) ||
-          a.category.toLowerCase().includes(q);
+          String(a.message || '').toLowerCase().includes(q) ||
+          String(a.department || '').toLowerCase().includes(q) ||
+          String(a.category || '').toLowerCase().includes(q);
         return matchesSeverity && matchesSearch;
       }),
     [alerts, severityFilter, search]
@@ -296,7 +356,7 @@ const OperationsCommandCenter: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
           {departments.map(dept => {
             const Icon = DEPT_ICON[dept.key] || Activity;
-            const tone = STATUS_TONE[dept.status];
+            const tone = STATUS_TONE[dept.status] || 'neutral';
             const toneStyles = statusTone[tone];
             return (
               <button
@@ -372,13 +432,14 @@ const OperationsCommandCenter: React.FC = () => {
           </div>
         ) : (
           filteredAlerts.map(alert => {
-            const SevIcon = SEVERITY_ICON[alert.type];
+            const sevTone = SEVERITY_TONE[alert.type] || 'neutral';
+            const SevIcon = SEVERITY_ICON[alert.type] || Bell;
             return (
               <div
                 key={alert.id}
-                className={`flex items-start gap-4 px-6 py-4 border-l-4 ${statusTone[SEVERITY_TONE[alert.type]].border} ${alert.acknowledged ? 'opacity-55' : ''}`}
+                className={`flex items-start gap-4 px-6 py-4 border-l-4 ${statusTone[sevTone].border} ${alert.acknowledged ? 'opacity-55' : ''}`}
               >
-                <span className={`shrink-0 mt-0.5 p-2 rounded-lg ${statusTone[SEVERITY_TONE[alert.type]].soft}`}>
+                <span className={`shrink-0 mt-0.5 p-2 rounded-lg ${statusTone[sevTone].soft}`}>
                   <SevIcon size={16} />
                 </span>
                 <div className="flex-1 min-w-0">
@@ -386,7 +447,7 @@ const OperationsCommandCenter: React.FC = () => {
                     <span className="text-xs font-bold uppercase tracking-wide text-gray-500 dark:text-gray-400">
                       {alert.category}
                     </span>
-                    <Badge tone={SEVERITY_TONE[alert.type]}>{alert.type}</Badge>
+                    <Badge tone={sevTone}>{alert.type}</Badge>
                     <span className="text-xs text-gray-400 dark:text-gray-500">
                       {timeAgo(alert.timestamp)}
                     </span>

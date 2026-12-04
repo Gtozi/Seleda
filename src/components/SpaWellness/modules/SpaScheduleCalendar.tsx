@@ -151,6 +151,68 @@ const inputCls =
   'w-full px-3 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-spa)]';
 const labelCls = 'block text-xs font-bold text-gray-500 uppercase tracking-wide mb-1.5';
 
+// ── API response hardening helpers ──────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'appointments', 'providers', 'schedule']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s || null;
+};
+
+const asBool = (v: any, fallback = false): boolean =>
+  v == null ? fallback : (v === true || v === 'true' || v === 1 || v === '1');
+
+function normalizeCalendarAppointment(r: any, i: number): CalendarAppointment {
+  const o = asObject(r);
+  return {
+    id: toText(o.id) || `appt-${i}`,
+    guestName: toText(o.guest_name),
+    guestId: toText(o.guest_id),
+    treatment: toText(o.treatment),
+    treatmentId: toText(o.treatment_id),
+    therapist: toText(o.therapist) || 'Unassigned',
+    therapistId: toText(o.therapist_id),
+    room: toText(o.room) || 'TBD',
+    roomId: toText(o.room_id),
+    date: toText(o.appointment_date),
+    time: toText(o.start_time),
+    duration: num(o.duration_minutes, 60),
+    status: toText(o.status),
+  };
+}
+
+function normalizeProviderSchedule(p: any): ProviderSchedule {
+  const o = asObject(p);
+  const w = o.window && typeof o.window === 'object' ? asObject(o.window) : null;
+  return {
+    therapist_id: toText(o.therapist_id),
+    employee_id: nullableText(o.employee_id),
+    rostered: asBool(o.rostered, false),
+    shift: toText(o.shift),
+    is_off: asBool(o.is_off, false),
+    window: w ? { start: num(w.start, DAY_START_MIN), end: num(w.end, DAY_END_MIN) } : null,
+  };
+}
+
 const SpaScheduleCalendar: React.FC<SpaScheduleCalendarProps> = ({
   treatments,
   therapists,
@@ -185,24 +247,13 @@ const SpaScheduleCalendar: React.FC<SpaScheduleCalendarProps> = ({
       if (schedRes.ok) {
         const sched = await schedRes.json();
         const map: Record<string, ProviderSchedule> = {};
-        for (const p of sched.providers || []) map[p.therapist_id] = p;
+        for (const p of asArray(asObject(sched).providers)) {
+          const n = normalizeProviderSchedule(p);
+          if (n.therapist_id) map[n.therapist_id] = n;
+        }
         setSchedule(map);
       }
-      setAppointments((rows || []).map((r: any) => ({
-        id: r.id,
-        guestName: r.guest_name,
-        guestId: r.guest_id || '',
-        treatment: r.treatment,
-        treatmentId: r.treatment_id || '',
-        therapist: r.therapist || 'Unassigned',
-        therapistId: r.therapist_id || '',
-        room: r.room || 'TBD',
-        roomId: r.room_id || '',
-        date: r.appointment_date,
-        time: r.start_time,
-        duration: r.duration_minutes,
-        status: r.status,
-      })));
+      setAppointments(asArray(rows).filter((r) => r && typeof r === 'object').map(normalizeCalendarAppointment));
     } catch {
       setAppointments([]);
     } finally {
@@ -328,8 +379,8 @@ const SpaScheduleCalendar: React.FC<SpaScheduleCalendarProps> = ({
           propertyId: currentPropertyId,
         }),
       });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      const body = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(body.error) || `HTTP ${res.status}`);
       setScheduleEditor(null);
       await fetchDay();
     } catch (e: any) {

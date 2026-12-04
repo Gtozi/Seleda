@@ -35,6 +35,16 @@ import {
   type ApprovalItem, type ApprovalDelegation, type ApprovalType,
 } from '../../services/procurementService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'approvals', 'delegations']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
 // Spec section 42: Approval types
 const APPROVAL_TYPES = [
   'Purchase Requisition', 'Purchase Order', 'RFQ Award', 'Contract',
@@ -104,8 +114,8 @@ const ApprovalCenter: React.FC = () => {
         fetchApprovals({ propertyId: currentPropertyId || undefined }),
         fetchApprovalDelegations({ status: 'Active' }),
       ]);
-      setApprovals(apprData.approvals);
-      setDelegations(delData.delegations);
+      setApprovals(asArray(apprData?.approvals ?? apprData));
+      setDelegations(asArray(delData?.delegations ?? delData));
     } catch (e: any) {
       setError(e?.message || 'Failed to load approvals');
     } finally {
@@ -116,18 +126,18 @@ const ApprovalCenter: React.FC = () => {
   useEffect(() => { load(); }, [load]);
 
   const filtered = useMemo(() => {
-    return approvals.filter((a) => {
+    return asArray(approvals).filter((a) => {
       if (typeFilter !== 'All' && a.type !== typeFilter) return false;
-      const q = search.trim().toLowerCase();
-      return !q || a.refNumber.toLowerCase().includes(q) || a.type.toLowerCase().includes(q) || a.department.toLowerCase().includes(q);
+      const q = (search || '').trim().toLowerCase();
+      return !q || String(a.refNumber || '').toLowerCase().includes(q) || String(a.type || '').toLowerCase().includes(q) || String(a.department || '').toLowerCase().includes(q);
     });
   }, [approvals, typeFilter, search]);
 
   const counts = {
-    total: approvals.length,
-    requisitions: approvals.filter(a => a.type === 'Purchase Requisition').length,
-    pos: approvals.filter(a => a.type === 'Purchase Order').length,
-    highPriority: approvals.filter(a => a.priority === 'High' || a.priority === 'Urgent').length,
+    total: asArray(approvals).length,
+    requisitions: asArray(approvals).filter(a => a.type === 'Purchase Requisition').length,
+    pos: asArray(approvals).filter(a => a.type === 'Purchase Order').length,
+    highPriority: asArray(approvals).filter(a => a.priority === 'High' || a.priority === 'Urgent').length,
   };
 
   const openAction = (item: ApprovalItem, action: 'approve' | 'reject') => {
@@ -314,11 +324,11 @@ const ApprovalCenter: React.FC = () => {
 
           {/* Active Delegations (spec section 44) */}
           <SectionCard title="Active Delegations" subtitle="Per spec section 44" icon={UserCheck} pad="md">
-            {delegations.length === 0 ? (
+            {asArray(delegations).length === 0 ? (
               <p className="text-xs text-gray-500 dark:text-gray-400">No active delegations</p>
             ) : (
               <div className="space-y-2">
-                {delegations.map((d) => (
+                {asArray(delegations).map((d) => (
                   <div key={d.id} className="p-2 border border-gray-200 dark:border-slate-700 rounded-lg">
                     <p className="text-xs font-medium text-gray-900 dark:text-white">{d.delegate_name || d.delegate_id}</p>
                     <p className="text-xs text-gray-500 dark:text-gray-400">{d.approval_type}</p>

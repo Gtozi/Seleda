@@ -16,6 +16,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return data as T;
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(endpoint: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(endpoint, options));
+}
+
+
 // ── Types ──────────────────────────────────────────────────────────────────
 
 export interface ExpenseRequest {
@@ -158,7 +171,7 @@ export function mapRecurringExpenseFromDb(row: any): RecurringExpense {
 
 export async function fetchExpenseRequests(propertyId?: string): Promise<ExpenseRequest[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/expenses${qs}`);
+  const data = await apiArrayRequest<any>(`/expenses${qs}`);
   return Array.isArray(data) ? data.map(mapExpenseRequestFromDb) : [];
 }
 
@@ -172,7 +185,7 @@ export async function updateExpenseRequestStatus(id: string, status: string): Pr
 
 export async function fetchExpenseClaims(propertyId?: string): Promise<ExpenseClaim[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/claims${qs}`);
+  const data = await apiArrayRequest<any>(`/claims${qs}`);
   return Array.isArray(data) ? data.map(mapExpenseClaimFromDb) : [];
 }
 
@@ -186,12 +199,12 @@ export async function updateExpenseClaimStatus(id: string, status: string): Prom
 
 export async function fetchApprovalWorkflows(propertyId?: string): Promise<ApprovalWorkflow[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/approval-workflows${qs}`);
+  const data = await apiArrayRequest<any>(`/approval-workflows${qs}`);
   return Array.isArray(data) ? data.map(mapApprovalWorkflowFromDb) : [];
 }
 
 export async function fetchRecurringExpenses(propertyId?: string): Promise<RecurringExpense[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/recurring${qs}`);
+  const data = await apiArrayRequest<any>(`/recurring${qs}`);
   return Array.isArray(data) ? data.map(mapRecurringExpenseFromDb) : [];
 }

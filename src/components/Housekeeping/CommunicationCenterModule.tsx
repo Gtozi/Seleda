@@ -83,7 +83,16 @@ export default function CommunicationCenterModule() {
       });
       if (!res.ok) throw new Error(`Failed to load messages (${res.status})`);
       const data = (await res.json()) as { messages: Message[] };
-      setMessages(data.messages || []);
+      // Normalize messages to ensure required fields exist
+      setMessages((data.messages || []).map(m => ({
+        ...m,
+        id: m.id || '',
+        channel: m.channel || 'general',
+        from: m.from || 'Unknown',
+        text: m.text || '',
+        timestamp: m.timestamp || '',
+        unread: m.unread || false,
+      })));
     } catch (e: any) {
       setError(e?.message || 'Failed to load messages');
     } finally {
@@ -100,8 +109,8 @@ export default function CommunicationCenterModule() {
       messages.filter(m => {
         const matchesChannel = m.channel === activeChannel;
         const matchesSearch =
-          m.text.toLowerCase().includes(search.toLowerCase()) ||
-          m.from.toLowerCase().includes(search.toLowerCase());
+          (m.text?.toLowerCase().includes(search.toLowerCase()) ?? false) ||
+          (m.from?.toLowerCase().includes(search.toLowerCase()) ?? false);
         return matchesChannel && matchesSearch;
       }),
     [messages, activeChannel, search]
@@ -133,7 +142,16 @@ export default function CommunicationCenterModule() {
         throw new Error(body.error || `Failed to send message (${res.status})`);
       }
       const created = (await res.json()) as Message;
-      setMessages(prev => [created, ...prev]);
+      // Normalize created message
+      setMessages(prev => [{
+        ...created,
+        id: created.id || '',
+        channel: created.channel || activeChannel,
+        from: created.from || 'You',
+        text: created.text || '',
+        timestamp: created.timestamp || '',
+        unread: created.unread || false,
+      }, ...prev]);
       addNotification(`Message sent to ${activeChannel}.`, 'task', 'Housekeeping');
       setDraft('');
     } catch (e: any) {
@@ -277,17 +295,17 @@ export default function CommunicationCenterModule() {
                   ].join(' ')}
                 >
                   <div className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-[10px] font-black text-gray-500 shrink-0">
-                    {m.from.split(' ').map(n => n[0]).join('').slice(0, 2)}
+                    {(m.from || 'Unknown').split(' ').map(n => n[0]).join('').slice(0, 2)}
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-black text-gray-900 dark:text-white inline-flex items-center gap-2">
-                        {m.from}
+                        {m.from || 'Unknown'}
                         {m.unread && <span className={`inline-block w-2 h-2 rounded-full ${statusTone.danger.dot}`} />}
                       </span>
-                      <span className="text-[9px] font-mono text-gray-400">{m.timestamp}</span>
+                      <span className="text-[9px] font-mono text-gray-400">{m.timestamp || ''}</span>
                     </div>
-                    <p className="text-[11px] text-gray-600 dark:text-gray-300 font-medium mt-0.5">{m.text}</p>
+                    <p className="text-[11px] text-gray-600 dark:text-gray-300 font-medium mt-0.5">{m.text || ''}</p>
                   </div>
                 </div>
               ))}

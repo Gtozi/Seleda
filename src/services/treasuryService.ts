@@ -16,6 +16,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return data as T;
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(endpoint: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(endpoint, options));
+}
+
+
 // ── Types ──────────────────────────────────────────────────────────────────
 
 export interface CashForecast {
@@ -204,7 +217,7 @@ export function mapCashPoolParticipantFromDb(row: any): CashPoolParticipant {
 
 export async function fetchCashForecasts(propertyId?: string): Promise<CashForecast[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/cash-forecasts${qs}`);
+  const data = await apiArrayRequest<any>(`/cash-forecasts${qs}`);
   return Array.isArray(data) ? data.map(mapCashForecastFromDb) : [];
 }
 
@@ -229,7 +242,7 @@ export async function deleteCashForecast(id: string): Promise<{ success: boolean
 
 export async function fetchInvestments(propertyId?: string): Promise<Investment[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/investments${qs}`);
+  const data = await apiArrayRequest<any>(`/investments${qs}`);
   return Array.isArray(data) ? data.map(mapInvestmentFromDb) : [];
 }
 
@@ -255,7 +268,7 @@ export async function deleteInvestment(id: string): Promise<{ success: boolean }
 
 export async function fetchLoans(propertyId?: string): Promise<Loan[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/loans${qs}`);
+  const data = await apiArrayRequest<any>(`/loans${qs}`);
   return Array.isArray(data) ? data.map(mapLoanFromDb) : [];
 }
 
@@ -282,7 +295,7 @@ export async function deleteLoan(id: string): Promise<{ success: boolean }> {
 
 export async function fetchFxRates(propertyId?: string): Promise<FxRate[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/fx-rates${qs}`);
+  const data = await apiArrayRequest<any>(`/fx-rates${qs}`);
   return Array.isArray(data) ? data.map(mapFxRateFromDb) : [];
 }
 
@@ -305,13 +318,13 @@ export async function deleteFxRate(id: string): Promise<{ success: boolean }> {
 
 export async function fetchFxTransactions(propertyId?: string): Promise<FxTransaction[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/fx-transactions${qs}`);
+  const data = await apiArrayRequest<any>(`/fx-transactions${qs}`);
   return Array.isArray(data) ? data.map(mapFxTransactionFromDb) : [];
 }
 
 export async function fetchLiquidityForecasts(propertyId?: string): Promise<LiquidityForecast[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/liquidity-forecasts${qs}`);
+  const data = await apiArrayRequest<any>(`/liquidity-forecasts${qs}`);
   return Array.isArray(data) ? data.map(mapLiquidityForecastFromDb) : [];
 }
 
@@ -337,7 +350,7 @@ export async function deleteLiquidityForecast(id: string): Promise<{ success: bo
 
 export async function fetchCashPoolParticipants(propertyId?: string): Promise<CashPoolParticipant[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/cash-pool${qs}`);
+  const data = await apiArrayRequest<any>(`/cash-pool${qs}`);
   return Array.isArray(data) ? data.map(mapCashPoolParticipantFromDb) : [];
 }
 

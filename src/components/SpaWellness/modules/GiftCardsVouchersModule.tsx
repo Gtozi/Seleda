@@ -86,6 +86,69 @@ function LoadingRow() {
   );
 }
 
+// ── API response hardening helpers ──────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'gift_cards', 'cards', 'vouchers', 'guests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const toTextArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(toText).filter(Boolean);
+  if (typeof v === 'string' && v.trim()) return v.split(',').map((s) => s.trim()).filter(Boolean);
+  return [];
+};
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? (s as T) : fallback;
+};
+
+function normalizeGiftCard(c: any, i: number): GiftCard {
+  const o = asObject(c);
+  const value = num(o.value, 0);
+  const balance = o.remaining_balance == null || o.remaining_balance === ''
+    ? value
+    : num(o.remaining_balance, value);
+  const expiry = toText(o.expiry_date);
+  return {
+    id: toText(o.id) || `giftcard-${i}`,
+    card_type: pickEnum(o.card_type, CARD_TYPES, 'Spa Gift Card'),
+    code: toText(o.code),
+    value,
+    remaining_balance: balance,
+    status: pickEnum(o.status, CARD_STATUSES, 'Active'),
+    purchaser_id: o.purchaser_id == null ? null : toText(o.purchaser_id),
+    purchaser_name: o.purchaser_name == null ? null : toText(o.purchaser_name),
+    recipient_id: o.recipient_id == null ? null : toText(o.recipient_id),
+    recipient_name: o.recipient_name == null ? null : toText(o.recipient_name),
+    issue_date: toText(o.issue_date),
+    expiry_date: expiry || null,
+    applicable_treatments: toTextArray(o.applicable_treatments),
+    notes: o.notes == null ? null : toText(o.notes),
+  };
+}
+
+function normalizeGuestOption(g: any, i: number): GuestOption {
+  const o = asObject(g);
+  return { id: toText(o.id) || `guest-${i}`, name: toText(o.name) };
+}
+
 const emptyForm = {
   card_type: 'Spa Gift Card',
   code: '',
@@ -128,7 +191,7 @@ const GiftCardsVouchersModule: React.FC<GiftCardsVouchersModuleProps> = ({ onVie
       const prop = currentPropertyId ? `?propertyId=${currentPropertyId}` : '';
       const res = await fetch(`/api/spa-wellness/gift-cards${prop}`, { credentials: 'include' });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-      setCards(await res.json());
+      setCards(asArray(await res.json()).filter((c) => c && typeof c === 'object').map(normalizeGiftCard));
     } catch (e: any) {
       setError(e.message || 'Failed to load gift cards');
     } finally {
@@ -140,7 +203,7 @@ const GiftCardsVouchersModule: React.FC<GiftCardsVouchersModuleProps> = ({ onVie
     fetchCards();
     fetch('/api/spa-wellness/guests', { credentials: 'include' })
       .then(r => (r.ok ? r.json() : []))
-      .then(setGuests)
+      .then(data => setGuests(asArray(data).filter((g) => g && typeof g === 'object').map(normalizeGuestOption)))
       .catch(() => {});
   }, [fetchCards]);
 
@@ -186,7 +249,7 @@ const GiftCardsVouchersModule: React.FC<GiftCardsVouchersModuleProps> = ({ onVie
         body: JSON.stringify(updates),
       });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-      const saved = await res.json();
+      const saved = normalizeGiftCard({ id, ...asObject(await res.json()) }, 0);
       setCards(prev => prev.map(c => (c.id === id ? saved : c)));
       return saved;
     } catch (e: any) {
@@ -265,7 +328,7 @@ const GiftCardsVouchersModule: React.FC<GiftCardsVouchersModuleProps> = ({ onVie
         body: JSON.stringify({ redeem: redeemAmount }),
       });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-      const saved = await res.json();
+      const saved = normalizeGiftCard(await res.json(), 0);
       addNotification(
         saved.status === 'Redeemed' ? 'Card fully redeemed' : `$${redeemAmount} redeemed — $${saved.remaining_balance} remaining`,
         'success', 'Spa'

@@ -144,10 +144,22 @@ export default function GuestExperienceCRM() {
     return res.status === 204 ? undefined : res.json();
   };
 
+  const asArray = (v: any): any[] => {
+    if (Array.isArray(v)) return v;
+    if (v && Array.isArray(v.data)) return v.data;
+    return [];
+  };
+
   const loadOverview = async () => {
     try {
       const data = await api('');
-      setOverview(data || { totalGuests: 0, vipGuests: 0, loyaltyPointsIssued: 0, avgSatisfaction: 0 });
+      const d = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+      setOverview({
+        totalGuests: Number(d.totalGuests) || 0,
+        vipGuests: Number(d.vipGuests) || 0,
+        loyaltyPointsIssued: Number(d.loyaltyPointsIssued) || 0,
+        avgSatisfaction: Number(d.avgSatisfaction) || 0,
+      });
     } catch (error) {
       console.error('Overview fetch error:', error);
       addNotification('Failed to load overview', 'warning', 'F&B');
@@ -164,11 +176,11 @@ export default function GuestExperienceCRM() {
         api('/allergies'),
         api('/feedback'),
       ]);
-      setGuests(p || []);
-      setDiningHistory(d || []);
-      setFavorites(f || []);
-      setAllergies(a || []);
-      setFeedback(fb || []);
+      setGuests(asArray(p));
+      setDiningHistory(asArray(d));
+      setFavorites(asArray(f));
+      setAllergies(asArray(a));
+      setFeedback(asArray(fb));
     } catch (error) {
       console.error('FB guest experience fetch error:', error);
       addNotification('Failed to load guest data', 'warning', 'F&B');
@@ -185,10 +197,10 @@ export default function GuestExperienceCRM() {
   // Reload data when a tab is re-focused (simple approach)
   const refreshTab = async () => {
     try {
-      if (activeTab === 'dining-history') setDiningHistory(await api('/dining-history'));
-      if (activeTab === 'favorites') setFavorites(await api('/favorites'));
-      if (activeTab === 'allergies') setAllergies(await api('/allergies'));
-      if (activeTab === 'feedback') setFeedback(await api('/feedback'));
+      if (activeTab === 'dining-history') setDiningHistory(asArray(await api('/dining-history')));
+      if (activeTab === 'favorites') setFavorites(asArray(await api('/favorites')));
+      if (activeTab === 'allergies') setAllergies(asArray(await api('/allergies')));
+      if (activeTab === 'feedback') setFeedback(asArray(await api('/feedback')));
       if (activeTab === 'vip' || activeTab === 'loyalty') await loadOverview();
     } catch (error) {
       console.error('Tab refresh error:', error);
@@ -254,7 +266,7 @@ export default function GuestExperienceCRM() {
           await api('/favorites', 'POST', form);
           addNotification('Favorite added', 'success', 'F&B');
         }
-        setFavorites(await api('/favorites'));
+        setFavorites(asArray(await api('/favorites')));
       } else if (modalType === 'allergy') {
         if (editingItem) {
           await api(`/allergies/${editingItem.id}`, 'PUT', form);
@@ -263,7 +275,7 @@ export default function GuestExperienceCRM() {
           await api('/allergies', 'POST', form);
           addNotification('Allergy / dietary restriction added', 'success', 'F&B');
         }
-        setAllergies(await api('/allergies'));
+        setAllergies(asArray(await api('/allergies')));
       } else if (modalType === 'feedback') {
         const body = { ...form, rating: form.rating === '' || form.rating == null ? null : Number(form.rating) };
         if (editingItem) {
@@ -273,7 +285,7 @@ export default function GuestExperienceCRM() {
           await api('/feedback', 'POST', body);
           addNotification('Feedback added', 'success', 'F&B');
         }
-        setFeedback(await api('/feedback'));
+        setFeedback(asArray(await api('/feedback')));
       }
       closeModal();
       loadOverview();
@@ -287,9 +299,9 @@ export default function GuestExperienceCRM() {
     try {
       await api(`/${type}/${id}`, 'DELETE');
       addNotification('Item deleted', 'success', 'F&B');
-      if (type === 'favorites') setFavorites(await api('/favorites'));
-      if (type === 'allergies') setAllergies(await api('/allergies'));
-      if (type === 'feedback') setFeedback(await api('/feedback'));
+      if (type === 'favorites') setFavorites(asArray(await api('/favorites')));
+      if (type === 'allergies') setAllergies(asArray(await api('/allergies')));
+      if (type === 'feedback') setFeedback(asArray(await api('/feedback')));
       loadOverview();
     } catch (error) {
       console.error('Delete error:', error);
@@ -298,15 +310,18 @@ export default function GuestExperienceCRM() {
   };
 
   const filteredDiningHistory = useMemo(() => {
+    const safeHistory = Array.isArray(diningHistory) ? diningHistory : [];
+    const safeGuests = Array.isArray(guests) ? guests : [];
     const term = searchTerm.toLowerCase();
-    return diningHistory.filter((h) => {
-      const guest = guests.find((g) => g.id === h.guest_id);
+    return safeHistory.filter((h) => {
+      const guest = safeGuests.find((g) => g.id === h.guest_id);
+      const items = Array.isArray(h.items_ordered) ? h.items_ordered : [];
       const matchesSearch =
         !term ||
         (guest?.guest_name || '').toLowerCase().includes(term) ||
         (guest?.room_number || '').toLowerCase().includes(term) ||
-        h.outlet.toLowerCase().includes(term) ||
-        h.items_ordered.join(' ').toLowerCase().includes(term) ||
+        (h.outlet || '').toLowerCase().includes(term) ||
+        items.join(' ').toLowerCase().includes(term) ||
         (h.notes || '').toLowerCase().includes(term);
       const matchesOutlet = diningOutlet === 'all' || h.outlet === diningOutlet;
       return matchesSearch && matchesOutlet;
@@ -314,27 +329,30 @@ export default function GuestExperienceCRM() {
   }, [diningHistory, guests, searchTerm, diningOutlet]);
 
   const filteredFavorites = useMemo(() => {
+    const safe = Array.isArray(favorites) ? favorites : [];
     return favoriteCategory === 'all'
-      ? favorites
-      : favorites.filter((f) => f.category === favoriteCategory);
+      ? safe
+      : safe.filter((f) => f.category === favoriteCategory);
   }, [favorites, favoriteCategory]);
 
   const filteredAllergies = useMemo(() => {
+    const safe = Array.isArray(allergies) ? allergies : [];
     return allergyType === 'all'
-      ? allergies
-      : allergies.filter((a) => a.type === allergyType);
+      ? safe
+      : safe.filter((a) => a.type === allergyType);
   }, [allergies, allergyType]);
 
   const filteredFeedback = useMemo(() => {
-    return feedback.filter((fb) => {
+    const safe = Array.isArray(feedback) ? feedback : [];
+    return safe.filter((fb) => {
       const matchesType = feedbackType === 'all' || fb.type === feedbackType;
       const matchesStatus = feedbackStatus === 'all' || fb.status === feedbackStatus;
       return matchesType && matchesStatus;
     });
   }, [feedback, feedbackType, feedbackStatus]);
 
-  const uniqueOutlets = useMemo(() => Array.from(new Set(diningHistory.map((h) => h.outlet))), [diningHistory]);
-  const uniqueCategories = useMemo(() => Array.from(new Set(favorites.map((f) => f.category))), [favorites]);
+  const uniqueOutlets = useMemo(() => Array.from(new Set((Array.isArray(diningHistory) ? diningHistory : []).map((h) => h.outlet).filter(Boolean))), [diningHistory]);
+  const uniqueCategories = useMemo(() => Array.from(new Set((Array.isArray(favorites) ? favorites : []).map((f) => f.category).filter(Boolean))), [favorites]);
 
   const tabs = [
     { id: 'dining-history', label: 'Dining History', icon: History },
@@ -435,7 +453,7 @@ export default function GuestExperienceCRM() {
                         <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{history.outlet}</td>
                         <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{history.party_size}</td>
                         <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{history.table_number}</td>
-                        <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{history.items_ordered.join(', ')}</td>
+                        <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{(Array.isArray(history.items_ordered) ? history.items_ordered : []).join(', ')}</td>
                         <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{formatAmount(history.total_amount)}</td>
                         <td className="px-4 py-3">
                           {history.rating ? (
@@ -588,21 +606,21 @@ export default function GuestExperienceCRM() {
             <div className="space-y-4">
               {loading ? (
                 <p className="text-slate-500 text-sm">Loading...</p>
-              ) : guests.filter(g => g.vip_tier !== 'none').length === 0 ? (
+              ) : (Array.isArray(guests) ? guests : []).filter(g => g.vip_tier !== 'none').length === 0 ? (
                 <p className="text-slate-500 text-sm">No VIP guests found.</p>
               ) : (
-                guests.filter(g => g.vip_tier !== 'none').map((guest) => (
+                (Array.isArray(guests) ? guests : []).filter(g => g.vip_tier !== 'none').map((guest) => (
                   <Card key={guest.id} className="p-4 border border-slate-200 dark:border-slate-700">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-4">
                         <div className="w-12 h-12 rounded-full bg-gradient-to-br from-amber-400 to-amber-600 flex items-center justify-center text-white font-bold">
-                          {guest.guest_name.split(' ').map(n => n[0]).join('')}
+                          {(guest.guest_name || '').split(' ').map(n => n[0]).join('')}
                         </div>
                         <div>
                           <div className="flex items-center gap-2">
                             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{guest.guest_name}</h3>
                             <Badge tone={guest.vip_tier === 'platinum' ? 'success' : guest.vip_tier === 'gold' ? 'warning' : 'neutral'}>
-                              {guest.vip_tier.toUpperCase()}
+                              {(guest.vip_tier || 'none').toUpperCase()}
                             </Badge>
                           </div>
                           <p className="text-xs text-slate-500">Room {guest.room_number} • {guest.total_visits} visits • {formatAmount(guest.total_spent)} total</p>
@@ -672,16 +690,16 @@ export default function GuestExperienceCRM() {
                 <tbody className="divide-y divide-gray-200 dark:divide-slate-700">
                   {loading ? (
                     <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">Loading...</td></tr>
-                  ) : guests.length === 0 ? (
+                  ) : (Array.isArray(guests) ? guests : []).length === 0 ? (
                     <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">No guests found.</td></tr>
                   ) : (
-                    guests.map((guest) => (
+                    (Array.isArray(guests) ? guests : []).map((guest) => (
                       <tr key={guest.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
                         <td className="px-4 py-3 font-medium text-slate-900 dark:text-white">{guest.guest_name}</td>
                         <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{guest.room_number || '—'}</td>
                         <td className="px-4 py-3">
                           <Badge tone={guest.vip_tier === 'platinum' ? 'success' : guest.vip_tier === 'gold' ? 'warning' : 'neutral'}>
-                            {guest.vip_tier === 'none' ? 'Standard' : guest.vip_tier.toUpperCase()}
+                            {(guest.vip_tier === 'none' ? 'Standard' : (guest.vip_tier || '').toUpperCase())}
                           </Badge>
                         </td>
                         <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{guest.loyalty_points} pts</td>
@@ -753,7 +771,7 @@ export default function GuestExperienceCRM() {
                           </div>
                         )}
                         <Badge tone={fb.status === 'resolved' ? 'success' : fb.status === 'in_progress' ? 'warning' : 'neutral'}>
-                          {fb.status.replace('_', ' ')}
+                          {(fb.status || '').replace('_', ' ')}
                         </Badge>
                       </div>
                     </div>

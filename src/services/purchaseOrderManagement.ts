@@ -27,6 +27,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return response.json();
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 // Types
 export interface PurchaseOrder {
   id: string;
@@ -140,7 +153,7 @@ export async function fetchPurchaseOrders(options?: {
   if (options?.endDate) params.append('endDate', options.endDate);
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<PurchaseOrder[]>(`/purchase-orders${queryString}`);
+  return apiArrayRequest<PurchaseOrder>(`/purchase-orders${queryString}`);
 }
 
 export async function fetchPurchaseOrderById(id: string): Promise<PurchaseOrder> {
@@ -169,7 +182,7 @@ export async function deletePurchaseOrder(id: string): Promise<void> {
 
 // Purchase Order Lines operations
 export async function fetchPurchaseOrderLines(poId: string): Promise<PurchaseOrderLine[]> {
-  return apiRequest<PurchaseOrderLine[]>(`/purchase-orders/${poId}/lines`);
+  return apiArrayRequest<PurchaseOrderLine>(`/purchase-orders/${poId}/lines`);
 }
 
 export async function createPurchaseOrderLine(
@@ -245,7 +258,7 @@ export async function fetchGoodsReceipts(options?: {
   if (options?.endDate) params.append('endDate', options.endDate);
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<GoodsReceipt[]>(`/goods-receipts${queryString}`);
+  return apiArrayRequest<GoodsReceipt>(`/goods-receipts${queryString}`);
 }
 
 export async function fetchGoodsReceiptById(id: string): Promise<GoodsReceipt> {
@@ -268,7 +281,7 @@ export async function updateGoodsReceipt(id: string, receipt: Partial<GoodsRecei
 
 // Goods Receipt Lines operations
 export async function fetchGoodsReceiptLines(receiptId: string): Promise<GoodsReceiptLine[]> {
-  return apiRequest<GoodsReceiptLine[]>(`/goods-receipts/${receiptId}/lines`);
+  return apiArrayRequest<GoodsReceiptLine>(`/goods-receipts/${receiptId}/lines`);
 }
 
 export async function createGoodsReceiptLine(
@@ -314,7 +327,7 @@ export async function fetchSupplierInvoices(options?: {
   if (options?.endDate) params.append('endDate', options.endDate);
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<SupplierInvoice[]>(`/supplier-invoices${queryString}`);
+  return apiArrayRequest<SupplierInvoice>(`/supplier-invoices${queryString}`);
 }
 
 export async function fetchSupplierInvoiceById(id: string): Promise<SupplierInvoice> {
@@ -399,9 +412,9 @@ export async function getPurchaseOrderStatistics(options?: {
 }
 
 export async function getPendingApprovals(): Promise<PurchaseOrder[]> {
-  return apiRequest<PurchaseOrder[]>('/purchase-orders/pending-approvals');
+  return apiArrayRequest<PurchaseOrder>('/purchase-orders/pending-approvals');
 }
 
 export async function getOverduePurchaseOrders(): Promise<PurchaseOrder[]> {
-  return apiRequest<PurchaseOrder[]>('/purchase-orders/overdue');
+  return apiArrayRequest<PurchaseOrder>('/purchase-orders/overdue');
 }

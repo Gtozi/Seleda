@@ -39,6 +39,21 @@ import {
   type FlashReportMetric,
 } from '../../../services/operationsService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reports', 'reportTypes']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
 const fmtTs = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
 
@@ -68,9 +83,11 @@ const DailyFlashReports: React.FC = () => {
     setError(null);
     try {
       const data = await fetchFlashReports(currentPropertyId || undefined);
-      setReports(data.reports);
-      setReportTypes(data.reportTypes);
-      if (!data.reportTypes.find(t => t.key === genType)) setGenType('daily-operations');
+      const d = asObject(data);
+      const reportTypesList = asArray(d.reportTypes);
+      setReports(asArray(d.reports));
+      setReportTypes(reportTypesList);
+      if (!reportTypesList.find(t => t?.key === genType)) setGenType('daily-operations');
     } catch (e: any) {
       setError(e?.message || 'Failed to load flash reports');
     } finally {
@@ -95,8 +112,10 @@ const DailyFlashReports: React.FC = () => {
   const view = async (id: string) => {
     setBusy(`view-${id}`);
     try {
-      const { report } = await fetchFlashReport(id);
-      setViewing({ id: report.id, name: report.name, payload: report.payload as FlashReportPayload });
+      const res = await fetchFlashReport(id);
+      const report = asObject(asObject(res)?.report);
+      if (!report?.id) return;
+      setViewing({ id: report.id, name: report.name, payload: asObject(report.payload) as FlashReportPayload });
     } catch (e: any) {
       setError(e?.message || 'Failed to load report');
     } finally {
@@ -119,18 +138,19 @@ const DailyFlashReports: React.FC = () => {
   };
 
   const filtered = useMemo(
-    () => reports.filter(r => typeFilter === 'all' || r.type === typeFilter),
+    () => asArray(reports).filter(r => typeFilter === 'all' || r?.type === typeFilter),
     [reports, typeFilter]
   );
 
-  const todayCount = reports.filter(r => r.periodDate === new Date().toISOString().slice(0, 10)).length;
-  const typesUsed = new Set(reports.map(r => r.type)).size;
+  const todayCount = asArray(reports).filter(r => r?.periodDate === new Date().toISOString().slice(0, 10)).length;
+  const typesUsed = new Set(asArray(reports).map(r => r?.type)).size;
+  const reportTypesArr = asArray(reportTypes);
 
   const renderMetric = (sectionKey: string, m: FlashReportMetric) => (
-    <div key={m.label} className="rounded-lg bg-slate-50 dark:bg-slate-900/50 px-3 py-2">
-      <p className="text-xs text-slate-500 dark:text-slate-400">{m.label}</p>
-      <p className={`text-lg font-semibold ${metricToneCls(m.tone)}`}>
-        {sectionKey === 'revenue' && typeof m.value === 'number' ? formatAmount(m.value) : m.value}
+    <div key={m?.label} className="rounded-lg bg-slate-50 dark:bg-slate-900/50 px-3 py-2">
+      <p className="text-xs text-slate-500 dark:text-slate-400">{m?.label}</p>
+      <p className={`text-lg font-semibold ${metricToneCls(m?.tone)}`}>
+        {sectionKey === 'revenue' && typeof m?.value === 'number' ? formatAmount(m.value) : m?.value}
       </p>
     </div>
   );
@@ -149,10 +169,10 @@ const DailyFlashReports: React.FC = () => {
       />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard label="Reports Generated" value={reports.length} caption={`${todayCount} today`} icon={FileBarChart} tone="info" />
+        <StatCard label="Reports Generated" value={asArray(reports).length} caption={`${todayCount} today`} icon={FileBarChart} tone="info" />
         <StatCard label="Today's Reports" value={todayCount} caption="current period" icon={Calendar} tone="success" />
-        <StatCard label="Report Types Used" value={typesUsed} caption={`${reportTypes.length} available`} icon={Layers} tone="neutral" />
-        <StatCard label="Last Generated" value={reports[0] ? fmtTs(reports[0].generatedAt) : '—'} caption={reports[0]?.name || 'none yet'} icon={Clock} tone="neutral" />
+        <StatCard label="Report Types Used" value={typesUsed} caption={`${reportTypesArr.length} available`} icon={Layers} tone="neutral" />
+        <StatCard label="Last Generated" value={asArray(reports)[0] ? fmtTs(asArray(reports)[0]?.generatedAt) : '—'} caption={asArray(reports)[0]?.name || 'none yet'} icon={Clock} tone="neutral" />
       </div>
 
       {error && (
@@ -168,14 +188,14 @@ const DailyFlashReports: React.FC = () => {
       >
         <div className="flex items-center gap-3 flex-wrap p-4">
           <select className="px-3 py-2 rounded-lg border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-white" value={genType} onChange={e => setGenType(e.target.value)}>
-            {reportTypes.map(t => <option key={t.key} value={t.key}>{t.name}</option>)}
+            {reportTypesArr.map(t => <option key={t?.key} value={t?.key}>{t?.name}</option>)}
           </select>
           <button className={button.primary} onClick={generate} disabled={busy === 'generate'}>
             {busy === 'generate' ? <Loader2 size={16} className="animate-spin" /> : <Play size={16} />} Generate Now
           </button>
           <select className="px-3 py-2 rounded-lg border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-white ml-auto" value={typeFilter} onChange={e => setTypeFilter(e.target.value)}>
             <option value="all">All types</option>
-            {reportTypes.map(t => <option key={t.key} value={t.key}>{t.name}</option>)}
+            {reportTypesArr.map(t => <option key={t?.key} value={t?.key}>{t?.name}</option>)}
           </select>
         </div>
       </SectionCard>
@@ -196,15 +216,17 @@ const DailyFlashReports: React.FC = () => {
           pad="md"
         >
           <div className="space-y-5">
-            {Object.entries(viewing.payload.sections).map(([key, section]) => (
+            {Object.entries(asObject(asObject(viewing?.payload)?.sections)).map(([key, sectionRaw]) => {
+              const section = asObject(sectionRaw);
+              return (
               <div key={key}>
-                <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-2">{section.label}</h3>
+                <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-2">{section?.label}</h3>
                 <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2">
-                  {section.metrics.map(m => renderMetric(key, m))}
+                  {asArray(section?.metrics).map(m => renderMetric(key, m))}
                 </div>
-                {section.highlights.length > 0 && (
+                {asArray(section?.highlights).length > 0 && (
                   <ul className="mt-2 space-y-1">
-                    {section.highlights.map((h, i) => (
+                    {asArray(section?.highlights).map((h, i) => (
                       <li key={i} className="text-xs text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
                         <span className="w-1 h-1 rounded-full bg-amber-500 shrink-0" />{h}
                       </li>
@@ -212,12 +234,13 @@ const DailyFlashReports: React.FC = () => {
                   </ul>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
         </SectionCard>
       )}
 
-      <SectionCard title="Report Archive" subtitle={`${filtered.length} of ${reports.length} reports`} icon={FileBarChart}>
+      <SectionCard title="Report Archive" subtitle={`${filtered.length} of ${asArray(reports).length} reports`} icon={FileBarChart}>
         {loading ? (
           <div className="flex items-center justify-center py-12 text-slate-400">
             <Loader2 size={20} className="animate-spin mr-2" /> Loading reports…
@@ -226,27 +249,27 @@ const DailyFlashReports: React.FC = () => {
           <div className="text-center py-12 text-slate-400 text-sm">No reports yet — generate one above.</div>
         ) : (
           <div className="divide-y divide-gray-100 dark:divide-slate-800">
-            {filtered.map(report => (
-              <div key={report.id} className="flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+            {asArray(filtered).map((report, ri) => (
+              <div key={report?.id ?? `rep-${ri}`} className="flex items-center justify-between px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
                 <div className="flex items-center gap-3 min-w-0">
                   <FileBarChart size={18} className="text-slate-400 shrink-0" />
                   <div className="min-w-0">
-                    <p className="font-medium text-slate-900 dark:text-white truncate">{report.name}</p>
+                    <p className="font-medium text-slate-900 dark:text-white truncate">{report?.name}</p>
                     <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                      <span>{reportTypes.find(t => t.key === report.type)?.name || report.type}</span>
+                      <span>{reportTypesArr.find(t => t?.key === report?.type)?.name || report?.type}</span>
                       <span>·</span>
-                      <span>{fmtTs(report.generatedAt)}</span>
+                      <span>{fmtTs(report?.generatedAt)}</span>
                       <span>·</span>
-                      <span>{report.generatedBy || 'system'}</span>
+                      <span>{report?.generatedBy || 'system'}</span>
                     </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <Badge tone={statusTone(report.status)}>{report.status}</Badge>
-                  <button className={button.ghost} onClick={() => view(report.id)} disabled={busy === `view-${report.id}`} title="View">
-                    {busy === `view-${report.id}` ? <Loader2 size={14} className="animate-spin" /> : <Eye size={14} />}
+                  <Badge tone={statusTone(report?.status || '')}>{report?.status}</Badge>
+                  <button className={button.ghost} onClick={() => view(report?.id)} disabled={busy === `view-${report?.id}`} title="View">
+                    {busy === `view-${report?.id}` ? <Loader2 size={14} className="animate-spin" /> : <Eye size={14} />}
                   </button>
-                  <button className={button.ghost} onClick={() => remove(report.id)} disabled={busy === `del-${report.id}`} title="Delete">
+                  <button className={button.ghost} onClick={() => remove(report?.id)} disabled={busy === `del-${report?.id}`} title="Delete">
                     <Trash2 size={14} />
                   </button>
                 </div>

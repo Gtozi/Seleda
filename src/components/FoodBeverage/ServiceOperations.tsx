@@ -162,11 +162,19 @@ export default function ServiceOperations() {
         fetch('/api/fb/service-standards'),
         fetch('/api/fb/guest-requests'),
       ]);
-      if (tablesRes.ok && tablesRes.headers.get('content-type')?.includes('json')) setTables(await tablesRes.json());
-      if (resRes.ok && resRes.headers.get('content-type')?.includes('json')) setTableReservations(await resRes.json());
-      if (waitRes.ok && waitRes.headers.get('content-type')?.includes('json')) setWaitlist(await waitRes.json());
-      if (ssRes.ok && ssRes.headers.get('content-type')?.includes('json')) setServiceStandards(await ssRes.json());
-      if (grRes.ok && grRes.headers.get('content-type')?.includes('json')) setGuestRequests(await grRes.json());
+      const toArray = async (res: Response) => {
+        if (!res.ok || !res.headers.get('content-type')?.includes('json')) return [];
+        const data = await res.json();
+        return Array.isArray(data) ? data : [];
+      };
+      const [tablesData, resData, waitData, ssData, grData] = await Promise.all([
+        toArray(tablesRes), toArray(resRes), toArray(waitRes), toArray(ssRes), toArray(grRes),
+      ]);
+      setTables(tablesData);
+      setTableReservations(resData);
+      setWaitlist(waitData);
+      setServiceStandards(ssData);
+      setGuestRequests(grData);
     } catch (err) {
       console.error('Failed to fetch service ops data:', err);
       addNotification('Failed to load service operations data', 'warning', 'F&B');
@@ -178,31 +186,38 @@ export default function ServiceOperations() {
   useEffect(() => { fetchData(); }, []);
 
   const stats = useMemo(() => {
-    const occupiedTables = tables.filter(t => t.status === 'occupied').length;
-    const occupiedSeats = tables.filter(t => t.status === 'occupied').reduce((s, t) => s + t.seats, 0);
+    const safeTables = Array.isArray(tables) ? tables : [];
+    const safeRes = Array.isArray(tableReservations) ? tableReservations : [];
+    const safeWait = Array.isArray(waitlist) ? waitlist : [];
+    const safeReq = Array.isArray(guestRequests) ? guestRequests : [];
+    const occupiedTables = safeTables.filter(t => t.status === 'occupied').length;
+    const occupiedSeats = safeTables.filter(t => t.status === 'occupied').reduce((s, t) => s + (t.seats || 0), 0);
     return {
       openTables: occupiedTables,
-      totalTables: tables.length,
-      occupancy: tables.length ? Math.round((tables.filter(t => t.status === 'occupied').length / tables.length) * 100) : 0,
+      totalTables: safeTables.length,
+      occupancy: safeTables.length ? Math.round((safeTables.filter(t => t.status === 'occupied').length / safeTables.length) * 100) : 0,
       seatedCovers: occupiedSeats,
-      reservations: tableReservations.filter(r => r.status === 'confirmed' || r.status === 'seated').length,
-      waiting: waitlist.filter(w => w.status === 'waiting').length,
-      openRequests: guestRequests.filter(g => g.status !== 'Resolved').length,
+      reservations: safeRes.filter(r => r.status === 'confirmed' || r.status === 'seated').length,
+      waiting: safeWait.filter(w => w.status === 'waiting').length,
+      openRequests: safeReq.filter(g => g.status !== 'Resolved').length,
     };
   }, [tables, tableReservations, waitlist, guestRequests]);
 
   const outletOps = useMemo(() => {
+    const safeTables = Array.isArray(tables) ? tables : [];
+    const safeRes = Array.isArray(tableReservations) ? tableReservations : [];
     const outletStats: Record<string, { covers: number; orders: number; capacity: number; status: string; reservations: number; name: string }> = {};
-    tables.forEach(t => {
-      if (!outletStats[t.outlet_id]) outletStats[t.outlet_id] = { covers: 0, orders: 0, capacity: 0, status: 'Closed', reservations: 0, name: t.outlet_name || t.outlet_id.substring(0, 8) };
-      if (t.status === 'occupied') outletStats[t.outlet_id].covers += t.seats;
+    safeTables.forEach(t => {
+      if (!t || !t.outlet_id) return;
+      if (!outletStats[t.outlet_id]) outletStats[t.outlet_id] = { covers: 0, orders: 0, capacity: 0, status: 'Closed', reservations: 0, name: t.outlet_name || String(t.outlet_id).substring(0, 8) };
+      if (t.status === 'occupied') outletStats[t.outlet_id].covers += t.seats || 0;
       if (t.current_order_id) outletStats[t.outlet_id].orders += 1;
-      outletStats[t.outlet_id].capacity += t.seats;
+      outletStats[t.outlet_id].capacity += t.seats || 0;
       outletStats[t.outlet_id].status = 'Open';
     });
-    tableReservations.forEach(r => {
-      const table = tables.find(t => t.id === r.table_id);
-      if (table && !outletStats[table.outlet_id]) outletStats[table.outlet_id] = { covers: 0, orders: 0, capacity: 0, status: 'Closed', reservations: 0, name: table.outlet_name || table.outlet_id.substring(0, 8) };
+    safeRes.forEach(r => {
+      const table = safeTables.find(t => t.id === r.table_id);
+      if (table && !outletStats[table.outlet_id]) outletStats[table.outlet_id] = { covers: 0, orders: 0, capacity: 0, status: 'Closed', reservations: 0, name: table.outlet_name || String(table.outlet_id).substring(0, 8) };
       if (table) outletStats[table.outlet_id].reservations += 1;
       if (table) outletStats[table.outlet_id].status = 'Open';
     });
@@ -211,10 +226,10 @@ export default function ServiceOperations() {
     });
   }, [tables, tableReservations]);
 
-  const filteredTables = tables.filter(t => t.table_number.toLowerCase().includes(search.toLowerCase()));
-  const filteredReservations = tableReservations.filter(r => r.guest_name.toLowerCase().includes(search.toLowerCase()));
-  const filteredWaitlist = waitlist.filter(w => w.guest_name.toLowerCase().includes(search.toLowerCase()));
-  const filteredRequests = guestRequests.filter(g => g.guest_name?.toLowerCase().includes(search.toLowerCase()) || g.request.toLowerCase().includes(search.toLowerCase()));
+  const filteredTables = (Array.isArray(tables) ? tables : []).filter(t => (t.table_number || '').toLowerCase().includes(search.toLowerCase()));
+  const filteredReservations = (Array.isArray(tableReservations) ? tableReservations : []).filter(r => (r.guest_name || '').toLowerCase().includes(search.toLowerCase()));
+  const filteredWaitlist = (Array.isArray(waitlist) ? waitlist : []).filter(w => (w.guest_name || '').toLowerCase().includes(search.toLowerCase()));
+  const filteredRequests = (Array.isArray(guestRequests) ? guestRequests : []).filter(g => (g.guest_name || '').toLowerCase().includes(search.toLowerCase()) || (g.request || '').toLowerCase().includes(search.toLowerCase()));
 
   const handleDelete = async (id: string, type: string) => {
     if (!confirm('Are you sure you want to delete this item?')) return;
@@ -269,7 +284,7 @@ export default function ServiceOperations() {
 
   // ── Reservation actions ────────────────────────────────────────────
   const handleSeatReservation = async (r: TableReservation) => {
-    const table = tables.find(t => t.id === r.table_id);
+    const table = (Array.isArray(tables) ? tables : []).find(t => t.id === r.table_id);
     try {
       const res = await fetch(`/api/fb/table-reservations/${r.id}`, {
         method: 'PUT',
@@ -367,7 +382,7 @@ export default function ServiceOperations() {
         body: JSON.stringify({ status: nextStatus }),
       });
       if (!res.ok) throw new Error('Failed to update guest request');
-      addNotification(`Request "${g.request.substring(0, 30)}…" → ${nextStatus}`, 'info', 'F&B');
+      addNotification(`Request "${(g.request || '').substring(0, 30)}…" → ${nextStatus}`, 'info', 'F&B');
       fetchData();
     } catch (err) {
       console.error('Update guest request error:', err);
@@ -512,7 +527,7 @@ export default function ServiceOperations() {
                 ) : filteredTables.map(t => (
                   <tr key={t.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
                     <td className="px-6 py-3 font-medium text-gray-900 dark:text-white">{t.table_number}</td>
-                    <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{t.outlet_name || t.outlet_id.substring(0, 8)}</td>
+                    <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{(t.outlet_name || String(t.outlet_id || '').substring(0, 8)) || '—'}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{t.section}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{t.seats}</td>
                     <td className="px-6 py-3"><Badge tone={TABLE_STATUS_TONE[t.status]}>{t.status}</Badge></td>
@@ -558,12 +573,12 @@ export default function ServiceOperations() {
                 ) : filteredReservations.length === 0 ? (
                   <tr><td colSpan={7} className="px-6 py-4 text-center text-slate-500">No reservations found</td></tr>
                 ) : filteredReservations.map(r => {
-                  const table = tables.find(t => t.id === r.table_id);
+                  const table = (Array.isArray(tables) ? tables : []).find(t => t.id === r.table_id);
                   return (
                     <tr key={r.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
                       <td className="px-6 py-3 font-medium text-gray-900 dark:text-white">{r.guest_name}</td>
-                      <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{r.arrival_time.split('T')[0]}</td>
-                      <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{r.arrival_time.split('T')[1]?.substring(0, 5) || '—'}</td>
+                      <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{(r.arrival_time || '').split('T')[0]}</td>
+                      <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{(r.arrival_time || '').split('T')[1]?.substring(0, 5) || '—'}</td>
                       <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{r.party_size}</td>
                       <td className="px-6 py-3"><Badge tone={RSV_STATUS_TONE[r.status]}>{r.status}</Badge></td>
                       <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{r.special_requests || '—'}</td>
@@ -653,9 +668,9 @@ export default function ServiceOperations() {
               <tbody className="divide-y divide-gray-200 dark:divide-slate-700">
                 {loading ? (
                   <tr><td colSpan={6} className="px-6 py-4 text-center text-slate-500">Loading...</td></tr>
-                ) : serviceStandards.length === 0 ? (
+                ) : (Array.isArray(serviceStandards) ? serviceStandards : []).length === 0 ? (
                   <tr><td colSpan={6} className="px-6 py-4 text-center text-slate-500">No service standards found</td></tr>
-                ) : serviceStandards.map(s => (
+                ) : (Array.isArray(serviceStandards) ? serviceStandards : []).map(s => (
                   <tr key={s.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
                     <td className="px-6 py-3 font-medium text-gray-900 dark:text-white">{s.name}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{s.target_value}</td>
@@ -768,7 +783,7 @@ export default function ServiceOperations() {
                 <input name="guestName" className="w-full px-3 py-2 border border-gray-200 dark:border-slate-600 rounded-xl bg-white dark:bg-slate-700 text-gray-900 dark:text-white" placeholder="Guest name" required />
                 <select name="tableId" className="w-full px-3 py-2 border border-gray-200 dark:border-slate-600 rounded-xl bg-white dark:bg-slate-700 text-gray-900 dark:text-white" required defaultValue="">
                   <option value="" disabled>Select table…</option>
-                  {tables.map(t => (
+                  {(Array.isArray(tables) ? tables : []).map(t => (
                     <option key={t.id} value={t.id}>{t.table_number} — {t.outlet_name || 'Outlet'} ({t.seats} seats)</option>
                   ))}
                 </select>
@@ -848,7 +863,7 @@ export default function ServiceOperations() {
               <div className="space-y-3">
                 <input name="guestName" defaultValue={editingReservation.guest_name} className="w-full px-3 py-2 border border-gray-200 dark:border-slate-600 rounded-xl bg-white dark:bg-slate-700 text-gray-900 dark:text-white" placeholder="Guest name" required />
                 <select name="tableId" defaultValue={editingReservation.table_id} className="w-full px-3 py-2 border border-gray-200 dark:border-slate-600 rounded-xl bg-white dark:bg-slate-700 text-gray-900 dark:text-white" required>
-                  {tables.map(t => (
+                  {(Array.isArray(tables) ? tables : []).map(t => (
                     <option key={t.id} value={t.id}>{t.table_number} — {t.outlet_name || 'Outlet'} ({t.seats} seats)</option>
                   ))}
                 </select>
@@ -892,11 +907,11 @@ export default function ServiceOperations() {
                 <label className="text-xs text-slate-500">Assign to table</label>
                 <select name="tableId" className="w-full px-3 py-2 border border-gray-200 dark:border-slate-600 rounded-xl bg-white dark:bg-slate-700 text-gray-900 dark:text-white" required defaultValue="">
                   <option value="" disabled>Select available table…</option>
-                  {tables.filter(t => t.status === 'available' && t.seats >= seatingWaitlist.party_size).map(t => (
+                  {(Array.isArray(tables) ? tables : []).filter(t => t.status === 'available' && (t.seats || 0) >= (seatingWaitlist.party_size || 0)).map(t => (
                     <option key={t.id} value={t.id}>{t.table_number} — {t.outlet_name || 'Outlet'} ({t.seats} seats)</option>
                   ))}
                 </select>
-                {tables.filter(t => t.status === 'available' && t.seats >= seatingWaitlist.party_size).length === 0 && (
+                {(Array.isArray(tables) ? tables : []).filter(t => t.status === 'available' && (t.seats || 0) >= (seatingWaitlist.party_size || 0)).length === 0 && (
                   <p className="text-xs text-amber-600 dark:text-amber-400">No available tables with enough seats. Free up a table first or seat a smaller party.</p>
                 )}
                 <div className="flex gap-3 pt-2">

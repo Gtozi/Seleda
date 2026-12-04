@@ -11,6 +11,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return data as T;
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 export interface Ingredient {
   id: string;
   name: string;
@@ -99,7 +112,7 @@ export interface BanquetEvent {
 }
 
 export async function fetchIngredients(): Promise<Ingredient[]> {
-  return apiRequest<Ingredient[]>('/ingredients');
+  return apiArrayRequest<Ingredient>('/ingredients');
 }
 
 export async function createIngredient(data: Partial<Ingredient>): Promise<{ success: boolean; ingredient: Ingredient }> {
@@ -107,11 +120,11 @@ export async function createIngredient(data: Partial<Ingredient>): Promise<{ suc
 }
 
 export async function fetchMenuItems(): Promise<MenuItem[]> {
-  return apiRequest<MenuItem[]>('/menu-items');
+  return apiArrayRequest<MenuItem>('/menu-items');
 }
 
 export async function fetchRecipes(): Promise<Recipe[]> {
-  return apiRequest<Recipe[]>('/recipes');
+  return apiArrayRequest<Recipe>('/recipes');
 }
 
 export async function createRecipe(data: { menuItemId: string; portions: number; yield: number; lines: any[] }): Promise<{ success: boolean; recipeId: string }> {
@@ -119,11 +132,11 @@ export async function createRecipe(data: { menuItemId: string; portions: number;
 }
 
 export async function fetchRecipeCost(recipeId: string): Promise<RecipeCost[]> {
-  return apiRequest<RecipeCost[]>(`/recipes/${recipeId}/cost`);
+  return apiArrayRequest<RecipeCost>(`/recipes/${recipeId}/cost`);
 }
 
 export async function fetchWastageLogs(): Promise<WastageLog[]> {
-  return apiRequest<WastageLog[]>('/wastage');
+  return apiArrayRequest<WastageLog>('/wastage');
 }
 
 export async function createWastageLog(data: { ingredientId: string; locationId: string; quantity: number; unit: string; reason: string; costValue: number; notes?: string }): Promise<{ success: boolean; wastage: WastageLog }> {
@@ -131,11 +144,11 @@ export async function createWastageLog(data: { ingredientId: string; locationId:
 }
 
 export async function fetchWastageSummary(): Promise<any[]> {
-  return apiRequest<any[]>('/wastage/summary');
+  return apiArrayRequest<any>('/wastage/summary');
 }
 
 export async function fetchBanquetEvents(): Promise<BanquetEvent[]> {
-  return apiRequest<BanquetEvent[]>('/banquet-events');
+  return apiArrayRequest<BanquetEvent>('/banquet-events');
 }
 
 export async function createBanquetEvent(data: Partial<BanquetEvent>): Promise<{ success: boolean; event: BanquetEvent }> {

@@ -72,6 +72,21 @@ import {
   type OpsDashboardAlert,
 } from '../../../services/operationsService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'alerts', 'roomStatusDist', 'flow7d']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
 type Period = 'today' | 'week' | 'month';
 const PERIODS: { key: Period; label: string }[] = [
   { key: 'today', label: 'Today' },
@@ -110,7 +125,17 @@ const ExecutiveOperationsDashboard: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setData(await fetchOpsDashboard(period, currentPropertyId || undefined));
+      const raw = asObject(await fetchOpsDashboard(period, currentPropertyId || undefined));
+      const groupsRaw = asObject(raw.groups);
+      const groups: Record<string, any[]> = {};
+      for (const g of Object.keys(groupsRaw)) groups[g] = asArray(groupsRaw[g]);
+      setData({
+        ...raw,
+        groups: groups as any,
+        alerts: asArray(raw.alerts),
+        roomStatusDist: asArray(raw.roomStatusDist),
+        flow7d: asArray(raw.flow7d),
+      } as OpsDashboard);
       setLastUpdated(new Date());
     } catch (e: any) {
       setError(e?.message || 'Failed to load dashboard');
@@ -126,11 +151,11 @@ const ExecutiveOperationsDashboard: React.FC = () => {
   }, [load]);
 
   const acknowledge = async (alert: OpsDashboardAlert) => {
-    if (!alert.acknowledgeable) return;
+    if (!alert?.acknowledgeable || !alert?.id) return;
     setActionLoading(alert.id);
     try {
       await updateEscalation(alert.acknowledgeable, { status: 'acknowledged' });
-      setData(prev => prev ? { ...prev, alerts: prev.alerts.filter(a => a.id !== alert.id) } : prev);
+      setData(prev => prev ? { ...prev, alerts: asArray(prev.alerts).filter(a => a?.id !== alert.id) } : prev);
       addNotification('Escalation acknowledged', 'success', 'Executive');
     } catch (e: any) {
       addNotification(e?.message || 'Acknowledge failed', 'warning', 'Executive');
@@ -140,7 +165,7 @@ const ExecutiveOperationsDashboard: React.FC = () => {
   };
 
   const k = (group: keyof OpsDashboard['groups'], title: string) =>
-    data?.groups[group].find(x => x.title === title);
+    asArray(asObject(data?.groups)[group]).find(x => x?.title === title);
 
   const money = (v: string | number | undefined) =>
     typeof v === 'number' ? formatAmount(v) : (v ?? '—');
@@ -253,7 +278,7 @@ const ExecutiveOperationsDashboard: React.FC = () => {
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
-                      data={(data.roomStatusDist || []).filter(d => d.value > 0)}
+                      data={asArray(data.roomStatusDist).filter(d => (d?.value ?? 0) > 0)}
                       cx="50%"
                       cy="50%"
                       innerRadius={60}
@@ -261,8 +286,8 @@ const ExecutiveOperationsDashboard: React.FC = () => {
                       paddingAngle={3}
                       dataKey="value"
                     >
-                      {(data.roomStatusDist || []).map((d, i) => (
-                        <Cell key={`cell-${i}`} fill={d.color} />
+                      {asArray(data.roomStatusDist).map((d, i) => (
+                        <Cell key={`cell-${i}`} fill={d?.color} />
                       ))}
                     </Pie>
                     <Tooltip contentStyle={{ fontSize: 12, borderRadius: '8px', border: '1px solid #e2e8f0' }} />
@@ -270,56 +295,57 @@ const ExecutiveOperationsDashboard: React.FC = () => {
                 </ResponsiveContainer>
               </div>
               <div className="flex flex-wrap gap-x-4 gap-y-2 mt-4 justify-center">
-                {(data.roomStatusDist || []).map(d => (
-                  <span key={d.name} className="flex items-center gap-1.5 text-xs">
-                    <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: d.color }} />
-                    <span className="text-gray-600 dark:text-gray-400 font-medium">{d.name}: {d.value}</span>
+                {asArray(data.roomStatusDist).map((d, di) => (
+                  <span key={d?.name ?? `rs-${di}`} className="flex items-center gap-1.5 text-xs">
+                    <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: d?.color }} />
+                    <span className="text-gray-600 dark:text-gray-400 font-medium">{d?.name}: {d?.value}</span>
                   </span>
                 ))}
               </div>
             </SectionCard>
 
             <SectionCard
-              title={`Alerts (${data.alerts.filter(a => a.type === 'critical').length} critical)`}
+              title={`Alerts (${asArray(data.alerts).filter(a => a?.type === 'critical').length} critical)`}
               subtitle="Cross-portal live feed"
               icon={AlertTriangle}
               tone="danger"
               className="lg:col-span-5"
               bodyClassName="max-h-[28rem] overflow-y-auto"
             >
-              {data.alerts.length === 0 ? (
+              {asArray(data.alerts).length === 0 ? (
                 <div className="px-6 py-10 text-center text-slate-500">
                   <Bell className="w-8 h-8 mx-auto mb-2 text-slate-300" />
                   No active alerts — all departments clear.
                 </div>
               ) : (
                 <div className="divide-y divide-gray-200 dark:divide-slate-700">
-                  {data.alerts.map(alert => {
-                    const tone = statusTone[PRIORITY_TONE[alert.type]];
+                  {asArray(data.alerts).map((alert, ai) => {
+                    const priorityTone = PRIORITY_TONE[alert?.type] || 'info';
+                    const tone = statusTone[priorityTone] || statusTone.info;
                     return (
-                      <div key={alert.id} className="py-4 px-6 space-y-2">
+                      <div key={alert?.id ?? `alert-${ai}`} className="py-4 px-6 space-y-2">
                         <div className="flex justify-between items-center">
                           <div className="flex items-center gap-2">
-                            <Badge tone={PRIORITY_TONE[alert.type]} variant="soft">{alert.type}</Badge>
-                            <Badge tone="neutral" variant="soft">{alert.department}</Badge>
+                            <Badge tone={priorityTone} variant="soft">{alert?.type}</Badge>
+                            <Badge tone="neutral" variant="soft">{alert?.department}</Badge>
                           </div>
                           <span className="text-xs text-gray-500 dark:text-gray-500 font-medium">
-                            {timeAgo(alert.time)}
+                            {timeAgo(alert?.time || null)}
                           </span>
                         </div>
-                        <p className="text-sm font-medium text-gray-800 dark:text-gray-200">{alert.title}</p>
+                        <p className="text-sm font-medium text-gray-800 dark:text-gray-200">{alert?.title}</p>
                         <p className="text-xs text-gray-600 dark:text-gray-400 flex items-start gap-2">
-                          <AlertTriangle className={`w-4 h-4 mt-0.5 shrink-0 ${tone.text}`} />
-                          {alert.description}
+                          <AlertTriangle className={`w-4 h-4 mt-0.5 shrink-0 ${(tone || { text: '' }).text}`} />
+                          {alert?.description}
                         </p>
-                        {alert.acknowledgeable && (
+                        {alert?.acknowledgeable && (
                           <div className="flex gap-2">
                             <button
                               onClick={() => acknowledge(alert)}
-                              disabled={actionLoading === alert.id}
+                              disabled={actionLoading === alert?.id}
                               className="px-3 py-1.5 bg-[var(--color-accent-operations)] text-white rounded-lg text-xs font-medium hover:bg-[var(--color-accent-operations-hover)] transition disabled:opacity-50 flex items-center gap-1"
                             >
-                              {actionLoading === alert.id ? <Loader2 size={12} className="animate-spin" /> : <CheckCheck size={12} />}
+                              {actionLoading === alert?.id ? <Loader2 size={12} className="animate-spin" /> : <CheckCheck size={12} />}
                               Acknowledge Escalation
                             </button>
                           </div>
@@ -342,7 +368,7 @@ const ExecutiveOperationsDashboard: React.FC = () => {
           >
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={data.flow7d || []}>
+                <BarChart data={asArray(data.flow7d)}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" strokeOpacity={0.3} />
                   <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748b' }} />
                   <YAxis tick={{ fontSize: 12, fill: '#64748b' }} allowDecimals={false} />

@@ -53,6 +53,74 @@ const REQUEST_TYPES = ['Preventive Maintenance', 'Breakdown Repair', 'Inspection
 const PRIORITIES = ['High', 'Normal', 'Low'];
 const STATUSES = ['Pending', 'In Progress', 'Scheduled', 'Completed', 'Cancelled'];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'requests', 'vehicles']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v) || null);
+
+function normalizeMaintenanceRequest(raw: any, i: number): MaintenanceRequest {
+  const o = asObject(raw);
+  const tv = o.transport_vehicles && typeof o.transport_vehicles === 'object' ? asObject(o.transport_vehicles) : null;
+  return {
+    id: toText(o.id) || `maint-${i}`,
+    request_number: toText(o.request_number),
+    vehicle_id: nullableText(o.vehicle_id),
+    type: toText(o.type),
+    priority: toText(o.priority),
+    description: nullableText(o.description),
+    status: toText(o.status),
+    requested_date: toText(o.requested_date),
+    scheduled_date: nullableText(o.scheduled_date),
+    completed_date: nullableText(o.completed_date),
+    estimated_cost: num(o.estimated_cost),
+    actual_cost: numOrNull(o.actual_cost),
+    vendor: nullableText(o.vendor),
+    assigned_to: nullableText(o.assigned_to),
+    notes: nullableText(o.notes),
+    transport_vehicles: tv ? {
+      vehicle_number: toText(tv.vehicle_number),
+      make: nullableText(tv.make),
+      model: nullableText(tv.model),
+      status: toText(tv.status),
+      mileage: numOrNull(tv.mileage),
+    } : null,
+  };
+}
+
+function normalizeVehicle(raw: any, i: number): Vehicle {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `vehicle-${i}`,
+    vehicle_number: toText(o.vehicle_number),
+    make: nullableText(o.make),
+    model: nullableText(o.model),
+    status: toText(o.status),
+  };
+}
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -127,8 +195,14 @@ const VehicleMaintenanceInterface = () => {
         fetch(`/api/transport/maintenance/${currentPropertyId}`, { headers: authHeaders() }),
         fetch(`/api/transport/vehicles/${currentPropertyId}`, { headers: authHeaders() }),
       ]);
-      if (rRes.ok) setRequests(((await rRes.json()) as { requests: MaintenanceRequest[] }).requests || []);
-      if (vRes.ok) setVehicles(((await vRes.json()) as { vehicles: Vehicle[] }).vehicles || []);
+      if (rRes.ok) {
+        const rdata = asObject(await rRes.json());
+        setRequests(asArray(rdata.requests ?? rdata.data).filter((e) => e && typeof e === 'object').map((e, i) => normalizeMaintenanceRequest(e, i)));
+      }
+      if (vRes.ok) {
+        const vdata = asObject(await vRes.json());
+        setVehicles(asArray(vdata.vehicles ?? vdata.data).filter((e) => e && typeof e === 'object').map((e, i) => normalizeVehicle(e, i)));
+      }
     } catch { /* non-fatal */ }
     setLoading(false);
   }, [currentPropertyId]);
@@ -204,7 +278,7 @@ const VehicleMaintenanceInterface = () => {
         notes: form.notes || null,
       };
       const res = await fetch(endpoint, { method: editing ? 'PUT' : 'POST', headers: authHeaders(true), body: JSON.stringify(body) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(editing ? 'Request updated' : 'Request created', 'success', 'Transportation');
       setShowModal(false); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -216,7 +290,7 @@ const VehicleMaintenanceInterface = () => {
       const res = await fetch(`/api/transport/maintenance/${r.id}`, {
         method: 'PUT', headers: authHeaders(true), body: JSON.stringify({ status }),
       });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(`Request ${status.toLowerCase()}`, 'success', 'Transportation');
       setShowView(false); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -227,7 +301,7 @@ const VehicleMaintenanceInterface = () => {
     setSaving(true);
     try {
       const res = await fetch(`/api/transport/maintenance/${id}`, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification('Request deleted', 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }

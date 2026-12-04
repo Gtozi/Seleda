@@ -34,6 +34,35 @@ const EMPTY_FORM = {
   expiryDate: '',
 };
 
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeVoucher = (v: any, index: number): GiftVoucher => {
+  const o = asObject(v);
+  return {
+    ...o,
+    id: toText(o.id) || `voucher-${index}`,
+    code: toText(o.code),
+    type: toText(o.type) || null,
+    value: num(o.value),
+    balance: num(o.balance),
+    recipient: toText(o.recipient) || null,
+    issue_date: toText(o.issue_date) || null,
+    expiry_date: toText(o.expiry_date) || null,
+    status: toText(o.status) || 'Active',
+    created_by: toText(o.created_by) || null,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as GiftVoucher;
+};
+
 const GiftCardsVouchers: React.FC = () => {
   const { addNotification, formatAmount } = useERP();
 
@@ -48,7 +77,8 @@ const GiftCardsVouchers: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setVouchers(await fetchGiftVouchers());
+      const res = await fetchGiftVouchers();
+      setVouchers((Array.isArray(res) ? res : []).filter((x) => x && typeof x === 'object').map(normalizeVoucher));
     } catch (err: any) {
       setError(err.message || 'Failed to load vouchers');
       addNotification('Failed to load vouchers', 'error', 'Sales');

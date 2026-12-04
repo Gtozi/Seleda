@@ -534,8 +534,8 @@ export default function TaskManagementModule() {
       const matchesStatus = statusFilter === 'All' || t.status === statusFilter;
       const matchesType = typeFilter === 'All' || t.type === typeFilter;
       const matchesSearch =
-        t.location.toLowerCase().includes(search.toLowerCase()) ||
-        t.type.toLowerCase().includes(search.toLowerCase()) ||
+        (t.location?.toLowerCase().includes(search.toLowerCase()) ?? false) ||
+        (t.type?.toLowerCase().includes(search.toLowerCase()) ?? false) ||
         (t.assignedTo?.toLowerCase().includes(search.toLowerCase()) ?? false);
       return matchesCat && matchesStatus && matchesType && matchesSearch;
     }),
@@ -555,7 +555,8 @@ export default function TaskManagementModule() {
   const printLocationList = useMemo(() => {
     const map = new Map<string, number>();
     for (const t of filtered) {
-      map.set(t.location, (map.get(t.location) ?? 0) + 1);
+      const loc = t.location || 'Unknown';
+      map.set(loc, (map.get(loc) ?? 0) + 1);
     }
     return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
   }, [filtered]);
@@ -563,7 +564,8 @@ export default function TaskManagementModule() {
   const printTypeList = useMemo(() => {
     const map = new Map<string, number>();
     for (const t of filtered) {
-      map.set(t.type, (map.get(t.type) ?? 0) + 1);
+      const type = t.type || 'Unknown';
+      map.set(type, (map.get(type) ?? 0) + 1);
     }
     return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
   }, [filtered]);
@@ -625,14 +627,14 @@ export default function TaskManagementModule() {
       if (!res.ok) throw new Error('Failed to advance task');
       const updated = (await res.json()) as Task & { consumptionWarnings?: string[] };
       patchTask(id, updated);
-      addNotification(`${current.type} ${current.location} advanced to ${next}`, 'success', 'Housekeeping');
+      addNotification(`${current.type || 'Task'} ${current.location || ''} advanced to ${next}`, 'success', 'Housekeeping');
       // Surface consumption warnings so stock drift is never silent.
       if (updated.consumptionWarnings) {
         for (const w of updated.consumptionWarnings) addNotification(w, 'warning', 'Housekeeping');
       }
     } catch {
       patchTask(id, current); // rollback
-      addNotification(`Failed to advance ${current.type}`, 'error', 'Housekeeping');
+      addNotification(`Failed to advance ${current.type || 'task'}`, 'error', 'Housekeeping');
     } finally {
       setActingOn(null);
     }
@@ -651,10 +653,10 @@ export default function TaskManagementModule() {
       if (!res.ok) throw new Error('Failed to start task');
       const updated = (await res.json()) as Task;
       patchTask(id, updated);
-      addNotification(`${current.type} ${current.location} started`, 'info', 'Housekeeping');
+      addNotification(`${current.type || 'Task'} ${current.location || ''} started`, 'info', 'Housekeeping');
     } catch {
       patchTask(id, current);
-      addNotification(`Failed to start ${current.type}`, 'error', 'Housekeeping');
+      addNotification(`Failed to start ${current.type || 'task'}`, 'error', 'Housekeeping');
     } finally {
       setActingOn(null);
     }
@@ -803,9 +805,9 @@ export default function TaskManagementModule() {
       if (!res.ok) throw new Error('Failed to delete task');
       setTasks(prev => prev.filter(t => t.id !== id));
       if (selectedId === id) setSelectedId(null);
-      addNotification(`${current.type} ${current.location} deleted`, 'info', 'Housekeeping');
+      addNotification(`${current.type || 'Task'} ${current.location || ''} deleted`, 'info', 'Housekeeping');
     } catch {
-      addNotification(`Failed to delete ${current.type}`, 'error', 'Housekeeping');
+      addNotification(`Failed to delete ${current.type || 'task'}`, 'error', 'Housekeeping');
     } finally {
       setActingOn(null);
     }
@@ -1250,30 +1252,30 @@ export default function TaskManagementModule() {
                   </thead>
                   <tbody className="divide-y divide-gray-100 dark:divide-slate-700">
                     {filtered.map(t => {
-                      const Icon = TYPE_ICON[t.type];
-                      const items = getChecklistForType(hkDocs, t.type);
+                      const Icon = TYPE_ICON[t.type] || TYPE_ICON['Checkout Cleaning'];
+                      const items = getChecklistForType(hkDocs, t.type || 'Checkout Cleaning');
                       const p = computeProgress(t, items);
                       const busy = actingOn === t.id;
-                      const due = dueDateDisplay(t.dueDate);
+                      const due = dueDateDisplay(t.dueDate || '');
                       return (
                         <tr
                           key={t.id}
                           onClick={() => setSelectedId(t.id)}
-                          className={`cursor-pointer smooth-transition border-l-4 ${PRIORITY_BORDER[t.priority]} ${
+                          className={`cursor-pointer smooth-transition border-l-4 ${PRIORITY_BORDER[t.priority] || PRIORITY_BORDER['Medium']} ${
                             selected?.id === t.id ? 'bg-[var(--color-accent-operations)]/5' : 'hover:bg-slate-50 dark:hover:bg-slate-700/30'
                           } ${busy ? 'animate-pulse' : ''}`}
                         >
                           <td className="px-4 py-3">
-                            <div className={`p-1.5 rounded-lg ${t.category === 'Automatic' ? 'bg-[var(--color-accent-operations)]/10 text-[var(--color-accent-operations)]' : 'bg-amber-100 dark:bg-amber-900/20 text-amber-600 dark:text-amber-400'}`}>
+                            <div className={`p-1.5 rounded-lg ${(t.category || '') === 'Automatic' ? 'bg-[var(--color-accent-operations)]/10 text-[var(--color-accent-operations)]' : 'bg-amber-100 dark:bg-amber-900/20 text-amber-600 dark:text-amber-400'}`}>
                               <Icon className="w-3.5 h-3.5" />
                             </div>
                           </td>
                           <td className="px-4 py-3">
-                            <div className="font-bold text-gray-900 dark:text-white truncate">{t.type}</div>
-                            <div className="text-xs text-gray-500 truncate">{t.location}</div>
+                            <div className="font-bold text-gray-900 dark:text-white truncate">{t.type || 'Unknown'}</div>
+                            <div className="text-xs text-gray-500 truncate">{t.location || ''}</div>
                           </td>
                           <td className="px-4 py-3 hidden md:table-cell text-gray-600 dark:text-gray-300 truncate max-w-[140px]">{t.assignedTo || 'Unassigned'}</td>
-                          <td className="px-4 py-3"><Badge tone={PRIORITY_TONE[t.priority]}>{t.priority}</Badge></td>
+                          <td className="px-4 py-3"><Badge tone={PRIORITY_TONE[t.priority] || PRIORITY_TONE['Medium']}>{t.priority || 'Medium'}</Badge></td>
                           <td className="px-4 py-3 hidden lg:table-cell">
                             <span className={`flex items-center gap-1 text-xs ${due.overdue ? 'text-[var(--color-danger)] font-bold' : due.dueSoon ? 'text-[var(--color-warning)] font-semibold' : 'text-gray-500'}`}>
                               <Clock className="w-3 h-3 shrink-0" />
@@ -1305,7 +1307,7 @@ export default function TaskManagementModule() {
         isOpen={!!selected}
         onClose={() => setSelectedId(null)}
         title={selected?.type ?? ''}
-        subtitle={selected ? `${shortId(selected.id)} · ${selected.location}${selected.floor ? ` · Floor ${selected.floor}` : ''}${selected.serviceType ? ` · ${selected.serviceType}` : ''}` : ''}
+        subtitle={selected ? `${shortId(selected.id)} · ${selected.location || ''}${selected.floor ? ` · Floor ${selected.floor}` : ''}${selected.serviceType ? ` · ${selected.serviceType}` : ''}` : ''}
         variant="form"
         size="xl"
         showFooter={false}
@@ -1315,9 +1317,9 @@ export default function TaskManagementModule() {
             {/* Status + timestamps row */}
             <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-gray-200 dark:border-slate-700">
               <div className="flex items-center gap-2">
-                <Badge tone={STATUS_TONE[selected.status]}>{selected.status}</Badge>
-                <Badge tone={PRIORITY_TONE[selected.priority]}>{selected.priority}</Badge>
-                <Badge tone={selected.category === 'Automatic' ? 'accent' : 'warning'}>{selected.category}</Badge>
+                <Badge tone={STATUS_TONE[selected.status] || 'neutral'}>{selected.status || 'Pending'}</Badge>
+                <Badge tone={PRIORITY_TONE[selected.priority] || PRIORITY_TONE['Medium']}>{selected.priority || 'Medium'}</Badge>
+                <Badge tone={(selected.category || '') === 'Automatic' ? 'accent' : 'warning'}>{selected.category || 'Manual'}</Badge>
               </div>
               {(selected.startedAt || selected.completedAt) && (
                 <div className="flex items-center gap-3 text-xs">
@@ -1373,7 +1375,7 @@ export default function TaskManagementModule() {
               <Field label="Due Date & Time">
                 <input
                   type="datetime-local"
-                  value={toDatetimeLocal(selected.dueDate)}
+                  value={toDatetimeLocal(selected.dueDate || '')}
                   onChange={e => updateTaskField(selected.id, { dueDate: fromDatetimeLocal(e.target.value) })}
                   className={inputClass}
                 />

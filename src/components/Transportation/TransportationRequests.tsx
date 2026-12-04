@@ -77,6 +77,81 @@ const REQUEST_STATUSES = ['Requested', 'Confirmed', 'Assigned', 'Driver En Route
 const REQUEST_PRIORITIES = ['Critical', 'High', 'Normal', 'Low'];
 const ACTIVE_STATUSES = ['Assigned', 'Driver En Route', 'Guest Picked Up', 'In Progress'];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'requests', 'drivers', 'guests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+function normalizeRequest(raw: any, i: number): TransportRequest {
+  const o = asObject(raw);
+  const guests = o.guests && typeof o.guests === 'object' ? asObject(o.guests) : null;
+  const td = o.transport_drivers && typeof o.transport_drivers === 'object' ? asObject(o.transport_drivers) : null;
+  const emp = td && td.employees && typeof td.employees === 'object' ? asObject(td.employees) : null;
+  return {
+    id: toText(o.id) || `request-${i}`,
+    request_number: toText(o.request_number),
+    guest_id: o.guest_id == null ? null : toText(o.guest_id) || null,
+    guest_name: toText(o.guest_name),
+    room: o.room == null ? null : toText(o.room) || null,
+    type: toText(o.type),
+    source: toText(o.source),
+    pickup_location: toText(o.pickup_location),
+    destination: toText(o.destination),
+    scheduled_time: toText(o.scheduled_time),
+    passenger_count: num(o.passenger_count),
+    luggage_count: num(o.luggage_count),
+    status: toText(o.status),
+    priority: toText(o.priority),
+    special_instructions: o.special_instructions == null ? null : toText(o.special_instructions) || null,
+    assigned_vehicle: o.assigned_vehicle == null ? null : toText(o.assigned_vehicle) || null,
+    driver_id: o.driver_id == null ? null : toText(o.driver_id) || null,
+    estimated_duration: o.estimated_duration == null ? null : toText(o.estimated_duration) || null,
+    estimated_distance: numOrNull(o.estimated_distance),
+    guests: guests ? { name: toText(guests.name) } : null,
+    transport_drivers: td ? {
+      id: toText(td.id),
+      assigned_vehicle: td.assigned_vehicle == null ? null : toText(td.assigned_vehicle) || null,
+      employees: emp ? { name: toText(emp.name) } : null,
+    } : null,
+  };
+}
+
+function normalizeDriver(raw: any, i: number): Driver {
+  const o = asObject(raw);
+  const emp = o.employees && typeof o.employees === 'object' ? asObject(o.employees) : null;
+  return {
+    id: toText(o.id) || `driver-${i}`,
+    assigned_vehicle: o.assigned_vehicle == null ? null : toText(o.assigned_vehicle) || null,
+    employees: emp ? { name: toText(emp.name) } : null,
+  };
+}
+
+function normalizeGuest(raw: any, i: number): Guest {
+  const o = asObject(raw);
+  return { id: toText(o.id) || `guest-${i}`, name: toText(o.name) };
+}
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -116,12 +191,13 @@ function priorityTone(priority: string): StatusTone {
   }
 }
 
-function TypeIcon({ type }: { type: string }) {
-  if (type.includes('Airport')) return <Plane className="w-4 h-4" />;
-  if (type.includes('Shuttle')) return <Bus className="w-4 h-4" />;
-  if (type.includes('VIP')) return <Crown className="w-4 h-4" />;
-  if (type.includes('Courier')) return <Package className="w-4 h-4" />;
-  if (type.includes('Tour')) return <Navigation className="w-4 h-4" />;
+function TypeIcon({ type }: { type?: string }) {
+  const t = type || '';
+  if (t.includes('Airport')) return <Plane className="w-4 h-4" />;
+  if (t.includes('Shuttle')) return <Bus className="w-4 h-4" />;
+  if (t.includes('VIP')) return <Crown className="w-4 h-4" />;
+  if (t.includes('Courier')) return <Package className="w-4 h-4" />;
+  if (t.includes('Tour')) return <Navigation className="w-4 h-4" />;
   return <Car className="w-4 h-4" />;
 }
 
@@ -168,9 +244,9 @@ const TransportationRequests = () => {
         fetch(`/api/transport/drivers/${currentPropertyId}`, { headers: authHeaders() }),
         fetch('/api/guests', { headers: authHeaders() }),
       ]);
-      if (rRes.ok) setRequests(((await rRes.json()) as { requests: TransportRequest[] }).requests || []);
-      if (dRes.ok) setDrivers(((await dRes.json()) as { drivers: Driver[] }).drivers || []);
-      if (gRes.ok) setGuests(((await gRes.json()) as { guests: Guest[] }).guests || []);
+      if (rRes.ok) setRequests(asArray(await rRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeRequest(e, i)));
+      if (dRes.ok) setDrivers(asArray(await dRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeDriver(e, i)));
+      if (gRes.ok) setGuests(asArray(await gRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeGuest(e, i)));
     } catch { /* non-fatal */ }
     setLoading(false);
   }, [currentPropertyId]);

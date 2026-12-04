@@ -36,6 +36,16 @@ import {
   SalesCategory,
 } from '../../../../services/executiveService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'metrics', 'pipelineFunnel', 'campaigns', 'segmentMix']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
 const SALES_CATEGORIES: { id: SalesCategory | 'all'; label: string; icon: any }[] = [
   { id: 'all', label: 'All Analytics', icon: BarChart3 },
   { id: 'pipeline', label: 'Pipeline', icon: Funnel },
@@ -70,10 +80,10 @@ const SalesMarketingIntelligence = () => {
     try {
       const res = await fetchSalesIntelligence(currentPropertyId, days);
       setData({
-        metrics: res.metrics,
-        pipelineFunnel: res.pipelineFunnel,
-        campaigns: res.campaigns,
-        segmentMix: res.segmentMix,
+        metrics: asArray(res?.metrics ?? res),
+        pipelineFunnel: asArray(res?.pipelineFunnel),
+        campaigns: asArray(res?.campaigns),
+        segmentMix: asArray(res?.segmentMix),
       });
       setGeneratedAt(res.generatedAt);
     } catch (e: any) {
@@ -89,23 +99,29 @@ const SalesMarketingIntelligence = () => {
   }, [currentPropertyId, days]);
 
   const formatValue = (value: number, unit: string): string => {
+    const n = typeof value === 'number' && isFinite(value) ? value : 0;
     switch (unit) {
       case 'currency':
-        return formatAmount(value);
+        return formatAmount(n);
       case '%':
-        return `${value.toLocaleString()}%`;
+        return `${n.toLocaleString()}%`;
       case 'x':
-        return `${value.toFixed(2)}x`;
+        return `${n.toFixed(2)}x`;
       case 'count':
-        return Math.round(value).toLocaleString();
+        return Math.round(n).toLocaleString();
       default:
-        return `${value.toLocaleString()} ${unit}`.trim();
+        return `${n.toLocaleString()} ${unit || ''}`.trim();
     }
   };
 
+  const metricsArr = Array.isArray(data?.metrics) ? data.metrics : [];
+  const pipelineFunnelArr = Array.isArray(data?.pipelineFunnel) ? data.pipelineFunnel : [];
+  const campaignsArr = Array.isArray(data?.campaigns) ? data.campaigns : [];
+  const segmentMixArr = Array.isArray(data?.segmentMix) ? data.segmentMix : [];
+
   const exportCsv = () => {
     const header = 'Metric,Category,Current,Previous,Target,Unit,Trend %,Status';
-    const rows = data.metrics.map(m =>
+    const rows = metricsArr.map(m =>
       [m.name, m.category, m.value, m.previousValue ?? '', m.target, m.unit, m.trend ?? '', m.status]
         .map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
     const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv' });
@@ -118,15 +134,15 @@ const SalesMarketingIntelligence = () => {
   };
 
   const filteredMetrics = selectedCategory === 'all'
-    ? data.metrics
-    : data.metrics.filter(m => m.category === selectedCategory);
+    ? metricsArr
+    : metricsArr.filter(m => m.category === selectedCategory);
 
   const categoriesWithData = useMemo(
-    () => new Set(data.metrics.map(m => m.category)),
-    [data.metrics],
+    () => new Set(metricsArr.map(m => m.category || '')),
+    [metricsArr],
   );
 
-  const maxFunnelCount = Math.max(1, ...data.pipelineFunnel.map(s => s.count));
+  const maxFunnelCount = Math.max(1, ...pipelineFunnelArr.map(s => Number(s.count) || 0));
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -142,13 +158,13 @@ const SalesMarketingIntelligence = () => {
   };
 
   const trendColor = (trend: number | null, lowerIsBetter: boolean) => {
-    if (trend === null) return 'text-gray-500 dark:text-gray-400';
+    if (trend === null || trend === undefined) return 'text-gray-500 dark:text-gray-400';
     const good = lowerIsBetter ? trend <= 0 : trend >= 0;
     return good ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400';
   };
 
   const campaignStatusColor = (status: string) => {
-    const s = status.toLowerCase();
+    const s = (status || '').toLowerCase();
     if (s === 'active' || s === 'running') return 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400';
     if (s === 'completed') return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400';
     return 'bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-400';
@@ -191,7 +207,7 @@ const SalesMarketingIntelligence = () => {
           </button>
           <button
             onClick={exportCsv}
-            disabled={data.metrics.length === 0}
+            disabled={metricsArr.length === 0}
             className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50"
           >
             <Download className="w-4 h-4" />
@@ -201,7 +217,7 @@ const SalesMarketingIntelligence = () => {
       </div>
 
       {/* Loading / Error */}
-      {loading && data.metrics.length === 0 && (
+      {loading && metricsArr.length === 0 && (
         <div className="flex items-center justify-center py-20">
           <RefreshCw className="w-6 h-6 animate-spin text-indigo-500" />
           <span className="ml-3 text-gray-500 dark:text-gray-400">Loading sales metrics…</span>
@@ -218,7 +234,7 @@ const SalesMarketingIntelligence = () => {
         </div>
       )}
 
-      {data.metrics.length > 0 && (
+      {metricsArr.length > 0 && (
         <>
           {/* Sales Categories */}
           <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-4">
@@ -260,7 +276,7 @@ const SalesMarketingIntelligence = () => {
                   </div>
                   {metric.target !== 0 && (
                     <div className={`flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(metric.status)}`}>
-                      <span className="capitalize">{metric.status.replace('-', ' ')}</span>
+                      <span className="capitalize">{(metric.status || '').replace('-', ' ')}</span>
                     </div>
                   )}
                 </div>
@@ -285,19 +301,23 @@ const SalesMarketingIntelligence = () => {
                     </div>
                   </div>
 
-                  {metric.target !== 0 && (
-                    <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
-                      <div
-                        className={`h-2 rounded-full transition-all ${
-                          metric.status === 'on-track' ? 'bg-emerald-500' : metric.status === 'at-risk' ? 'bg-amber-500' : 'bg-rose-500'
-                        }`}
-                        style={{ width: `${Math.min(Math.abs(metric.value / metric.target) * 100, 100)}%` }}
-                      />
-                    </div>
-                  )}
+                  {(() => {
+                    const mv = Number(metric.value) || 0;
+                    const mt = Number(metric.target) || 0;
+                    return mt !== 0 && (
+                      <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
+                        <div
+                          className={`h-2 rounded-full transition-all ${
+                            metric.status === 'on-track' ? 'bg-emerald-500' : metric.status === 'at-risk' ? 'bg-amber-500' : 'bg-rose-500'
+                          }`}
+                          style={{ width: `${Math.min(Math.abs(mv / mt) * 100, 100)}%` }}
+                        />
+                      </div>
+                    );
+                  })()}
 
                   <div className={`flex items-center gap-1 text-xs ${trendColor(metric.trend, metric.lowerIsBetter)}`}>
-                    {metric.trend === null ? (
+                    {metric.trend === null || metric.trend === undefined ? (
                       <>
                         <Minus className="w-3 h-3" />
                         <span>No prior baseline</span>
@@ -330,14 +350,14 @@ const SalesMarketingIntelligence = () => {
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Sales Pipeline Funnel
               </h3>
-              {data.pipelineFunnel.every(s => s.count === 0) ? (
+              {pipelineFunnelArr.length === 0 || pipelineFunnelArr.every(s => (Number(s.count) || 0) === 0) ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No leads in the pipeline yet.
                 </p>
               ) : (
                 <div className="space-y-4">
-                  {data.pipelineFunnel.map((stage, index) => (
-                    <div key={stage.stage} className="space-y-2">
+                  {pipelineFunnelArr.map((stage, index) => (
+                    <div key={stage.stage || index} className="space-y-2">
                       <div className="flex items-center justify-between">
                         <span className="font-medium text-gray-900 dark:text-white">{stage.stage}</span>
                         <div className="flex items-center gap-4">
@@ -350,7 +370,7 @@ const SalesMarketingIntelligence = () => {
                       <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-3">
                         <div
                           className={`h-3 rounded-full ${FUNNEL_COLORS[index % FUNNEL_COLORS.length]}`}
-                          style={{ width: `${(stage.count / maxFunnelCount) * 100}%` }}
+                          style={{ width: `${((Number(stage.count) || 0) / maxFunnelCount) * 100}%` }}
                         />
                       </div>
                     </div>
@@ -365,14 +385,14 @@ const SalesMarketingIntelligence = () => {
                 <PieChart className="w-5 h-5 text-indigo-600" />
                 Market Segments
               </h3>
-              {data.segmentMix.length === 0 ? (
+              {segmentMixArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No guest segments assigned yet.
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {data.segmentMix.map((seg, i) => (
-                    <div key={seg.name} className="flex items-center gap-3">
+                  {segmentMixArr.map((seg, i) => (
+                    <div key={seg.name || i} className="flex items-center gap-3">
                       <div className={`w-3 h-3 rounded-full ${SEGMENT_COLORS[i % SEGMENT_COLORS.length]}`} />
                       <div className="flex-1">
                         <div className="flex items-center justify-between mb-1">
@@ -400,13 +420,13 @@ const SalesMarketingIntelligence = () => {
             <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
               Campaign Performance
             </h3>
-            {data.campaigns.length === 0 ? (
+            {campaignsArr.length === 0 ? (
               <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                 No campaigns created yet.
               </p>
             ) : (
               <div className="space-y-4">
-                {data.campaigns.map((campaign, index) => (
+                {campaignsArr.map((campaign, index) => (
                   <div key={index} className="flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-700 rounded-lg">
                     <div className="flex-1">
                       <p className="font-medium text-gray-900 dark:text-white">{campaign.name}</p>

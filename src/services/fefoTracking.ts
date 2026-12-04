@@ -27,6 +27,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return response.json();
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 // Types
 export interface ExpiryTracking {
   ingredientId: string;
@@ -89,15 +102,15 @@ export async function fetchExpiryTracking(
   if (daysUntilExpiry) params.append('daysUntilExpiry', daysUntilExpiry.toString());
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<ExpiryTracking[]>(`/fefo/expiry-tracking${queryString}`);
+  return apiArrayRequest<ExpiryTracking>(`/fefo/expiry-tracking${queryString}`);
 }
 
 export async function getExpiringSoon(days: number = 7): Promise<ExpiryTracking[]> {
-  return apiRequest<ExpiryTracking[]>(`/fefo/expiring-soon?days=${days}`);
+  return apiArrayRequest<ExpiryTracking>(`/fefo/expiring-soon?days=${days}`);
 }
 
 export async function getExpiredItems(): Promise<ExpiryTracking[]> {
-  return apiRequest<ExpiryTracking[]>('/fefo/expired-items');
+  return apiArrayRequest<ExpiryTracking>('/fefo/expired-items');
 }
 
 export async function recordBatchReceipt(
@@ -162,7 +175,7 @@ export async function recordConsumption(
 
 // Expiry Alerts Management
 export async function getExpiryAlerts(): Promise<ExpiryAlert[]> {
-  return apiRequest<ExpiryAlert[]>('/fefo/expiry-alerts');
+  return apiArrayRequest<ExpiryAlert>('/fefo/expiry-alerts');
 }
 
 export async function dismissExpiryAlert(
@@ -176,7 +189,7 @@ export async function dismissExpiryAlert(
 
 // Inventory Rotation
 export async function getRotationSchedule(): Promise<InventoryRotation[]> {
-  return apiRequest<InventoryRotation[]>('/fefo/rotation-schedule');
+  return apiArrayRequest<InventoryRotation>('/fefo/rotation-schedule');
 }
 
 export async function scheduleRotation(

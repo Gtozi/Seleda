@@ -36,6 +36,16 @@ import {
   HcCategory,
 } from '../../../../services/executiveService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'metrics', 'deptLabor', 'recruitmentFunnel']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
 const HC_CATEGORIES: { id: HcCategory | 'all'; label: string; icon: any }[] = [
   { id: 'all', label: 'All Analytics', icon: BarChart3 },
   { id: 'headcount', label: 'Headcount', icon: Users },
@@ -68,7 +78,11 @@ const HumanCapitalIntelligence = () => {
     setError(null);
     try {
       const res = await fetchHcIntelligence(currentPropertyId, days);
-      setData({ metrics: res.metrics, deptLabor: res.deptLabor, recruitmentFunnel: res.recruitmentFunnel });
+      setData({
+        metrics: asArray(res?.metrics ?? res),
+        deptLabor: asArray(res?.deptLabor),
+        recruitmentFunnel: asArray(res?.recruitmentFunnel),
+      });
       setGeneratedAt(res.generatedAt);
     } catch (e: any) {
       setError(e?.message || 'Failed to load human capital intelligence');
@@ -83,20 +97,25 @@ const HumanCapitalIntelligence = () => {
   }, [currentPropertyId, days]);
 
   const formatValue = (value: number, unit: string): string => {
+    const n = typeof value === 'number' && isFinite(value) ? value : 0;
     switch (unit) {
-      case 'currency': return formatAmount(value);
-      case '%': return `${value.toLocaleString()}%`;
-      case 'hrs': return `${value.toFixed(1)} hrs`;
-      case 'days': return `${value.toFixed(1)} days`;
-      case '/5': return `${value.toFixed(1)}/5`;
-      case 'count': return Math.round(value).toLocaleString();
-      default: return `${value.toLocaleString()} ${unit}`.trim();
+      case 'currency': return formatAmount(n);
+      case '%': return `${n.toLocaleString()}%`;
+      case 'hrs': return `${n.toFixed(1)} hrs`;
+      case 'days': return `${n.toFixed(1)} days`;
+      case '/5': return `${n.toFixed(1)}/5`;
+      case 'count': return Math.round(n).toLocaleString();
+      default: return `${n.toLocaleString()} ${unit || ''}`.trim();
     }
   };
 
+  const metricsArr = Array.isArray(data?.metrics) ? data.metrics : [];
+  const deptLaborArr = Array.isArray(data?.deptLabor) ? data.deptLabor : [];
+  const recruitmentFunnelArr = Array.isArray(data?.recruitmentFunnel) ? data.recruitmentFunnel : [];
+
   const exportCsv = () => {
     const header = 'Metric,Category,Current,Previous,Target,Unit,Trend %,Status';
-    const rows = data.metrics.map(m =>
+    const rows = metricsArr.map(m =>
       [m.name, m.category, m.value, m.previousValue ?? '', m.target, m.unit, m.trend ?? '', m.status]
         .map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
     const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv' });
@@ -109,16 +128,16 @@ const HumanCapitalIntelligence = () => {
   };
 
   const filteredMetrics = selectedCategory === 'all'
-    ? data.metrics
-    : data.metrics.filter(m => m.category === selectedCategory);
+    ? metricsArr
+    : metricsArr.filter(m => m.category === selectedCategory);
 
   const categoriesWithData = useMemo(
-    () => new Set(data.metrics.map(m => m.category)),
-    [data.metrics],
+    () => new Set(metricsArr.map(m => m.category || '')),
+    [metricsArr],
   );
 
-  const maxDept = Math.max(1, ...data.deptLabor.map(d => d.headcount));
-  const maxFunnel = Math.max(1, ...data.recruitmentFunnel.map(s => s.count));
+  const maxDept = Math.max(1, ...deptLaborArr.map(d => Number(d.headcount) || 0));
+  const maxFunnel = Math.max(1, ...recruitmentFunnelArr.map(s => Number(s.count) || 0));
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -130,7 +149,7 @@ const HumanCapitalIntelligence = () => {
   };
 
   const trendColor = (trend: number | null, lowerIsBetter: boolean) => {
-    if (trend === null) return 'text-gray-500 dark:text-gray-400';
+    if (trend === null || trend === undefined) return 'text-gray-500 dark:text-gray-400';
     const good = lowerIsBetter ? trend <= 0 : trend >= 0;
     return good ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400';
   };
@@ -172,7 +191,7 @@ const HumanCapitalIntelligence = () => {
           </button>
           <button
             onClick={exportCsv}
-            disabled={data.metrics.length === 0}
+            disabled={metricsArr.length === 0}
             className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50"
           >
             <Download className="w-4 h-4" />
@@ -182,7 +201,7 @@ const HumanCapitalIntelligence = () => {
       </div>
 
       {/* Loading / Error */}
-      {loading && data.metrics.length === 0 && (
+      {loading && metricsArr.length === 0 && (
         <div className="flex items-center justify-center py-20">
           <RefreshCw className="w-6 h-6 animate-spin text-indigo-500" />
           <span className="ml-3 text-gray-500 dark:text-gray-400">Loading workforce metrics…</span>
@@ -199,7 +218,7 @@ const HumanCapitalIntelligence = () => {
         </div>
       )}
 
-      {data.metrics.length > 0 && (
+      {metricsArr.length > 0 && (
         <>
           {/* Categories */}
           <div className="grid grid-cols-3 md:grid-cols-5 lg:grid-cols-9 gap-3">
@@ -237,7 +256,7 @@ const HumanCapitalIntelligence = () => {
                   </div>
                   {metric.target !== 0 && (
                     <div className={`flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(metric.status)}`}>
-                      <span className="capitalize">{metric.status.replace('-', ' ')}</span>
+                      <span className="capitalize">{(metric.status || '').replace('-', ' ')}</span>
                     </div>
                   )}
                 </div>
@@ -264,21 +283,21 @@ const HumanCapitalIntelligence = () => {
                         className={`h-2 rounded-full transition-all ${
                           metric.status === 'on-track' ? 'bg-emerald-500' : metric.status === 'at-risk' ? 'bg-amber-500' : 'bg-rose-500'
                         }`}
-                        style={{ width: `${Math.min(Math.abs(metric.value / metric.target) * 100, 100)}%` }}
+                        style={{ width: `${Math.min(Math.abs((Number(metric.value) || 0) / (Number(metric.target) || 1)) * 100, 100)}%` }}
                       />
                     </div>
                   )}
 
                   <div className={`flex items-center gap-1 text-xs ${trendColor(metric.trend, metric.lowerIsBetter)}`}>
-                    {metric.trend === null ? (
+                    {metric.trend === null || metric.trend === undefined ? (
                       <>
                         <Minus className="w-3 h-3" />
                         <span>No prior baseline</span>
                       </>
                     ) : (
                       <>
-                        {metric.trend >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
-                        <span>{metric.trend >= 0 ? '+' : ''}{metric.trend}% vs previous period</span>
+                        {(Number(metric.trend) || 0) >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
+                        <span>{(Number(metric.trend) || 0) >= 0 ? '+' : ''}{Number(metric.trend) || 0}% vs previous period</span>
                       </>
                     )}
                   </div>
@@ -299,22 +318,22 @@ const HumanCapitalIntelligence = () => {
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Department Headcount &amp; Labor Cost
               </h3>
-              {data.deptLabor.length === 0 ? (
+              {deptLaborArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No employees or labor records yet.
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {data.deptLabor.map(dept => (
-                    <div key={dept.department} className="space-y-1">
+                  {deptLaborArr.map(dept => (
+                    <div key={dept.department || 'dept'} className="space-y-1">
                       <div className="flex items-center justify-between">
                         <span className="text-sm font-medium text-gray-900 dark:text-white">{dept.department}</span>
                         <span className="text-xs text-gray-500 dark:text-gray-400">
-                          {dept.headcount} staff
-                          {dept.payroll > 0 ? ` · ${formatAmount(dept.payroll)}/mo` : ''}
-                          {dept.variancePct !== null && (
-                            <span className={dept.variancePct <= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
-                              {' '}· {dept.variancePct >= 0 ? '+' : ''}{dept.variancePct}% vs budget
+                          {Number(dept.headcount) || 0} staff
+                          {(Number(dept.payroll) || 0) > 0 ? ` · ${formatAmount(Number(dept.payroll) || 0)}/mo` : ''}
+                          {dept.variancePct !== null && dept.variancePct !== undefined && (
+                            <span className={(Number(dept.variancePct) || 0) <= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
+                              {' '}· {(Number(dept.variancePct) || 0) >= 0 ? '+' : ''}{Number(dept.variancePct) || 0}% vs budget
                             </span>
                           )}
                         </span>
@@ -322,7 +341,7 @@ const HumanCapitalIntelligence = () => {
                       <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
                         <div
                           className="h-2 rounded-full bg-indigo-500"
-                          style={{ width: `${(dept.headcount / maxDept) * 100}%` }}
+                          style={{ width: `${((Number(dept.headcount) || 0) / maxDept) * 100}%` }}
                         />
                       </div>
                     </div>
@@ -337,22 +356,22 @@ const HumanCapitalIntelligence = () => {
                 <Funnel className="w-5 h-5 text-indigo-600" />
                 Recruitment Funnel
               </h3>
-              {data.recruitmentFunnel.every(s => s.count === 0) ? (
+              {recruitmentFunnelArr.every(s => (Number(s.count) || 0) === 0) ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No candidates in the pipeline yet.
                 </p>
               ) : (
                 <div className="space-y-4">
-                  {data.recruitmentFunnel.map((stage, index) => (
-                    <div key={stage.stage} className="space-y-1">
+                  {recruitmentFunnelArr.map((stage, index) => (
+                    <div key={stage.stage || index} className="space-y-1">
                       <div className="flex items-center justify-between">
                         <span className="text-sm font-medium text-gray-900 dark:text-white">{stage.stage}</span>
-                        <span className="text-sm font-bold text-gray-900 dark:text-white">{stage.count}</span>
+                        <span className="text-sm font-bold text-gray-900 dark:text-white">{Number(stage.count) || 0}</span>
                       </div>
                       <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-3">
                         <div
                           className={`h-3 rounded-full ${FUNNEL_COLORS[index % FUNNEL_COLORS.length]}`}
-                          style={{ width: `${(stage.count / maxFunnel) * 100}%` }}
+                          style={{ width: `${((Number(stage.count) || 0) / maxFunnel) * 100}%` }}
                         />
                       </div>
                     </div>

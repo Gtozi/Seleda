@@ -103,6 +103,75 @@ const emptyForm = {
   is_active: true,
 };
 
+// ── API response hardening helpers ──────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'products', 'sales', 'guests', 'retail_products']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s || null;
+};
+
+const asBool = (v: any, fallback = false): boolean =>
+  v == null ? fallback : (v === true || v === 'true' || v === 1);
+
+function normalizeProduct(p: any, i: number): RetailProduct {
+  const o = asObject(p);
+  return {
+    id: toText(o.id) || `product-${i}`,
+    name: toText(o.name),
+    category: toText(o.category),
+    sku: toText(o.sku),
+    price: num(o.price, 0),
+    cost: num(o.cost, 0),
+    stock: num(o.stock, 0),
+    min_stock: num(o.min_stock, 0),
+    description: nullableText(o.description),
+    brand: nullableText(o.brand),
+    is_active: asBool(o.is_active, true),
+    sold_this_month: num(o.sold_this_month, 0),
+  };
+}
+
+function normalizeSale(s: any, i: number): RetailSale {
+  const o = asObject(s);
+  return {
+    id: toText(o.id) || `sale-${i}`,
+    product_id: toText(o.product_id),
+    guest_id: o.guest_id == null ? null : toText(o.guest_id),
+    guest_name: o.guest_name == null ? null : toText(o.guest_name),
+    quantity: num(o.quantity, 1),
+    unit_price: num(o.unit_price, 0),
+    total: num(o.total ?? (num(o.quantity, 1) * num(o.unit_price, 0)), 0),
+    payment_method: o.payment_method == null ? null : toText(o.payment_method),
+    sold_by: o.sold_by == null ? null : toText(o.sold_by),
+    sale_date: toText(o.sale_date),
+  };
+}
+
+function normalizeGuestOption(g: any, i: number): GuestOption {
+  const o = asObject(g);
+  return { id: toText(o.id) || `guest-${i}`, name: toText(o.name) };
+}
+
 const RetailShopModule: React.FC = () => {
   const { currentPropertyId, addNotification } = useERP();
 
@@ -143,7 +212,7 @@ const RetailShopModule: React.FC = () => {
       const prop = currentPropertyId ? `?propertyId=${currentPropertyId}` : '';
       const res = await fetch(`/api/spa-wellness/retail/products${prop}`, { credentials: 'include' });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-      setProducts(await res.json());
+      setProducts(asArray(await res.json()).filter((p) => p && typeof p === 'object').map(normalizeProduct));
     } catch (e: any) {
       setError(e.message || 'Failed to load products');
     } finally {
@@ -155,7 +224,7 @@ const RetailShopModule: React.FC = () => {
     fetchProducts();
     fetch('/api/spa-wellness/guests', { credentials: 'include' })
       .then(r => (r.ok ? r.json() : []))
-      .then(setGuests)
+      .then(data => setGuests(asArray(data).filter((g) => g && typeof g === 'object').map(normalizeGuestOption)))
       .catch(() => {});
   }, [fetchProducts]);
 
@@ -164,7 +233,7 @@ const RetailShopModule: React.FC = () => {
     try {
       const prop = currentPropertyId ? `&propertyId=${currentPropertyId}` : '';
       const res = await fetch(`/api/spa-wellness/retail/sales?productId=${productId}${prop}`, { credentials: 'include' });
-      if (res.ok) setSales(await res.json());
+      if (res.ok) setSales(asArray(await res.json()).filter((s) => s && typeof s === 'object').map(normalizeSale));
     } finally {
       setLoadingSales(false);
     }

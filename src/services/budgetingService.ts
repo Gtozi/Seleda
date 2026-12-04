@@ -16,6 +16,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return data as T;
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(endpoint: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(endpoint, options));
+}
+
+
 // ── Types ──────────────────────────────────────────────────────────────────
 
 export interface BudgetEntry {
@@ -142,31 +155,31 @@ export function mapBudgetTransferFromDb(row: any): BudgetTransfer {
 
 export async function fetchBudgetEntries(propertyId?: string): Promise<BudgetEntry[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/entries${qs}`);
+  const data = await apiArrayRequest<any>(`/entries${qs}`);
   return Array.isArray(data) ? data.map(mapBudgetEntryFromDb) : [];
 }
 
 export async function fetchBudgetTypes(propertyId?: string): Promise<BudgetType[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/types${qs}`);
+  const data = await apiArrayRequest<any>(`/types${qs}`);
   return Array.isArray(data) ? data.map(mapBudgetTypeFromDb) : [];
 }
 
 export async function fetchBudgetForecasts(propertyId?: string): Promise<BudgetForecast[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/forecasts${qs}`);
+  const data = await apiArrayRequest<any>(`/forecasts${qs}`);
   return Array.isArray(data) ? data.map(mapBudgetForecastFromDb) : [];
 }
 
 export async function fetchBudgetTransfers(propertyId?: string): Promise<BudgetTransfer[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/transfers${qs}`);
+  const data = await apiArrayRequest<any>(`/transfers${qs}`);
   return Array.isArray(data) ? data.map(mapBudgetTransferFromDb) : [];
 }
 
 export async function fetchPendingApprovals(propertyId?: string): Promise<BudgetEntry[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/approvals${qs}`);
+  const data = await apiArrayRequest<any>(`/approvals${qs}`);
   return Array.isArray(data) ? data.map(mapBudgetEntryFromDb) : [];
 }
 

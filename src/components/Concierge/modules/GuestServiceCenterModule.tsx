@@ -126,6 +126,88 @@ const QUEUE_STATUS_LABEL: Record<string, string> = {
 const inputClass =
   'w-full pl-9 pr-3 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-operations)]';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'guests', 'requests', 'inHouse', 'arriving', 'departing', 'queue']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  if (v == null || v === '') return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v) || null);
+
+const normalizeGuest = (raw: any, i: number, status: Guest['status']): Guest => {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id || o.guest_id) || `guest-${i}`,
+    reservationId: toText(o.reservationId || o.reservation_id) || `res-${i}`,
+    name: toText(o.name || o.guest_name),
+    roomNumber: toText(o.roomNumber || o.room_number),
+    status,
+    isVIP: !!(o.isVIP ?? o.is_vip),
+    checkInDate: toText(o.checkInDate || o.check_in_date || o.check_in),
+    checkOutDate: toText(o.checkOutDate || o.check_out_date || o.check_out),
+    loyaltyStatus: toText(o.loyaltyStatus || o.loyalty_status || o.loyalty_tier) || 'Regular',
+    openRequests: num(o.openRequests ?? o.open_requests),
+  };
+};
+
+const QUEUE_STATUSES = ['open', 'assigned', 'in-progress', 'completed'] as const;
+const PRIORITIES = ['low', 'normal', 'medium', 'high', 'urgent'] as const;
+
+const normalizeQueueStatus = (v: any): ServiceRequest['status'] => {
+  const s = toText(v).toLowerCase().replace(/[\s_]+/g, '-');
+  if ((QUEUE_STATUSES as readonly string[]).includes(s)) return s as ServiceRequest['status'];
+  if (s === 'inprogress' || s === 'in_progress') return 'in-progress';
+  if (s === 'complete' || s === 'done') return 'completed';
+  return 'open';
+};
+
+const normalizePriority = (v: any): ServiceRequest['priority'] => {
+  const s = toText(v).toLowerCase();
+  if ((PRIORITIES as readonly string[]).includes(s)) return s as ServiceRequest['priority'];
+  return 'normal';
+};
+
+const normalizeQueueRequest = (raw: any, i: number): ServiceRequest => {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id || o.request_id) || `request-${i}`,
+    requestNumber: toText(o.requestNumber || o.request_number),
+    guestName: toText(o.guestName || o.guest_name),
+    roomNumber: toText(o.roomNumber || o.room_number),
+    type: toText(o.type || o.request_type) || 'General Inquiry',
+    description: toText(o.description || o.details || o.notes),
+    priority: normalizePriority(o.priority),
+    status: normalizeQueueStatus(o.status),
+    assignedTo: nullableText(o.assignedTo || o.assigned_to),
+    requestedAt: toText(o.requestedAt || o.requested_at || o.created_at || o.submitted_at),
+  };
+};
+
+const normalizeOverview = (raw: any): ServiceCenterOverview => {
+  const o = asObject(raw);
+  return {
+    inHouse: asArray(o.inHouse).filter((g) => g && typeof g === 'object').map((g, i) => normalizeGuest(g, i, 'in-house')),
+    arriving: asArray(o.arriving).filter((g) => g && typeof g === 'object').map((g, i) => normalizeGuest(g, i, 'arriving')),
+    departing: asArray(o.departing).filter((g) => g && typeof g === 'object').map((g, i) => normalizeGuest(g, i, 'departing')),
+    queue: asArray(o.queue).filter((r) => r && typeof r === 'object').map(normalizeQueueRequest),
+  };
+};
+
 function formatStayDate(value?: string) {
   if (!value) return '—';
   const d = new Date(value);
@@ -177,12 +259,7 @@ const GuestServiceCenterModule: React.FC<GuestServiceCenterModuleProps> = ({
         throw new Error(`Failed to load service center (${res.status})`);
       }
       const data = await res.json();
-      setOverview({
-        inHouse: data.inHouse || [],
-        arriving: data.arriving || [],
-        departing: data.departing || [],
-        queue: data.queue || [],
-      });
+      setOverview(normalizeOverview(data));
     } catch (e: any) {
       setError(e?.message || 'Failed to load service center');
       console.error('[concierge-service-center] fetch failed:', e);
@@ -247,7 +324,7 @@ const GuestServiceCenterModule: React.FC<GuestServiceCenterModuleProps> = ({
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed to update (${res.status})`);
+        throw new Error(asObject(err).error || `Failed to update (${res.status})`);
       }
       setOverview(prev => ({
         ...prev,
@@ -381,7 +458,7 @@ const GuestServiceCenterModule: React.FC<GuestServiceCenterModuleProps> = ({
                     </div>
                   </div>
                   <div className="flex-1 flex flex-wrap items-center gap-2 text-xs">
-                    <Badge tone={GUEST_STATUS_TONE[guest.status]}>{GUEST_STATUS_LABEL[guest.status]}</Badge>
+                    <Badge tone={GUEST_STATUS_TONE[guest.status] || 'neutral'}>{GUEST_STATUS_LABEL[guest.status] || guest.status}</Badge>
                     <Badge tone={guest.loyaltyStatus === 'Regular' ? 'neutral' : 'accent'}>
                       {guest.loyaltyStatus}
                     </Badge>

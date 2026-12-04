@@ -22,6 +22,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return data as T;
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 export interface POSOutlet {
   id: string;
   name: string;
@@ -359,7 +372,7 @@ export async function fetchKitchenDashboard(outletId?: string): Promise<KitchenD
 // Storage Locations
 export async function fetchStorageLocations(outletId?: string): Promise<KitchenStorageLocation[]> {
   const qs = outletId ? `?outlet_id=${outletId}` : '';
-  return apiRequest<KitchenStorageLocation[]>(`/storage-locations${qs}`);
+  return apiArrayRequest<KitchenStorageLocation>(`/storage-locations${qs}`);
 }
 
 export async function createStorageLocation(data: Partial<KitchenStorageLocation>): Promise<{ success: boolean; id: string }> {
@@ -376,7 +389,7 @@ export async function fetchKitchenRecipes(recipeType?: string, outletId?: string
   if (recipeType) params.set('type', recipeType);
   if (outletId) params.set('outlet_id', outletId);
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<KitchenRecipe[]>(`/recipes${qs}`);
+  return apiArrayRequest<KitchenRecipe>(`/recipes${qs}`);
 }
 
 export async function fetchKitchenRecipe(id: string): Promise<KitchenRecipe> {
@@ -435,7 +448,7 @@ export async function fetchProductionOrders(status?: string, outletId?: string):
   if (status) params.set('status', status);
   if (outletId) params.set('outlet_id', outletId);
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<KitchenProductionOrder[]>(`/production-orders${qs}`);
+  return apiArrayRequest<KitchenProductionOrder>(`/production-orders${qs}`);
 }
 
 export async function createProductionOrder(data: {
@@ -481,7 +494,7 @@ export async function fetchKitchenInventory(itemType?: string, outletId?: string
   if (itemType) params.set('type', itemType);
   if (outletId) params.set('outlet_id', outletId);
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<KitchenInventoryItem[]>(`/inventory${qs}`);
+  return apiArrayRequest<KitchenInventoryItem>(`/inventory${qs}`);
 }
 
 export async function createKitchenInventoryItem(data: Partial<KitchenInventoryItem>): Promise<{ success: boolean; id: string }> {
@@ -498,13 +511,13 @@ export async function fetchKitchenBatches(status?: string, outletId?: string): P
   if (status) params.set('status', status);
   if (outletId) params.set('outlet_id', outletId);
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<KitchenInventoryBatch[]>(`/batches${qs}`);
+  return apiArrayRequest<KitchenInventoryBatch>(`/batches${qs}`);
 }
 
 // Movements
 export async function fetchKitchenMovements(limit?: number): Promise<KitchenInventoryMovement[]> {
   const qs = limit ? `?limit=${limit}` : '';
-  return apiRequest<KitchenInventoryMovement[]>(`/movements${qs}`);
+  return apiArrayRequest<KitchenInventoryMovement>(`/movements${qs}`);
 }
 
 // Transfers
@@ -513,7 +526,7 @@ export async function fetchKitchenTransfers(status?: string, outletId?: string):
   if (status) params.set('status', status);
   if (outletId) params.set('outlet_id', outletId);
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<KitchenTransfer[]>(`/transfers${qs}`);
+  return apiArrayRequest<KitchenTransfer>(`/transfers${qs}`);
 }
 
 export async function createKitchenTransfer(data: {
@@ -540,7 +553,7 @@ export async function fetchKitchenWaste(status?: string, outletId?: string): Pro
   if (status) params.set('status', status);
   if (outletId) params.set('outlet_id', outletId);
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<KitchenWaste[]>(`/waste${qs}`);
+  return apiArrayRequest<KitchenWaste>(`/waste${qs}`);
 }
 
 export async function createKitchenWaste(data: {
@@ -566,13 +579,13 @@ export async function fetchExpiryAlerts(status?: string, outletId?: string): Pro
   if (status) params.set('status', status);
   if (outletId) params.set('outlet_id', outletId);
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<KitchenExpiryAlert[]>(`/expiry-alerts${qs}`);
+  return apiArrayRequest<KitchenExpiryAlert>(`/expiry-alerts${qs}`);
 }
 
 // Production Planning
 export async function fetchProductionPlan(outletId?: string): Promise<KitchenProductionPlan[]> {
   const qs = outletId ? `?outlet_id=${outletId}` : '';
-  return apiRequest<KitchenProductionPlan[]>(`/production-planning${qs}`);
+  return apiArrayRequest<KitchenProductionPlan>(`/production-planning${qs}`);
 }
 
 // Settings
@@ -591,5 +604,5 @@ export async function fetchKitchenAuditLog(module?: string, limit?: number, outl
   if (limit) params.append('limit', String(limit));
   if (outletId) params.append('outlet_id', outletId);
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<KitchenAuditLog[]>(`/audit-log${qs}`);
+  return apiArrayRequest<KitchenAuditLog>(`/audit-log${qs}`);
 }

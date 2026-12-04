@@ -154,10 +154,17 @@ export default function SparePartsInterface() {
         fetch(`/api/eng-portal/spare-parts/reorder-recommendations?propertyId=${currentPropertyId}`, { headers: authHeaders() }),
       ]);
       if (!pRes.ok) throw new Error(`Failed to load parts (${pRes.status})`);
-      setParts(await pRes.json());
-      if (tRes.ok) setTransactions(await tRes.json());
-      if (rRes.ok) { const rj = await rRes.json(); setRequisitions(rj.requisitions || []); }
-      if (recRes.ok) setRecommendations(await recRes.json());
+      const pj = await pRes.json();
+      setParts(Array.isArray(pj) ? pj : (Array.isArray(pj?.parts) ? pj.parts : Array.isArray(pj?.data) ? pj.data : []));
+      if (tRes.ok) {
+        const tj = await tRes.json();
+        setTransactions(Array.isArray(tj) ? tj : (Array.isArray(tj?.transactions) ? tj.transactions : Array.isArray(tj?.data) ? tj.data : []));
+      }
+      if (rRes.ok) { const rj = await rRes.json(); setRequisitions(Array.isArray(rj?.requisitions) ? rj.requisitions : Array.isArray(rj) ? rj : []); }
+      if (recRes.ok) {
+        const recj = await recRes.json();
+        setRecommendations(Array.isArray(recj) ? recj : (Array.isArray(recj?.recommendations) ? recj.recommendations : Array.isArray(recj?.data) ? recj.data : []));
+      }
     } catch (e: any) {
       setError(e.message || 'Failed to load spare parts data');
     } finally {

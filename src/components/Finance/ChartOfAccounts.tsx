@@ -73,7 +73,12 @@ const ChartOfAccounts = () => {
       const data = await fetchChartOfAccounts({
         propertyId: currentPropertyId || undefined,
       });
-      setAccounts(data);
+      const list = Array.isArray(data)
+        ? data
+        : Array.isArray((data as any)?.data)
+          ? (data as any).data
+          : [];
+      setAccounts(list);
     } catch (e: any) {
       setError(e?.message || 'Failed to load Chart of Accounts');
     } finally {

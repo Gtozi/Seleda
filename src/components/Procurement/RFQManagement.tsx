@@ -59,6 +59,21 @@ import {
   type Quotation,
 } from '../../services/procurementService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'rfqs', 'suppliers', 'quotations', 'comparison']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
 // Spec section 8: All 12 demand origin departments
 const DEPARTMENTS = [
   'Food & Beverage', 'Kitchen', 'Housekeeping', 'Engineering & Maintenance',
@@ -143,8 +158,8 @@ const RFQManagement: React.FC = () => {
         fetchRFQs({ propertyId: currentPropertyId || undefined, status: statusFilter === 'All' ? undefined : statusFilter }),
         fetchSuppliers({ status: 'Active', propertyId: currentPropertyId || undefined }),
       ]);
-      setRfqs(rfqsData.rfqs);
-      setSuppliers(suppliersData.suppliers);
+      setRfqs(asArray(rfqsData?.rfqs ?? rfqsData));
+      setSuppliers(asArray(suppliersData?.suppliers ?? suppliersData));
     } catch (e: any) {
       setError(e?.message || 'Failed to load RFQs');
     } finally {
@@ -154,15 +169,15 @@ const RFQManagement: React.FC = () => {
 
   useEffect(() => { load(); }, [load]);
 
-  const filtered = rfqs.filter((r) => {
-    const q = search.trim().toLowerCase();
-    return !q || r.rfq_number.toLowerCase().includes(q) || r.department.toLowerCase().includes(q);
+  const filtered = asArray(rfqs).filter((r) => {
+    const q = (search || '').trim().toLowerCase();
+    return !q || String(r.rfq_number || '').toLowerCase().includes(q) || String(r.department || '').toLowerCase().includes(q);
   });
 
   const counts = {
-    draft: rfqs.filter((r) => r.status === 'Draft').length,
-    issued: rfqs.filter((r) => r.status === 'Issued').length,
-    closed: rfqs.filter((r) => r.status === 'Closed').length,
+    draft: asArray(rfqs).filter((r) => r.status === 'Draft').length,
+    issued: asArray(rfqs).filter((r) => r.status === 'Issued').length,
+    closed: asArray(rfqs).filter((r) => r.status === 'Closed').length,
   };
 
   const submitCreate = async () => {
@@ -274,7 +289,7 @@ const RFQManagement: React.FC = () => {
     setComparisonLoading(true);
     try {
       const data = await compareRFQQuotations(rfqId);
-      setComparison(data.comparison);
+      setComparison(asArray(data?.comparison ?? data));
     } catch (e: any) {
       addNotification('Failed to load comparison', 'warning', 'Procurement');
     } finally {
@@ -410,18 +425,18 @@ const RFQManagement: React.FC = () => {
                 ))}
               </div>
             </div>
-            {suppliers.filter(s => EXCLUDED_STATUSES.includes(s.status)).length > 0 && (
+            {asArray(suppliers).filter(s => EXCLUDED_STATUSES.includes(s.status)).length > 0 && (
               <div className="p-2 rounded-xl bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 mb-2">
                 <p className="text-xs text-red-600 dark:text-red-400 font-medium flex items-center gap-1">
                   <AlertCircle className="w-3 h-3" /> Excluded suppliers (Suspended/Disqualified/Restricted/Inactive):
                 </p>
                 <p className="text-xs text-red-500 dark:text-red-500 mt-0.5">
-                  {suppliers.filter(s => EXCLUDED_STATUSES.includes(s.status)).map(s => s.legal_name).join(', ')}
+                  {asArray(suppliers).filter(s => EXCLUDED_STATUSES.includes(s.status)).map(s => s.legal_name).join(', ')}
                 </p>
               </div>
             )}
             <div className="max-h-40 overflow-y-auto border border-gray-200 dark:border-slate-700 rounded-xl divide-y divide-gray-100 dark:divide-slate-700">
-              {suppliers.filter(s => !EXCLUDED_STATUSES.includes(s.status)).map((s) => (
+              {asArray(suppliers).filter(s => !EXCLUDED_STATUSES.includes(s.status)).map((s) => (
                 <label key={s.id} className="flex items-center gap-2 px-3 py-2 hover:bg-gray-50 dark:hover:bg-slate-800 cursor-pointer">
                   <input
                     type="checkbox"
@@ -518,7 +533,7 @@ const RFQManagement: React.FC = () => {
       {viewingId && (
         <ModalSystem isOpen={!!viewingId} onClose={() => setViewingId(null)} title="RFQ Details" size="xl" showFooter={false}>
           {(() => {
-            const rfq = rfqs.find((r) => r.id === viewingId);
+            const rfq = asArray(rfqs).find((r) => r.id === viewingId);
             if (!rfq) return null;
             return (
               <div>
@@ -561,7 +576,7 @@ const RFQManagement: React.FC = () => {
                         <p className="text-sm font-medium">{new Date(rfq.response_deadline).toLocaleString()}</p>
                       </div>
                     </div>
-                    {rfq.proc_rfq_lines && rfq.proc_rfq_lines.length > 0 && (
+                    {asArray(rfq.proc_rfq_lines).length > 0 && (
                       <div>
                         <p className="text-xs text-gray-500 uppercase mb-2">RFQ Lines (Spec §14)</p>
                         <div className="border border-gray-200 dark:border-slate-700 rounded-xl overflow-hidden">
@@ -576,7 +591,7 @@ const RFQManagement: React.FC = () => {
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-gray-100 dark:divide-slate-700">
-                              {rfq.proc_rfq_lines.map((line) => (
+                              {asArray(rfq.proc_rfq_lines).map((line) => (
                                 <tr key={line.id}>
                                   <td className="px-4 py-2 font-medium text-gray-900 dark:text-white">{line.item_name}</td>
                                   <td className="px-4 py-2 text-gray-600 dark:text-gray-400">{line.specification || '—'}</td>
@@ -595,18 +610,18 @@ const RFQManagement: React.FC = () => {
 
                 {viewingTab === 'quotations' && (
                   <div>
-                    {rfq.proc_quotations && rfq.proc_quotations.length > 0 ? (
+                    {asArray(rfq.proc_quotations).length > 0 ? (
                       <div className="space-y-3">
-                        {rfq.proc_quotations.map((quot) => (
+                        {asArray(rfq.proc_quotations).map((quot) => (
                           <div key={quot.id} className="p-4 border border-gray-200 dark:border-slate-700 rounded-xl">
                             <div className="flex justify-between items-start">
                               <div>
                                 <p className="text-sm font-medium">{quot.quotation_number}</p>
-                                <p className="text-xs text-gray-500">{quot.proc_suppliers?.legal_name}</p>
+                                <p className="text-xs text-gray-500">{asObject(quot.proc_suppliers)?.legal_name}</p>
                               </div>
                               <div className="text-right">
-                                <p className="text-lg font-bold">{quot.total.toLocaleString()} {quot.currency}</p>
-                                <p className="text-xs text-gray-500">Lead time: {quot.lead_time} days</p>
+                                <p className="text-lg font-bold">{(Number(quot.total) || 0).toLocaleString()} {quot.currency}</p>
+                                <p className="text-xs text-gray-500">Lead time: {Number(quot.lead_time) || 0} days</p>
                               </div>
                             </div>
                           </div>
@@ -624,7 +639,7 @@ const RFQManagement: React.FC = () => {
                       <div className="flex items-center justify-center p-12">
                         <Loader2 className="w-8 h-8 animate-spin text-indigo-600" />
                       </div>
-                    ) : comparison && comparison.length > 0 ? (
+                    ) : asArray(comparison).length > 0 ? (
                       <div>
                         {/* Weighted Evaluation Criteria (spec section 17) */}
                         <div className="mb-3 p-3 rounded-xl bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700">
@@ -643,7 +658,7 @@ const RFQManagement: React.FC = () => {
 
                         <div className="mb-4 p-4 bg-green-50 dark:bg-green-900/20 rounded-xl border border-green-200 dark:border-green-800">
                           <p className="text-sm font-bold text-green-800 dark:text-green-200 flex items-center gap-1">
-                            <Award className="w-4 h-4" /> Recommendation: {comparison[0]?.supplierName}
+                            <Award className="w-4 h-4" /> Recommendation: {asArray(comparison)[0]?.supplierName}
                           </p>
                           <p className="text-xs text-green-700 dark:text-green-300">Best weighted evaluation score</p>
                         </div>
@@ -663,17 +678,17 @@ const RFQManagement: React.FC = () => {
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-gray-100 dark:divide-slate-700">
-                              {comparison.map((comp, idx) => (
+                              {asArray(comparison).map((comp, idx) => (
                                 <tr key={comp.quotationId} className={idx === 0 ? 'bg-green-50 dark:bg-green-900/10' : ''}>
                                   <td className="px-4 py-2">
                                     <p className="font-medium text-gray-900 dark:text-white">{comp.supplierName}</p>
                                     <p className="text-xs text-gray-500">{comp.supplierCode}</p>
                                   </td>
-                                  <td className="px-4 py-2 text-right font-bold tabular-nums">{comp.total.toLocaleString()}</td>
-                                  <td className="px-4 py-2 text-right tabular-nums">{comp.leadTime} days</td>
-                                  <td className="px-4 py-2 text-right tabular-nums">{comp.supplierScore.toFixed(0)}%</td>
+                                  <td className="px-4 py-2 text-right font-bold tabular-nums">{(Number(comp.total) || 0).toLocaleString()}</td>
+                                  <td className="px-4 py-2 text-right tabular-nums">{Number(comp.leadTime) || 0} days</td>
+                                  <td className="px-4 py-2 text-right tabular-nums">{(Number(comp.supplierScore) || 0).toFixed(0)}%</td>
                                   <td className="px-4 py-2 text-gray-600 dark:text-gray-400">{comp.paymentTerms || '—'}</td>
-                                  <td className="px-4 py-2 text-right font-bold tabular-nums">{comp.supplierScore.toFixed(1)}</td>
+                                  <td className="px-4 py-2 text-right font-bold tabular-nums">{(Number(comp.supplierScore) || 0).toFixed(1)}</td>
                                   <td className="px-4 py-2 text-center">
                                     <div className="flex items-center justify-center gap-1">
                                       <button

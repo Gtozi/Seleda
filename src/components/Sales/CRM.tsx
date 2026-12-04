@@ -89,6 +89,67 @@ const EMPTY_FORM = {
   notes: '',
 };
 
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeLead = (l: any, index: number): SalesLead => {
+  const o = asObject(l);
+  const ca = asObject(o.corporate_accounts);
+  return {
+    ...o,
+    id: toText(o.id) || `lead-${index}`,
+    lead_number: toText(o.lead_number) || null,
+    lead_name: toText(o.lead_name),
+    company: toText(o.company) || null,
+    contact_person: toText(o.contact_person) || null,
+    contact_email: toText(o.contact_email) || null,
+    contact_phone: toText(o.contact_phone) || null,
+    source: toText(o.source) || 'Direct',
+    stage: toText(o.stage) || 'Prospect',
+    opportunity_value: num(o.opportunity_value),
+    expected_close_date: toText(o.expected_close_date) || null,
+    assigned_to: toText(o.assigned_to) || null,
+    corporate_account_id: toText(o.corporate_account_id) || null,
+    priority: toText(o.priority) || 'Medium',
+    notes: toText(o.notes) || null,
+    conversion_date: toText(o.conversion_date) || null,
+    lost_reason: toText(o.lost_reason) || null,
+    corporate_accounts: o.corporate_accounts == null ? null : { company_name: toText(ca.company_name), industry: toText(ca.industry) || null },
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SalesLead;
+};
+
+const normalizeAccount = (a: any, index: number): CorporateAccount => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `account-${index}`,
+    company_name: toText(o.company_name),
+    contact_person: toText(o.contact_person) || null,
+    contact_email: toText(o.contact_email) || null,
+    contact_phone: toText(o.contact_phone) || null,
+    discount_percent: num(o.discount_percent),
+    active_bookings: num(o.active_bookings),
+    unpaid_balance: num(o.unpaid_balance),
+    credit_limit: num(o.credit_limit),
+    credit_terms: toText(o.credit_terms) || 'Net 30',
+    billing_address: toText(o.billing_address) || null,
+    tax_id: toText(o.tax_id) || null,
+    industry: toText(o.industry) || null,
+    notes: toText(o.notes) || null,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as CorporateAccount;
+};
+
 const CRM: React.FC = () => {
   const { addNotification, formatAmount } = useERP();
 
@@ -110,8 +171,8 @@ const CRM: React.FC = () => {
         fetchLeads(),
         fetchCorporateAccounts(),
       ]);
-      setLeads(l);
-      setAccounts(a);
+      setLeads((Array.isArray(l) ? l : []).filter((x) => x && typeof x === 'object').map(normalizeLead));
+      setAccounts((Array.isArray(a) ? a : []).filter((x) => x && typeof x === 'object').map(normalizeAccount));
     } catch (err: any) {
       setError(err.message || 'Failed to load CRM data');
       addNotification('Failed to load CRM data', 'error', 'Sales');

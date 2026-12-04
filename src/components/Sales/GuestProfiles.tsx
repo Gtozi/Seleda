@@ -76,6 +76,51 @@ const EMPTY_FORM = {
   notes: '',
 };
 
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeGuestProfile = (p: any, index: number): GuestProfileRecord => {
+  const o = asObject(p);
+  const history = asObject(o.history);
+  const preferences = asObject(o.preferences);
+  return {
+    ...o,
+    id: toText(o.id) || `guest-${index}`,
+    firstName: toText(o.firstName),
+    lastName: toText(o.lastName),
+    email: toText(o.email),
+    phone: toText(o.phone),
+    status: toText(o.status) || 'Regular',
+    history: {
+      totalStays: num(history.totalStays),
+      totalRevenue: num(history.totalRevenue),
+      totalNights: num(history.totalNights),
+      lastStay: toText(history.lastStay) || null,
+      stayFrequency: toText(history.stayFrequency),
+      loyaltyTier: toText(history.loyaltyTier),
+      loyaltyPoints: num(history.loyaltyPoints),
+    },
+    preferences: {
+      language: toText(preferences.language),
+      roomType: toText(preferences.roomType),
+      pillowType: toText(preferences.pillowType),
+      bedType: toText(preferences.bedType),
+      dietary: toText(preferences.dietary),
+      newspaper: toText(preferences.newspaper),
+      amenities: Array.isArray(preferences.amenities) ? preferences.amenities.map((a: any) => toText(a)).filter(Boolean) : [],
+    },
+    notes: toText(o.notes),
+    specialRequests: toText(o.specialRequests),
+  } as GuestProfileRecord;
+};
+
 const GuestProfiles: React.FC = () => {
   const { addNotification, formatAmount } = useERP();
 
@@ -93,7 +138,7 @@ const GuestProfiles: React.FC = () => {
     setError(null);
     try {
       const data = await fetchGuestProfiles();
-      setProfiles(data);
+      setProfiles((Array.isArray(data) ? data : []).filter((x) => x && typeof x === 'object').map(normalizeGuestProfile));
     } catch (err: any) {
       setError(err.message || 'Failed to load guest profiles');
       addNotification('Failed to load guest profiles', 'error', 'Sales');

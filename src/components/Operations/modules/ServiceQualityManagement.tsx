@@ -36,11 +36,89 @@ import {
   fetchServiceQuality,
   scheduleQualityAudit,
   type QualityMetric,
+  type QualityAudit,
   type QualityPeriod,
   type ServiceQualityOverview,
 } from '../../../services/operationsService';
 
 // ── Helpers ──────────────────────────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'metrics', 'audits']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const normalizeMetric = (m: any, index: number): QualityMetric => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `metric-${index}`,
+    name: toText(o.name),
+    category: toText(o.category),
+    unit: (['rating', 'percent', 'hours'].includes(o.unit) ? o.unit : 'percent') as QualityMetric['unit'],
+    currentScore: numOrNull(o.currentScore),
+    targetScore: numOrNull(o.targetScore) ?? 0,
+    trend: (['up', 'down', 'stable'].includes(o.trend) ? o.trend : 'stable') as QualityMetric['trend'],
+    sampleSize: num(o.sampleSize),
+  } as QualityMetric;
+};
+
+const normalizeAudit = (a: any, index: number): QualityAudit => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `audit-${index}`,
+    department: toText(o.department),
+    auditType: toText(o.auditType),
+    title: toText(o.title) || undefined,
+    location: toText(o.location) || undefined,
+    auditor: toText(o.auditor) || undefined,
+    status: toText(o.status) || undefined,
+    date: toText(o.date) || undefined,
+    score: numOrNull(o.score),
+    findings: asArray(o.findings).map(toText).filter(Boolean),
+  } as QualityAudit;
+};
+
+const normalizeQuality = (raw: any): ServiceQualityOverview => {
+  const o = asObject(raw);
+  const s = asObject(o.stats);
+  return {
+    ...o,
+    generatedAt: typeof o.generatedAt === 'string' ? o.generatedAt : '',
+    period: typeof o.period === 'string' ? o.period : '',
+    days: num(o.days) || 30,
+    metrics: asArray(o.metrics).filter((m) => m && typeof m === 'object').map(normalizeMetric),
+    audits: asArray(o.audits).filter((a) => a && typeof a === 'object').map(normalizeAudit),
+    stats: {
+      metricsOnTarget: num(s.metricsOnTarget),
+      auditsCompleted: num(s.auditsCompleted),
+      avgSatisfaction: s.avgSatisfaction == null ? null : num(s.avgSatisfaction),
+      feedbackCount: num(s.feedbackCount),
+    },
+  } as ServiceQualityOverview;
+};
 
 const DEPARTMENTS = ['all', 'Guest Experience', 'Housekeeping', 'Food & Beverage', 'Front Office', 'Engineering', 'Security'] as const;
 
@@ -108,7 +186,7 @@ const ServiceQualityManagement: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setData(await fetchServiceQuality(currentPropertyId, period));
+      setData(normalizeQuality(await fetchServiceQuality(currentPropertyId, period)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load service quality');
     } finally {

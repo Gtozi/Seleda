@@ -49,6 +49,16 @@ import {
   OpsMetric,
 } from '../../../../services/executiveService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'departments', 'metrics']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
 const DEPARTMENT_ICONS: Record<string, any> = {
   'Front Office': Bed,
   'Housekeeping': Sparkles,
@@ -85,7 +95,12 @@ const OperationalIntelligence = () => {
     setError(null);
     try {
       const res = await fetchOperationalIntelligence(currentPropertyId, days);
-      setDepartments(res.departments);
+      setDepartments(
+        asArray(res?.departments ?? res).map(d => ({
+          ...(d || {}),
+          metrics: asArray(d?.metrics),
+        })) as OpsDepartment[],
+      );
       setGeneratedAt(res.generatedAt);
     } catch (e: any) {
       setError(e?.message || 'Failed to load operational intelligence');
@@ -100,17 +115,18 @@ const OperationalIntelligence = () => {
   }, [currentPropertyId, days]);
 
   const formatValue = (value: number, unit: string): string => {
+    const n = typeof value === 'number' && isFinite(value) ? value : 0;
     switch (unit) {
       case 'currency':
-        return formatAmount(value);
+        return formatAmount(n);
       case '%':
-        return `${value.toLocaleString()}%`;
+        return `${n.toLocaleString()}%`;
       case 'count':
-        return Math.round(value).toLocaleString();
+        return Math.round(n).toLocaleString();
       case '/day':
-        return `${value.toFixed(2)}/day`;
+        return `${n.toFixed(2)}/day`;
       default:
-        return `${value.toLocaleString()} ${unit}`.trim();
+        return `${n.toLocaleString()} ${unit || ''}`.trim();
     }
   };
 
@@ -139,20 +155,23 @@ const OperationalIntelligence = () => {
     }
   };
 
+  const departmentsArr = Array.isArray(departments) ? departments : [];
+
   const allMetrics = useMemo(
-    () => departments.flatMap(d => d.metrics),
-    [departments],
+    () => departmentsArr.flatMap(d => (Array.isArray(d?.metrics) ? d.metrics : [])),
+    [departmentsArr],
   );
 
   const departmentStats = useMemo(() => {
     const acc: Record<string, { total: number; good: number; warning: number; critical: number; avgTrend: number | null }> = {};
-    for (const dept of departments) {
-      const good = dept.metrics.filter(m => m.status === 'on-track').length;
-      const warning = dept.metrics.filter(m => m.status === 'at-risk').length;
-      const critical = dept.metrics.filter(m => m.status === 'off-track').length;
-      const trends = dept.metrics.map(m => m.trend).filter((t): t is number => t !== null);
-      acc[dept.name] = {
-        total: dept.metrics.length,
+    for (const dept of departmentsArr) {
+      const mArr = Array.isArray(dept?.metrics) ? dept.metrics : [];
+      const good = mArr.filter(m => m.status === 'on-track').length;
+      const warning = mArr.filter(m => m.status === 'at-risk').length;
+      const critical = mArr.filter(m => m.status === 'off-track').length;
+      const trends = mArr.map(m => m.trend).filter((t): t is number => t !== null && t !== undefined);
+      acc[dept.name || 'Uncategorized'] = {
+        total: mArr.length,
         good,
         warning,
         critical,
@@ -160,11 +179,11 @@ const OperationalIntelligence = () => {
       };
     }
     return acc;
-  }, [departments]);
+  }, [departmentsArr]);
 
   const filteredDepartments = selectedDepartment === 'all'
-    ? departments
-    : departments.filter(d => d.name === selectedDepartment);
+    ? departmentsArr
+    : departmentsArr.filter(d => d.name === selectedDepartment);
 
   const counts = {
     good: allMetrics.filter(m => m.status === 'on-track').length,
@@ -233,17 +252,18 @@ const OperationalIntelligence = () => {
         <>
           {/* Department Overview */}
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
-            {departments.map(dept => {
-              const stats = departmentStats[dept.name];
-              const Icon = DEPARTMENT_ICONS[dept.name] || Activity;
+            {departmentsArr.map(dept => {
+              const deptName = dept.name || 'Uncategorized';
+              const stats = departmentStats[deptName] || { total: 0, good: 0, warning: 0, critical: 0, avgTrend: null };
+              const Icon = DEPARTMENT_ICONS[deptName] || Activity;
               const goodPercent = stats.total > 0 ? (stats.good / stats.total) * 100 : 0;
 
               return (
                 <div
-                  key={dept.name}
-                  onClick={() => setSelectedDepartment(dept.name === selectedDepartment ? 'all' : dept.name)}
+                  key={deptName}
+                  onClick={() => setSelectedDepartment(deptName === selectedDepartment ? 'all' : deptName)}
                   className={`p-4 rounded-lg border cursor-pointer transition-all ${
-                    selectedDepartment === dept.name
+                    selectedDepartment === deptName
                       ? 'bg-indigo-50 dark:bg-indigo-900/20 border-indigo-500 dark:border-indigo-400'
                       : 'bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 hover:border-indigo-300 dark:hover:border-indigo-600'
                   }`}
@@ -251,7 +271,7 @@ const OperationalIntelligence = () => {
                   <div className="flex items-center gap-2 mb-2">
                     <Icon className="w-5 h-5 text-indigo-600" />
                     <h3 className="font-semibold text-gray-900 dark:text-white text-sm">
-                      {dept.name}
+                      {deptName}
                     </h3>
                   </div>
                   {dept.hasData ? (
@@ -303,8 +323,8 @@ const OperationalIntelligence = () => {
               className="px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
             >
               <option value="all">All Departments</option>
-              {departments.map(dept => (
-                <option key={dept.name} value={dept.name}>{dept.name}</option>
+              {departmentsArr.map(dept => (
+                <option key={dept.name || 'Uncategorized'} value={dept.name || 'Uncategorized'}>{dept.name || 'Uncategorized'}</option>
               ))}
             </select>
           </div>
@@ -312,10 +332,10 @@ const OperationalIntelligence = () => {
           {/* Metrics Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredDepartments.flatMap(dept =>
-              dept.metrics.map((m, index) => (
+              (Array.isArray(dept.metrics) ? dept.metrics : []).map((m, index) => (
                 <MetricCard
-                  key={`${dept.name}-${m.metric}-${index}`}
-                  department={dept.name}
+                  key={`${dept.name || 'Uncategorized'}-${m.metric}-${index}`}
+                  department={dept.name || 'Uncategorized'}
                   metric={m}
                   formatValue={formatValue}
                   getStatusColor={getStatusColor}
@@ -323,7 +343,7 @@ const OperationalIntelligence = () => {
                 />
               )),
             )}
-            {filteredDepartments.every(d => d.metrics.length === 0) && (
+            {filteredDepartments.every(d => !Array.isArray(d.metrics) || d.metrics.length === 0) && (
               <div className="col-span-full text-center py-12 text-gray-500 dark:text-gray-400">
                 <Database className="w-8 h-8 mx-auto mb-2 opacity-50" />
                 <p>No operational metrics recorded for this selection.</p>
@@ -427,7 +447,7 @@ const MetricCard = ({
       </div>
 
       <div className="flex items-center gap-1 text-xs">
-        {metric.trend === null ? (
+        {metric.trend === null || metric.trend === undefined ? (
           <span className="text-gray-500 dark:text-gray-400">No prior baseline</span>
         ) : (
           <>

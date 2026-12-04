@@ -90,7 +90,10 @@ export default function SupplyProcurementModule() {
       const qs = params.toString();
       const url = `/api/eng-portal/supply-procurement/requisitions${qs ? `?${qs}` : ''}`;
       const res = await fetch(url, { headers: authHeaders() });
-      if (res.ok) setRequisitions(await res.json());
+      if (res.ok) {
+        const data = await res.json();
+        setRequisitions(Array.isArray(data) ? data : (data?.requisitions || data?.data || []));
+      }
     } catch (err) {
       console.error('Error fetching requisitions:', err);
     }
@@ -106,9 +109,18 @@ export default function SupplyProcurementModule() {
         fetch('/api/eng-portal/supply-procurement/suppliers', { headers: authHeaders() }),
         fetch(`/api/eng-portal/supply-procurement/stats${qs}`, { headers: authHeaders() }),
       ]);
-      if (fcRes.ok) setForecasts(await fcRes.json());
-      if (reqRes.ok) setRequisitions(await reqRes.json());
-      if (supRes.ok) setSuppliers(await supRes.json());
+      if (fcRes.ok) {
+        const fcData = await fcRes.json();
+        setForecasts(Array.isArray(fcData) ? fcData : (fcData?.forecast || fcData?.data || []));
+      }
+      if (reqRes.ok) {
+        const reqData = await reqRes.json();
+        setRequisitions(Array.isArray(reqData) ? reqData : (reqData?.requisitions || reqData?.data || []));
+      }
+      if (supRes.ok) {
+        const supData = await supRes.json();
+        setSuppliers(Array.isArray(supData) ? supData : (supData?.suppliers || supData?.data || []));
+      }
       if (statsRes.ok) setStatsData(await statsRes.json());
     } catch (error) {
       addNotification('Failed to load procurement data', 'warning', 'Maintenance');

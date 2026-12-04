@@ -68,6 +68,19 @@ function authHeaders(json = false): Record<string, string> {
 
 const inputCls = 'px-3 py-2 bg-slate-50 dark:bg-slate-850 border border-gray-200 dark:border-slate-700 rounded-xl text-sm outline-none focus:ring-1 focus:ring-indigo-500 font-sans';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'settings']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+
 const HRConfiguration = () => {
   const { currentPropertyId, addNotification } = useERP();
   const [activeTab, setActiveTab] = useState<ConfigGroup>('organization');
@@ -87,7 +100,7 @@ const HRConfiguration = () => {
     if (!currentPropertyId) return;
     try {
       const res = await fetch(`/api/hr-portal/configuration/statistics/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setStats(await res.json());
+      if (res.ok) setStats(asObject(await res.json()) ?? { total: 0, groups: {}, booleans: 0, numbers: 0 });
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -96,8 +109,8 @@ const HRConfiguration = () => {
     try {
       const res = await fetch(`/api/hr-portal/configuration/${activeTab}/${currentPropertyId}`, { headers: authHeaders() });
       if (res.ok) {
-        const data = (await res.json()) as { settings: HRSetting[] };
-        setSettings(data.settings || []);
+        const data: any = await res.json();
+        setSettings(asArray(data?.settings ?? data));
       }
     } catch { /* non-fatal */ }
   }, [currentPropertyId, activeTab]);
@@ -111,13 +124,16 @@ const HRConfiguration = () => {
 
   useEffect(() => { if (currentPropertyId) refresh(); }, [currentPropertyId, activeTab]);
 
+  const settingsArr = Array.isArray(settings) ? settings : [];
+
   const grouped = useMemo(() => {
     const cats: Record<string, HRSetting[]> = {};
-    for (const s of settings) {
-      if (!cats[s.category]) cats[s.category] = [];
-      cats[s.category].push(s);
+    for (const s of settingsArr) {
+      const cat = s.category || 'General';
+      if (!cats[cat]) cats[cat] = [];
+      cats[cat].push(s);
     }
-    return Object.entries(cats).map(([category, items]) => ({ category, items: items.sort((a, b) => a.sort_order - b.sort_order) }));
+    return Object.entries(cats).map(([category, items]) => ({ category, items: items.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0)) }));
   }, [settings]);
 
   const filtered = useMemo(() => {
@@ -126,7 +142,7 @@ const HRConfiguration = () => {
     return grouped
       .map(({ category, items }) => ({
         category,
-        items: items.filter((s) => s.setting_name.toLowerCase().includes(q) || s.setting_value.toLowerCase().includes(q)),
+        items: items.filter((s) => (s.setting_name || '').toLowerCase().includes(q) || (s.setting_value || '').toLowerCase().includes(q)),
       }))
       .filter((g) => g.items.length > 0);
   }, [grouped, search]);
@@ -135,7 +151,7 @@ const HRConfiguration = () => {
     if (!currentPropertyId) return;
     setSaving(true);
     try {
-      const changed = settings.filter((s) => edits[s.id] !== undefined && edits[s.id] !== s.setting_value).map((s) => ({
+      const changed = settingsArr.filter((s) => edits[s.id] !== undefined && edits[s.id] !== s.setting_value).map((s) => ({
         id: s.id, name: s.setting_name, category: s.category, value: edits[s.id],
         type: s.setting_type, sort_order: s.sort_order,
       }));
@@ -153,7 +169,7 @@ const HRConfiguration = () => {
   };
 
   const openCreate = () => {
-    setForm({ category: '', name: '', value: '', type: 'text', sortOrder: settings.length });
+    setForm({ category: '', name: '', value: '', type: 'text', sortOrder: settingsArr.length });
     setShowModal(true);
   };
 
@@ -187,13 +203,13 @@ const HRConfiguration = () => {
   };
 
   const handleToggle = (id: string) => {
-    const s = settings.find((x) => x.id === id);
+    const s = settingsArr.find((x) => x.id === id);
     if (!s) return;
     const next = s.setting_value === 'Yes' ? 'No' : 'Yes';
     setEdits((prev) => ({ ...prev, [id]: next }));
   };
 
-  const hasChanges = Object.keys(edits).some((id) => edits[id] !== settings.find((s) => s.id === id)?.setting_value);
+  const hasChanges = Object.keys(edits).some((id) => edits[id] !== settingsArr.find((s) => s.id === id)?.setting_value);
 
   if (!currentPropertyId) {
     return (
@@ -229,7 +245,10 @@ const HRConfiguration = () => {
       {/* KPIs */}
       <div className={layout.kpiGrid}>
         <StatCard title="Total Settings" value={String(stats.total)} caption="Across all groups" icon={Settings} tone="accent" />
-        {TABS.map((t) => <StatCard key={t.id} title={t.label} value={String(stats.groups[t.id] ?? 0)} caption={String(stats.groups[t.id] ?? 0)} icon={t.icon} tone="neutral" />)}
+        {TABS.map((t) => {
+          const groups = asObject(stats.groups) ?? {};
+          return <StatCard key={t.id} title={t.label} value={String(groups[t.id] ?? 0)} caption={String(groups[t.id] ?? 0)} icon={t.icon} tone="neutral" />;
+        })}
       </div>
 
       {/* Tabs */}

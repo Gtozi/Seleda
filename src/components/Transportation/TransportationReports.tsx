@@ -31,6 +31,62 @@ import { PageHeader, SectionCard, Badge } from '../FrontOffice/ui';
 import { button, layout } from '../FrontOffice/brandTheme';
 import { ModalSystem } from '../Shared/ModalSystem';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reports']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const REPORT_STATUSES: ReportStatus[] = ['Ready', 'Scheduled', 'Generating', 'Failed'];
+const REPORT_FORMATS: ReportFormat[] = ['PDF', 'Excel', 'CSV'];
+const REPORT_CATEGORIES: ReportCategory[] = ['Operational', 'Fleet', 'Financial', 'Performance'];
+
+const normalizeReport = (r: any, index: number): Report => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `report-${index}`,
+    category: (REPORT_CATEGORIES.includes(o.category) ? o.category : 'Operational') as ReportCategory,
+    name: toText(o.name),
+    description: toText(o.description),
+    last_run: toText(o.last_run) || null,
+    generated_by: toText(o.generated_by),
+    status: (REPORT_STATUSES.includes(o.status) ? o.status : 'Ready') as ReportStatus,
+    format: (REPORT_FORMATS.includes(o.format) ? o.format : 'PDF') as ReportFormat,
+    frequency: toText(o.frequency) || 'Manual',
+    size: toText(o.size) || null,
+    updated_at: toText(o.updated_at) || undefined,
+  } as Report;
+};
+
+const normalizeStats = (s: any): ReportStats => {
+  const o = asObject(s);
+  const bc = asObject(o.byCategory);
+  const byCategory: Record<string, number> = {};
+  for (const [k, v] of Object.entries(bc)) byCategory[k] = num(v);
+  return {
+    total: num(o.total),
+    ready: num(o.ready),
+    scheduled: num(o.scheduled),
+    failed: num(o.failed),
+    byCategory,
+  };
+};
+
 type ReportCategory = 'Operational' | 'Fleet' | 'Financial' | 'Performance';
 type ReportStatus = 'Ready' | 'Scheduled' | 'Generating' | 'Failed';
 type ReportFormat = 'PDF' | 'Excel' | 'CSV';
@@ -208,8 +264,8 @@ export default function TransportationReports() {
     setLoading(true);
     try {
       const [reports, s] = await Promise.all([apiGet(`/${currentPropertyId}`), apiGet(`/${currentPropertyId}/stats`)]);
-      setAllReports(reports as Report[]);
-      setStats(s as ReportStats);
+      setAllReports(asArray(reports).filter((r) => r && typeof r === 'object').map(normalizeReport));
+      setStats(normalizeStats(s));
     } catch (e: any) {
       addNotification(e.message || 'Failed to load transportation reports', 'warning', 'Transportation');
     } finally {
@@ -254,7 +310,8 @@ export default function TransportationReports() {
     setRunningId(r.id);
     setAllReports(prev => prev.map(x => (x.id === r.id ? { ...x, status: 'Generating' } : x)));
     try {
-      const updated: Report = await apiPost(`/report/${encodeURIComponent(r.id)}/run`);
+      const updatedRaw = await apiPost(`/report/${encodeURIComponent(r.id)}/run`);
+      const updated: Report = normalizeReport({ ...asObject(updatedRaw), id: r.id }, 0);
       setAllReports(prev => prev.map(x => (x.id === r.id ? updated : x)));
       setStats(prev =>
         prev

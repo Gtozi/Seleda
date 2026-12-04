@@ -44,6 +44,26 @@ import {
   type EscalationStatus,
 } from '../../../services/operationsService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'escalations', 'candidates']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return isNaN(n) ? 0 : n;
+};
+
 const TYPE_META: Record<EscalationType, { label: string; icon: React.ElementType }> = {
   'sla-violation': { label: 'SLA Violation', icon: TrendingUp },
   'guest-complaint': { label: 'Guest Complaint', icon: Users },
@@ -55,10 +75,10 @@ const TYPE_META: Record<EscalationType, { label: string; icon: React.ElementType
 };
 
 const severityTone = (s: EscalationSeverity): 'danger' | 'warning' | 'info' | 'neutral' =>
-  ({ critical: 'danger', major: 'warning', moderate: 'info', minor: 'neutral' }[s]);
+  ({ critical: 'danger', major: 'warning', moderate: 'info', minor: 'neutral' }[s] || 'neutral');
 
 const statusTone = (s: EscalationStatus): 'danger' | 'warning' | 'info' | 'success' =>
-  ({ open: 'danger', acknowledged: 'warning', 'in-progress': 'info', resolved: 'success' }[s]);
+  ({ open: 'danger', acknowledged: 'warning', 'in-progress': 'info', resolved: 'success' }[s] || 'info');
 
 const NEXT_STATUS: Partial<Record<EscalationStatus, { to: EscalationStatus; label: string }>> = {
   open: { to: 'acknowledged', label: 'Acknowledge' },
@@ -90,7 +110,13 @@ const EscalationCenter: React.FC = () => {
   const load = useCallback(async () => {
     try {
       setError(null);
-      setData(await fetchOpsEscalations(currentPropertyId));
+      const d = await fetchOpsEscalations(currentPropertyId);
+      const raw = asObject(d);
+      setData({
+        escalations: asArray(raw.escalations),
+        candidates: asArray(raw.candidates),
+        stats: asObject(raw.stats),
+      });
     } catch (e: any) {
       setError(e?.message || 'Failed to load escalations');
     } finally {
@@ -100,13 +126,21 @@ const EscalationCenter: React.FC = () => {
 
   useEffect(() => { setLoading(true); load(); }, [load]);
 
-  const escalations = data?.escalations || [];
-  const candidates = data?.candidates || [];
-  const stats = data?.stats || { open: 0, acknowledged: 0, inProgress: 0, resolved: 0, detected: 0, overdue: 0 };
+  const escalations = asArray(data?.escalations);
+  const candidates = asArray(data?.candidates);
+  const statsRaw = asObject(data?.stats);
+  const stats = {
+    open: num(statsRaw.open),
+    acknowledged: num(statsRaw.acknowledged),
+    inProgress: num(statsRaw.inProgress),
+    resolved: num(statsRaw.resolved),
+    detected: num(statsRaw.detected),
+    overdue: num(statsRaw.overdue),
+  };
 
   const filtered = useMemo(() => escalations.filter((e) => {
-    if (statusFilter !== 'all' && e.status !== statusFilter) return false;
-    if (typeFilter !== 'all' && e.type !== typeFilter) return false;
+    if (statusFilter !== 'all' && e?.status !== statusFilter) return false;
+    if (typeFilter !== 'all' && e?.type !== typeFilter) return false;
     return true;
   }), [escalations, statusFilter, typeFilter]);
 
@@ -200,21 +234,21 @@ const EscalationCenter: React.FC = () => {
       {candidates.length > 0 && (
         <SectionCard title="Auto-Detected Escalations" subtitle="Live breaches detected across portals — adopt to track" icon={Radar} tone="warning" pad="md">
           <div className="flex flex-col gap-2">
-            {candidates.map((c) => (
-              <div key={c.sourceRef} className="flex items-center gap-3 p-3 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-950/10">
+            {asArray(candidates).map((c, ci) => (
+              <div key={c?.sourceRef ?? `cand-${ci}`} className="flex items-center gap-3 p-3 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-950/10">
                 <AlertTriangle size={16} className="text-amber-500 shrink-0" />
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <Badge tone={severityTone(c.severity)}>{c.severity}</Badge>
-                    <Badge tone="neutral">{TYPE_META[c.type as EscalationType]?.label || c.type}</Badge>
-                    <Badge tone="info">{c.source}</Badge>
-                    <span className="text-xs text-slate-400">{ageLabel(c.detectedAt)}</span>
+                    <Badge tone={severityTone(c?.severity)}>{c?.severity}</Badge>
+                    <Badge tone="neutral">{TYPE_META[c?.type as EscalationType]?.label || c?.type}</Badge>
+                    <Badge tone="info">{c?.source}</Badge>
+                    <span className="text-xs text-slate-400">{ageLabel(c?.detectedAt)}</span>
                   </div>
-                  <p className="text-sm text-slate-700 dark:text-slate-300 mt-1">{c.description}</p>
+                  <p className="text-sm text-slate-700 dark:text-slate-300 mt-1">{c?.description}</p>
                 </div>
-                <button className={button.secondary} disabled={busy === `ad-${c.sourceRef}`}
-                  onClick={() => act(`ad-${c.sourceRef}`, () => adoptEscalation({ ...c, propertyId: currentPropertyId }), 'Escalation adopted — tracking started.')}>
-                  {busy === `ad-${c.sourceRef}` ? <Loader2 size={14} className="animate-spin" /> : <ArrowUpCircle size={14} />}
+                <button className={button.secondary} disabled={busy === `ad-${c?.sourceRef}`}
+                  onClick={() => act(`ad-${c?.sourceRef}`, () => adoptEscalation({ ...(c || {}), propertyId: currentPropertyId }), 'Escalation adopted — tracking started.')}>
+                  {busy === `ad-${c?.sourceRef}` ? <Loader2 size={14} className="animate-spin" /> : <ArrowUpCircle size={14} />}
                   Adopt
                 </button>
               </div>
@@ -253,12 +287,12 @@ const EscalationCenter: React.FC = () => {
           <p className="text-sm text-slate-500 text-center py-10">No tracked escalations — adopt detected items above or create one manually.</p>
         ) : (
           <div className="flex flex-col gap-2">
-            {filtered.map((e) => {
-              const Meta = TYPE_META[e.type] || TYPE_META.other;
-              const overdue = e.due_by && e.status !== 'resolved' && new Date(e.due_by).getTime() < Date.now();
-              const next = NEXT_STATUS[e.status];
+            {asArray(filtered).map((e, ei) => {
+              const Meta = TYPE_META[e?.type] || TYPE_META.other;
+              const overdue = e?.due_by && e?.status !== 'resolved' && new Date(e.due_by).getTime() < Date.now();
+              const next = NEXT_STATUS[e?.status];
               return (
-                <div key={e.id} className={`p-4 rounded-lg border ${overdue ? 'border-rose-300 dark:border-rose-800 bg-rose-50/50 dark:bg-rose-950/10' : 'border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800'}`}>
+                <div key={e?.id ?? `esc-${ei}`} className={`p-4 rounded-lg border ${overdue ? 'border-rose-300 dark:border-rose-800 bg-rose-50/50 dark:bg-rose-950/10' : 'border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800'}`}>
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-start gap-3 min-w-0">
                       <div className="p-2 rounded-lg bg-slate-100 dark:bg-slate-700 shrink-0">
@@ -267,38 +301,38 @@ const EscalationCenter: React.FC = () => {
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-semibold text-sm text-slate-900 dark:text-white">{Meta.label}</span>
-                          <Badge tone={severityTone(e.severity)}>{e.severity}</Badge>
-                          <Badge tone={statusTone(e.status)}>{e.status}</Badge>
-                          {e.source && <Badge tone="neutral">{e.source}</Badge>}
+                          <Badge tone={severityTone(e?.severity)}>{e?.severity}</Badge>
+                          <Badge tone={statusTone(e?.status)}>{e?.status}</Badge>
+                          {e?.source && <Badge tone="neutral">{e.source}</Badge>}
                           {overdue && <Badge tone="danger">Overdue</Badge>}
                         </div>
-                        <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">{e.description}</p>
+                        <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">{e?.description}</p>
                         <div className="flex items-center gap-3 mt-2 text-xs text-slate-500 flex-wrap">
-                          <span>→ {e.escalated_to || 'Unassigned'}</span>
-                          <span>Created {ageLabel(e.created_at)}</span>
-                          {e.due_by && <span className={overdue ? 'text-rose-600 font-medium' : ''}>Due {new Date(e.due_by).toLocaleString()}</span>}
-                          {e.resolved_at && <span>Resolved {new Date(e.resolved_at).toLocaleString()}</span>}
+                          <span>→ {e?.escalated_to || 'Unassigned'}</span>
+                          <span>Created {ageLabel(e?.created_at)}</span>
+                          {e?.due_by && <span className={overdue ? 'text-rose-600 font-medium' : ''}>Due {new Date(e.due_by).toLocaleString()}</span>}
+                          {e?.resolved_at && <span>Resolved {new Date(e.resolved_at).toLocaleString()}</span>}
                         </div>
-                        {e.resolution && <p className="text-xs text-emerald-600 dark:text-emerald-400 mt-1">Resolution: {e.resolution}</p>}
+                        {e?.resolution && <p className="text-xs text-emerald-600 dark:text-emerald-400 mt-1">Resolution: {e.resolution}</p>}
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       {next && (
-                        <button className={button.primary} disabled={busy === `st-${e.id}`}
-                          onClick={() => act(`st-${e.id}`, async () => {
+                        <button className={button.primary} disabled={busy === `st-${e?.id}`}
+                          onClick={() => act(`st-${e?.id}`, async () => {
                             let resolution: string | undefined;
                             if (next.to === 'resolved') {
                               resolution = prompt('Resolution note (optional)') || undefined;
                             }
-                            await updateEscalation(e.id, { status: next.to, resolution });
+                            await updateEscalation(e?.id, { status: next.to, resolution });
                           })}>
-                          {busy === `st-${e.id}` ? <Loader2 size={14} className="animate-spin" /> : null}
+                          {busy === `st-${e?.id}` ? <Loader2 size={14} className="animate-spin" /> : null}
                           {next.label}
                         </button>
                       )}
-                      {e.status !== 'resolved' && (
-                        <button className={button.ghost} title="Delete" disabled={busy === `del-${e.id}`}
-                          onClick={() => act(`del-${e.id}`, () => deleteEscalation(e.id))}>
+                      {e?.status !== 'resolved' && (
+                        <button className={button.ghost} title="Delete" disabled={busy === `del-${e?.id}`}
+                          onClick={() => act(`del-${e?.id}`, () => deleteEscalation(e?.id))}>
                           <Trash2 size={15} className="text-rose-500" />
                         </button>
                       )}

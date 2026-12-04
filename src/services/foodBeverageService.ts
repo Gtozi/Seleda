@@ -15,6 +15,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return data as T;
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 // ── Types ─────────────────────────────────────────────────────────
 export interface Outlet {
   id: string;
@@ -249,7 +262,7 @@ export interface StockCountLine {
 
 // ── Outlets ───────────────────────────────────────────────────────
 export async function fetchOutlets(): Promise<Outlet[]> {
-  return apiRequest<Outlet[]>('/outlets');
+  return apiArrayRequest<Outlet>('/outlets');
 }
 
 export async function createOutlet(outlet: Omit<Outlet, 'id' | 'created_at' | 'updated_at'>): Promise<Outlet> {
@@ -265,7 +278,7 @@ export async function fetchMenuItems(outletId?: string, category?: string, isAct
   if (outletId) params.set('outletId', outletId);
   if (category) params.set('category', category);
   if (isActive !== undefined) params.set('isActive', isActive.toString());
-  return apiRequest<MenuItem[]>(`/menu-items?${params.toString()}`);
+  return apiArrayRequest<MenuItem>(`/menu-items?${params.toString()}`);
 }
 
 export async function createMenuItem(menuItem: Omit<MenuItem, 'id' | 'created_at' | 'updated_at'>): Promise<MenuItem> {
@@ -286,7 +299,7 @@ export async function updateMenuItem(id: string, menuItem: Partial<MenuItem>): P
 export async function fetchRecipes(menuItemId?: string): Promise<Recipe[]> {
   const params = new URLSearchParams();
   if (menuItemId) params.set('menuItemId', menuItemId);
-  return apiRequest<Recipe[]>(`/recipes?${params.toString()}`);
+  return apiArrayRequest<Recipe>(`/recipes?${params.toString()}`);
 }
 
 export async function createRecipe(recipe: Omit<Recipe, 'id' | 'created_at' | 'updated_at' | 'recipe_lines'>, lines: Omit<RecipeLine, 'id' | 'recipe_id' | 'created_at' | 'ingredient'>[]): Promise<Recipe> {
@@ -322,7 +335,7 @@ export async function fetchIngredients(category?: string, isActive?: boolean): P
   const params = new URLSearchParams();
   if (category) params.set('category', category);
   if (isActive !== undefined) params.set('isActive', isActive.toString());
-  return apiRequest<Ingredient[]>(`/ingredients?${params.toString()}`);
+  return apiArrayRequest<Ingredient>(`/ingredients?${params.toString()}`);
 }
 
 export async function createIngredient(ingredient: Omit<Ingredient, 'id' | 'created_at' | 'updated_at'>): Promise<Ingredient> {
@@ -350,7 +363,7 @@ export async function fetchStockLocations(type?: string, outletId?: string): Pro
   const params = new URLSearchParams();
   if (type) params.set('type', type);
   if (outletId) params.set('outletId', outletId);
-  return apiRequest<StockLocation[]>(`/stock-locations?${params.toString()}`);
+  return apiArrayRequest<StockLocation>(`/stock-locations?${params.toString()}`);
 }
 
 // ── Stock Transactions ────────────────────────────────────────────
@@ -361,7 +374,7 @@ export async function fetchStockTransactions(ingredientId?: string, locationId?:
   if (transactionType) params.set('transactionType', transactionType);
   if (startDate) params.set('startDate', startDate);
   if (endDate) params.set('endDate', endDate);
-  return apiRequest<StockTransaction[]>(`/stock-transactions?${params.toString()}`);
+  return apiArrayRequest<StockTransaction>(`/stock-transactions?${params.toString()}`);
 }
 
 export async function createStockTransaction(transaction: Omit<StockTransaction, 'id' | 'created_at' | 'ingredient' | 'stock_location'>): Promise<StockTransaction> {
@@ -375,7 +388,7 @@ export async function createStockTransaction(transaction: Omit<StockTransaction,
 export async function fetchRequisitions(status?: string): Promise<Requisition[]> {
   const params = new URLSearchParams();
   if (status) params.set('status', status);
-  return apiRequest<Requisition[]>(`/requisitions?${params.toString()}`);
+  return apiArrayRequest<Requisition>(`/requisitions?${params.toString()}`);
 }
 
 export async function createRequisition(requisition: Omit<Requisition, 'id' | 'created_at' | 'updated_at' | 'requisition_lines' | 'stock_location' | 'outlet'>, lines: Omit<RequisitionLine, 'id' | 'requisition_id' | 'created_at' | 'ingredient'>[]): Promise<Requisition> {
@@ -406,7 +419,7 @@ export async function fetchOrders(outletId?: string, status?: string, startDate?
   if (status) params.set('status', status);
   if (startDate) params.set('startDate', startDate);
   if (endDate) params.set('endDate', endDate);
-  return apiRequest<Order[]>(`/orders?${params.toString()}`);
+  return apiArrayRequest<Order>(`/orders?${params.toString()}`);
 }
 
 export async function createOrder(order: Omit<Order, 'id' | 'created_at' | 'updated_at' | 'order_lines' | 'outlet'>, lines: Omit<OrderLine, 'id' | 'order_id' | 'created_at' | 'menu_item'>[]): Promise<Order> {
@@ -436,7 +449,7 @@ export async function fetchBanquetEvents(status?: string, startDate?: string, en
   if (status) params.set('status', status);
   if (startDate) params.set('startDate', startDate);
   if (endDate) params.set('endDate', endDate);
-  return apiRequest<BanquetEvent[]>(`/banquet-events?${params.toString()}`);
+  return apiArrayRequest<BanquetEvent>(`/banquet-events?${params.toString()}`);
 }
 
 export async function createBanquetEvent(event: Omit<BanquetEvent, 'id' | 'created_at' | 'updated_at'>): Promise<BanquetEvent> {
@@ -461,7 +474,7 @@ export async function fetchWastageLogs(ingredientId?: string, locationId?: strin
   if (reason) params.set('reason', reason);
   if (startDate) params.set('startDate', startDate);
   if (endDate) params.set('endDate', endDate);
-  return apiRequest<WastageLog[]>(`/wastage-logs?${params.toString()}`);
+  return apiArrayRequest<WastageLog>(`/wastage-logs?${params.toString()}`);
 }
 
 export async function createWastageLog(log: Omit<WastageLog, 'id' | 'created_at' | 'ingredient' | 'stock_location'>): Promise<WastageLog> {
@@ -478,7 +491,7 @@ export async function fetchStockCounts(locationId?: string, status?: string, sta
   if (status) params.set('status', status);
   if (startDate) params.set('startDate', startDate);
   if (endDate) params.set('endDate', endDate);
-  return apiRequest<StockCount[]>(`/stock-counts?${params.toString()}`);
+  return apiArrayRequest<StockCount>(`/stock-counts?${params.toString()}`);
 }
 
 export async function createStockCount(stockCount: Omit<StockCount, 'id' | 'created_at' | 'updated_at' | 'stock_count_lines' | 'stock_location'>, lines: Omit<StockCountLine, 'id' | 'stock_count_id' | 'created_at' | 'ingredient'>[]): Promise<StockCount> {
@@ -531,5 +544,5 @@ export async function fetchOutletKPIs(startDate?: string, endDate?: string): Pro
   const params = new URLSearchParams();
   if (startDate) params.set('startDate', startDate);
   if (endDate) params.set('endDate', endDate);
-  return apiRequest<OutletKPIs[]>(`/kpis/by-outlet?${params.toString()}`);
+  return apiArrayRequest<OutletKPIs>(`/kpis/by-outlet?${params.toString()}`);
 }

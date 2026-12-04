@@ -186,8 +186,8 @@ export default function DeepCleaningModule() {
         const matchesStatus = statusFilter === 'All' || t.status === statusFilter;
         const s = search.toLowerCase();
         const matchesSearch =
-          t.location.toLowerCase().includes(s) ||
-          t.type.toLowerCase().includes(s) ||
+          (t.location?.toLowerCase().includes(s) ?? false) ||
+          (t.type?.toLowerCase().includes(s) ?? false) ||
           (t.assignedTo?.toLowerCase().includes(s) ?? false);
         return matchesSched && matchesStatus && matchesSearch;
       }),
@@ -306,8 +306,8 @@ export default function DeepCleaningModule() {
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {filtered.map(t => {
-          const Icon = TYPE_ICON[t.type];
-          const tone = STATUS_TONE[t.status];
+          const Icon = TYPE_ICON[t.type] || TYPE_ICON['Carpet'];
+          const tone = STATUS_TONE[t.status] || 'neutral';
           return (
             <div key={t.id} className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-200 dark:border-slate-700 card-shadow smooth-transition overflow-hidden">
               <div className={`h-1 ${statusTone[tone].dot}`} />
@@ -316,15 +316,15 @@ export default function DeepCleaningModule() {
                   <div className="flex items-center gap-2">
                     <div className="p-2 rounded-xl bg-[var(--color-accent-operations)]/10 text-[var(--color-accent-operations)]"><Icon className="w-4 h-4" /></div>
                     <div>
-                      <h3 className="text-sm font-bold text-gray-900 dark:text-white uppercase leading-tight">{t.type}</h3>
+                      <h3 className="text-sm font-bold text-gray-900 dark:text-white uppercase leading-tight">{t.type || 'Unknown'}</h3>
                       <p className="text-xs text-gray-500">{t.id}</p>
                     </div>
                   </div>
-                  <Badge tone="neutral">{t.schedule}</Badge>
+                  <Badge tone="neutral">{t.schedule || 'N/A'}</Badge>
                 </div>
                 <div className="space-y-1.5 text-xs mb-3">
-                  <p className="text-gray-700 dark:text-gray-300">Location: {t.location}</p>
-                  <p className="text-gray-700 dark:text-gray-300">Due: {t.dueDate}</p>
+                  <p className="text-gray-700 dark:text-gray-300">Location: {t.location || 'N/A'}</p>
+                  <p className="text-gray-700 dark:text-gray-300">Due: {t.dueDate || 'N/A'}</p>
                   <p className="text-gray-700 dark:text-gray-300">Assigned: {t.assignedTo || 'Unassigned'}</p>
                 </div>
                 <div className="pt-3 border-t border-gray-100 dark:border-slate-700 flex items-center justify-between">

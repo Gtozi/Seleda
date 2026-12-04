@@ -92,6 +92,59 @@ const PRIORITY_TONE: Record<string, StatusTone> = {
   Low: 'neutral',
 };
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'requests', 'guests', 'inHouse', 'arriving', 'departing', 'queue']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v) || null);
+
+const normalizeOverviewGuest = (raw: any): OverviewGuest => {
+  const o = asObject(raw);
+  return {
+    reservationId: toText(o.reservationId || o.reservation_id || o.id),
+    name: toText(o.name || o.guest_name),
+    roomNumber: toText(o.roomNumber || o.room_number),
+    isVIP: !!o.isVIP || !!o.is_vip || undefined,
+    status: toText(o.status) || undefined,
+  };
+};
+
+const normalizeOverview = (raw: any): ServiceCenterOverview => {
+  const o = asObject(raw);
+  return {
+    inHouse: asArray(o.inHouse).filter((g) => g && typeof g === 'object').map(normalizeOverviewGuest),
+    arriving: asArray(o.arriving).filter((g) => g && typeof g === 'object').map(normalizeOverviewGuest),
+    departing: asArray(o.departing).filter((g) => g && typeof g === 'object').map(normalizeOverviewGuest),
+    queue: asArray(o.queue).filter((q) => q && typeof q === 'object').map((q, i) => ({ id: toText(asObject(q).id) || `queue-${i}`, status: toText(asObject(q).status) || undefined })),
+  };
+};
+
+const normalizeQuickRequest = (raw: any, i: number): QuickRequest => {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `request-${i}`,
+    request_number: toText(o.request_number),
+    guest_name: toText(o.guest_name),
+    room_number: nullableText(o.room_number),
+    request_type: toText(o.request_type),
+    priority: toText(o.priority) || 'Normal',
+    status: toText(o.status) || 'Open',
+    submitted_at: toText(o.submitted_at),
+    guest_id: nullableText(o.guest_id),
+  };
+};
+
 const QUICK_ACTIONS: { icon: typeof MapPin; title: string; description: string; requestType: string }[] = [
   { icon: MapPin, title: 'Local Information', description: 'Directions, recommendations, and local tips', requestType: 'Information Request' },
   { icon: Utensils, title: 'Restaurant Booking', description: 'Reserve a table for a guest', requestType: 'Restaurant Booking' },
@@ -130,7 +183,7 @@ const ConciergeDeskModule: React.FC<ConciergeDeskModuleProps> = ({ onViewGuestPr
       throw new Error(`Unexpected response (${response.status})`);
     }
     const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+    if (!response.ok) throw new Error(asObject(payload).error || `Request failed (${response.status})`);
     return payload;
   };
 
@@ -142,8 +195,8 @@ const ConciergeDeskModule: React.FC<ConciergeDeskModuleProps> = ({ onViewGuestPr
         conciergeFetch('/api/concierge/service-center/overview'),
         conciergeFetch('/api/concierge/requests?department=Concierge&limit=10'),
       ]);
-      setOverview(await parseJson(overviewRes));
-      setQuickRequests(await parseJson(requestsRes));
+      setOverview(normalizeOverview(await parseJson(overviewRes)));
+      setQuickRequests(asArray(await parseJson(requestsRes)).filter((r) => r && typeof r === 'object').map(normalizeQuickRequest));
     } catch (e: any) {
       setError(e?.message || 'Failed to load concierge desk data');
     } finally {

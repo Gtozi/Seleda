@@ -35,6 +35,21 @@ import {
   fetchSuppliers, type SupplierQualification, type QualificationStatus, type QualificationCriteria, type Supplier,
 } from '../../services/procurementService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'qualifications', 'suppliers']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
 // Spec section 26: All 11 qualification criteria
 const CRITERIA: QualificationCriteria[] = [
   'Legal Compliance', 'Product Quality', 'Financial Capability', 'Delivery Capacity',
@@ -85,8 +100,8 @@ const SupplierQualificationModule: React.FC = () => {
         fetchSupplierQualifications(),
         fetchSuppliers({ status: 'Active', propertyId: currentPropertyId || undefined }),
       ]);
-      setQualifications(qualData.qualifications);
-      setSuppliers(supData.suppliers);
+      setQualifications(asArray(qualData?.qualifications ?? qualData));
+      setSuppliers(asArray(supData?.suppliers ?? supData));
     } catch (e: any) {
       setError(e?.message || 'Failed to load qualifications');
     } finally {
@@ -97,11 +112,11 @@ const SupplierQualificationModule: React.FC = () => {
   useEffect(() => { load(); }, [load]);
 
   const filtered = useMemo(() => {
-    return qualifications.filter((q) => {
+    return asArray(qualifications).filter((q) => {
       if (statusFilter !== 'All' && q.status !== statusFilter) return false;
       if (criteriaFilter !== 'All' && q.criteria_type !== criteriaFilter) return false;
-      const s = search.trim().toLowerCase();
-      return !s || (q.proc_suppliers?.legal_name || '').toLowerCase().includes(s) || (q.criteria_type || '').toLowerCase().includes(s);
+      const s = (search || '').trim().toLowerCase();
+      return !s || String(asObject(q.proc_suppliers)?.legal_name || '').toLowerCase().includes(s) || String(q.criteria_type || '').toLowerCase().includes(s);
     });
   }, [qualifications, search, statusFilter, criteriaFilter]);
 
@@ -140,11 +155,12 @@ const SupplierQualificationModule: React.FC = () => {
     }
   };
 
+  const qualsArr = asArray(qualifications);
   const counts = {
-    qualified: qualifications.filter((q) => q.status === 'Qualified').length,
-    pending: qualifications.filter((q) => q.status === 'Pending').length,
-    conditional: qualifications.filter((q) => q.status === 'Conditionally Qualified').length,
-    disqualified: qualifications.filter((q) => q.status === 'Disqualified').length,
+    qualified: qualsArr.filter((q) => q.status === 'Qualified').length,
+    pending: qualsArr.filter((q) => q.status === 'Pending').length,
+    conditional: qualsArr.filter((q) => q.status === 'Conditionally Qualified').length,
+    disqualified: qualsArr.filter((q) => q.status === 'Disqualified').length,
   };
 
   return (
@@ -229,9 +245,9 @@ const SupplierQualificationModule: React.FC = () => {
             {filtered.map((q) => (
               <div key={q.id} className="px-6 py-4 flex items-center justify-between gap-4 hover:bg-gray-50 dark:hover:bg-slate-800/50 transition-colors">
                 <div className="flex items-center gap-4 min-w-0 flex-1">
-                  <Badge tone={STATUS_TONE[q.status] || 'neutral'}>{q.status}</Badge>
+                  <Badge tone={(STATUS_TONE as Record<string, any>)[q.status] || 'neutral'}>{q.status}</Badge>
                   <div className="min-w-0">
-                    <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{q.proc_suppliers?.legal_name || q.supplier_id}</p>
+                    <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{asObject(q.proc_suppliers)?.legal_name || q.supplier_id}</p>
                     <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{q.criteria_type} · Score: {q.score || 'N/A'}</p>
                     {q.expiry_date && <p className="text-xs text-gray-400 dark:text-gray-500">Expires: {q.expiry_date}</p>}
                   </div>
@@ -263,7 +279,7 @@ const SupplierQualificationModule: React.FC = () => {
             <label className="block text-xs font-bold text-gray-500 mb-1">Supplier *</label>
             <select className={inputClass} value={form.supplierId} onChange={(e) => setForm({ ...form, supplierId: e.target.value })}>
               <option value="">Select supplier...</option>
-              {suppliers.map((s) => <option key={s.id} value={s.id}>{s.legal_name}</option>)}
+              {asArray(suppliers).map((s) => <option key={s.id} value={s.id}>{s.legal_name}</option>)}
             </select>
           </div>
           <div>
@@ -295,7 +311,7 @@ const SupplierQualificationModule: React.FC = () => {
         <ModalSystem isOpen={!!viewing} onClose={() => setViewing(null)} title="Qualification Details" size="md" showFooter={false}>
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
-              <div><p className="text-xs text-gray-500 uppercase">Supplier</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.proc_suppliers?.legal_name || viewing.supplier_id}</p></div>
+              <div><p className="text-xs text-gray-500 uppercase">Supplier</p><p className="text-sm font-medium text-gray-900 dark:text-white">{asObject(viewing.proc_suppliers)?.legal_name || viewing.supplier_id}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Status</p><Badge tone={STATUS_TONE[viewing.status] || 'neutral'}>{viewing.status}</Badge></div>
               <div><p className="text-xs text-gray-500 uppercase">Criteria</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.criteria_type}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Score</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.score || 'N/A'}</p></div>

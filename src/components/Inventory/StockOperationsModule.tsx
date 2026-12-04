@@ -250,7 +250,7 @@ const StockOperationsModule: React.FC<StockOperationsModuleProps> = ({ initialTa
   }, [directIssues]);
 
   const currentList = tab === 'issues' ? issues : tab === 'transfers' ? transfers : grns;
-  const statuses = useMemo(() => Array.from(new Set(currentList.map((x: any) => tab === 'transfers' ? x.status : tab === 'receiving' ? x.status : x.approval_status))), [currentList, tab]);
+  const statuses = useMemo(() => Array.from(new Set(currentList.map((x: any) => tab === 'transfers' ? x.status : tab === 'receiving' ? x.status : x.approval_status).filter((s: any) => s != null && s !== ''))), [currentList, tab]);
 
   // ── Flattened rows for issues tab: one row per item, requisition + issue side by side ──
   const flattenedIssueRows = useMemo(() => {

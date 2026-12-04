@@ -27,6 +27,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return response.json();
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 // Types
 export interface DashboardConfiguration {
   id: string;
@@ -107,7 +120,7 @@ export async function fetchDashboardConfigurations(userId?: string): Promise<Das
   if (userId) params.append('userId', userId);
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<DashboardConfiguration[]>(`/dashboard-configurations${queryString}`);
+  return apiArrayRequest<DashboardConfiguration>(`/dashboard-configurations${queryString}`);
 }
 
 export async function fetchDashboardConfigurationById(id: string): Promise<DashboardConfiguration> {

@@ -27,6 +27,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return response.json();
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 // Types
 export interface StaffSchedule {
   id: string;
@@ -99,7 +112,7 @@ export async function fetchStaffSchedules(options?: {
   if (options?.status) params.append('status', options.status);
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<StaffSchedule[]>(`/staff-schedules${queryString}`);
+  return apiArrayRequest<StaffSchedule>(`/staff-schedules${queryString}`);
 }
 
 export async function fetchStaffScheduleById(id: string): Promise<StaffSchedule> {
@@ -128,7 +141,7 @@ export async function deleteStaffSchedule(id: string): Promise<void> {
 
 // Bulk schedule operations
 export async function createBulkSchedules(schedules: Partial<StaffSchedule>[]): Promise<StaffSchedule[]> {
-  return apiRequest<StaffSchedule[]>('/staff-schedules/bulk', {
+  return apiArrayRequest<StaffSchedule>('/staff-schedules/bulk', {
     method: 'POST',
     body: JSON.stringify({ schedules }),
   });
@@ -139,7 +152,7 @@ export async function copyScheduleWeek(
   targetStartDate: string,
   outletId: string
 ): Promise<StaffSchedule[]> {
-  return apiRequest<StaffSchedule[]>('/staff-schedules/copy-week', {
+  return apiArrayRequest<StaffSchedule>('/staff-schedules/copy-week', {
     method: 'POST',
     body: JSON.stringify({ sourceStartDate, targetStartDate, outletId }),
   });
@@ -149,7 +162,7 @@ export async function copyScheduleWeek(
 export async function detectScheduleConflicts(
   schedules: Partial<StaffSchedule>[]
 ): Promise<ScheduleConflict[]> {
-  return apiRequest<ScheduleConflict[]>('/staff-schedules/detect-conflicts', {
+  return apiArrayRequest<ScheduleConflict>('/staff-schedules/detect-conflicts', {
     method: 'POST',
     body: JSON.stringify({ schedules }),
   });
@@ -166,7 +179,7 @@ export async function fetchLaborForecasts(
   params.append('startDate', startDate);
   params.append('endDate', endDate);
 
-  return apiRequest<LaborForecast[]>(`/labor-forecast?${params.toString()}`);
+  return apiArrayRequest<LaborForecast>(`/labor-forecast?${params.toString()}`);
 }
 
 export async function generateLaborForecast(
@@ -174,7 +187,7 @@ export async function generateLaborForecast(
   startDate: string,
   endDate: string
 ): Promise<LaborForecast[]> {
-  return apiRequest<LaborForecast[]>('/labor-forecast/generate', {
+  return apiArrayRequest<LaborForecast>('/labor-forecast/generate', {
     method: 'POST',
     body: JSON.stringify({ outletId, startDate, endDate }),
   });
@@ -225,7 +238,7 @@ export async function applyScheduleTemplate(
   templateId: string,
   startDate: string
 ): Promise<StaffSchedule[]> {
-  return apiRequest<StaffSchedule[]>(`/staff-schedules/templates/${templateId}/apply`, {
+  return apiArrayRequest<StaffSchedule>(`/staff-schedules/templates/${templateId}/apply`, {
     method: 'POST',
     body: JSON.stringify({ startDate }),
   });

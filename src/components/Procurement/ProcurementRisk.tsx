@@ -30,6 +30,21 @@ import {
   type RiskLevel, type Supplier,
 } from '../../services/procurementService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'suppliers', 'risks']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
 // Spec section 29: Risk types
 const RISK_TYPES = [
   'Single-source Dependency', 'Financial', 'Delivery', 'Quality', 'Compliance',
@@ -69,7 +84,7 @@ const ProcurementRisk: React.FC = () => {
     setError(null);
     try {
       const data = await fetchSuppliers({ status: 'Active', propertyId: currentPropertyId || undefined });
-      setSuppliers(data.suppliers);
+      setSuppliers(asArray(data?.suppliers ?? data));
     } catch (e: any) {
       setError(e?.message || 'Failed to load suppliers');
     } finally {
@@ -83,7 +98,7 @@ const ProcurementRisk: React.FC = () => {
     setRiskLoading(true);
     try {
       const data = await fetchSupplierRisk(supplierId);
-      setRiskData(data.risks);
+      setRiskData(asArray(data?.risks ?? data));
     } catch (e: any) {
       addNotification(e?.message || 'Failed to load risk data', 'warning', 'Procurement');
     } finally {
@@ -99,7 +114,7 @@ const ProcurementRisk: React.FC = () => {
   // Spec section 30: Supplier concentration analysis by category
   const concentrationByCategory = useMemo(() => {
     const byCat: Record<string, { supplier: Supplier; count: number }[]> = {};
-    suppliers.forEach((s) => {
+    asArray(suppliers).forEach((s) => {
       const cat = s.supplier_category || 'Uncategorized';
       if (!byCat[cat]) byCat[cat] = [];
       byCat[cat].push({ supplier: s, count: 1 });
@@ -148,10 +163,10 @@ const ProcurementRisk: React.FC = () => {
   };
 
   const counts = {
-    low: suppliers.filter((s) => s.risk_level === 'Low').length,
-    medium: suppliers.filter((s) => s.risk_level === 'Medium').length,
-    high: suppliers.filter((s) => s.risk_level === 'High').length,
-    critical: suppliers.filter((s) => s.risk_level === 'Critical').length,
+    low: asArray(suppliers).filter((s) => s.risk_level === 'Low').length,
+    medium: asArray(suppliers).filter((s) => s.risk_level === 'Medium').length,
+    high: asArray(suppliers).filter((s) => s.risk_level === 'High').length,
+    critical: asArray(suppliers).filter((s) => s.risk_level === 'Critical').length,
   };
 
   return (
@@ -240,20 +255,20 @@ const ProcurementRisk: React.FC = () => {
       </SectionCard>
 
       {/* Supplier Risk Overview */}
-      <SectionCard title="Supplier Risk Overview" subtitle={`${suppliers.length} supplier${suppliers.length !== 1 ? 's' : ''}`} pad="none">
+      <SectionCard title="Supplier Risk Overview" subtitle={`${asArray(suppliers).length} supplier${asArray(suppliers).length !== 1 ? 's' : ''}`} pad="none">
         {loading ? (
           <div className="flex items-center justify-center p-12"><Loader2 className="w-8 h-8 animate-spin text-indigo-600" /></div>
-        ) : suppliers.length === 0 ? (
+        ) : asArray(suppliers).length === 0 ? (
           <div className="flex flex-col items-center justify-center p-12 text-gray-500 dark:text-gray-400">
             <ShieldAlert className="w-12 h-12 mb-3 opacity-50" />
             <p className="text-sm">No suppliers found</p>
           </div>
         ) : (
           <div className="divide-y divide-gray-100 dark:divide-slate-700">
-            {suppliers.map((supplier) => (
+            {asArray(suppliers).map((supplier) => (
               <div key={supplier.id} className="px-6 py-4 flex items-center justify-between gap-4 hover:bg-gray-50 dark:hover:bg-slate-800/50 transition-colors">
                 <div className="flex items-center gap-4 min-w-0 flex-1">
-                  <Badge tone={RISK_TONE[supplier.risk_level] || 'neutral'}>{supplier.risk_level} Risk</Badge>
+                  <Badge tone={(RISK_TONE as Record<string, StatusTone>)[supplier.risk_level] || 'neutral'}>{supplier.risk_level} Risk</Badge>
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{supplier.legal_name}</p>
                     <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{supplier.supplier_category}</p>
@@ -276,19 +291,19 @@ const ProcurementRisk: React.FC = () => {
       {/* Risk Register for selected supplier */}
       {selectedSupplierId && (
         <SectionCard
-          title={`Risk Register — ${suppliers.find((s) => s.id === selectedSupplierId)?.legal_name || ''}`}
+          title={`Risk Register — ${asArray(suppliers).find((s) => s.id === selectedSupplierId)?.legal_name || ''}`}
           pad="none"
         >
           {riskLoading ? (
             <div className="flex items-center justify-center p-12"><Loader2 className="w-8 h-8 animate-spin text-indigo-600" /></div>
-          ) : riskData.length === 0 ? (
+          ) : asArray(riskData).length === 0 ? (
             <div className="flex flex-col items-center justify-center p-12 text-gray-500 dark:text-gray-400">
               <ShieldAlert className="w-12 h-12 mb-3 opacity-50" />
               <p className="text-sm">No risks registered for this supplier</p>
             </div>
           ) : (
             <div className="divide-y divide-gray-100 dark:divide-slate-700">
-              {riskData.map((risk) => (
+              {asArray(riskData).map((risk) => (
                 <div key={risk.id} className="px-6 py-4">
                   <div className="flex justify-between items-start mb-2">
                     <div>
@@ -340,7 +355,7 @@ const ProcurementRisk: React.FC = () => {
             <label className="block text-xs font-bold text-gray-500 mb-1">Supplier *</label>
             <select className={inputClass} value={riskForm.supplierId} onChange={(e) => setRiskForm({ ...riskForm, supplierId: e.target.value })}>
               <option value="">Select supplier...</option>
-              {suppliers.map((s) => <option key={s.id} value={s.id}>{s.legal_name}</option>)}
+              {asArray(suppliers).map((s) => <option key={s.id} value={s.id}>{s.legal_name}</option>)}
             </select>
           </div>
           <div className="grid grid-cols-2 gap-4">

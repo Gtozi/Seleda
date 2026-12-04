@@ -35,6 +35,33 @@ const EMPTY_FORM = {
   valueTier: 'Medium',
 };
 
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeSegmentMember = (m: any, index: number): SegmentMember => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `segment-${index}`,
+    name: toText(o.name),
+    segment: toText(o.segment),
+    total_spend: num(o.total_spend),
+    last_stay: toText(o.last_stay) || null,
+    frequency: toText(o.frequency) || null,
+    value_tier: toText(o.value_tier) || null,
+    created_by: toText(o.created_by) || null,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SegmentMember;
+};
+
 const CustomerSegmentation: React.FC = () => {
   const { addNotification, formatAmount } = useERP();
 
@@ -50,7 +77,8 @@ const CustomerSegmentation: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setMembers(await fetchSegmentMembers(activeSegment !== 'all' ? SEGMENTS.find((s) => s.id === activeSegment)?.name : undefined));
+      const res = await fetchSegmentMembers(activeSegment !== 'all' ? SEGMENTS.find((s) => s.id === activeSegment)?.name : undefined);
+      setMembers((Array.isArray(res) ? res : []).filter((x) => x && typeof x === 'object').map(normalizeSegmentMember));
     } catch (err: any) {
       setError(err.message || 'Failed to load segments');
       addNotification('Failed to load segments', 'error', 'Sales');

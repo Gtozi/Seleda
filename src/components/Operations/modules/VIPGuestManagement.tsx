@@ -56,6 +56,73 @@ import {
   type VipGuestsOverview,
 } from '../../../services/operationsService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'guests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const toText = (x: any): string => {
+  if (x == null) return '';
+  if (typeof x === 'object') return String(x.label ?? x.name ?? x.type ?? x.text ?? '');
+  return String(x);
+};
+
+const normalizeGuest = (g: any, index = 0): any => {
+  const o = asObject(g);
+  return {
+    ...o,
+    id: toText(o.id) || `guest-${index}`,
+    preferences: asArray(o.preferences).map(toText).filter(Boolean),
+    specialRequests: asArray(o.specialRequests).map(toText).filter(Boolean),
+    openRequests: asArray(o.openRequests).filter((r) => r && typeof r === 'object'),
+    transfers: asArray(o.transfers).filter((r) => r && typeof r === 'object'),
+    spaAppointments: asArray(o.spaAppointments).filter((r) => r && typeof r === 'object'),
+    prepTasks: asArray(o.prepTasks).filter((r) => r && typeof r === 'object'),
+    loyaltyPoints: num(o.loyaltyPoints),
+    totalSpend: num(o.totalSpend),
+    name: toText(o.name),
+    roomNumber: toText(o.roomNumber) || undefined,
+    email: toText(o.email) || undefined,
+    phone: toText(o.phone) || undefined,
+    nationality: toText(o.nationality) || undefined,
+    butlerAssigned: toText(o.butlerAssigned) || undefined,
+    profileNotes: toText(o.profileNotes) || undefined,
+    category: typeof o.category === 'string' ? o.category : 'VIP',
+    status: typeof o.status === 'string' ? o.status : 'expected',
+    notifications: o.notifications !== false,
+  };
+};
+
+const normalizeVipOverview = (raw: any): VipGuestsOverview => {
+  const o = asObject(raw);
+  const s = asObject(o.stats);
+  return {
+    ...o,
+    generatedAt: typeof o.generatedAt === 'string' ? o.generatedAt : '',
+    guests: asArray(o.guests ?? raw).filter((g) => g && typeof g === 'object').map(normalizeGuest),
+    stats: {
+      total: num(s.total),
+      arrived: num(s.arrived),
+      expected: num(s.expected),
+      departed: num(s.departed),
+      openRequests: num(s.openRequests),
+    },
+  } as VipGuestsOverview;
+};
+
 // ── Static maps ──────────────────────────────────────────────────────────
 
 const CATEGORY_META: Record<VipCategory, { icon: LucideIcon; tone: StatusTone; chip: string }> = {
@@ -75,6 +142,8 @@ const STAY_META: Record<VipGuest['status'], { label: string; tone: StatusTone }>
 };
 
 const catMeta = (c: string) => CATEGORY_META[c as VipCategory] || CATEGORY_META.VIP;
+const stayMeta = (s?: string): { label: string; tone: StatusTone } =>
+  STAY_META[s as VipGuest['status']] || { label: s || 'Unknown', tone: 'neutral' };
 const fmtDate = (d?: string) => (d ? new Date(d).toLocaleDateString() : '—');
 const fmtDateTime = (d?: string) => (d ? new Date(d).toLocaleString() : '—');
 
@@ -107,7 +176,7 @@ const VIPGuestManagement: React.FC = () => {
     setError(null);
     try {
       const res = await fetchVipGuests(currentPropertyId);
-      setData(res);
+      setData(normalizeVipOverview(res));
     } catch (e: any) {
       setError(e?.message || 'Failed to load VIP guests');
     } finally {
@@ -303,7 +372,7 @@ const VIPGuestManagement: React.FC = () => {
             ) : (
               filteredGuests.map((guest) => {
                 const Icon = catMeta(guest.category).icon;
-                const stay = STAY_META[guest.status];
+                const stay = stayMeta(guest.status);
                 return (
                   <div
                     key={guest.id}
@@ -366,8 +435,8 @@ const VIPGuestManagement: React.FC = () => {
                   <div className={`p-3 rounded-lg flex items-center gap-2 ${catMeta(selectedGuest.category).chip}`}>
                     {React.createElement(catMeta(selectedGuest.category).icon, { size: 18 })}
                     <span className="font-medium">{selectedGuest.category}</span>
-                    <Badge tone={STAY_META[selectedGuest.status].tone} className="ml-auto">
-                      {STAY_META[selectedGuest.status].label}
+                    <Badge tone={stayMeta(selectedGuest.status).tone} className="ml-auto">
+                      {stayMeta(selectedGuest.status).label}
                     </Badge>
                   </div>
 

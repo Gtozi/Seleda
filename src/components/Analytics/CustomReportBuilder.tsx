@@ -133,7 +133,7 @@ export default function CustomReportBuilder() {
       const [roomsRes, resRes, savedRes] = await Promise.all([
         supabase.from('rooms').select('status'),
         supabase.from('reservations').select('id, guest_name, total_amount, status, created_at').order('created_at', { ascending: false }).limit(20),
-        supabase.from('system_settings').select('value').eq('key', 'custom_report_definitions').maybeSingle(),
+        (supabase as any).from('system_settings').select('value').eq('key', 'custom_report_definitions').maybeSingle(),
       ]);
 
       const rooms = roomsRes.data || [];
@@ -178,7 +178,7 @@ export default function CustomReportBuilder() {
     };
     const next = [newReport, ...savedReports];
     setSavedReports(next);
-    await supabase.from('system_settings').upsert({ key: 'custom_report_definitions', value: next }, { onConflict: 'key' });
+    await (supabase as any).from('system_settings').upsert({ key: 'custom_report_definitions', value: next }, { onConflict: 'key' });
     setMode('saved');
   };
 

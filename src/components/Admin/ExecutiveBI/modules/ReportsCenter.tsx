@@ -49,6 +49,21 @@ import {
   type ReportsCenterResponse,
 } from '../../../../services/executiveService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reports', 'scheduledReports']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
 type Period = 'Today' | 'WTD' | 'MTD' | 'YTD' | 'Custom';
 
 const DEPT_TAG = 'EXEC';
@@ -150,7 +165,20 @@ export default function ReportsCenter() {
   const fetchAll = useCallback(async () => {
     setLoading(true);
     try {
-      setData(await fetchReportsCenter(currentPropertyId));
+      const res = await fetchReportsCenter(currentPropertyId);
+      setData({
+        ...res,
+        reports: asArray(res?.reports ?? res),
+        summary: asObject(res?.summary) || {
+          total: 0, ready: 0, scheduled: 0, generating: 0, failed: 0,
+          byCategory: [], bySource: []
+        },
+        panels: asObject(res?.panels) || {
+          recentRuns: [],
+          scheduledReports: [],
+          snapshots: [],
+        },
+      });
     } catch (e: any) {
       addNotification(e.message || 'Failed to load reports', 'warning', 'Executive');
     } finally {
@@ -161,13 +189,23 @@ export default function ReportsCenter() {
 
   useEffect(() => { fetchAll(); }, [fetchAll]);
 
-  const allReports = data?.reports ?? [];
   const canRun = (r: ExecReport) => !!r.sourceKey && !!r.rawId;
 
+  const reportsArr = asArray(data?.reports ?? []);
+  const summary = asObject(data?.summary) || {
+    total: 0, ready: 0, scheduled: 0, generating: 0, failed: 0,
+    byCategory: [], bySource: []
+  };
+  const panels = asObject(data?.panels) || {
+    recentRuns: [],
+    scheduledReports: [],
+    snapshots: [],
+  };
+
   const reports = useMemo(
-    () => allReports.filter(r =>
+    () => reportsArr.filter(r =>
       `${r.name} ${r.description} ${r.source}`.toLowerCase().includes(search.toLowerCase())),
-    [allReports, search],
+    [reportsArr, search],
   );
 
   const reportsByCategory = useMemo(() => {
@@ -325,7 +363,7 @@ export default function ReportsCenter() {
   // ── Schedule modal ────────────────────────────────────────────────
   const openSchedule = () => {
     const draft: Record<string, { frequency: string; format: string; status: string; recipients: string; sendDay: string }> = {};
-    for (const r of allReports.filter(canRun)) {
+    for (const r of reportsArr.filter(canRun)) {
       draft[r.id] = {
         frequency: r.frequency, format: r.format, status: r.status,
         recipients: (r.recipients || []).join(', '),
@@ -349,22 +387,23 @@ export default function ReportsCenter() {
   };
 
   const scheduleDirty = useMemo(() =>
-    allReports.some(r => canRun(r) && draftChanged(r)),
+    reportsArr.some(r => canRun(r) && draftChanged(r)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [allReports, scheduleDraft]);
+    [reportsArr, scheduleDraft]);
 
   const saveSchedule = async () => {
-    const changed = allReports.filter(r => canRun(r) && draftChanged(r));
+    const changed = reportsArr.filter(r => canRun(r) && draftChanged(r));
     if (changed.length === 0) { setScheduleOpen(false); return; }
     setScheduleSaving(true);
     let ok = 0, fail = 0;
     await Promise.all(changed.map(async r => {
       const d = scheduleDraft[r.id];
       try {
+        const statusStr = d.status || '';
         await updateExecReport(r.sourceKey!, r.rawId!, {
           frequency: d.frequency,
           format: d.format,
-          status: d.status.charAt(0).toUpperCase() + d.status.slice(1),
+          status: statusStr.charAt(0).toUpperCase() + statusStr.slice(1),
           ...(isSchedRow(r) ? {
             recipients: d.recipients.split(',').map(s => s.trim()).filter(Boolean),
             sendDay: d.sendDay || null,
@@ -380,10 +419,10 @@ export default function ReportsCenter() {
     else addNotification(`${ok} updated, ${fail} failed`, 'warning', 'Executive');
   };
 
-  const totalReports = data?.summary.total ?? allReports.length;
-  const ready = data?.summary.ready ?? 0;
-  const scheduled = data?.summary.scheduled ?? 0;
-  const failed = data?.summary.failed ?? 0;
+  const totalReports = summary.total ?? reportsArr.length;
+  const ready = summary.ready ?? 0;
+  const scheduled = summary.scheduled ?? 0;
+  const failed = summary.failed ?? 0;
 
   return (
     <div className={`${layout.sectionStack} animate-fade-in`}>
@@ -458,9 +497,9 @@ export default function ReportsCenter() {
               className="w-full pl-9 pr-3 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white" />
           </div>
         </div>
-        {data && data.summary.bySource.length > 0 && (
+        {summary.bySource && summary.bySource.length > 0 && (
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            {data.summary.bySource.map(s => `${s.source} ${s.count}`).join(' · ')}
+            {summary.bySource.map(s => `${s.source} ${Number(s.count) || 0}`).join(' · ')}
           </p>
         )}
       </div>
@@ -562,11 +601,11 @@ export default function ReportsCenter() {
       )}
 
       {/* Recent runs + schedules */}
-      {data && (data.panels.recentRuns.length > 0 || data.panels.scheduledReports.length > 0) && (
+      {(panels.recentRuns?.length > 0) || (panels.scheduledReports?.length > 0) ? (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <SectionCard title="Recent Runs" icon={Activity} tone="accent">
             <div className="px-6 py-4 space-y-3">
-              {data.panels.recentRuns.slice(0, 8).map((r, i) => (
+              {(panels.recentRuns || []).slice(0, 8).map((r, i) => (
                 <div key={i} className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{r.name}</p>
@@ -581,9 +620,9 @@ export default function ReportsCenter() {
           </SectionCard>
           <SectionCard title="Scheduled Deliveries" icon={Clock} tone="accent">
             <div className="px-6 py-4 space-y-3">
-              {data.panels.scheduledReports.length === 0 ? (
+              {panels.scheduledReports?.length === 0 ? (
                 <p className="text-sm text-slate-500">No scheduled deliveries configured.</p>
-              ) : data.panels.scheduledReports.map((s, i) => (
+              ) : (panels.scheduledReports || []).map((s, i) => (
                 <div key={i} className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{s.name}</p>
@@ -597,7 +636,7 @@ export default function ReportsCenter() {
             </div>
           </SectionCard>
         </div>
-      )}
+      ) : null}
 
       {/* View modal */}
       <ModalSystem
@@ -684,7 +723,7 @@ export default function ReportsCenter() {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-200 dark:divide-slate-700">
-              {allReports.filter(canRun).map(r => {
+              {reportsArr.filter(canRun).map(r => {
                 const d = scheduleDraft[r.id];
                 if (!d) return null;
                 return (

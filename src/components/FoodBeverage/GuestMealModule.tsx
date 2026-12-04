@@ -56,18 +56,18 @@ export default function GuestMealModule() {
     const today = toISODate();
     try {
       const [resRes, pkgRes, mealLogsRes, menuRes] = await Promise.all([
-        supabase
+        (supabase as any)
           .from('reservations')
           .select('id, guest_name, room_number, status, package_id, notes')
           .in('status', ['CheckedIn', 'InHouse']),
-        supabase.from('packages').select('id, name, price, type'),
-        supabase
+        (supabase as any).from('packages').select('id, name, price, type'),
+        (supabase as any)
           .from('guest_requests')
           .select('id, reservation_id, guest_name, room_number, request_type, notes, created_at')
           .eq('request_type', 'Meal Service')
           .gte('created_at', `${today}T00:00:00Z`)
           .order('created_at', { ascending: false }),
-        supabase
+        (supabase as any)
           .from('menu_items')
           .select('price')
           .ilike('category', '%breakfast%')
@@ -114,7 +114,7 @@ export default function GuestMealModule() {
 
   const activeReservations = useMemo(() => {
     if (dbReservations.length > 0) return dbReservations;
-    return reservations.filter(r => r.status === 'Check-In');
+    return reservations.filter(r => String(r.status) === 'CheckedIn' || String(r.status) === 'Check-In');
   }, [dbReservations, reservations]);
 
   const filteredGuests = useMemo(() => {
@@ -159,14 +159,12 @@ export default function GuestMealModule() {
     }
 
     if (!entitled && !isExtra) {
-      addNotification(`${res.guestName} not entitled. Use 'Charge' instead.`, 'error', 'F&B');
+      addNotification(`${res.guestName} not entitled. Use 'Charge' instead.`, 'danger', 'F&B');
       return;
     }
 
     if (isExtra) {
       addFolioCharge(res.id, {
-        id: `MEAL-${Date.now()}`,
-        date: new Date().toISOString(),
         description: `Extra ${selectedMealPeriod} Meal`,
         amount: extraMealPrice,
         type: 'Other',
@@ -180,7 +178,7 @@ export default function GuestMealModule() {
     }
 
     if (supabase) {
-      await supabase.from('guest_requests').insert({
+      await (supabase as any).from('guest_requests').insert({
         reservation_id: res.id,
         guest_name: res.guestName,
         room_number: res.roomNumber,

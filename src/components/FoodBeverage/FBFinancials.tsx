@@ -153,6 +153,16 @@ export default function FBFinancials() {
   const [loadingAnalyticsSummary, setLoadingAnalyticsSummary] = useState(true);
 
   // ── API helpers ──────────────────────────────────────────────────
+  const asArray = (v: any): any[] => {
+    if (Array.isArray(v)) return v;
+    if (v && typeof v === 'object') {
+      for (const k of ['data', 'items', 'records', 'rows', 'results', 'metrics']) {
+        if (Array.isArray(v[k])) return v[k];
+      }
+    }
+    return [];
+  };
+
   const periodDateRange = useCallback((p: Period): { startDate?: string; endDate?: string } => {
     if (p === 'Custom') return { startDate: customStart, endDate: customEnd };
     const now = new Date();
@@ -199,7 +209,7 @@ export default function FBFinancials() {
       if (dateRange?.endDate) params.set('endDate', dateRange.endDate);
       if (params.toString()) url += `?${params.toString()}`;
       const r = await fetch(url, { headers: { 'Content-Type': 'application/json' } });
-      if (r.ok) setter(await r.json());
+      if (r.ok) setter(asArray(await r.json()));
       else addNotification(`Failed to load ${resource}`, 'warning', 'F&B');
     } catch { addNotification(`Failed to load ${resource}`, 'warning', 'F&B'); }
     finally { setLoadingFc(s => ({ ...s, [resource]: false })); }
@@ -217,28 +227,28 @@ export default function FBFinancials() {
 
   const fetchOutletMetrics = useCallback(async (p: Period) => {
     setLoadingAnalytics(s => ({ ...s, 'outlet-analytics': true }));
-    try { setOutletMetrics(await analyticsGet(`/outlet-analytics?period=${encodeURIComponent(p)}`)); }
+    try { setOutletMetrics(asArray(await analyticsGet(`/outlet-analytics?period=${encodeURIComponent(p)}`))); }
     catch (e: any) { addNotification(e.message || 'Failed to load outlet analytics', 'warning', 'F&B'); }
     finally { setLoadingAnalytics(s => ({ ...s, 'outlet-analytics': false })); }
   }, [addNotification]);
 
   const fetchMenu = useCallback(async (p: Period) => {
     setLoadingAnalytics(s => ({ ...s, 'menu-analytics': true }));
-    try { setMenu(await analyticsGet(`/menu-engineering?period=${encodeURIComponent(p)}`)); }
+    try { setMenu(asArray(await analyticsGet(`/menu-engineering?period=${encodeURIComponent(p)}`))); }
     catch (e: any) { addNotification(e.message || 'Failed to load menu analytics', 'warning', 'F&B'); }
     finally { setLoadingAnalytics(s => ({ ...s, 'menu-analytics': false })); }
   }, [addNotification]);
 
   const fetchKitchen = useCallback(async (p: Period) => {
     setLoadingAnalytics(s => ({ ...s, 'kitchen-analytics': true }));
-    try { setKitchen(await analyticsGet(`/kitchen-analytics?period=${encodeURIComponent(p)}`)); }
+    try { setKitchen(asArray(await analyticsGet(`/kitchen-analytics?period=${encodeURIComponent(p)}`))); }
     catch (e: any) { addNotification(e.message || 'Failed to load kitchen analytics', 'warning', 'F&B'); }
     finally { setLoadingAnalytics(s => ({ ...s, 'kitchen-analytics': false })); }
   }, [addNotification]);
 
   const fetchCosts = useCallback(async (p: Period) => {
     setLoadingAnalytics(s => ({ ...s, 'cost-analytics': true }));
-    try { setCosts(await analyticsGet(`/cost-analytics?period=${encodeURIComponent(p)}`)); }
+    try { setCosts(asArray(await analyticsGet(`/cost-analytics?period=${encodeURIComponent(p)}`))); }
     catch (e: any) { addNotification(e.message || 'Failed to load cost analytics', 'warning', 'F&B'); }
     finally { setLoadingAnalytics(s => ({ ...s, 'cost-analytics': false })); }
   }, [addNotification]);
@@ -279,10 +289,10 @@ export default function FBFinancials() {
 
   // ── Filters ───────────────────────────────────────────────────────
   const q = searchTerm.toLowerCase();
-  const fWaste = waste.filter(r =>
-    (r.outlets?.name || '').toLowerCase().includes(q) || r.item.toLowerCase().includes(q) || r.type.toLowerCase().includes(q));
-  const fProduction = production.filter(r =>
-    (r.outlets?.name || '').toLowerCase().includes(q) || r.product.toLowerCase().includes(q) || r.batch_number.toLowerCase().includes(q));
+  const fWaste = (Array.isArray(waste) ? waste : []).filter(r =>
+    (r.outlets?.name || '').toLowerCase().includes(q) || (r.item || '').toLowerCase().includes(q) || (r.type || '').toLowerCase().includes(q));
+  const fProduction = (Array.isArray(production) ? production : []).filter(r =>
+    (r.outlets?.name || '').toLowerCase().includes(q) || (r.product || '').toLowerCase().includes(q) || (r.batch_number || '').toLowerCase().includes(q));
 
   const isLoadingAny = loadingFcSummary || loadingAnalyticsSummary || Object.values(loadingFc).some(Boolean) || Object.values(loadingAnalytics).some(Boolean);
 

@@ -48,7 +48,22 @@ import {
   type DashboardSections,
 } from '../../services/procurementService';
 
-const fmtMoney = (n: number) => `$${(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'kpis', 'alerts', 'sections', 'spendTrend', 'openRequisitions', 'supplierPerformance', 'deliveryAlerts', 'contractExpiry', 'budgetUtilization', 'supplierRisk']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
+const fmtMoney = (n: number) => `$${(Number(n) || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
 
 const priorityTone = (p: string): 'danger' | 'warning' | 'info' | 'neutral' =>
   p === 'Critical' || p === 'Emergency' || p === 'Urgent' ? 'danger' : p === 'High' ? 'warning' : p === 'Normal' ? 'info' : 'neutral';
@@ -75,9 +90,19 @@ const ProcurementDashboard: React.FC = () => {
         fetchDashboardAlerts(currentPropertyId || undefined),
         fetchDashboardSections(currentPropertyId || undefined),
       ]);
-      setKpis(kpisData.kpis);
-      setAlerts(alertsData.alerts);
-      setSections(sectionsData);
+      setKpis(asObject(kpisData?.kpis ?? kpisData));
+      setAlerts(asArray(alertsData?.alerts ?? alertsData));
+      const sec = asObject((sectionsData as any)?.sections ?? sectionsData);
+      setSections({
+        ...sec,
+        spendTrend: asArray(sec?.spendTrend),
+        openRequisitions: asArray(sec?.openRequisitions),
+        supplierPerformance: asArray(sec?.supplierPerformance),
+        deliveryAlerts: asArray(sec?.deliveryAlerts),
+        contractExpiry: asArray(sec?.contractExpiry),
+        budgetUtilization: asArray(sec?.budgetUtilization),
+        supplierRisk: asArray(sec?.supplierRisk),
+      } as DashboardSections);
     } catch (e: any) {
       setError(e?.message || 'Failed to load dashboard data');
     } finally {
@@ -87,7 +112,7 @@ const ProcurementDashboard: React.FC = () => {
 
   useEffect(() => { load(); }, [load]);
 
-  const maxSpend = sections ? Math.max(...sections.spendTrend.map(s => s.spend), 1) : 1;
+  const maxSpend = sections ? Math.max(...asArray(sections.spendTrend).map(s => Number(s.spend) || 0), 1) : 1;
 
   // ── Render ────────────────────────────────────────────────────────────
   return (
@@ -116,17 +141,17 @@ const ProcurementDashboard: React.FC = () => {
           <StatCard title="Total Spend" value={fmtMoney(kpis.totalSpend)} icon={DollarSign} tone="success" />
           <StatCard title="Monthly Spend" value={fmtMoney(kpis.monthlySpend)} icon={TrendingUp} tone="info" />
           <StatCard title="Annual Spend" value={fmtMoney(kpis.annualSpend)} icon={Calendar} tone="accent" />
-          <StatCard title="Open Requisitions" value={kpis.openRequisitions} icon={FileText} tone="info" />
-          <StatCard title="Pending Approvals" value={kpis.pendingApprovals} icon={Clock} tone="warning" />
-          <StatCard title="Open RFQs" value={kpis.openRFQs} icon={FileText} tone="accent" />
-          <StatCard title="Open POs" value={kpis.openPOs} icon={ShoppingCart} tone="accent" />
-          <StatCard title="Overdue POs" value={kpis.overduePOs} icon={AlertTriangle} tone="danger" />
-          <StatCard title="Pending Deliveries" value={kpis.pendingDeliveries} icon={Truck} tone="warning" />
+          <StatCard title="Open Requisitions" value={Number(kpis.openRequisitions) || 0} icon={FileText} tone="info" />
+          <StatCard title="Pending Approvals" value={Number(kpis.pendingApprovals) || 0} icon={Clock} tone="warning" />
+          <StatCard title="Open RFQs" value={Number(kpis.openRFQs) || 0} icon={FileText} tone="accent" />
+          <StatCard title="Open POs" value={Number(kpis.openPOs) || 0} icon={ShoppingCart} tone="accent" />
+          <StatCard title="Overdue POs" value={Number(kpis.overduePOs) || 0} icon={AlertTriangle} tone="danger" />
+          <StatCard title="Pending Deliveries" value={Number(kpis.pendingDeliveries) || 0} icon={Truck} tone="warning" />
           <StatCard title="Procurement Savings" value={fmtMoney(kpis.procurementSavings)} icon={CheckCircle2} tone="success" />
-          <StatCard title="Budget Utilization" value={`${kpis.budgetUtilization}%`} icon={PieChart} tone="warning" />
-          <StatCard title="Supplier Performance" value={`${kpis.supplierPerformance}`} icon={Award} tone="success" caption="avg score" />
-          <StatCard title="Contract Expiry" value={kpis.contractExpiry} icon={Calendar} tone="warning" caption="within 90 days" />
-          <StatCard title="Supplier Risk" value={kpis.supplierRisk} icon={ShieldAlert} tone="danger" caption="high/critical" />
+          <StatCard title="Budget Utilization" value={`${Number(kpis.budgetUtilization) || 0}%`} icon={PieChart} tone="warning" />
+          <StatCard title="Supplier Performance" value={`${Number(kpis.supplierPerformance) || 0}`} icon={Award} tone="success" caption="avg score" />
+          <StatCard title="Contract Expiry" value={Number(kpis.contractExpiry) || 0} icon={Calendar} tone="warning" caption="within 90 days" />
+          <StatCard title="Supplier Risk" value={Number(kpis.supplierRisk) || 0} icon={ShieldAlert} tone="danger" caption="high/critical" />
         </div>
       )}
 
@@ -144,7 +169,7 @@ const ProcurementDashboard: React.FC = () => {
                 <Wrench className="w-4 h-4 text-amber-600" />
                 <p className="text-xs font-medium text-gray-700 dark:text-gray-300">Engineering</p>
               </div>
-              <p className="text-2xl font-bold text-gray-900 dark:text-white tabular-nums">{kpis.engineeringRequisitions}</p>
+              <p className="text-2xl font-bold text-gray-900 dark:text-white tabular-nums">{Number(kpis.engineeringRequisitions) || 0}</p>
               <p className="text-xs text-gray-500 dark:text-gray-400">requisitions</p>
             </div>
             <div className="p-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800">
@@ -152,7 +177,7 @@ const ProcurementDashboard: React.FC = () => {
                 <Sparkles className="w-4 h-4 text-indigo-600" />
                 <p className="text-xs font-medium text-gray-700 dark:text-gray-300">Housekeeping</p>
               </div>
-              <p className="text-2xl font-bold text-gray-900 dark:text-white tabular-nums">{kpis.housekeepingRequisitions}</p>
+              <p className="text-2xl font-bold text-gray-900 dark:text-white tabular-nums">{Number(kpis.housekeepingRequisitions) || 0}</p>
               <p className="text-xs text-gray-500 dark:text-gray-400">requisitions</p>
             </div>
             <div className="p-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800">
@@ -160,7 +185,7 @@ const ProcurementDashboard: React.FC = () => {
                 <Utensils className="w-4 h-4 text-orange-600" />
                 <p className="text-xs font-medium text-gray-700 dark:text-gray-300">F&B</p>
               </div>
-              <p className="text-2xl font-bold text-gray-900 dark:text-white tabular-nums">{kpis.foodBeverageRequisitions}</p>
+              <p className="text-2xl font-bold text-gray-900 dark:text-white tabular-nums">{Number(kpis.foodBeverageRequisitions) || 0}</p>
               <p className="text-xs text-gray-500 dark:text-gray-400">requisitions</p>
             </div>
             <div className="p-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800">
@@ -168,7 +193,7 @@ const ProcurementDashboard: React.FC = () => {
                 <FileText className="w-4 h-4 text-blue-600" />
                 <p className="text-xs font-medium text-gray-700 dark:text-gray-300">Dept Requisitions</p>
               </div>
-              <p className="text-2xl font-bold text-gray-900 dark:text-white tabular-nums">{kpis.departmentRequisitions}</p>
+              <p className="text-2xl font-bold text-gray-900 dark:text-white tabular-nums">{Number(kpis.departmentRequisitions) || 0}</p>
               <p className="text-xs text-gray-500 dark:text-gray-400">total from depts</p>
             </div>
             <div className="p-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800">
@@ -176,7 +201,7 @@ const ProcurementDashboard: React.FC = () => {
                 <TrendingUp className="w-4 h-4 text-green-600" />
                 <p className="text-xs font-medium text-gray-700 dark:text-gray-300">Dept Forecasts</p>
               </div>
-              <p className="text-2xl font-bold text-gray-900 dark:text-white tabular-nums">{kpis.departmentForecasts}</p>
+              <p className="text-2xl font-bold text-gray-900 dark:text-white tabular-nums">{Number(kpis.departmentForecasts) || 0}</p>
               <p className="text-xs text-gray-500 dark:text-gray-400">synced demand</p>
             </div>
             <div className="p-3 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800">
@@ -184,7 +209,7 @@ const ProcurementDashboard: React.FC = () => {
                 <Layers className="w-4 h-4 text-purple-600" />
                 <p className="text-xs font-medium text-gray-700 dark:text-gray-300">Total Forecasts</p>
               </div>
-              <p className="text-2xl font-bold text-gray-900 dark:text-white tabular-nums">{kpis.totalForecasts}</p>
+              <p className="text-2xl font-bold text-gray-900 dark:text-white tabular-nums">{Number(kpis.totalForecasts) || 0}</p>
               <p className="text-xs text-gray-500 dark:text-gray-400">all sources</p>
             </div>
           </div>
@@ -202,7 +227,7 @@ const ProcurementDashboard: React.FC = () => {
                 </div>
                 <div
                   className="w-full rounded-t-lg bg-[var(--color-accent-operations)]/80 dark:bg-[var(--color-accent-operations)]/60 transition-all min-h-[4px]"
-                  style={{ height: `${Math.max((s.spend / maxSpend) * 100, 2)}%` }}
+                  style={{ height: `${Math.max(((Number(s.spend) || 0) / maxSpend) * 100, 2)}%` }}
                 />
                 <div className="text-xs text-gray-500 dark:text-gray-500">{s.month}</div>
               </div>
@@ -318,8 +343,9 @@ const ProcurementDashboard: React.FC = () => {
             ) : (
               <div className="divide-y divide-gray-100 dark:divide-slate-700">
                 {sections.budgetUtilization.map((b) => {
-                  const used = (b.committed_amount || 0) + (b.actual_spend || 0);
-                  const pct = b.budgeted_amount > 0 ? Math.round((used / b.budgeted_amount) * 100) : 0;
+                  const used = (Number(b.committed_amount) || 0) + (Number(b.actual_spend) || 0);
+                  const budgeted = Number(b.budgeted_amount) || 0;
+                  const pct = budgeted > 0 ? Math.round((used / budgeted) * 100) : 0;
                   return (
                     <div key={b.id} className="px-6 py-3 hover:bg-gray-50 dark:hover:bg-slate-800/50 transition-colors">
                       <div className="flex items-center justify-between gap-3 mb-1">
@@ -337,7 +363,7 @@ const ProcurementDashboard: React.FC = () => {
                       </div>
                       <div className="flex items-center justify-between mt-1">
                         <span className="text-xs text-gray-500 dark:text-gray-500 tabular-nums">{fmtMoney(used)} used</span>
-                        <span className="text-xs text-gray-500 dark:text-gray-500 tabular-nums">{fmtMoney(b.budgeted_amount)} budget</span>
+                        <span className="text-xs text-gray-500 dark:text-gray-500 tabular-nums">{fmtMoney(budgeted)} budget</span>
                       </div>
                     </div>
                   );

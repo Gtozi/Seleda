@@ -98,9 +98,85 @@ const ALERT_ICON: Record<string, React.ElementType> = {
   'Delayed Pickup': Clock,
 };
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const toText = (x: any): string => {
+  if (x == null) return '';
+  if (typeof x === 'object') return '';
+  return String(x);
+};
+
 function authHeaders(): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+function normalizeDashboard(raw: any): DashboardData {
+  const o = asObject(raw);
+  const k = asObject(o.kpis);
+  return {
+    kpis: {
+      activeTrips: num(k.activeTrips),
+      enRoute: num(k.enRoute),
+      scheduledToday: num(k.scheduledToday),
+      completedToday: num(k.completedToday),
+      airportPickups: num(k.airportPickups),
+      airportDropoffs: num(k.airportDropoffs),
+      fleetUtilization: num(k.fleetUtilization),
+      vehiclesAvailable: num(k.vehiclesAvailable),
+      totalVehicles: num(k.totalVehicles),
+      driversOnDuty: num(k.driversOnDuty),
+      totalDrivers: num(k.totalDrivers),
+      pendingRequests: num(k.pendingRequests),
+      onTimeRate: k.onTimeRate == null || k.onTimeRate === '' ? null : num(k.onTimeRate),
+      fuelToday: num(k.fuelToday),
+      revenueToday: num(k.revenueToday),
+      alertsCount: num(k.alertsCount),
+    },
+    tripsByType: asArray(o.tripsByType).filter((e) => e && typeof e === 'object').map((e) => ({
+      name: toText(asObject(e).name),
+      value: num(asObject(e).value),
+    })),
+    revenueTrend: asArray(o.revenueTrend).filter((e) => e && typeof e === 'object').map((e) => ({
+      date: toText(asObject(e).date),
+      revenue: num(asObject(e).revenue),
+      trips: num(asObject(e).trips),
+    })),
+    vehicleUtilization: asArray(o.vehicleUtilization).filter((e) => e && typeof e === 'object').map((e) => ({
+      vehicle: toText(asObject(e).vehicle),
+      utilization: num(asObject(e).utilization),
+    })),
+    driverPerformance: asArray(o.driverPerformance).filter((e) => e && typeof e === 'object').map((e) => ({
+      name: toText(asObject(e).name),
+      trips: num(asObject(e).trips),
+      onTime: num(asObject(e).onTime),
+    })),
+    alerts: asArray(o.alerts).filter((e) => e && typeof e === 'object').map((e, i) => {
+      const a = asObject(e);
+      return {
+        type: toText(a.type) || `alert-${i}`,
+        message: toText(a.message),
+        time: a.time == null ? null : toText(a.time) || null,
+        severity: a.severity === 'critical' ? 'critical' : 'warning',
+      } as DashboardAlert;
+    }),
+  };
 }
 
 function formatAlertTime(iso: string | null): string {
@@ -131,7 +207,7 @@ const TransportationDashboard: React.FC = () => {
         const err = await r.json().catch(() => ({}));
         throw new Error(err.error || `Failed to load dashboard (${r.status})`);
       }
-      setData((await r.json()) as DashboardData);
+      setData(normalizeDashboard(await r.json()));
       setLastRefresh(new Date());
     } catch (e: any) {
       setError(e.message);
@@ -168,7 +244,7 @@ const TransportationDashboard: React.FC = () => {
     data.revenueTrend.forEach(t => lines.push(`Revenue Trend,${t.date},revenue=${t.revenue};trips=${t.trips}`));
     data.vehicleUtilization.forEach(v => lines.push(`Vehicle Utilization,${v.vehicle},${v.utilization}%`));
     data.driverPerformance.forEach(d => lines.push(`Driver Performance,${d.name},trips=${d.trips};onTime=${d.onTime}%`));
-    data.alerts.forEach(a => lines.push(`Alert,${a.type},"${a.message.replace(/"/g, '""')}"`));
+    data.alerts.forEach(a => lines.push(`Alert,${toText(a.type)},"${toText(a.message).replace(/"/g, '""')}"`));
     const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

@@ -257,6 +257,16 @@ function getChecklistTemplate(type: string): string[] {
 }
 
 // ── Field helper ─────────────────────────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'workOrders', 'spareParts', 'parts']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
 const inputClass =
   'w-full px-3 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-operations)]';
 
@@ -318,7 +328,8 @@ const WorkOrderManagement: React.FC = () => {
   });
 
   const [detailId, setDetailId] = useState<string | null>(null);
-  const detailWO = workOrders.find(w => w.id === detailId) || null;
+  const woArr = Array.isArray(workOrders) ? workOrders : [];
+  const detailWO = woArr.find(w => w.id === detailId) || null;
 
   // ── Load ──────────────────────────────────────────────────────────────
   const load = useCallback(async () => {
@@ -326,7 +337,7 @@ const WorkOrderManagement: React.FC = () => {
     setError(null);
     try {
       const data = await fetchWorkOrders();
-      setWorkOrders(data);
+      setWorkOrders(asArray(data));
     } catch (e: any) {
       setError(e?.message || 'Failed to load work orders');
     } finally {
@@ -338,7 +349,7 @@ const WorkOrderManagement: React.FC = () => {
     setSparePartsLoading(true);
     try {
       const data = await fetchSpareParts();
-      setSpareParts(data);
+      setSpareParts(asArray(data));
     } catch {
       // Silent — spare parts picker just won't show options
     } finally {
@@ -363,7 +374,7 @@ const WorkOrderManagement: React.FC = () => {
   // ── Derived list ──────────────────────────────────────────────────────
   const filtered = useMemo(
     () =>
-      workOrders.filter(w => {
+      woArr.filter(w => {
         const matchesStatus = statusFilter === 'All' || w.status === statusFilter;
         const q = search.trim().toLowerCase();
         const matchesSearch =
@@ -380,10 +391,10 @@ const WorkOrderManagement: React.FC = () => {
   );
 
   const counts = {
-    open: workOrders.filter(w => w.status === 'Open' || w.status === 'Assigned').length,
-    inProgress: workOrders.filter(w => w.status === 'In Progress' || w.status === 'Waiting for Parts' || w.status === 'Waiting for Vendor').length,
-    completed: workOrders.filter(w => w.status === 'Completed' || w.status === 'Verified').length,
-    emergency: workOrders.filter(w => w.priority === 'Emergency' || w.priority === 'Critical').length,
+    open: woArr.filter(w => w.status === 'Open' || w.status === 'Assigned').length,
+    inProgress: woArr.filter(w => w.status === 'In Progress' || w.status === 'Waiting for Parts' || w.status === 'Waiting for Vendor').length,
+    completed: woArr.filter(w => w.status === 'Completed' || w.status === 'Verified').length,
+    emergency: woArr.filter(w => w.priority === 'Emergency' || w.priority === 'Critical').length,
   };
 
   // ── Actions ───────────────────────────────────────────────────────────
@@ -404,8 +415,10 @@ const WorkOrderManagement: React.FC = () => {
         toolsRequired: form.toolsRequired,
         checklist: form.checklist,
       });
-      setWorkOrders(prev => [workOrder, ...prev]);
-      addNotification(`Work order ${workOrder.wo_number} created.`, 'task', 'Maintenance');
+      if (workOrder) {
+        setWorkOrders(prev => [workOrder, ...(Array.isArray(prev) ? prev : [])]);
+        addNotification(`Work order ${workOrder.wo_number} created.`, 'task', 'Maintenance');
+      }
       setShowCreate(false);
       setForm({
         title: '', description: '', type: 'Corrective', priority: 'Normal',
@@ -476,7 +489,7 @@ const WorkOrderManagement: React.FC = () => {
     setMenuOpen(null);
     try {
       const { workOrder } = await updateWorkOrder(id, { status });
-      setWorkOrders(prev => prev.map(w => (w.id === id ? workOrder : w)));
+      if (workOrder) setWorkOrders(prev => prev.map(w => (w.id === id ? workOrder : w)));
       addNotification(`Work order ${id} → ${status}.`, 'task', 'Maintenance');
     } catch (e: any) {
       addNotification(e?.message || `Failed to update status to ${status}`, 'error', 'Maintenance');
@@ -490,8 +503,8 @@ const WorkOrderManagement: React.FC = () => {
     setActingOn(detailWO.id);
     try {
       const { workOrder } = await updateWorkOrder(detailWO.id, patch);
-      setWorkOrders(prev => prev.map(w => (w.id === workOrder.id ? workOrder : w)));
-      addNotification(`Work order ${workOrder.wo_number} updated.`, 'task', 'Maintenance');
+      if (workOrder) setWorkOrders(prev => prev.map(w => (w.id === workOrder.id ? workOrder : w)));
+      addNotification(`Work order ${workOrder?.wo_number ?? detailWO.wo_number} updated.`, 'task', 'Maintenance');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to update work order', 'error', 'Maintenance');
     } finally {
@@ -503,7 +516,7 @@ const WorkOrderManagement: React.FC = () => {
     setActingOn(id);
     try {
       await deleteWorkOrder(id);
-      setWorkOrders(prev => prev.filter(w => w.id !== id));
+      setWorkOrders(prev => (Array.isArray(prev) ? prev.filter(w => w.id !== id) : prev));
       addNotification(`Work order ${id} deleted.`, 'task', 'Maintenance');
       setDetailId(null);
     } catch (e: any) {
@@ -594,7 +607,7 @@ const WorkOrderManagement: React.FC = () => {
 
         {!loading && !error && filtered.length === 0 && (
           <div className="p-8 text-center text-sm text-gray-500">
-            {workOrders.length === 0 ? 'No work orders created yet.' : 'No work orders match the filters.'}
+            {woArr.length === 0 ? 'No work orders created yet.' : 'No work orders match the filters.'}
           </div>
         )}
 

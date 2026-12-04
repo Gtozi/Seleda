@@ -105,6 +105,90 @@ const TABS: { id: TabId; label: string }[] = [
   { id: 'pricing', label: 'Pricing Rules' },
 ];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'rules']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v) || null);
+
+const itemGroupKeys: Record<ItemGroup, [string, string]> = {
+  transport_type: ['transportTypes', 'transport_types'],
+  service_area: ['serviceAreas', 'service_areas'],
+  vehicle_category: ['vehicleCategories', 'vehicle_categories'],
+  fuel_type: ['fuelTypes', 'fuel_types'],
+  driver_group: ['driverGroups', 'driver_groups'],
+};
+
+function normalizeConfigItem(raw: any, i: number): ConfigItem {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `config-${i}`,
+    item_group: toText(o.item_group) as ItemGroup,
+    name: toText(o.name),
+    active: Boolean(o.active),
+    base_rate: numOrNull(o.base_rate),
+    description: nullableText(o.description),
+    capacity: numOrNull(o.capacity),
+    sort_order: num(o.sort_order),
+  };
+}
+
+function normalizeConfigResponse(raw: any): ConfigResponse {
+  const o = asObject(raw);
+  const pick = (group: ItemGroup) => {
+    const [camel, snake] = itemGroupKeys[group];
+    return asArray(o[camel] ?? o[snake] ?? o[group]).filter((e) => e && typeof e === 'object').map((e, i) => normalizeConfigItem(e, i));
+  };
+  return {
+    transportTypes: pick('transport_type'),
+    serviceAreas: pick('service_area'),
+    vehicleCategories: pick('vehicle_category'),
+    fuelTypes: pick('fuel_type'),
+    driverGroups: pick('driver_group'),
+  };
+}
+
+function normalizePricingRule(raw: any, i: number): PricingRule {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `rule-${i}`,
+    name: toText(o.name),
+    transport_type: nullableText(o.transport_type),
+    rule_type: toText(o.rule_type),
+    base_fare: num(o.base_fare),
+    per_km_rate: num(o.per_km_rate),
+    per_minute_rate: num(o.per_minute_rate),
+    zone_from: nullableText(o.zone_from),
+    zone_to: nullableText(o.zone_to),
+    package_price: numOrNull(o.package_price),
+    min_fare: num(o.min_fare),
+    active: Boolean(o.active),
+    priority: num(o.priority),
+  };
+}
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -154,12 +238,15 @@ const TransportationConfiguration: React.FC = () => {
     try {
       const r = await fetch(`/api/transport/config/${currentPropertyId}`, { headers: authHeaders() });
       if (!r.ok) {
-        const err = await r.json().catch(() => ({}));
+        const err = asObject(await r.json().catch(() => ({})));
         throw new Error(err.error || `Failed to load configuration (${r.status})`);
       }
-      setItems((await r.json()) as ConfigResponse);
+      setItems(normalizeConfigResponse(await r.json()));
       const pr = await fetch(`/api/transport/pricing/${currentPropertyId}`, { headers: authHeaders() });
-      if (pr.ok) setRules(((await pr.json()) as { rules: PricingRule[] }).rules || []);
+      if (pr.ok) {
+        const pdata = asObject(await pr.json());
+        setRules(asArray(pdata.rules ?? pdata.data).filter((e) => e && typeof e === 'object').map((e, i) => normalizePricingRule(e, i)));
+      }
     } catch (e: any) {
       setError(e.message);
       addNotification(e.message || 'Failed to load transportation configuration', 'warning', 'Transportation');
@@ -231,7 +318,7 @@ const TransportationConfiguration: React.FC = () => {
         },
       );
       if (!r.ok) {
-        const err = await r.json().catch(() => ({}));
+        const err = asObject(await r.json().catch(() => ({})));
         throw new Error(err.error || `Save failed (${r.status})`);
       }
       addNotification(`${GROUP_META[itemModal.group].label} ${editing ? 'updated' : 'added'}`, 'success', 'Transportation');
@@ -274,7 +361,7 @@ const TransportationConfiguration: React.FC = () => {
   const renderList = (group: ItemGroup) => {
     const meta = GROUP_META[group];
     const Icon = meta.icon;
-    const list = groupItems[group];
+    const list = groupItems[group] || [];
     return (
       <div className="space-y-4">
         <div className="flex items-center justify-between mb-1">
@@ -383,7 +470,7 @@ const TransportationConfiguration: React.FC = () => {
         headers: authHeaders(true),
         body: JSON.stringify(editing ? payload : { ...payload, propertyId: currentPropertyId }),
       });
-      if (!r.ok) { const err = await r.json().catch(() => ({})); throw new Error(err.error || `Save failed (${r.status})`); }
+      if (!r.ok) { const err = asObject(await r.json().catch(() => ({}))); throw new Error(err.error || `Save failed (${r.status})`); }
       addNotification(`Pricing rule ${editing ? 'updated' : 'added'}`, 'success', 'Transportation');
       setRuleModal({ open: false, editing: null });
       await fetchConfig();
@@ -418,8 +505,9 @@ const TransportationConfiguration: React.FC = () => {
       if (quote.pickup) qs.set('pickup', quote.pickup);
       if (quote.destination) qs.set('destination', quote.destination);
       const r = await fetch(`/api/transport/pricing/quote/${currentPropertyId}?${qs}`, { headers: authHeaders() });
-      if (!r.ok) { const err = await r.json().catch(() => ({})); throw new Error(err.error || `Quote failed (${r.status})`); }
-      setQuoteResult((await r.json()) as { amount: number; ruleName: string | null });
+      if (!r.ok) { const err = asObject(await r.json().catch(() => ({}))); throw new Error(err.error || `Quote failed (${r.status})`); }
+      const q = asObject(await r.json());
+      setQuoteResult({ amount: num(q.amount), ruleName: nullableText(q.ruleName) });
     } catch (e: any) {
       addNotification(e.message || 'Quote failed', 'warning', 'Transportation');
     } finally {

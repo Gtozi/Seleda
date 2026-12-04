@@ -282,17 +282,23 @@ export default function BanquetFB() {
         fetch('/api/fb/banquet-production-menu-items'),
         fetch('/api/fb/menu-items'),
       ]);
-      if (menusRes.ok && menusRes.headers.get('content-type')?.includes('json')) setMenus(await menusRes.json());
-      if (packagesRes.ok && packagesRes.headers.get('content-type')?.includes('json')) setPackages(await packagesRes.json());
-      if (prodRes.ok && prodRes.headers.get('content-type')?.includes('json')) setProductionReqs(await prodRes.json());
-      if (bevRes.ok && bevRes.headers.get('content-type')?.includes('json')) setBeverageReqs(await bevRes.json());
-      if (menuItemsRes.ok && menuItemsRes.headers.get('content-type')?.includes('json')) setMenuItems(await menuItemsRes.json());
-      if (compRes.ok && compRes.headers.get('content-type')?.includes('json')) setPackageComponents(await compRes.json());
-      if (prodMenuItemsRes.ok && prodMenuItemsRes.headers.get('content-type')?.includes('json')) setProductionMenuItems(await prodMenuItemsRes.json());
-      if (catalogRes.ok && catalogRes.headers.get('content-type')?.includes('json')) {
-        const cat = await catalogRes.json();
-        setCatalogMenuItems((cat || []).map((x: any) => ({ id: x.id, name: x.name, category: x.category ?? null })));
-      }
+      const toArray = async (res: Response) => {
+        if (!res.ok || !res.headers.get('content-type')?.includes('json')) return [];
+        const data = await res.json();
+        return Array.isArray(data) ? data : [];
+      };
+      const [menusData, packagesData, prodData, bevData, menuItemsData, compData, prodMenuItemsData, catalogData] = await Promise.all([
+        toArray(menusRes), toArray(packagesRes), toArray(prodRes), toArray(bevRes),
+        toArray(menuItemsRes), toArray(compRes), toArray(prodMenuItemsRes), toArray(catalogRes),
+      ]);
+      setMenus(menusData);
+      setPackages(packagesData);
+      setProductionReqs(prodData);
+      setBeverageReqs(bevData);
+      setMenuItems(menuItemsData);
+      setPackageComponents(compData);
+      setProductionMenuItems(prodMenuItemsData);
+      setCatalogMenuItems(catalogData.map((x: any) => ({ id: x?.id, name: x?.name, category: x?.category ?? null })));
     } catch (err) {
       console.error('Failed to fetch banquet F&B data:', err);
       addNotification('Failed to load banquet F&B data', 'warning', 'F&B');
@@ -305,8 +311,8 @@ export default function BanquetFB() {
     fetchData();
   }, []);
 
-  const filteredMenus = menus.filter(m => m.name.toLowerCase().includes(search.toLowerCase()));
-  const filteredPackages = packages.filter(p => p.name.toLowerCase().includes(search.toLowerCase()));
+  const filteredMenus = (Array.isArray(menus) ? menus : []).filter(m => (m.name || '').toLowerCase().includes(search.toLowerCase()));
+  const filteredPackages = (Array.isArray(packages) ? packages : []).filter(p => (p.name || '').toLowerCase().includes(search.toLowerCase()));
 
   // ── CRUD handlers ───────────────────────────────────────────────
   const handleSaveMenu = async () => {
@@ -703,9 +709,9 @@ export default function BanquetFB() {
   };
 
   // Count helpers for inline relational badges
-  const itemCountForMenu = (menuId: string) => menuItems.filter(i => i.banquet_menu_id === menuId).length;
-  const componentCountForPackage = (pkgId: string) => packageComponents.filter(c => c.package_id === pkgId).length;
-  const prodMenuItemCountFor = (reqId: string) => productionMenuItems.filter(i => i.production_requirement_id === reqId).length;
+  const itemCountForMenu = (menuId: string) => (Array.isArray(menuItems) ? menuItems : []).filter(i => i.banquet_menu_id === menuId).length;
+  const componentCountForPackage = (pkgId: string) => (Array.isArray(packageComponents) ? packageComponents : []).filter(c => c.package_id === pkgId).length;
+  const prodMenuItemCountFor = (reqId: string) => (Array.isArray(productionMenuItems) ? productionMenuItems : []).filter(i => i.production_requirement_id === reqId).length;
 
   // Catalog menu item name lookup (for dropdown labels + table display)
   const catalogNameFor = (id: string | null) => {
@@ -938,9 +944,9 @@ export default function BanquetFB() {
               <tbody className="divide-y divide-gray-200 dark:divide-slate-700">
                 {loading ? (
                   <tr><td colSpan={8} className="px-6 py-4 text-center text-slate-500">Loading...</td></tr>
-                ) : productionReqs.length === 0 ? (
+                ) : (Array.isArray(productionReqs) ? productionReqs : []).length === 0 ? (
                   <tr><td colSpan={8} className="px-6 py-4 text-center text-slate-500">No production requirements found</td></tr>
-                ) : productionReqs.map(r => (
+                ) : (Array.isArray(productionReqs) ? productionReqs : []).map(r => (
                   <tr key={r.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{r.banquet_event_id || '—'}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{menuNameFor(r.menu_id)}</td>
@@ -990,10 +996,10 @@ export default function BanquetFB() {
               <tbody className="divide-y divide-gray-200 dark:divide-slate-700">
                 {loading ? (
                   <tr><td colSpan={8} className="px-6 py-4 text-center text-slate-500">Loading...</td></tr>
-                ) : beverageReqs.length === 0 ? (
+                ) : (Array.isArray(beverageReqs) ? beverageReqs : []).length === 0 ? (
                   <tr><td colSpan={8} className="px-6 py-4 text-center text-slate-500">No beverage requirements found</td></tr>
-                ) : beverageReqs.map(r => {
-                  const glasswareTotal = r.glassware_needed ? Object.values(r.glassware_needed).reduce((a, b) => a + b, 0) : 0;
+                ) : (Array.isArray(beverageReqs) ? beverageReqs : []).map(r => {
+                  const glasswareTotal = r.glassware_needed && typeof r.glassware_needed === 'object' ? Object.values(r.glassware_needed).reduce((a, b) => a + (Number(b) || 0), 0) : 0;
                   return (
                   <tr key={r.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{r.banquet_event_id || '—'}</td>
@@ -1002,7 +1008,7 @@ export default function BanquetFB() {
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{r.bartender_count}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{r.bar_start_hours_before}h before</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400 max-w-xs">
-                      {r.special_drinks && r.special_drinks.length > 0 ? (
+                      {Array.isArray(r.special_drinks) && r.special_drinks.length > 0 ? (
                         <div>
                           <span className="font-medium">{r.special_drinks.length} drinks</span>
                           <div className="text-xs text-slate-400 mt-0.5 truncate" title={r.special_drinks.map(d => `${d.name} (x${d.qty})`).join(', ')}>

@@ -61,6 +61,39 @@ function creditUtilization(unpaid: number, limit: number) {
   return Math.min(100, Math.round((unpaid / limit) * 100));
 }
 
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeAccount = (a: any, index: number): CorporateAccount => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `account-${index}`,
+    company_name: toText(o.company_name),
+    contact_person: toText(o.contact_person) || null,
+    contact_email: toText(o.contact_email) || null,
+    contact_phone: toText(o.contact_phone) || null,
+    discount_percent: num(o.discount_percent),
+    active_bookings: num(o.active_bookings),
+    unpaid_balance: num(o.unpaid_balance),
+    credit_limit: num(o.credit_limit),
+    credit_terms: toText(o.credit_terms) || 'Net 30',
+    billing_address: toText(o.billing_address) || null,
+    tax_id: toText(o.tax_id) || null,
+    industry: toText(o.industry) || null,
+    notes: toText(o.notes) || null,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as CorporateAccount;
+};
+
 const CorporateAccountMaster: React.FC = () => {
   const { addNotification, formatAmount } = useERP();
 
@@ -80,7 +113,7 @@ const CorporateAccountMaster: React.FC = () => {
     setError(null);
     try {
       const data = await fetchCorporateAccounts();
-      setAccounts(data);
+      setAccounts((Array.isArray(data) ? data : []).filter((x) => x && typeof x === 'object').map(normalizeAccount));
     } catch (err: any) {
       setError(err.message || 'Failed to load corporate accounts');
       addNotification('Failed to load corporate accounts', 'error', 'Sales');

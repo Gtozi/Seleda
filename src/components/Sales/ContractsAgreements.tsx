@@ -33,6 +33,45 @@ const EMPTY_FORM = {
   terms: 'Contract terms per signed agreement.',
 };
 
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeContract = (c: any, index: number): Contract => {
+  const o = asObject(c);
+  return {
+    ...o,
+    id: toText(o.id) || `contract-${index}`,
+    contract_number: toText(o.contract_number) || null,
+    proposal_id: toText(o.proposal_id) || null,
+    lead_id: toText(o.lead_id) || null,
+    corporate_account_id: toText(o.corporate_account_id) || null,
+    title: toText(o.title),
+    event_type: toText(o.event_type) || null,
+    start_date: toText(o.start_date) || null,
+    end_date: toText(o.end_date) || null,
+    guest_count: num(o.guest_count),
+    room_nights: num(o.room_nights),
+    total_value: num(o.total_value),
+    deposit_amount: num(o.deposit_amount),
+    deposit_paid: !!o.deposit_paid,
+    status: toText(o.status) || 'Pending',
+    group_block_id: toText(o.group_block_id) || null,
+    beo_id: toText(o.beo_id) || null,
+    terms: toText(o.terms) || null,
+    signed_by_client: toText(o.signed_by_client) || null,
+    signed_date: toText(o.signed_date) || null,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as Contract;
+};
+
 function daysUntil(date?: string | null) {
   if (!date) return null;
   const end = new Date(date);
@@ -55,7 +94,8 @@ const ContractsAgreements: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setContracts(await fetchContracts());
+      const res = await fetchContracts();
+      setContracts((Array.isArray(res) ? res : []).filter((x) => x && typeof x === 'object').map(normalizeContract));
     } catch (err: any) {
       setError(err.message || 'Failed to load contracts');
       addNotification('Failed to load contracts', 'error', 'Sales');

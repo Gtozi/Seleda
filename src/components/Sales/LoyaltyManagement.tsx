@@ -45,6 +45,35 @@ const EMPTY_FORM = {
   status: 'Active',
 };
 
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeLoyaltyMember = (m: any, index: number): LoyaltyMember => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `loyalty-${index}`,
+    member_name: toText(o.member_name),
+    tier: toText(o.tier) || 'Bronze',
+    points: num(o.points),
+    total_stays: num(o.total_stays),
+    total_spend: num(o.total_spend),
+    rewards_redeemed: num(o.rewards_redeemed),
+    enrollment_date: toText(o.enrollment_date) || null,
+    status: toText(o.status) || 'Active',
+    created_by: toText(o.created_by) || null,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as LoyaltyMember;
+};
+
 const LoyaltyManagement: React.FC = () => {
   const { addNotification, formatAmount } = useERP();
 
@@ -59,7 +88,8 @@ const LoyaltyManagement: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setMembers(await fetchLoyaltyMembers());
+      const res = await fetchLoyaltyMembers();
+      setMembers((Array.isArray(res) ? res : []).filter((x) => x && typeof x === 'object').map(normalizeLoyaltyMember));
     } catch (err: any) {
       setError(err.message || 'Failed to load loyalty members');
       addNotification('Failed to load loyalty members', 'error', 'Sales');

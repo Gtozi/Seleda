@@ -2859,4 +2859,326 @@ router.get('/three-way-match', authenticate, async (req, res) => {
   return res.json({ threeWayMatch: matchResult });
 });
 
+// ── PROCUREMENT REPORTS REGISTRY (migration 656) ───────────────────────────
+
+const PROC_REPORT_CATEGORIES = ['operational', 'spend', 'supplier', 'compliance'] as const;
+const PROC_REPORT_STATUSES = ['Ready', 'Scheduled', 'Generating', 'Failed'] as const;
+const PROC_REPORT_FORMATS = ['PDF', 'Excel', 'CSV'] as const;
+const PROC_REPORT_SELECT = 'id, category, name, description, last_run, status, format, frequency, summary, updated_at';
+
+function scopedProcRegistry(query: any, propertyId: string | null) {
+  return propertyId ? query.or(`property_id.is.null,property_id.eq.${propertyId}`) : query;
+}
+
+function scopedProcData(table: string, selectCols: string, propertyId: string | null) {
+  const q = supabaseAdmin!.from(table).select(selectCols);
+  return propertyId ? q.eq('property_id', propertyId) : q;
+}
+
+async function fetchProcRows(query: any, tag: string): Promise<any[]> {
+  try {
+    const r = await query;
+    if (r.error) {
+      console.warn(`[proc-reports] ${tag}: ${r.error.message}`);
+      return [];
+    }
+    return (r.data as any[]) || [];
+  } catch (e: any) {
+    console.warn(`[proc-reports] ${tag}: ${e?.message || e}`);
+    return [];
+  }
+}
+
+async function computeProcCounters(propertyId: string | null): Promise<Record<string, number | string>> {
+  const now = new Date();
+  const currentMonth = now.getMonth();
+  const currentYear = now.getFullYear();
+
+  const [reqs, pos, suppliers, rfqs, contracts, budgets, deliveries, savings, alerts, forecasts] = await Promise.all([
+    fetchProcRows(scopedProcData('proc_requisitions', 'id, status, priority, estimated_total', propertyId), 'requisitions'),
+    fetchProcRows(scopedProcData('proc_purchase_orders', 'id, status, total_amount, order_date, required_delivery_date, supplier_id', propertyId), 'pos'),
+    fetchProcRows(scopedProcData('proc_suppliers', 'id, status, overall_score, on_time_delivery_rate, risk_level', propertyId), 'suppliers'),
+    fetchProcRows(scopedProcData('proc_rfqs', 'id, status', propertyId), 'rfqs'),
+    fetchProcRows(scopedProcData('proc_contracts', 'id, status, end_date, contract_value', propertyId), 'contracts'),
+    fetchProcRows(scopedProcData('proc_budgets', 'id, budgeted_amount, committed_amount, actual_spend', propertyId), 'budgets'),
+    fetchProcRows(scopedProcData('proc_deliveries', 'id, status', propertyId), 'deliveries'),
+    fetchProcRows(scopedProcData('proc_savings', 'id, amount', propertyId), 'savings'),
+    fetchProcRows(scopedProcData('proc_alerts', 'id, is_resolved', propertyId), 'alerts'),
+    fetchProcRows(scopedProcData('proc_demand_forecasts', 'id', propertyId), 'forecasts'),
+  ]);
+
+  const openPOList = pos.filter(p => ['Approved', 'Sent to Supplier', 'Supplier Acknowledged'].includes(p.status));
+  const latePOs = openPOList.filter(p => p.required_delivery_date && new Date(p.required_delivery_date) < now).length;
+  const totalSpend = pos.reduce((s, p) => s + (Number(p.total_amount) || 0), 0);
+  const monthlySpend = pos
+    .filter(p => { const d = new Date(p.order_date); return d.getMonth() === currentMonth && d.getFullYear() === currentYear; })
+    .reduce((s, p) => s + (Number(p.total_amount) || 0), 0);
+  const annualSpend = pos
+    .filter(p => new Date(p.order_date).getFullYear() === currentYear)
+    .reduce((s, p) => s + (Number(p.total_amount) || 0), 0);
+
+  const budgetedTotal = budgets.reduce((s, b) => s + (Number(b.budgeted_amount) || 0), 0);
+  const spentTotal = budgets.reduce((s, b) => s + (Number(b.actual_spend) || 0) + (Number(b.committed_amount) || 0), 0);
+  const budgetUtilizationPct = budgetedTotal > 0 ? Math.round((spentTotal / budgetedTotal) * 100) : 0;
+
+  const avgSupplierScore = suppliers.length > 0
+    ? Math.round((suppliers.reduce((s, x) => s + (Number(x.overall_score) || 0), 0) / suppliers.length) * 10) / 10
+    : 0;
+  const avgOnTimeRate = suppliers.length > 0
+    ? Math.round((suppliers.reduce((s, x) => s + (Number(x.on_time_delivery_rate) || 0), 0) / suppliers.length) * 10) / 10
+    : 0;
+
+  const spendBySupplier: Record<string, number> = {};
+  for (const p of pos) {
+    if (p.supplier_id) spendBySupplier[p.supplier_id] = (spendBySupplier[p.supplier_id] || 0) + (Number(p.total_amount) || 0);
+  }
+  const maxSupplierSpend = Object.values(spendBySupplier).reduce((m, v) => Math.max(m, v), 0);
+  const topSupplierSharePct = totalSpend > 0 ? Math.round((maxSupplierSpend / totalSpend) * 100) : 0;
+
+  const expiringContracts90d = contracts.filter(c => {
+    if (c.status !== 'Active' || !c.end_date) return false;
+    const days = (new Date(c.end_date).getTime() - now.getTime()) / 86400000;
+    return days >= 0 && days <= 90;
+  }).length;
+
+  return {
+    openPRs: reqs.filter(r => ['Submitted', 'Under Review', 'Draft'].includes(r.status)).length,
+    totalPRs: reqs.length,
+    emergencyPRs: reqs.filter(r => ['Emergency', 'Urgent'].includes(r.priority)).length,
+    pendingApprovals: reqs.filter(r => r.status === 'Under Review').length + pos.filter(p => p.status === 'Pending Approval').length,
+    openPOs: openPOList.length,
+    totalPOs: pos.length,
+    latePOs,
+    pendingDeliveries: deliveries.filter(d => ['Expected', 'In Transit', 'Delayed'].includes(d.status)).length,
+    delayedDeliveries: deliveries.filter(d => d.status === 'Delayed').length,
+    fullyReceivedDeliveries: deliveries.filter(d => d.status === 'Fully Received').length,
+    totalSpend: Math.round(totalSpend),
+    monthlySpend: Math.round(monthlySpend),
+    annualSpend: Math.round(annualSpend),
+    budgetedTotal: Math.round(budgetedTotal),
+    spentTotal: Math.round(spentTotal),
+    budgetUtilizationPct: `${budgetUtilizationPct}%`,
+    totalSavings: Math.round(savings.reduce((s, x) => s + (Number(x.amount) || 0), 0)),
+    savingsRecords: savings.length,
+    activeSuppliers: suppliers.filter(s => ['Active', 'Preferred'].includes(s.status)).length,
+    avgSupplierScore,
+    avgOnTimeRate: `${avgOnTimeRate}%`,
+    highRiskSuppliers: suppliers.filter(s => ['High', 'Critical'].includes(s.risk_level)).length,
+    topSupplierSharePct: `${topSupplierSharePct}%`,
+    openRFQs: rfqs.filter(r => ['Issued', 'Draft'].includes(r.status)).length,
+    awardedRFQs: rfqs.filter(r => r.status === 'Awarded').length,
+    activeContracts: contracts.filter(c => c.status === 'Active').length,
+    expiringContracts90d,
+    activeAlerts: alerts.filter(a => !a.is_resolved).length,
+    demandForecasts: forecasts.length,
+  };
+}
+
+const PROC_REPORT_METRICS: Record<string, { label: string; key: string }[]> = {
+  'proc-open-pr': [
+    { label: 'Open Requisitions', key: 'openPRs' },
+    { label: 'Total Requisitions', key: 'totalPRs' },
+    { label: 'Pending Approvals', key: 'pendingApprovals' },
+  ],
+  'proc-pending-approval': [
+    { label: 'Pending Approvals', key: 'pendingApprovals' },
+    { label: 'Open Requisitions', key: 'openPRs' },
+    { label: 'Active Alerts', key: 'activeAlerts' },
+  ],
+  'proc-open-po': [
+    { label: 'Open Purchase Orders', key: 'openPOs' },
+    { label: 'Total POs', key: 'totalPOs' },
+    { label: 'Late POs', key: 'latePOs' },
+  ],
+  'proc-late-po': [
+    { label: 'Late POs', key: 'latePOs' },
+    { label: 'Open Purchase Orders', key: 'openPOs' },
+    { label: 'Delayed Deliveries', key: 'delayedDeliveries' },
+  ],
+  'proc-pending-delivery': [
+    { label: 'Pending Deliveries', key: 'pendingDeliveries' },
+    { label: 'Delayed Deliveries', key: 'delayedDeliveries' },
+    { label: 'Fully Received', key: 'fullyReceivedDeliveries' },
+  ],
+  'proc-total-spend': [
+    { label: 'Total Spend', key: 'totalSpend' },
+    { label: 'Monthly Spend', key: 'monthlySpend' },
+    { label: 'Annual Spend', key: 'annualSpend' },
+  ],
+  'proc-budget-utilization': [
+    { label: 'Budgeted Total', key: 'budgetedTotal' },
+    { label: 'Committed & Actual', key: 'spentTotal' },
+    { label: 'Budget Utilization', key: 'budgetUtilizationPct' },
+  ],
+  'proc-cost-savings': [
+    { label: 'Total Savings', key: 'totalSavings' },
+    { label: 'Savings Records', key: 'savingsRecords' },
+    { label: 'Awarded RFQs', key: 'awardedRFQs' },
+  ],
+  'proc-emergency-purchase': [
+    { label: 'Emergency / Urgent PRs', key: 'emergencyPRs' },
+    { label: 'Open Requisitions', key: 'openPRs' },
+    { label: 'Active Alerts', key: 'activeAlerts' },
+  ],
+  'proc-supplier-performance': [
+    { label: 'Active Suppliers', key: 'activeSuppliers' },
+    { label: 'Avg Supplier Score', key: 'avgSupplierScore' },
+    { label: 'Avg On-Time Delivery', key: 'avgOnTimeRate' },
+  ],
+  'proc-supplier-concentration': [
+    { label: 'Top Supplier Share', key: 'topSupplierSharePct' },
+    { label: 'Active Suppliers', key: 'activeSuppliers' },
+    { label: 'Total Spend', key: 'totalSpend' },
+  ],
+  'proc-rfq-activity': [
+    { label: 'Open RFQs', key: 'openRFQs' },
+    { label: 'Awarded RFQs', key: 'awardedRFQs' },
+    { label: 'Active Suppliers', key: 'activeSuppliers' },
+  ],
+  'proc-supplier-risk': [
+    { label: 'High / Critical Risk Suppliers', key: 'highRiskSuppliers' },
+    { label: 'Active Suppliers', key: 'activeSuppliers' },
+    { label: 'Active Alerts', key: 'activeAlerts' },
+  ],
+  'proc-contract-expiry': [
+    { label: 'Expiring in 90 Days', key: 'expiringContracts90d' },
+    { label: 'Active Contracts', key: 'activeContracts' },
+  ],
+  'proc-three-way-match': [
+    { label: 'Fully Received Deliveries', key: 'fullyReceivedDeliveries' },
+    { label: 'Pending Deliveries', key: 'pendingDeliveries' },
+    { label: 'Open Purchase Orders', key: 'openPOs' },
+  ],
+  'proc-demand-forecast': [
+    { label: 'Demand Forecasts', key: 'demandForecasts' },
+    { label: 'Open Requisitions', key: 'openPRs' },
+    { label: 'Open Purchase Orders', key: 'openPOs' },
+  ],
+};
+
+function buildProcSummary(reportId: string, c: Record<string, number | string>) {
+  return (PROC_REPORT_METRICS[reportId] || [{ label: 'Open Purchase Orders', key: 'openPOs' }])
+    .map(m => ({ label: m.label, value: c[m.key] ?? 0 }));
+}
+
+// GET /api/proc-portal/reports — list report definitions
+router.get('/reports', authenticate, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
+  const propertyId = (req.query.propertyId as string) || null;
+  const category = req.query.category as string;
+
+  let q = scopedProcRegistry(
+    supabaseAdmin.from('proc_reports').select(PROC_REPORT_SELECT).order('id', { ascending: true }),
+    propertyId,
+  );
+  if (category && (PROC_REPORT_CATEGORIES as readonly string[]).includes(category)) {
+    q = q.eq('category', category);
+  }
+  const { data, error } = await q;
+  if (error) return res.status(500).json({ error: error.message });
+  return res.json(data || []);
+});
+
+// GET /api/proc-portal/reports/stats — aggregated KPI counts
+router.get('/reports/stats', authenticate, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
+  const propertyId = (req.query.propertyId as string) || null;
+  const { data, error } = await scopedProcRegistry(
+    supabaseAdmin.from('proc_reports').select('category, status'),
+    propertyId,
+  );
+  if (error) return res.status(500).json({ error: error.message });
+  const rows = data || [];
+  const byCategory: Record<string, number> = { operational: 0, spend: 0, supplier: 0, compliance: 0 };
+  for (const r of rows) byCategory[r.category] = (byCategory[r.category] || 0) + 1;
+  return res.json({
+    total: rows.length,
+    ready: rows.filter((r: any) => r.status === 'Ready').length,
+    scheduled: rows.filter((r: any) => r.status === 'Scheduled').length,
+    failed: rows.filter((r: any) => r.status === 'Failed').length,
+    byCategory,
+  });
+});
+
+// POST /api/proc-portal/reports/run-all — run every report
+router.post('/reports/run-all', authenticate, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
+  const propertyId = (req.body?.propertyId as string) || (req.query.propertyId as string) || null;
+  try {
+    const counters = await computeProcCounters(propertyId);
+    const defs = await fetchProcRows(
+      scopedProcRegistry(supabaseAdmin.from('proc_reports').select('id'), propertyId),
+      'defs',
+    );
+    const now = new Date().toISOString();
+    let refreshed = 0;
+    for (const d of defs) {
+      const { error } = await supabaseAdmin
+        .from('proc_reports')
+        .update({ status: 'Ready', last_run: now, summary: buildProcSummary(d.id, counters), updated_at: now })
+        .eq('id', d.id);
+      if (!error) refreshed++;
+    }
+    const { data } = await scopedProcRegistry(
+      supabaseAdmin.from('proc_reports').select(PROC_REPORT_SELECT).order('id', { ascending: true }),
+      propertyId,
+    );
+    return res.json({ refreshed, reports: data || [] });
+  } catch (e: any) {
+    console.error('[proc-reports] run-all failed:', e?.message || e);
+    return res.status(500).json({ error: e?.message || 'Run-all failed' });
+  }
+});
+
+// GET /api/proc-portal/reports/:id — single report
+router.get('/reports/:id', authenticate, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
+  const { data, error } = await supabaseAdmin
+    .from('proc_reports').select(PROC_REPORT_SELECT).eq('id', req.params.id).maybeSingle();
+  if (error) return res.status(500).json({ error: error.message });
+  if (!data) return res.status(404).json({ error: 'Report not found' });
+  return res.json(data);
+});
+
+// POST /api/proc-portal/reports/:id/run — compute live summary + stamp
+router.post('/reports/:id/run', authenticate, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
+  const propertyId = (req.body?.propertyId as string) || (req.query.propertyId as string) || null;
+  try {
+    const counters = await computeProcCounters(propertyId);
+    const summary = buildProcSummary(req.params.id, counters);
+    const { data, error } = await supabaseAdmin
+      .from('proc_reports')
+      .update({ status: 'Ready', last_run: new Date().toISOString(), summary, updated_at: new Date().toISOString() })
+      .eq('id', req.params.id)
+      .select(PROC_REPORT_SELECT)
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) return res.status(404).json({ error: 'Report not found' });
+    return res.json(data);
+  } catch (e: any) {
+    console.error('[proc-reports] run failed:', e?.message || e);
+    await supabaseAdmin.from('proc_reports').update({ status: 'Failed', updated_at: new Date().toISOString() }).eq('id', req.params.id);
+    return res.status(500).json({ error: e?.message || 'Report run failed' });
+  }
+});
+
+// PATCH /api/proc-portal/reports/:id — frequency / format / status
+router.patch('/reports/:id', authenticate, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
+  const body = req.body || {};
+  const updates: Record<string, any> = { updated_at: new Date().toISOString() };
+  if (typeof body.frequency === 'string' && body.frequency.trim()) updates.frequency = body.frequency.trim();
+  if (typeof body.format === 'string' && (PROC_REPORT_FORMATS as readonly string[]).includes(body.format)) updates.format = body.format;
+  if (typeof body.status === 'string' && (PROC_REPORT_STATUSES as readonly string[]).includes(body.status)) updates.status = body.status;
+  if (Object.keys(updates).length === 1) {
+    return res.status(400).json({ error: 'No valid fields to update (frequency, format, status)' });
+  }
+  const { data, error } = await supabaseAdmin
+    .from('proc_reports').update(updates).eq('id', req.params.id).select(PROC_REPORT_SELECT).maybeSingle();
+  if (error) return res.status(500).json({ error: error.message });
+  if (!data) return res.status(404).json({ error: 'Report not found' });
+  return res.json(data);
+});
+
 export default router;

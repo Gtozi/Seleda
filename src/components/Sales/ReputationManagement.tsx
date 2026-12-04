@@ -25,6 +25,35 @@ const STATUS_TONE: Record<string, string> = {
   Escalated: 'danger',
 };
 
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeReview = (r: any, index: number): Review => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `review-${index}`,
+    source: toText(o.source) || null,
+    guest_name: toText(o.guest_name),
+    rating: num(o.rating),
+    title: toText(o.title),
+    sentiment: toText(o.sentiment) || 'neutral',
+    status: toText(o.status) || 'Pending',
+    review_date: toText(o.review_date) || null,
+    response: toText(o.response) || null,
+    created_by: toText(o.created_by) || null,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as Review;
+};
+
 const ReputationManagement: React.FC = () => {
   const { addNotification } = useERP();
 
@@ -38,7 +67,8 @@ const ReputationManagement: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setReviews(await fetchReviews(filterSentiment));
+      const res = await fetchReviews(filterSentiment);
+      setReviews((Array.isArray(res) ? res : []).filter((x) => x && typeof x === 'object').map(normalizeReview));
     } catch (err: any) {
       setError(err.message || 'Failed to load reviews');
       addNotification('Failed to load reviews', 'error', 'Sales');

@@ -58,6 +58,21 @@ import {
   type DeptAssignmentStatus,
 } from '../../../services/operationsService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'tasks', 'suggestions']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
 // ── Static maps ──────────────────────────────────────────────────────────
 
 const TASK_TYPES: Array<{ id: CrossDeptTaskType; name: string; icon: LucideIcon }> = [
@@ -158,8 +173,9 @@ const CrossDepartmentTaskCenter: React.FC = () => {
     if (silent) setRefreshing(true); else setLoading(true);
     try {
       const res = await fetchCrossDeptTasks(currentPropertyId || undefined);
-      setTasks(res.tasks);
-      setSuggestions(res.suggestions);
+      const data = asObject(res);
+      setTasks(asArray(data.tasks));
+      setSuggestions(asArray(data.suggestions));
       setError(null);
     } catch (e: any) {
       setError(e?.message || 'Failed to load tasks');
@@ -171,21 +187,23 @@ const CrossDepartmentTaskCenter: React.FC = () => {
 
   useEffect(() => { load(); }, [load]);
 
-  const filteredTasks = useMemo(() => tasks.filter(t => {
-    const matchesStatus = statusFilter === 'all' || t.status === statusFilter;
-    const matchesType = typeFilter === 'all' || t.type === typeFilter;
+  const filteredTasks = useMemo(() => asArray(tasks).filter(t => {
+    const matchesStatus = statusFilter === 'all' || t?.status === statusFilter;
+    const matchesType = typeFilter === 'all' || t?.type === typeFilter;
     const q = searchQuery.trim().toLowerCase();
-    const matchesSearch = !q || t.title.toLowerCase().includes(q) || t.description.toLowerCase().includes(q);
+    const title = (t?.title || '').toLowerCase();
+    const description = (t?.description || '').toLowerCase();
+    const matchesSearch = !q || title.includes(q) || description.includes(q);
     return matchesStatus && matchesType && matchesSearch;
   }), [tasks, statusFilter, typeFilter, searchQuery]);
 
-  const selected = useMemo(() => tasks.find(t => t.id === selectedId) || null, [tasks, selectedId]);
+  const selected = useMemo(() => asArray(tasks).find(t => t?.id === selectedId) || null, [tasks, selectedId]);
 
   const stats = useMemo(() => ({
-    total: tasks.length,
-    inProgress: tasks.filter(t => t.status === 'in-progress').length,
-    critical: tasks.filter(t => t.priority === 'critical' && t.status !== 'completed').length,
-    suggested: suggestions.length,
+    total: asArray(tasks).length,
+    inProgress: asArray(tasks).filter(t => t?.status === 'in-progress').length,
+    critical: asArray(tasks).filter(t => t?.priority === 'critical' && t?.status !== 'completed').length,
+    suggested: asArray(suggestions).length,
   }), [tasks, suggestions]);
 
   // ── Actions ────────────────────────────────────────────────────────────
@@ -218,9 +236,10 @@ const CrossDepartmentTaskCenter: React.FC = () => {
   const adopt = async (s: CrossDeptSuggestion) => {
     setBusy(true);
     try {
-      const { task } = await adoptCrossDeptSuggestion(currentPropertyId || undefined, s.sourceRef);
-      setSuggestions(prev => prev.filter(x => x.sourceRef !== s.sourceRef));
-      setTasks(prev => [task, ...prev]);
+      const res = await adoptCrossDeptSuggestion(currentPropertyId || undefined, s.sourceRef);
+      const task = asObject(res)?.task;
+      setSuggestions(prev => asArray(prev).filter(x => x?.sourceRef !== s?.sourceRef));
+      setTasks(prev => (task ? [task, ...asArray(prev)] : asArray(prev)));
       addNotification(`Adopted "${s.title}" as a coordination task.`, 'task', 'Executive');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to adopt suggestion', 'warning', 'Executive');
@@ -231,10 +250,12 @@ const CrossDepartmentTaskCenter: React.FC = () => {
   };
 
   const setTaskStatus = async (id: string, status: CrossDeptTaskStatus) => {
+    if (!id) return;
     setBusy(true);
     try {
-      const { task } = await updateCrossDeptTask(id, { status });
-      setTasks(prev => prev.map(t => (t.id === id ? task : t)));
+      const res = await updateCrossDeptTask(id, { status });
+      const task = asObject(res)?.task;
+      setTasks(prev => asArray(prev).map(t => (t?.id === id ? (task || t) : t)));
       addNotification(`Task marked ${status}.`, 'task', 'Executive');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to update task', 'warning', 'Executive');
@@ -247,10 +268,11 @@ const CrossDepartmentTaskCenter: React.FC = () => {
     const next = NEXT_DEPT_STATUS[current];
     setBusy(true);
     try {
-      const { task: updated } = await updateCrossDeptTask(task.id, {
+      const res = await updateCrossDeptTask(task.id, {
         departmentUpdate: { department, status: next },
       });
-      setTasks(prev => prev.map(t => (t.id === task.id ? updated : t)));
+      const updated = asObject(res)?.task;
+      setTasks(prev => asArray(prev).map(t => (t?.id === task.id ? (updated || t) : t)));
     } catch (e: any) {
       addNotification(e?.message || 'Failed to update department', 'warning', 'Executive');
     } finally {
@@ -259,10 +281,11 @@ const CrossDepartmentTaskCenter: React.FC = () => {
   };
 
   const removeTask = async (id: string) => {
+    if (!id) return;
     setBusy(true);
     try {
       await deleteCrossDeptTask(id);
-      setTasks(prev => prev.filter(t => t.id !== id));
+      setTasks(prev => asArray(prev).filter(t => t?.id !== id));
       if (selectedId === id) setSelectedId(null);
       addNotification('Task deleted.', 'task', 'Executive');
     } catch (e: any) {
@@ -327,7 +350,7 @@ const CrossDepartmentTaskCenter: React.FC = () => {
       </div>
 
       {/* Live suggestions */}
-      {suggestions.length > 0 && (
+      {asArray(suggestions).length > 0 && (
         <SectionCard
           title="Detected Coordination Needs"
           subtitle="Live events and requests from other portals that need multi-department coordination"
@@ -335,23 +358,24 @@ const CrossDepartmentTaskCenter: React.FC = () => {
           pad="lg"
         >
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {suggestions.map(s => {
-              const TypeIcon = typeIcon(s.type);
+            {asArray(suggestions).map((s, si) => {
+              const TypeIcon = typeIcon(s?.type);
+              const priorityTone = PRIORITY_TONE[s?.priority] || 'neutral';
               return (
-                <div key={s.sourceRef} className="p-4 rounded-xl border border-dashed border-gray-300 dark:border-slate-600 bg-gray-50 dark:bg-slate-900/40">
+                <div key={s?.sourceRef ?? `sug-${si}`} className="p-4 rounded-xl border border-dashed border-gray-300 dark:border-slate-600 bg-gray-50 dark:bg-slate-900/40">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <TypeIcon size={16} className="shrink-0 text-[var(--color-accent-operations)]" />
-                      <h5 className="font-semibold text-sm text-gray-900 dark:text-white truncate">{s.title}</h5>
+                      <h5 className="font-semibold text-sm text-gray-900 dark:text-white truncate">{s?.title}</h5>
                     </div>
-                    <Badge tone={PRIORITY_TONE[s.priority]} className="capitalize shrink-0">{s.priority}</Badge>
+                    <Badge tone={priorityTone} className="capitalize shrink-0">{s?.priority}</Badge>
                   </div>
-                  <p className="text-xs text-gray-600 dark:text-gray-400 mt-1 line-clamp-2">{s.description}</p>
+                  <p className="text-xs text-gray-600 dark:text-gray-400 mt-1 line-clamp-2">{s?.description}</p>
                   <div className="flex items-center justify-between mt-3 gap-2">
                     <div className="flex items-center gap-2 text-[11px] text-gray-500 flex-wrap">
-                      <Badge tone="neutral">{s.source}</Badge>
-                      <span className="flex items-center gap-1"><Calendar size={11} />{fmtDate(s.startDate)}</span>
-                      <span className="flex items-center gap-1"><Users size={11} />{s.suggestedDepartments.length} depts</span>
+                      <Badge tone="neutral">{s?.source}</Badge>
+                      <span className="flex items-center gap-1"><Calendar size={11} />{fmtDate(s?.startDate)}</span>
+                      <span className="flex items-center gap-1"><Users size={11} />{asArray(s?.suggestedDepartments).length} depts</span>
                     </div>
                     <button
                       onClick={() => adopt(s)}
@@ -491,13 +515,16 @@ const CrossDepartmentTaskCenter: React.FC = () => {
               </div>
             </SectionCard>
           ) : (
-            filteredTasks.map(task => {
-              const TypeIcon = typeIcon(task.type);
-              const isSelected = selected?.id === task.id;
+            filteredTasks.map((task, ti) => {
+              const TypeIcon = typeIcon(task?.type);
+              const isSelected = selected?.id === task?.id;
+              const priorityTone = PRIORITY_TONE[task?.priority] || 'neutral';
+              const statusToneEntry = STATUS_TONE[task?.status] || 'neutral';
+              const progressPct = typeof task?.progress === 'number' && !isNaN(task.progress) ? task.progress : 0;
               return (
                 <button
-                  key={task.id}
-                  onClick={() => setSelectedId(task.id)}
+                  key={task?.id ?? `task-${ti}`}
+                  onClick={() => setSelectedId(task?.id)}
                   className={`w-full text-left p-4 rounded-2xl border transition-all ${
                     isSelected
                       ? 'bg-[var(--color-accent-operations)]/5 border-[var(--color-accent-operations)]/40'
@@ -505,27 +532,27 @@ const CrossDepartmentTaskCenter: React.FC = () => {
                   }`}
                 >
                   <div className="flex items-start gap-3">
-                    <div className={`shrink-0 p-2 rounded-xl ${statusTone[PRIORITY_TONE[task.priority]].soft}`}>
+                    <div className={`shrink-0 p-2 rounded-xl ${(statusTone[priorityTone] || statusTone.neutral || { soft: '' }).soft}`}>
                       <TypeIcon size={18} />
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <h4 className="font-semibold text-gray-900 dark:text-white truncate">{task.title}</h4>
-                          <p className="text-sm text-gray-600 dark:text-gray-400 mt-0.5 line-clamp-2">{task.description}</p>
+                          <h4 className="font-semibold text-gray-900 dark:text-white truncate">{task?.title}</h4>
+                          <p className="text-sm text-gray-600 dark:text-gray-400 mt-0.5 line-clamp-2">{task?.description}</p>
                         </div>
-                        <Badge tone={STATUS_TONE[task.status]} className="capitalize shrink-0">{task.status.replace('-', ' ')}</Badge>
+                        <Badge tone={statusToneEntry} className="capitalize shrink-0">{(task?.status || '').replace('-', ' ')}</Badge>
                       </div>
                       <div className="flex items-center gap-4 mt-3 text-xs text-gray-500 flex-wrap">
-                        <span className="flex items-center gap-1"><Users size={12} />{task.departments.length} departments</span>
-                        <span className="flex items-center gap-1"><Calendar size={12} />{fmtDate(task.startDate)}</span>
-                        <span className="flex items-center gap-1"><Clock size={12} />{task.progress}% complete</span>
-                        {task.sourceRef && <Badge tone="neutral">adopted</Badge>}
+                        <span className="flex items-center gap-1"><Users size={12} />{asArray(task?.departments).length} departments</span>
+                        <span className="flex items-center gap-1"><Calendar size={12} />{fmtDate(task?.startDate)}</span>
+                        <span className="flex items-center gap-1"><Clock size={12} />{progressPct}% complete</span>
+                        {task?.sourceRef && <Badge tone="neutral">adopted</Badge>}
                       </div>
                       <div className="mt-3 w-full bg-gray-200 dark:bg-slate-700 rounded-full h-1.5">
                         <div
                           className="bg-[var(--color-accent-operations)] h-1.5 rounded-full transition-all"
-                          style={{ width: `${task.progress}%` }}
+                          style={{ width: `${progressPct}%` }}
                         />
                       </div>
                     </div>
@@ -559,11 +586,11 @@ const CrossDepartmentTaskCenter: React.FC = () => {
                 <div className="grid grid-cols-2 gap-3">
                   <div className="p-3 bg-gray-50 dark:bg-slate-900/50 rounded-xl">
                     <p className="text-xs text-gray-500 mb-1">Status</p>
-                    <Badge tone={STATUS_TONE[selected.status]} className="capitalize">{selected.status.replace('-', ' ')}</Badge>
+                    <Badge tone={STATUS_TONE[selected?.status] || 'neutral'} className="capitalize">{(selected?.status || '').replace('-', ' ')}</Badge>
                   </div>
                   <div className="p-3 bg-gray-50 dark:bg-slate-900/50 rounded-xl">
                     <p className="text-xs text-gray-500 mb-1">Priority</p>
-                    <Badge tone={PRIORITY_TONE[selected.priority]} className="capitalize">{selected.priority}</Badge>
+                    <Badge tone={PRIORITY_TONE[selected?.priority] || 'neutral'} className="capitalize">{selected?.priority}</Badge>
                   </div>
                 </div>
 
@@ -591,19 +618,19 @@ const CrossDepartmentTaskCenter: React.FC = () => {
                     Department Progress <span className="normal-case font-normal text-gray-400">(click to advance)</span>
                   </h5>
                   <div className="space-y-1.5">
-                    {selected.assignedDepartments.map((dept, i) => (
+                    {asArray(selected?.assignedDepartments).map((dept, i) => (
                       <button
                         key={i}
-                        onClick={() => cycleDeptStatus(selected, dept.department, dept.status)}
-                        disabled={busy || selected.status === 'completed'}
+                        onClick={() => cycleDeptStatus(selected, dept?.department, dept?.status || 'pending')}
+                        disabled={busy || selected?.status === 'completed'}
                         className="w-full flex items-center gap-2 p-2 rounded-lg hover:bg-gray-50 dark:hover:bg-slate-900/40 transition-colors disabled:opacity-60 text-left"
-                        title={`Set to ${NEXT_DEPT_STATUS[dept.status]}`}
+                        title={`Set to ${NEXT_DEPT_STATUS[dept?.status] || 'pending'}`}
                       >
-                        <div className={`w-2 h-2 rounded-full shrink-0 ${DEPT_STATUS_DOT[dept.status]}`} />
-                        <span className="text-sm text-gray-700 dark:text-gray-300 flex-1">{dept.department}</span>
-                        <span className="text-xs text-gray-500">{dept.lead || ''}</span>
-                        <Badge tone={dept.status === 'completed' ? 'success' : dept.status === 'in-progress' ? 'info' : dept.status === 'on-hold' ? 'warning' : 'neutral'} className="capitalize">
-                          {dept.status.replace('-', ' ')}
+                        <div className={`w-2 h-2 rounded-full shrink-0 ${DEPT_STATUS_DOT[dept?.status] || 'bg-slate-400'}`} />
+                        <span className="text-sm text-gray-700 dark:text-gray-300 flex-1">{dept?.department}</span>
+                        <span className="text-xs text-gray-500">{dept?.lead || ''}</span>
+                        <Badge tone={dept?.status === 'completed' ? 'success' : dept?.status === 'in-progress' ? 'info' : dept?.status === 'on-hold' ? 'warning' : 'neutral'} className="capitalize">
+                          {(dept?.status || '').replace('-', ' ')}
                         </Badge>
                       </button>
                     ))}
@@ -613,34 +640,34 @@ const CrossDepartmentTaskCenter: React.FC = () => {
                 <div>
                   <h5 className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase mb-2">Overall Progress</h5>
                   <div className="w-full bg-gray-200 dark:bg-slate-700 rounded-full h-3">
-                    <div className="bg-[var(--color-accent-operations)] h-3 rounded-full transition-all" style={{ width: `${selected.progress}%` }} />
+                    <div className="bg-[var(--color-accent-operations)] h-3 rounded-full transition-all" style={{ width: `${typeof selected?.progress === 'number' && !isNaN(selected.progress) ? selected.progress : 0}%` }} />
                   </div>
-                  <p className="text-center text-sm text-gray-600 dark:text-gray-400 mt-1">{selected.progress}% complete</p>
+                  <p className="text-center text-sm text-gray-600 dark:text-gray-400 mt-1">{typeof selected?.progress === 'number' && !isNaN(selected.progress) ? selected.progress : 0}% complete</p>
                 </div>
 
                 <div className="flex gap-2 pt-3 border-t border-gray-200 dark:border-slate-700 flex-wrap">
-                  {selected.status !== 'in-progress' && selected.status !== 'completed' && (
-                    <button onClick={() => setTaskStatus(selected.id, 'in-progress')} disabled={busy} className={button.primary}>
+                  {selected?.status !== 'in-progress' && selected?.status !== 'completed' && (
+                    <button onClick={() => setTaskStatus(selected?.id, 'in-progress')} disabled={busy} className={button.primary}>
                       Start
                     </button>
                   )}
-                  {selected.status === 'in-progress' && (
-                    <button onClick={() => setTaskStatus(selected.id, 'completed')} disabled={busy}
+                  {selected?.status === 'in-progress' && (
+                    <button onClick={() => setTaskStatus(selected?.id, 'completed')} disabled={busy}
                       className="px-4 py-2 bg-[var(--color-success)] text-white rounded-lg hover:opacity-90 transition-opacity flex items-center gap-2 disabled:opacity-50">
                       <CheckCircle2 size={16} /> Complete
                     </button>
                   )}
-                  {selected.status !== 'on-hold' && selected.status !== 'completed' && (
-                    <button onClick={() => setTaskStatus(selected.id, 'on-hold')} disabled={busy} className={button.secondary}>
+                  {selected?.status !== 'on-hold' && selected?.status !== 'completed' && (
+                    <button onClick={() => setTaskStatus(selected?.id, 'on-hold')} disabled={busy} className={button.secondary}>
                       Hold
                     </button>
                   )}
-                  {selected.status === 'on-hold' && (
-                    <button onClick={() => setTaskStatus(selected.id, 'planning')} disabled={busy} className={button.secondary}>
+                  {selected?.status === 'on-hold' && (
+                    <button onClick={() => setTaskStatus(selected?.id, 'planning')} disabled={busy} className={button.secondary}>
                       Resume
                     </button>
                   )}
-                  <button onClick={() => removeTask(selected.id)} disabled={busy}
+                  <button onClick={() => removeTask(selected?.id)} disabled={busy}
                     className="px-4 py-2 bg-[var(--color-danger)]/10 text-[var(--color-danger)] rounded-lg hover:bg-[var(--color-danger)]/20 transition-colors flex items-center gap-2 disabled:opacity-50">
                     <Trash2 size={16} /> Delete
                   </button>

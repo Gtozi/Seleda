@@ -85,6 +85,90 @@ const NEXT_STATUS: Record<string, string> = {
   'In Progress': 'Completed',
 };
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'requests', 'vehicles', 'drivers']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v) || null);
+
+const normalizeDriverRef = (raw: any): { id: string; employees: { name: string; phone: string | null } | null } | null => {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = asObject(raw);
+  const emp = o.employees && typeof o.employees === 'object' ? asObject(o.employees) : null;
+  return {
+    id: toText(o.id),
+    employees: emp ? { name: toText(emp.name), phone: nullableText(emp.phone) } : null,
+  };
+};
+
+function normalizeDispatchRequest(raw: any, i: number): TransportRequest {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `request-${i}`,
+    request_number: toText(o.request_number),
+    guest_name: toText(o.guest_name),
+    room: nullableText(o.room),
+    type: toText(o.type),
+    source: toText(o.source),
+    pickup_location: toText(o.pickup_location),
+    destination: toText(o.destination),
+    scheduled_time: toText(o.scheduled_time),
+    passenger_count: num(o.passenger_count),
+    luggage_count: num(o.luggage_count),
+    status: toText(o.status),
+    priority: toText(o.priority),
+    special_instructions: nullableText(o.special_instructions),
+    assigned_vehicle: nullableText(o.assigned_vehicle),
+    driver_id: nullableText(o.driver_id),
+    transport_drivers: normalizeDriverRef(o.transport_drivers),
+  };
+}
+
+function normalizeVehicle(raw: any, i: number): Vehicle {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `vehicle-${i}`,
+    vehicle_number: toText(o.vehicle_number),
+    make: nullableText(o.make),
+    model: nullableText(o.model),
+    category: toText(o.category),
+    capacity: num(o.capacity),
+    status: toText(o.status),
+    current_location: nullableText(o.current_location),
+    fuel_level: num(o.fuel_level),
+    condition: toText(o.condition),
+    driver_id: nullableText(o.driver_id),
+    transport_drivers: normalizeDriverRef(o.transport_drivers),
+  };
+}
+
+function normalizeDriver(raw: any, i: number): Driver {
+  const o = asObject(raw);
+  const emp = o.employees && typeof o.employees === 'object' ? asObject(o.employees) : null;
+  return {
+    id: toText(o.id) || `driver-${i}`,
+    assigned_vehicle: nullableText(o.assigned_vehicle),
+    status: toText(o.status),
+    employees: emp ? { name: toText(emp.name), phone: nullableText(emp.phone) } : null,
+  };
+}
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -176,9 +260,9 @@ const DispatchCenter = () => {
         fetch(`/api/transport/vehicles/${currentPropertyId}`, { headers: authHeaders() }),
         fetch(`/api/transport/drivers/${currentPropertyId}`, { headers: authHeaders() }),
       ]);
-      if (rRes.ok) setRequests(((await rRes.json()) as { requests: TransportRequest[] }).requests || []);
-      if (vRes.ok) setVehicles(((await vRes.json()) as { vehicles: Vehicle[] }).vehicles || []);
-      if (dRes.ok) setDrivers(((await dRes.json()) as { drivers: Driver[] }).drivers || []);
+      if (rRes.ok) setRequests(asArray(await rRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeDispatchRequest(e, i)));
+      if (vRes.ok) setVehicles(asArray(await vRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeVehicle(e, i)));
+      if (dRes.ok) setDrivers(asArray(await dRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeDriver(e, i)));
     } catch { /* non-fatal */ }
     setLoading(false);
   }, [currentPropertyId]);
@@ -207,14 +291,14 @@ const DispatchCenter = () => {
     const res = await fetch(`/api/transport/requests/${id}`, {
       method: 'PUT', headers: authHeaders(true), body: JSON.stringify(body),
     });
-    if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+    if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
   };
 
   const patchVehicle = async (id: string, body: Record<string, unknown>) => {
     const res = await fetch(`/api/transport/vehicles/${id}`, {
       method: 'PUT', headers: authHeaders(true), body: JSON.stringify(body),
     });
-    if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+    if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
   };
 
   const openAssign = (r: TransportRequest) => {
@@ -322,8 +406,8 @@ const DispatchCenter = () => {
           status: 'Requested',
         }),
       });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
-      const created = (await res.json()) as TransportRequest;
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
+      const created = normalizeDispatchRequest(await res.json(), 0);
       const vehicle = availableVehicles.find((v) => v.capacity >= emergencyForm.passengerCount) || availableVehicles[0];
       const driver = activeDrivers.find((d) => !activeTrips.some((t) => t.driver_id === d.id));
       if (vehicle || driver) {

@@ -433,7 +433,7 @@ export default function MenuCatalogManagement() {
       const response = await fetch(url, { headers: getAuthHeaders() });
       if (!response.ok) throw new Error('Failed to fetch menu item stations');
       const data = await response.json();
-      setMenuItemStations(data || []);
+      setMenuItemStations(Array.isArray(data) ? data : []);
     } catch (error) {
       console.error('Error fetching menu item stations:', error);
     }
@@ -447,7 +447,7 @@ export default function MenuCatalogManagement() {
       const response = await fetch(url, { headers: getAuthHeaders() });
       if (!response.ok) throw new Error('Failed to fetch menu item outlets');
       const data = await response.json();
-      setMenuItemOutlets(data || []);
+      setMenuItemOutlets(Array.isArray(data) ? data : []);
     } catch (error) {
       console.error('Error fetching menu item outlets:', error);
     }
@@ -508,8 +508,8 @@ export default function MenuCatalogManagement() {
   const handleEditMenuItem = (item: MenuItem) => {
     setEditingItem(item);
     setModalType('menuItem');
-    const itemStations = menuItemStations.filter(s => s.menu_item_id === item.id);
-    const itemOutlets = menuItemOutlets.filter(o => o.menu_item_id === item.id);
+    const itemStations = (Array.isArray(menuItemStations) ? menuItemStations : []).filter(s => s.menu_item_id === item.id);
+    const itemOutlets = (Array.isArray(menuItemOutlets) ? menuItemOutlets : []).filter(o => o.menu_item_id === item.id);
     setFormData({
       item_code: item.item_code,
       sku: item.sku,
@@ -1232,8 +1232,8 @@ export default function MenuCatalogManagement() {
                         return matchesCategory && matchesStatus && matchesSearch;
                       })
                       .map((item) => {
-                      const itemStations = menuItemStations.filter(s => s.menu_item_id === item.id);
-                      const itemOutlets = menuItemOutlets.filter(o => o.menu_item_id === item.id);
+                      const itemStations = (Array.isArray(menuItemStations) ? menuItemStations : []).filter(s => s.menu_item_id === item.id);
+                      const itemOutlets = (Array.isArray(menuItemOutlets) ? menuItemOutlets : []).filter(o => o.menu_item_id === item.id);
                       return (
                         <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
                           <td className="px-4 py-3">

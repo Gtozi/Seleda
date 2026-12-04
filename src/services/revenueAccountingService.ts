@@ -16,6 +16,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return data as T;
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(endpoint: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(endpoint, options));
+}
+
+
 // ── Types ──────────────────────────────────────────────────────────────────
 
 export interface RevenueEntry {
@@ -150,7 +163,7 @@ export function mapPackageAllocationFromDb(row: any): PackageAllocation {
 
 export async function fetchRevenueEntries(propertyId?: string): Promise<RevenueEntry[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/entries${qs}`);
+  const data = await apiArrayRequest<any>(`/entries${qs}`);
   return Array.isArray(data) ? data.map(mapRevenueEntryFromDb) : [];
 }
 
@@ -184,7 +197,7 @@ export async function updateRevenueEntryStatus(id: string, status: string): Prom
 
 export async function fetchDeferredRevenue(propertyId?: string): Promise<DeferredRevenue[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/deferred${qs}`);
+  const data = await apiArrayRequest<any>(`/deferred${qs}`);
   return Array.isArray(data) ? data.map(mapDeferredRevenueFromDb) : [];
 }
 
@@ -213,7 +226,7 @@ export async function recognizeDeferredRevenue(id: string, amount: number): Prom
 
 export async function fetchDailyPostings(propertyId?: string): Promise<DailyPostingSummary[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/daily-postings${qs}`);
+  const data = await apiArrayRequest<any>(`/daily-postings${qs}`);
   return Array.isArray(data) ? data.map(mapDailyPostingFromDb) : [];
 }
 
@@ -242,7 +255,7 @@ export async function postDailyPosting(id: string): Promise<DailyPostingSummary>
 
 export async function fetchPackageAllocations(propertyId?: string): Promise<PackageAllocation[]> {
   const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
-  const data = await apiRequest<any[]>(`/package-allocations${qs}`);
+  const data = await apiArrayRequest<any>(`/package-allocations${qs}`);
   return Array.isArray(data) ? data.map(mapPackageAllocationFromDb) : [];
 }
 

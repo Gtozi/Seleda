@@ -80,6 +80,89 @@ const SHUTTLE_TYPES = ['Scheduled Route', 'Demand-Based', 'Special Event', 'Staf
 const FREQUENCIES = ['Fixed', 'On-Demand', 'Event'];
 const BOARDING_STATUSES = ['Confirmed', 'Waiting', 'Checked In', 'Boarded', 'No Show', 'Cancelled'];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'shuttles', 'boarding', 'drivers', 'guests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v) || null);
+
+function normalizeShuttle(raw: any, i: number): Shuttle {
+  const o = asObject(raw);
+  const stops = asArray(o.stops).map(toText).filter(Boolean);
+  const td = o.transport_drivers && typeof o.transport_drivers === 'object' ? asObject(o.transport_drivers) : null;
+  const emp = td && td.employees && typeof td.employees === 'object' ? asObject(td.employees) : null;
+  return {
+    id: toText(o.id) || `shuttle-${i}`,
+    shuttle_number: nullableText(o.shuttle_number),
+    name: toText(o.name),
+    type: toText(o.type),
+    route: toText(o.route),
+    stops,
+    schedule: nullableText(o.schedule),
+    next_departure: nullableText(o.next_departure),
+    frequency: nullableText(o.frequency),
+    assigned_vehicle: nullableText(o.assigned_vehicle),
+    driver_id: nullableText(o.driver_id),
+    capacity: num(o.capacity),
+    current_occupancy: num(o.current_occupancy),
+    status: toText(o.status),
+    department: nullableText(o.department),
+    transport_drivers: td ? {
+      id: toText(td.id),
+      employees: emp ? { name: toText(emp.name) } : null,
+    } : null,
+  };
+}
+
+function normalizeBoarding(raw: any, i: number): Boarding {
+  const o = asObject(raw);
+  const ts = o.transport_shuttles && typeof o.transport_shuttles === 'object' ? asObject(o.transport_shuttles) : null;
+  return {
+    id: toText(o.id) || `boarding-${i}`,
+    shuttle_id: toText(o.shuttle_id),
+    guest_id: nullableText(o.guest_id),
+    guest_name: toText(o.guest_name),
+    room: nullableText(o.room),
+    pickup: toText(o.pickup),
+    destination: toText(o.destination),
+    scheduled_time: nullableText(o.scheduled_time),
+    status: toText(o.status),
+    transport_shuttles: ts ? { name: toText(ts.name), shuttle_number: nullableText(ts.shuttle_number) } : null,
+  };
+}
+
+function normalizeDriver(raw: any, i: number): Driver {
+  const o = asObject(raw);
+  const emp = o.employees && typeof o.employees === 'object' ? asObject(o.employees) : null;
+  return {
+    id: toText(o.id) || `driver-${i}`,
+    assigned_vehicle: nullableText(o.assigned_vehicle),
+    status: toText(o.status),
+    employees: emp ? { name: toText(emp.name) } : null,
+  };
+}
+
+function normalizeGuest(raw: any, i: number): Guest {
+  const o = asObject(raw);
+  return { id: toText(o.id) || `guest-${i}`, name: toText(o.name) };
+}
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -172,12 +255,12 @@ const ShuttleManagement = () => {
         fetch('/api/guests', { headers: authHeaders() }),
       ]);
       if (sRes.ok) {
-        const data = (await sRes.json()) as { shuttles: Shuttle[]; boarding: Boarding[] };
-        setShuttles(data.shuttles || []);
-        setBoarding(data.boarding || []);
+        const data = asObject(await sRes.json());
+        setShuttles(asArray(data.shuttles ?? data.data).filter((e) => e && typeof e === 'object').map((e, i) => normalizeShuttle(e, i)));
+        setBoarding(asArray(data.boarding).filter((e) => e && typeof e === 'object').map((e, i) => normalizeBoarding(e, i)));
       }
-      if (dRes.ok) setDrivers(((await dRes.json()) as { drivers: Driver[] }).drivers || []);
-      if (gRes.ok) setGuests(((await gRes.json()) as { guests: Guest[] }).guests || []);
+      if (dRes.ok) setDrivers(asArray(await dRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeDriver(e, i)));
+      if (gRes.ok) setGuests(asArray(await gRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeGuest(e, i)));
     } catch { /* non-fatal */ }
     setLoading(false);
   }, [currentPropertyId]);
@@ -247,7 +330,7 @@ const ShuttleManagement = () => {
         status: shuttleForm.status, department: shuttleForm.department || null,
       };
       const res = await fetch(endpoint, { method: editingId ? 'PUT' : 'POST', headers: authHeaders(true), body: JSON.stringify(body) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(editingId ? 'Shuttle updated' : 'Shuttle created', 'success', 'Transportation');
       setShuttleModal(false); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -270,7 +353,7 @@ const ShuttleManagement = () => {
         status: boardingForm.status,
       };
       const res = await fetch(endpoint, { method: editingId ? 'PUT' : 'POST', headers: authHeaders(true), body: JSON.stringify(body) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(editingId ? 'Boarding updated' : 'Passenger added', 'success', 'Transportation');
       setBoardingModal(false); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -282,7 +365,7 @@ const ShuttleManagement = () => {
       const res = await fetch(`/api/transport/shuttles-trips/boarding/${b.id}`, {
         method: 'PUT', headers: authHeaders(true), body: JSON.stringify({ status }),
       });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(`${b.guest_name}: ${status}`, 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -293,7 +376,7 @@ const ShuttleManagement = () => {
     setSaving(true);
     try {
       const res = await fetch(`/api/transport/shuttles-trips/${kind}/${id}`, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification('Deleted', 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }

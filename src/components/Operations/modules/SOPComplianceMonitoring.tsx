@@ -35,6 +35,59 @@ import {
   type SopStatus,
 } from '../../../services/operationsService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'audits']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const normalizeItem = (it: any, index: number): SopComplianceItem => {
+  const o = asObject(it);
+  return {
+    ...o,
+    id: toText(o.id) || `item-${index}`,
+    source: toText(o.source) || 'security',
+    department: toText(o.department),
+    category: toText(o.category) || 'general',
+    name: toText(o.name),
+    status: ({ compliant: 'compliant', 'non-compliant': 'non-compliant', 'pending-audit': 'pending-audit' } as Record<string, SopStatus>)[toText(o.status).toLowerCase()] || 'pending-audit',
+    score: o.score == null ? undefined : num(o.score),
+    lastAudit: toText(o.lastAudit) || undefined,
+    nextAudit: toText(o.nextAudit) || undefined,
+    findings: asArray(o.findings).map(toText).filter(Boolean),
+  } as SopComplianceItem;
+};
+
+const normalizeAudit = (a: any, index: number): any => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `audit-${index}`,
+    source: toText(o.source),
+    title: toText(o.title),
+    result: toText(o.result) || undefined,
+    findings: toText(o.findings) || undefined,
+    status: toText(o.status) || undefined,
+    auditor: toText(o.auditor) || undefined,
+    score: o.score == null ? undefined : num(o.score),
+    at: toText(o.at) || undefined,
+  };
+};
+
 const DEPT_OPTIONS = ['all', 'Security', 'Engineering', 'Risk & Compliance', 'F&B', 'Finance'] as const;
 
 const statusTone = (s: SopStatus): 'success' | 'danger' | 'warning' =>
@@ -75,9 +128,16 @@ const SOPComplianceMonitoring: React.FC = () => {
     try {
       setError(null);
       const d = await fetchSopCompliance(currentPropertyId);
-      setItems(d.items);
-      setAudits(d.audits);
-      setStats(d.stats);
+      setItems(asArray(d?.items ?? d).filter((i) => i && typeof i === 'object').map(normalizeItem));
+      setAudits(asArray(d?.audits).filter((a) => a && typeof a === 'object').map(normalizeAudit));
+      const s = asObject(d?.stats);
+      setStats({
+        total: num(s.total),
+        compliant: num(s.compliant),
+        nonCompliant: num(s.nonCompliant),
+        pendingAudit: num(s.pendingAudit),
+        score: num(s.score ?? s.complianceScore),
+      });
     } catch (e: any) {
       setError(e?.message || 'Failed to load compliance data');
     } finally {

@@ -34,6 +34,21 @@ import {
   type POTracking, type TrackingStatus, type PurchaseOrder,
 } from '../../services/procurementService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'tracking', 'purchaseOrders', 'orders']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
 const STATUS_FLOW: TrackingStatus[] = [
   'Pending', 'Shipped', 'In Transit', 'At Customs', 'Out for Delivery', 'Delivered',
 ];
@@ -85,8 +100,8 @@ const POTrackingModule: React.FC = () => {
         fetchPOTracking(),
         fetchPurchaseOrders({ propertyId: currentPropertyId || undefined }),
       ]);
-      setTracking(trackData.tracking);
-      setPos(poData.purchaseOrders);
+      setTracking(asArray(trackData?.tracking ?? trackData));
+      setPos(asArray(poData?.purchaseOrders ?? poData));
     } catch (e: any) {
       setError(e?.message || 'Failed to load tracking data');
     } finally {
@@ -97,10 +112,10 @@ const POTrackingModule: React.FC = () => {
   useEffect(() => { load(); }, [load]);
 
   const filtered = useMemo(() => {
-    return tracking.filter((t) => {
+    return asArray(tracking).filter((t) => {
       if (statusFilter !== 'All' && t.tracking_status !== statusFilter) return false;
-      const q = search.trim().toLowerCase();
-      return !q || (t.proc_purchase_orders?.po_number || '').toLowerCase().includes(q) || (t.tracking_number || '').toLowerCase().includes(q) || (t.carrier || '').toLowerCase().includes(q);
+      const q = (search || '').trim().toLowerCase();
+      return !q || String(asObject(t.proc_purchase_orders)?.po_number || '').toLowerCase().includes(q) || String(t.tracking_number || '').toLowerCase().includes(q) || String(t.carrier || '').toLowerCase().includes(q);
     });
   }, [tracking, search, statusFilter]);
 
@@ -160,10 +175,10 @@ const POTrackingModule: React.FC = () => {
   };
 
   const counts = {
-    inTransit: tracking.filter((t) => t.tracking_status === 'In Transit' || t.tracking_status === 'Shipped' || t.tracking_status === 'Out for Delivery').length,
-    delivered: tracking.filter((t) => t.tracking_status === 'Delivered').length,
-    delayed: tracking.filter((t) => t.tracking_status === 'Delayed').length,
-    pending: tracking.filter((t) => t.tracking_status === 'Pending').length,
+    inTransit: asArray(tracking).filter((t) => t.tracking_status === 'In Transit' || t.tracking_status === 'Shipped' || t.tracking_status === 'Out for Delivery').length,
+    delivered: asArray(tracking).filter((t) => t.tracking_status === 'Delivered').length,
+    delayed: asArray(tracking).filter((t) => t.tracking_status === 'Delayed').length,
+    pending: asArray(tracking).filter((t) => t.tracking_status === 'Pending').length,
   };
 
   return (
@@ -247,9 +262,9 @@ const POTrackingModule: React.FC = () => {
             {filtered.map((t) => (
               <div key={t.id} className="px-6 py-4 flex items-center justify-between gap-4 hover:bg-gray-50 dark:hover:bg-slate-800/50 transition-colors">
                 <div className="flex items-center gap-4 min-w-0 flex-1">
-                  <Badge tone={STATUS_TONE[t.tracking_status]}>{t.tracking_status}</Badge>
+                  <Badge tone={(STATUS_TONE as Record<string, StatusTone>)[t.tracking_status] || 'neutral'}>{t.tracking_status}</Badge>
                   <div className="min-w-0">
-                    <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{t.proc_purchase_orders?.po_number || t.po_id}</p>
+                    <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{asObject(t.proc_purchase_orders)?.po_number || t.po_id}</p>
                     {t.tracking_number && <p className="text-xs text-gray-500 dark:text-gray-400 truncate">Tracking: {t.tracking_number} · {t.carrier || '—'}</p>}
                     {t.current_location && <p className="text-xs text-gray-400 dark:text-gray-500 truncate flex items-center gap-1"><MapPin className="w-3 h-3" />{t.current_location}</p>}
                     {t.estimated_arrival && <p className="text-xs text-gray-400 dark:text-gray-500">ETA: {t.estimated_arrival}</p>}
@@ -259,9 +274,9 @@ const POTrackingModule: React.FC = () => {
                   <button onClick={() => setViewing(t)} className="p-1.5 text-gray-400 hover:text-indigo-600 transition" title="View Details">
                     <Eye className="w-4 h-4" />
                   </button>
-                  {NEXT_STATUS[t.tracking_status] && (
+                  {(NEXT_STATUS as Record<string, TrackingStatus | null>)[t.tracking_status] != null && (
                     <button onClick={() => advance(t.id, t.tracking_status)} disabled={actingOn === t.id} className="text-xs bg-indigo-600 text-white px-3 py-1.5 rounded-lg hover:bg-indigo-700 disabled:opacity-50">
-                      {ACTION_LABELS[t.tracking_status]}
+                      {(ACTION_LABELS as Record<string, string>)[t.tracking_status] || t.tracking_status}
                     </button>
                   )}
                   {t.tracking_status !== 'Delivered' && t.tracking_status !== 'Lost' && t.tracking_status !== 'Delayed' && (
@@ -283,7 +298,7 @@ const POTrackingModule: React.FC = () => {
             <label className="block text-xs font-bold text-gray-500 mb-1">Purchase Order *</label>
             <select className={inputClass} value={form.poId} onChange={(e) => setForm({ ...form, poId: e.target.value })}>
               <option value="">Select PO...</option>
-              {pos.map((p) => <option key={p.id} value={p.id}>{p.po_number} · {p.department}</option>)}
+              {asArray(pos).map((p) => <option key={p.id} value={p.id}>{p.po_number} · {p.department}</option>)}
             </select>
           </div>
           <div className="grid grid-cols-2 gap-4">
@@ -312,7 +327,7 @@ const POTrackingModule: React.FC = () => {
         <ModalSystem isOpen={!!viewing} onClose={() => setViewing(null)} title="Shipment Details" size="lg" showFooter={false}>
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
-              <div><p className="text-xs text-gray-500 uppercase">PO Number</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.proc_purchase_orders?.po_number || viewing.po_id}</p></div>
+              <div><p className="text-xs text-gray-500 uppercase">PO Number</p><p className="text-sm font-medium text-gray-900 dark:text-white">{asObject(viewing.proc_purchase_orders)?.po_number || viewing.po_id}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Status</p><Badge tone={STATUS_TONE[viewing.tracking_status]}>{viewing.tracking_status}</Badge></div>
               <div><p className="text-xs text-gray-500 uppercase">Tracking Number</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.tracking_number || '—'}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Carrier</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.carrier || '—'}</p></div>
@@ -327,11 +342,11 @@ const POTrackingModule: React.FC = () => {
             )}
 
             {/* Tracking history */}
-            {viewing.proc_tracking_events && viewing.proc_tracking_events.length > 0 && (
+            {asArray(viewing.proc_tracking_events).length > 0 && (
               <div>
                 <p className="text-xs text-gray-500 uppercase mb-2">Tracking History</p>
                 <div className="space-y-2">
-                  {viewing.proc_tracking_events.map((event, i) => (
+                  {asArray(viewing.proc_tracking_events).map((event, i) => (
                     <div key={event.id || i} className="p-3 border border-gray-200 dark:border-slate-700 rounded-xl flex justify-between items-start">
                       <div className="flex items-start gap-2">
                         <Package className="w-4 h-4 text-gray-400 mt-0.5" />

@@ -17,6 +17,19 @@ async function apiRequest<T = any>(endpoint: string, options?: RequestInit): Pro
   return data as T;
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(endpoint: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(endpoint, options));
+}
+
+
 // ── Types ────────────────────────────────────────────────────────
 export interface FixedAsset {
   id: string;
@@ -233,7 +246,7 @@ export async function fetchFixedAssets(category?: string, status?: string, prope
   if (category) params.set('category', category);
   if (status) params.set('status', status);
   if (propertyId) params.set('propertyId', propertyId);
-  const data = await apiRequest<any[]>(`?${params.toString()}`);
+  const data = await apiArrayRequest<any>(`?${params.toString()}`);
   return data.map(mapFixedAssetFromDb);
 }
 
@@ -300,7 +313,7 @@ export async function disposeAsset(assetId: string, disposalDate: string, dispos
 }
 
 export async function fetchDepreciationSchedule(assetId: string): Promise<DepreciationSchedule[]> {
-  const data = await apiRequest<any[]>(`/${assetId}/depreciation-schedule`);
+  const data = await apiArrayRequest<any>(`/${assetId}/depreciation-schedule`);
   return data.map(mapDepreciationScheduleFromDb);
 }
 
@@ -309,7 +322,7 @@ export async function fetchAssetTransfers(propertyId?: string, status?: string):
   const params = new URLSearchParams();
   if (propertyId) params.set('propertyId', propertyId);
   if (status) params.set('status', status);
-  const data = await apiRequest<any[]>(`/transfers/all?${params.toString()}`);
+  const data = await apiArrayRequest<any>(`/transfers/all?${params.toString()}`);
   return data.map(mapTransferFromDb);
 }
 
@@ -347,7 +360,7 @@ export async function fetchAssetRevaluations(propertyId?: string, status?: strin
   const params = new URLSearchParams();
   if (propertyId) params.set('propertyId', propertyId);
   if (status) params.set('status', status);
-  const data = await apiRequest<any[]>(`/revaluations/all?${params.toString()}`);
+  const data = await apiArrayRequest<any>(`/revaluations/all?${params.toString()}`);
   return data.map(mapRevaluationFromDb);
 }
 
@@ -383,7 +396,7 @@ export async function fetchAssetVerifications(propertyId?: string, status?: stri
   const params = new URLSearchParams();
   if (propertyId) params.set('propertyId', propertyId);
   if (status) params.set('status', status);
-  const data = await apiRequest<any[]>(`/verifications/all?${params.toString()}`);
+  const data = await apiArrayRequest<any>(`/verifications/all?${params.toString()}`);
   return data.map(mapVerificationFromDb);
 }
 
@@ -419,7 +432,7 @@ export async function deleteAssetVerification(id: string): Promise<{ success: bo
 export async function fetchAssetWarranties(propertyId?: string): Promise<AssetWarranty[]> {
   const params = new URLSearchParams();
   if (propertyId) params.set('propertyId', propertyId);
-  const data = await apiRequest<any[]>(`/warranties/all?${params.toString()}`);
+  const data = await apiArrayRequest<any>(`/warranties/all?${params.toString()}`);
   return data.map(mapWarrantyFromDb);
 }
 

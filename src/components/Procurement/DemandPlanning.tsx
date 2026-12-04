@@ -56,6 +56,21 @@ import {
   type RequisitionPriority,
 } from '../../services/procurementService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'forecasts', 'analysis']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
 // Spec section 8: Demand origins (12 departments)
 const DEMAND_DEPARTMENTS = [
   'Food & Beverage',
@@ -175,8 +190,15 @@ const DemandPlanning: React.FC = () => {
         fetchDemandForecasts({ propertyId: currentPropertyId || undefined }),
         fetchDemandAnalysis(currentPropertyId || undefined),
       ]);
-      setForecasts(fcData.forecasts);
-      setAnalysis(anData);
+      setForecasts(asArray(fcData?.forecasts ?? fcData));
+      const an = asObject(anData);
+      setAnalysis({
+        ...an,
+        byDepartment: asObject(an?.byDepartment),
+        byConfidence: asObject(an?.byConfidence),
+        bySource: asObject(an?.bySource),
+        demandSources: asObject(an?.demandSources),
+      });
     } catch (e: any) {
       setError(e?.message || 'Failed to load demand forecasts');
     } finally {
@@ -187,17 +209,18 @@ const DemandPlanning: React.FC = () => {
   useEffect(() => { load(); }, [load]);
 
   // ── Filters ──────────────────────────────────────────────────────────
-  const filtered = forecasts.filter((f) => {
+  const forecastsArr = asArray(forecasts ?? []);
+  const filtered = forecastsArr.filter((f) => {
     if (departmentFilter !== 'All' && f.department !== departmentFilter) return false;
     if (confidenceFilter !== 'All' && f.confidence_level !== confidenceFilter) return false;
     return true;
   });
 
   // ── KPIs ─────────────────────────────────────────────────────────────
-  const totalForecast = filtered.reduce((sum, f) => sum + f.forecast_quantity, 0);
+  const totalForecast = filtered.reduce((sum, f) => sum + (Number(f.forecast_quantity) || 0), 0);
   const highConfidence = filtered.filter((f) => f.confidence_level === 'High').length;
-  const openPOs = analysis?.demandSources.openPurchaseOrders ?? 0;
-  const expectedDeliveries = analysis?.demandSources.expectedDeliveries ?? 0;
+  const openPOs = Number(analysis?.demandSources?.openPurchaseOrders) || 0;
+  const expectedDeliveries = Number(analysis?.demandSources?.expectedDeliveries) || 0;
 
   // ── Create / Edit ────────────────────────────────────────────────────
   const openCreate = () => {
@@ -397,15 +420,15 @@ const DemandPlanning: React.FC = () => {
                 {Object.entries(analysis.byDepartment)
                   .sort(([, a], [, b]) => b.totalQuantity - a.totalQuantity)
                   .map(([dept, d]) => {
-                    const max = Math.max(...Object.values(analysis.byDepartment).map((x) => x.totalQuantity), 1);
+                    const max = Math.max(...Object.values(analysis.byDepartment).map((x) => Number(x.totalQuantity) || 0), 1);
                     return (
                       <div key={dept} className="px-6 py-3">
                         <div className="flex items-center justify-between mb-1">
                           <span className="text-sm font-medium text-gray-900 dark:text-white truncate">{dept}</span>
-                          <span className="text-xs text-gray-500 dark:text-gray-400 tabular-nums">{d.totalQuantity.toLocaleString()} ({d.count})</span>
+                          <span className="text-xs text-gray-500 dark:text-gray-400 tabular-nums">{(Number(d.totalQuantity) || 0).toLocaleString()} ({Number(d.count) || 0})</span>
                         </div>
                         <div className="w-full h-1.5 rounded-full bg-gray-100 dark:bg-slate-700 overflow-hidden">
-                          <div className="h-full rounded-full bg-[var(--color-accent-operations)]" style={{ width: `${(d.totalQuantity / max) * 100}%` }} />
+                          <div className="h-full rounded-full bg-[var(--color-accent-operations)]" style={{ width: `${((Number(d.totalQuantity) || 0) / max) * 100}%` }} />
                         </div>
                       </div>
                     );
@@ -487,7 +510,7 @@ const DemandPlanning: React.FC = () => {
                 <div className="flex items-center gap-3 shrink-0">
                   <div className="text-right">
                     <p className="text-lg font-bold text-gray-900 dark:text-white tabular-nums">
-                      {forecast.forecast_quantity.toLocaleString()} <span className="text-xs font-normal text-gray-500">{forecast.unit_of_measure}</span>
+                      {(Number(forecast.forecast_quantity) || 0).toLocaleString()} <span className="text-xs font-normal text-gray-500">{forecast.unit_of_measure}</span>
                     </p>
                     <Badge tone={confidenceTone(forecast.confidence_level)}>{forecast.confidence_level}</Badge>
                   </div>
@@ -597,7 +620,7 @@ const DemandPlanning: React.FC = () => {
                 <span className="text-sm font-medium text-gray-900 dark:text-white">{convertForecast.department}</span>
               </div>
               <p className="text-xs text-gray-500 dark:text-gray-400">
-                {convertForecast.forecast_quantity.toLocaleString()} {convertForecast.unit_of_measure} · due {convertForecast.forecast_date}
+                {(Number(convertForecast.forecast_quantity) || 0).toLocaleString()} {convertForecast.unit_of_measure} · due {convertForecast.forecast_date}
               </p>
             </div>
             <div className="grid grid-cols-2 gap-4">
@@ -621,7 +644,7 @@ const DemandPlanning: React.FC = () => {
               </div>
               <div>
                 <label className="block text-xs font-bold text-gray-500 mb-1">Estimated Total</label>
-                <input className={inputClass + ' bg-gray-50 dark:bg-slate-700'} disabled value={`${(convertForecast.forecast_quantity * convertForm.unitPrice).toLocaleString()}`} />
+                <input className={inputClass + ' bg-gray-50 dark:bg-slate-700'} disabled value={`${((Number(convertForecast.forecast_quantity) || 0) * (Number(convertForm.unitPrice) || 0)).toLocaleString()}`} />
               </div>
               <div className="col-span-2">
                 <label className="block text-xs font-bold text-gray-500 mb-1">Notes</label>
@@ -629,7 +652,7 @@ const DemandPlanning: React.FC = () => {
               </div>
             </div>
             <p className="text-xs text-gray-500 dark:text-gray-400">
-              A Draft requisition ({convertForecast.category}) will be created with a single line item for {convertForecast.forecast_quantity.toLocaleString()} {convertForecast.unit_of_measure}.
+              A Draft requisition ({convertForecast.category}) will be created with a single line item for {(Number(convertForecast.forecast_quantity) || 0).toLocaleString()} {convertForecast.unit_of_measure}.
             </p>
           </div>
         )}

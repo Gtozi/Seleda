@@ -87,6 +87,99 @@ const RATE_STRUCTURES = ['Per Mile', 'Hourly', 'Per Trip', 'Package'];
 const TRIP_STATUSES = ['Scheduled', 'In Progress', 'Completed', 'Cancelled'];
 const INVOICE_STATUSES = ['Submitted', 'Under Review', 'Verified', 'Disputed', 'Paid', 'Rejected'];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'contractors', 'trips', 'invoices']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v) || null);
+
+const normalizeContractorRef = (raw: any): { contractor_number: string; name: string; type: string } | null => {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = asObject(raw);
+  return { contractor_number: toText(o.contractor_number), name: toText(o.name), type: toText(o.type) };
+};
+
+function normalizeContractor(raw: any, i: number): Contractor {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `contractor-${i}`,
+    contractor_number: toText(o.contractor_number),
+    name: toText(o.name),
+    type: toText(o.type),
+    contact: nullableText(o.contact),
+    phone: nullableText(o.phone),
+    email: nullableText(o.email),
+    status: toText(o.status),
+    contract_start: nullableText(o.contract_start),
+    contract_end: nullableText(o.contract_end),
+    rate_structure: toText(o.rate_structure),
+    base_rate: num(o.base_rate),
+    per_mile_rate: num(o.per_mile_rate),
+    performance: num(o.performance),
+    total_trips: num(o.total_trips),
+    on_time_rate: num(o.on_time_rate),
+    rating: num(o.rating),
+  };
+}
+
+function normalizeContractorTrip(raw: any, i: number): ContractorTrip {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `trip-${i}`,
+    trip_number: toText(o.trip_number),
+    contractor_id: nullableText(o.contractor_id),
+    trip_date: toText(o.trip_date),
+    destination: nullableText(o.destination),
+    amount: num(o.amount),
+    status: toText(o.status),
+    transport_contractors: normalizeContractorRef(o.transport_contractors),
+  };
+}
+
+function normalizeContractorInvoice(raw: any, i: number): ContractorInvoice {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `invoice-${i}`,
+    invoice_number: toText(o.invoice_number),
+    contractor_id: nullableText(o.contractor_id),
+    period_start: nullableText(o.period_start),
+    period_end: nullableText(o.period_end),
+    trip_count: num(o.trip_count),
+    amount: num(o.amount),
+    expected_amount: numOrNull(o.expected_amount),
+    variance: numOrNull(o.variance),
+    status: toText(o.status),
+    notes: nullableText(o.notes),
+    submitted_date: toText(o.submitted_date),
+    verified_by: nullableText(o.verified_by),
+    verified_at: nullableText(o.verified_at),
+    paid_at: nullableText(o.paid_at),
+    transport_contractors: normalizeContractorRef(o.transport_contractors),
+  };
+}
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -175,11 +268,11 @@ const ContractorTaxiManagement = () => {
         fetch(`/api/transport/contractors/${currentPropertyId}/invoices`, { headers: authHeaders() }),
       ]);
       if (res.ok) {
-        const data = (await res.json()) as { contractors: Contractor[]; trips: ContractorTrip[] };
-        setContractors(data.contractors || []);
-        setTrips(data.trips || []);
+        const data = asObject(await res.json());
+        setContractors(asArray(data.contractors).filter((e) => e && typeof e === 'object').map((e, i) => normalizeContractor(e, i)));
+        setTrips(asArray(data.trips).filter((e) => e && typeof e === 'object').map((e, i) => normalizeContractorTrip(e, i)));
       }
-      if (invRes.ok) setInvoices(((await invRes.json()) as { invoices: ContractorInvoice[] }).invoices || []);
+      if (invRes.ok) setInvoices(asArray(await invRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeContractorInvoice(e, i)));
     } catch { /* non-fatal */ }
     setLoading(false);
   }, [currentPropertyId]);
@@ -268,7 +361,7 @@ const ContractorTaxiManagement = () => {
         onTimeRate: Number(contractorForm.onTimeRate) || 0, rating: Number(contractorForm.rating) || 0,
       };
       const res = await fetch(endpoint, { method: editingContractor ? 'PUT' : 'POST', headers: authHeaders(true), body: JSON.stringify(body) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(editingContractor ? 'Contractor updated' : 'Contractor created', 'success', 'Transportation');
       setShowContractorModal(false); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -288,7 +381,7 @@ const ContractorTaxiManagement = () => {
         status: tripForm.status,
       };
       const res = await fetch(endpoint, { method: editingTrip ? 'PUT' : 'POST', headers: authHeaders(true), body: JSON.stringify(body) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(editingTrip ? 'Trip updated' : 'Trip recorded', 'success', 'Transportation');
       setShowTripModal(false); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -300,7 +393,7 @@ const ContractorTaxiManagement = () => {
       const res = await fetch(`/api/transport/contractors/contractors/${c.id}`, {
         method: 'PUT', headers: authHeaders(true), body: JSON.stringify({ status }),
       });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(`Contractor ${status.toLowerCase()}`, 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -311,7 +404,7 @@ const ContractorTaxiManagement = () => {
     setSaving(true);
     try {
       const res = await fetch(`/api/transport/contractors/contractors/${id}`, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification('Contractor deleted', 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -322,7 +415,7 @@ const ContractorTaxiManagement = () => {
     setSaving(true);
     try {
       const res = await fetch(`/api/transport/contractors/trips/${id}`, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification('Trip deleted', 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -349,7 +442,7 @@ const ContractorTaxiManagement = () => {
       const res = await fetch('/api/transport/contractors/invoices', {
         method: 'POST', headers: authHeaders(true), body: JSON.stringify(body),
       });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification('Invoice submitted', 'success', 'Transportation');
       setShowInvoiceModal(false); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -361,7 +454,7 @@ const ContractorTaxiManagement = () => {
       const res = await fetch(`/api/transport/contractors/invoices/${inv.id}`, {
         method: 'PUT', headers: authHeaders(true), body: JSON.stringify({ status }),
       });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(`Invoice ${status.toLowerCase()}`, 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -372,7 +465,7 @@ const ContractorTaxiManagement = () => {
     setSaving(true);
     try {
       const res = await fetch(`/api/transport/contractors/invoices/${id}`, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification('Invoice deleted', 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }

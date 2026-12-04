@@ -107,6 +107,167 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 const btnPrimary = 'px-3 py-2 text-sm bg-[var(--color-accent-spa)] text-white rounded-lg hover:opacity-90 transition-opacity';
 const btnSecondary = 'px-3 py-2 text-sm border border-gray-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-gray-900 dark:text-white hover:bg-gray-50 dark:hover:bg-slate-700 transition-colors';
 
+// ── API response hardening helpers ──────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'balances', 'ledger', 'waste', 'issues', 'requisitions', 'stock']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s || null;
+};
+
+const nullableNum = (v: any): number | null => (v == null || v === '' ? null : num(v, 0));
+
+const toTextArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(toText).filter(Boolean);
+  if (typeof v === 'string' && v.trim()) return v.split(',').map((s) => s.trim()).filter(Boolean);
+  return [];
+};
+
+const asBool = (v: any, fallback = false): boolean =>
+  v == null ? fallback : (v === true || v === 'true' || v === 1 || v === '1');
+
+function normalizeUinvItem(i: any, idx = 0): UinvItem {
+  const o = asObject(i);
+  return {
+    ...o,
+    id: toText(o.id) || `item-${idx}`,
+    item_code: toText(o.item_code),
+    item_name: toText(o.item_name),
+    description: nullableText(o.description),
+    category: toText(o.category),
+    subcategory: nullableText(o.subcategory),
+    secondary_categories: toTextArray(o.secondary_categories),
+    item_type: toText(o.item_type),
+    brand: nullableText(o.brand),
+    manufacturer: nullableText(o.manufacturer),
+    sku: nullableText(o.sku),
+    unit_of_measure: toText(o.unit_of_measure) || 'pcs',
+    min_stock: num(o.min_stock, 0),
+    max_stock: nullableNum(o.max_stock),
+    reorder_point: num(o.reorder_point, 0),
+    safety_stock: num(o.safety_stock, 0),
+    par_level: num(o.par_level, 0),
+    last_cost: num(o.last_cost, 0),
+    avg_cost: num(o.avg_cost, 0),
+    standard_cost: num(o.standard_cost, 0),
+    is_active: asBool(o.is_active, true),
+    inventory_controlled: asBool(o.inventory_controlled, true),
+    batch_controlled: asBool(o.batch_controlled, false),
+    expiry_controlled: asBool(o.expiry_controlled, false),
+    fefo_required: asBool(o.fefo_required, false),
+    fifo_required: asBool(o.fifo_required, false),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as UinvItem;
+}
+
+function normalizeBalance(b: any, idx = 0): UinvStockBalance {
+  const o = asObject(b);
+  return {
+    ...o,
+    id: toText(o.id) || `bal-${idx}`,
+    item_id: toText(o.item_id),
+    store_id: toText(o.store_id),
+    location_id: nullableText(o.location_id),
+    on_hand: num(o.on_hand, 0),
+    reserved: num(o.reserved, 0),
+    allocated: num(o.allocated, 0),
+    on_order: num(o.on_order, 0),
+    in_transit: num(o.in_transit, 0),
+    damaged: num(o.damaged, 0),
+    quarantined: num(o.quarantined, 0),
+    expired: num(o.expired, 0),
+    unit_cost: num(o.unit_cost, 0),
+    last_movement_date: nullableText(o.last_movement_date),
+    status: toText(o.status),
+    store: o.store && typeof o.store === 'object' ? { ...asObject(o.store), store_name: toText(asObject(o.store).store_name) } : undefined,
+    location: o.location && typeof o.location === 'object' ? { ...asObject(o.location), location_name: toText(asObject(o.location).location_name) } : null,
+    item: o.item && typeof o.item === 'object' ? normalizeUinvItem(o.item, idx) : undefined,
+  } as UinvStockBalance;
+}
+
+function normalizeLedgerEntry(l: any, idx = 0): UinvLedgerEntry {
+  const o = asObject(l);
+  return {
+    ...o,
+    id: toText(o.id) || `ledger-${idx}`,
+    item_id: toText(o.item_id),
+    store_id: nullableText(o.store_id),
+    location_id: nullableText(o.location_id),
+    batch_id: nullableText(o.batch_id),
+    transaction_type: toText(o.transaction_type),
+    reference: nullableText(o.reference),
+    quantity_in: num(o.quantity_in, 0),
+    quantity_out: num(o.quantity_out, 0),
+    balance: num(o.balance, 0),
+    unit_cost: num(o.unit_cost, 0),
+    value: num(o.value, 0),
+    performed_by: nullableText(o.performed_by),
+    reason: nullableText(o.reason),
+    transaction_date: toText(o.transaction_date),
+    created_at: toText(o.created_at),
+    theoretical_qty: o.theoretical_qty == null ? null : num(o.theoretical_qty, 0),
+    actual_qty: o.actual_qty == null ? null : num(o.actual_qty, 0),
+    item: o.item && typeof o.item === 'object' ? normalizeUinvItem(o.item, idx) : undefined,
+    store: o.store && typeof o.store === 'object' ? o.store : undefined,
+  } as UinvLedgerEntry;
+}
+
+function normalizeWaste(w: any, idx = 0): UinvWaste {
+  const o = asObject(w);
+  return {
+    ...o,
+    id: toText(o.id) || `waste-${idx}`,
+    waste_number: toText(o.waste_number),
+    item_id: toText(o.item_id),
+    store_id: nullableText(o.store_id),
+    batch_id: nullableText(o.batch_id),
+    quantity: num(o.quantity, 0),
+    unit_cost: num(o.unit_cost, 0),
+    total_cost: num(o.total_cost, 0),
+    waste_type: toText(o.waste_type),
+    reason: nullableText(o.reason),
+    department: nullableText(o.department),
+    status: toText(o.status),
+    approved_by: nullableText(o.approved_by),
+    approved_at: nullableText(o.approved_at),
+    notes: nullableText(o.notes),
+    created_by: nullableText(o.created_by),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+    item: o.item && typeof o.item === 'object' ? normalizeUinvItem(o.item, idx) : undefined,
+    store: o.store && typeof o.store === 'object' ? o.store : undefined,
+  } as UinvWaste;
+}
+
+function normalizeIssue(i: any, idx = 0): UinvIssue {
+  const o = asObject(i);
+  return {
+    ...o,
+    id: toText(o.id) || `issue-${idx}`,
+    approval_status: toText(o.approval_status),
+  } as UinvIssue;
+}
+
 export default function SpaInventoryModule() {
   const { currentPropertyId, addNotification, formatAmount } = useERP();
 
@@ -173,11 +334,11 @@ export default function SpaInventoryModule() {
         fetchWaste({ propertyId: currentPropertyId || undefined }).catch(() => [] as UinvWaste[]),
         fetchIssues({ department: DEPARTMENT, propertyId: currentPropertyId || undefined }).catch(() => [] as UinvIssue[]),
       ]);
-      setItems(it);
-      setBalances(bal);
-      setLedger(led);
-      setWasteRecords(wst.filter(w => w.store_id === SPA_STORE_ID));
-      setRequisitions(iss);
+      setItems(asArray(it).filter((x) => x && typeof x === 'object').map(normalizeUinvItem));
+      setBalances(asArray(bal).filter((x) => x && typeof x === 'object').map(normalizeBalance));
+      setLedger(asArray(led).filter((x) => x && typeof x === 'object').map(normalizeLedgerEntry));
+      setWasteRecords(asArray(wst).filter((x) => x && typeof x === 'object').map(normalizeWaste).filter(w => w.store_id === SPA_STORE_ID));
+      setRequisitions(asArray(iss).filter((x) => x && typeof x === 'object').map(normalizeIssue));
     } catch (e: any) {
       setError(e.message || 'Failed to load inventory');
     } finally {
@@ -327,8 +488,8 @@ export default function SpaInventoryModule() {
         adjustment_type: qty > 0 ? 'Quantity Increase' : 'Quantity Decrease',
         lines: [{ item_id: adjustRow.item.id, quantity_delta: qty, unit_cost: adjustRow.unitCost }],
       });
-      const adj = Array.isArray(created) ? created[0] : (created as any);
-      if (adj?.id) await updateAdjustment(adj.id, { status: 'Approved' });
+      const adj = asObject(Array.isArray(created) ? created[0] : created);
+      if (toText(adj.id)) await updateAdjustment(toText(adj.id), { status: 'Approved' });
       addNotification(`Stock adjusted by ${qty} ${adjustRow.item.unit_of_measure}`, 'success', 'Spa');
       setAdjustRow(null);
       setAdjustQty('');
@@ -397,8 +558,8 @@ export default function SpaInventoryModule() {
           entries: consumptionForm.entries,
         }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Failed to record consumption');
+      const data = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(data.error) || 'Failed to record consumption');
       addNotification(`Consumption recorded for ${consumptionForm.treatmentsCompleted} treatments`, 'success', 'Spa');
       setShowConsumptionModal(false);
       setConsumptionForm({ treatmentsCompleted: 1, entries: [] });

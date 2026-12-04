@@ -40,6 +40,41 @@ import {
   type CommSource,
 } from '../../../services/operationsService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'messages']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const STATS_DEFAULTS = { total: 0, unread: 0, broadcasts: 0, today: 0, sources: 0 };
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const normalizeMessage = (m: any, index: number): CommMessage => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `msg-${index}`,
+    source: toText(o.source),
+    type: toText(o.type),
+    from: toText(o.from),
+    to: toText(o.to),
+    subject: toText(o.subject) || undefined,
+    content: toText(o.content),
+    priority: toText(o.priority) || undefined,
+    channel: toText(o.channel) || undefined,
+    sentAt: toText(o.sentAt) || undefined,
+    read: !!o.read,
+  } as CommMessage;
+};
+
 type Tab = 'all' | 'chat' | 'broadcast' | 'department';
 
 const TABS: Array<{ id: Tab; label: string; icon: React.ElementType }> = [
@@ -85,8 +120,8 @@ const OperationalCommunicationCenter: React.FC = () => {
     try {
       setError(null);
       const d = await fetchOpsCommunication(currentPropertyId);
-      setMessages(d.messages);
-      setStats(d.stats);
+      setMessages(asArray(d?.messages ?? d).filter((m) => m && typeof m === 'object').map(normalizeMessage));
+      setStats({ ...STATS_DEFAULTS, ...asObject(d?.stats) });
     } catch (e: any) {
       setError(e?.message || 'Failed to load communications');
     } finally {
@@ -101,7 +136,7 @@ const OperationalCommunicationCenter: React.FC = () => {
     if (sourceFilter !== 'all' && m.source !== sourceFilter) return false;
     if (query) {
       const q = query.toLowerCase();
-      if (![m.from, m.to, m.subject, m.content].some((v) => v?.toLowerCase().includes(q))) return false;
+      if (![m.from, m.to, m.subject, m.content].some((v) => String(v ?? '').toLowerCase().includes(q))) return false;
     }
     return true;
   }), [messages, activeTab, sourceFilter, query]);

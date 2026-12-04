@@ -40,6 +40,38 @@ const EMPTY_FORM = {
   endDate: '',
 };
 
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeCampaign = (c: any, index: number): Campaign => {
+  const o = asObject(c);
+  return {
+    ...o,
+    id: toText(o.id) || `campaign-${index}`,
+    campaign_name: toText(o.campaign_name),
+    campaign_type: toText(o.campaign_type) || null,
+    status: toText(o.status) || 'Draft',
+    audience: toText(o.audience) || null,
+    budget: num(o.budget),
+    spent: num(o.spent),
+    leads: num(o.leads),
+    conversions: num(o.conversions),
+    start_date: toText(o.start_date) || null,
+    end_date: toText(o.end_date) || null,
+    notes: toText(o.notes) || null,
+    created_by: toText(o.created_by) || null,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as Campaign;
+};
+
 const MarketingCampaigns: React.FC = () => {
   const { addNotification, formatAmount } = useERP();
 
@@ -54,7 +86,8 @@ const MarketingCampaigns: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setCampaigns(await fetchCampaigns());
+      const res = await fetchCampaigns();
+      setCampaigns((Array.isArray(res) ? res : []).filter((x) => x && typeof x === 'object').map(normalizeCampaign));
     } catch (err: any) {
       setError(err.message || 'Failed to load campaigns');
       addNotification('Failed to load campaigns', 'error', 'Sales');

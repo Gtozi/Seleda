@@ -128,6 +128,89 @@ const emptyForm = {
   location: '',
 };
 
+// ── API response hardening helpers ──────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'programs', 'enrollments', 'guests', 'therapists']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s || null;
+};
+
+const toTextArray = (v: any): string[] =>
+  Array.isArray(v) ? v.map((x) => toText(x)).filter(Boolean) : [];
+
+const asBool = (v: any, fallback = false): boolean =>
+  v == null ? fallback : (v === true || v === 'true' || v === 1 || v === '1');
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? (s as T) : fallback;
+};
+
+function normalizeProgram(p: any, i: number): WellnessProgram {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `program-${i}`,
+    name: toText(o.name),
+    program_type: toText(o.program_type ?? o.programType),
+    description: nullableText(o.description),
+    duration_days: num(o.duration_days ?? o.durationDays, 1),
+    sessions: num(o.sessions, 1),
+    price: num(o.price, 0),
+    capacity: num(o.capacity, 10),
+    status: pickEnum(o.status, PROGRAM_STATUSES, 'Upcoming'),
+    start_date: nullableText(o.start_date ?? o.startDate),
+    end_date: nullableText(o.end_date ?? o.endDate),
+    instructor_id: nullableText(o.instructor_id ?? o.instructorId),
+    instructor: nullableText(o.instructor),
+    progress_tracking: asBool(o.progress_tracking ?? o.progressTracking, true),
+    milestones: toTextArray(o.milestones),
+    schedule: nullableText(o.schedule),
+    location: nullableText(o.location),
+    enrolled_count: num(o.enrolled_count ?? o.enrolledCount, 0),
+  };
+}
+
+function normalizeEnrollment(e: any, i: number): Enrollment {
+  const o = asObject(e);
+  return {
+    ...o,
+    id: toText(o.id) || `enr-${i}`,
+    program_id: toText(o.program_id ?? o.programId),
+    guest_id: toText(o.guest_id ?? o.guestId),
+    guest_name: toText(o.guest_name ?? o.guestName),
+    enrolled_date: toText(o.enrolled_date ?? o.enrolledDate),
+    status: pickEnum(o.status, ENROLLMENT_STATUSES, 'Enrolled'),
+    progress: num(o.progress, 0),
+    notes: nullableText(o.notes),
+  };
+}
+
+function normalizeOption(o: any, i: number): { id: string; name: string } {
+  const obj = asObject(o);
+  return { id: toText(obj.id) || `opt-${i}`, name: toText(obj.name) };
+}
+
 const WellnessProgramsModule: React.FC<WellnessProgramsModuleProps> = ({ onViewGuestProfile }) => {
   const { currentPropertyId, addNotification } = useERP();
 
@@ -162,8 +245,8 @@ const WellnessProgramsModule: React.FC<WellnessProgramsModuleProps> = ({ onViewG
     try {
       const prop = currentPropertyId ? `?propertyId=${currentPropertyId}` : '';
       const res = await fetch(`/api/spa-wellness/wellness-programs${prop}`, { credentials: 'include' });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-      setPrograms(await res.json());
+      if (!res.ok) throw new Error(toText(asObject(await res.json().catch(() => ({}))).error) || `HTTP ${res.status}`);
+      setPrograms(asArray(await res.json()).filter((p) => p && typeof p === 'object').map(normalizeProgram));
     } catch (e: any) {
       setError(e.message || 'Failed to load programs');
     } finally {
@@ -177,8 +260,9 @@ const WellnessProgramsModule: React.FC<WellnessProgramsModuleProps> = ({ onViewG
       fetch('/api/spa-wellness/guests', { credentials: 'include' }),
       fetch(`/api/spa-wellness/therapists${prop}`, { credentials: 'include' }),
     ]);
-    if (gRes.ok) setGuests(await gRes.json());
-    if (tRes.ok) setTherapists(await tRes.json());
+    const normalizeOpts = (raw: any) => asArray(raw).filter((x) => x && typeof x === 'object').map(normalizeOption);
+    if (gRes.ok) setGuests(normalizeOpts(await gRes.json()));
+    if (tRes.ok) setTherapists(normalizeOpts(await tRes.json()));
   }, [currentPropertyId]);
 
   useEffect(() => { fetchPrograms(); fetchLookups(); }, [fetchPrograms, fetchLookups]);
@@ -187,7 +271,7 @@ const WellnessProgramsModule: React.FC<WellnessProgramsModuleProps> = ({ onViewG
     setLoadingEnrollments(true);
     try {
       const res = await fetch(`/api/spa-wellness/wellness-programs/${programId}/enrollments`, { credentials: 'include' });
-      if (res.ok) setEnrollments(await res.json());
+      if (res.ok) setEnrollments(asArray(await res.json()).filter((e) => e && typeof e === 'object').map(normalizeEnrollment));
     } finally {
       setLoadingEnrollments(false);
     }
@@ -233,8 +317,8 @@ const WellnessProgramsModule: React.FC<WellnessProgramsModuleProps> = ({ onViewG
         credentials: 'include',
         body: JSON.stringify(updates),
       });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-      const saved = await res.json();
+      if (!res.ok) throw new Error(toText(asObject(await res.json().catch(() => ({}))).error) || `HTTP ${res.status}`);
+      const saved = normalizeProgram({ id, ...asObject(await res.json()) }, 0);
       setPrograms(prev => prev.map(p => (p.id === id ? { ...saved, enrolled_count: p.enrolled_count } : p)));
     } catch (e: any) {
       if (revert) setPrograms(prev => prev.map(p => (p.id === id ? { ...p, ...revert } : p)));
@@ -300,7 +384,7 @@ const WellnessProgramsModule: React.FC<WellnessProgramsModuleProps> = ({ onViewG
         credentials: 'include',
         body: JSON.stringify(payload),
       });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(toText(asObject(await res.json().catch(() => ({}))).error) || `HTTP ${res.status}`);
       setShowForm(false);
       setEditing(null);
       addNotification(editing ? 'Program updated' : 'Program created', 'success', 'Spa');
@@ -316,7 +400,7 @@ const WellnessProgramsModule: React.FC<WellnessProgramsModuleProps> = ({ onViewG
     setActingOn(p.id);
     try {
       const res = await fetch(`/api/spa-wellness/wellness-programs/${p.id}`, { method: 'DELETE', credentials: 'include' });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(toText(asObject(await res.json().catch(() => ({}))).error) || `HTTP ${res.status}`);
       setPrograms(prev => prev.filter(x => x.id !== p.id));
       setDeleteTarget(null);
       addNotification(`${p.name} removed`, 'success', 'Spa');
@@ -339,7 +423,7 @@ const WellnessProgramsModule: React.FC<WellnessProgramsModuleProps> = ({ onViewG
         credentials: 'include',
         body: JSON.stringify({ guest_id: enrollGuestId, propertyId: currentPropertyId || null }),
       });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(toText(asObject(await res.json().catch(() => ({}))).error) || `HTTP ${res.status}`);
       setEnrollGuestId('');
       addNotification('Guest enrolled', 'success', 'Spa');
       fetchEnrollments(rosterProgram.id);
@@ -359,8 +443,8 @@ const WellnessProgramsModule: React.FC<WellnessProgramsModuleProps> = ({ onViewG
         credentials: 'include',
         body: JSON.stringify(updates),
       });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-      const saved = await res.json();
+      if (!res.ok) throw new Error(toText(asObject(await res.json().catch(() => ({}))).error) || `HTTP ${res.status}`);
+      const saved = normalizeEnrollment({ id, ...asObject(await res.json()) }, 0);
       setEnrollments(prev => prev.map(e => (e.id === id ? saved : e)));
       if (updates.status) fetchPrograms();
     } catch (e: any) {
@@ -371,7 +455,7 @@ const WellnessProgramsModule: React.FC<WellnessProgramsModuleProps> = ({ onViewG
   const removeEnrollment = async (e: Enrollment) => {
     try {
       const res = await fetch(`/api/spa-wellness/enrollments/${e.id}`, { method: 'DELETE', credentials: 'include' });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(toText(asObject(await res.json().catch(() => ({}))).error) || `HTTP ${res.status}`);
       setEnrollments(prev => prev.filter(x => x.id !== e.id));
       addNotification(`${e.guest_name} removed from program`, 'success', 'Spa');
       fetchPrograms();

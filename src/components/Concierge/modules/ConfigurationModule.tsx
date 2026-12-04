@@ -46,6 +46,38 @@ interface ConciergeSetting {
 
 const API = '/api/concierge/settings';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'settings', 'config']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const normalizeSetting = (raw: any, i: number): ConciergeSetting => {
+  const o = asObject(raw);
+  const sectionRaw = toText(o.section);
+  const section: SettingSection = (SECTION_ORDER as string[]).includes(sectionRaw) ? (sectionRaw as SettingSection) : 'service';
+  const statusRaw = toText(o.status);
+  const status: SettingStatus = statusRaw === 'Configured' ? 'Configured' : 'Not Configured';
+  return {
+    id: toText(o.id) || `setting-${i}`,
+    section,
+    name: toText(o.name),
+    description: toText(o.description),
+    value: asObject(o.value),
+    status,
+    updated_at: toText(o.updated_at) || undefined,
+  };
+};
+
 const SECTION_META: Record<SettingSection, { label: string; icon: typeof Settings; chip: string }> = {
   requests: { label: 'Request Management', icon: SlidersHorizontal, chip: 'bg-indigo-100 text-indigo-600 dark:bg-indigo-900/40 dark:text-indigo-300' },
   notifications: { label: 'Notifications', icon: Bell, chip: 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/40 dark:text-emerald-300' },
@@ -88,12 +120,12 @@ export default function ConfigurationModule() {
       const res = await conciergeFetch(API);
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || `Failed to load settings (${res.status})`);
+        throw new Error(asObject(body).error || `Failed to load settings (${res.status})`);
       }
-      const rows = (await res.json()) as ConciergeSetting[];
+      const rows = asArray(await res.json()).filter((r) => r && typeof r === 'object').map(normalizeSetting);
       setSettings(rows);
       const d: Record<string, Record<string, any>> = {};
-      for (const r of rows) d[r.id] = { ...(r.value || {}) };
+      for (const r of rows) d[r.id] = { ...r.value };
       setDraft(d);
     } catch (e: any) {
       setError(e.message || 'Failed to load settings');
@@ -167,7 +199,7 @@ export default function ConfigurationModule() {
         }),
       });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || `Failed to create setting (${res.status})`);
+      if (!res.ok) throw new Error(asObject(body).error || `Failed to create setting (${res.status})`);
       addNotification('Setting added', 'success', 'Concierge');
       setAddOpen(false);
       setAddName('');
@@ -191,11 +223,11 @@ export default function ConfigurationModule() {
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="text-xs text-slate-500">Start</label>
-            <input type="time" value={v.start} onChange={e => setField(s.id, { start: e.target.value })} className={inputCls} />
+            <input type="time" value={toText(v.start)} onChange={e => setField(s.id, { start: e.target.value })} className={inputCls} />
           </div>
           <div>
             <label className="text-xs text-slate-500">End</label>
-            <input type="time" value={v.end} onChange={e => setField(s.id, { end: e.target.value })} className={inputCls} />
+            <input type="time" value={toText(v.end)} onChange={e => setField(s.id, { end: e.target.value })} className={inputCls} />
           </div>
         </div>
       );
@@ -206,7 +238,7 @@ export default function ConfigurationModule() {
         <input
           type="number"
           min={1}
-          value={v.minutes}
+          value={toText(v.minutes)}
           onChange={e => setField(s.id, { minutes: parseInt(e.target.value) || 0 })}
           className={inputCls}
         />
@@ -220,7 +252,7 @@ export default function ConfigurationModule() {
           step="0.1"
           min={1}
           max={5}
-          value={v.rating}
+          value={toText(v.rating)}
           onChange={e => setField(s.id, { rating: parseFloat(e.target.value) || 0 })}
           className={inputCls}
         />
@@ -229,7 +261,7 @@ export default function ConfigurationModule() {
 
     if ('value' in v && !('enabled' in v)) {
       return (
-        <select value={v.value} onChange={e => setField(s.id, { value: e.target.value })} className={inputCls}>
+        <select value={toText(v.value)} onChange={e => setField(s.id, { value: e.target.value })} className={inputCls}>
           {PRIORITY_OPTIONS.map(p => <option key={p} value={p}>{p}</option>)}
         </select>
       );
@@ -249,7 +281,7 @@ export default function ConfigurationModule() {
             <span className="text-xs text-slate-500">at</span>
             <input
               type="time"
-              value={v.time}
+              value={toText(v.time)}
               disabled={!v.enabled}
               onChange={e => setField(s.id, { time: e.target.value })}
               className={`${inputCls} disabled:opacity-50`}

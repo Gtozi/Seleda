@@ -23,6 +23,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return data as T;
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 export interface POSOutlet {
   id: string;
   name: string;
@@ -362,7 +375,7 @@ export async function fetchBarDashboard(outletId?: string): Promise<BarDashboard
 // Storage Locations
 export async function fetchBarStorageLocations(outletId?: string): Promise<BarStorageLocation[]> {
   const qs = outletId ? `?outlet_id=${outletId}` : '';
-  return apiRequest<BarStorageLocation[]>(`/storage-locations${qs}`);
+  return apiArrayRequest<BarStorageLocation>(`/storage-locations${qs}`);
 }
 
 export async function createBarStorageLocation(data: Partial<BarStorageLocation>): Promise<{ success: boolean; id: string }> {
@@ -379,7 +392,7 @@ export async function fetchBarRecipes(recipeType?: string, outletId?: string): P
   if (recipeType) params.set('type', recipeType);
   if (outletId) params.set('outlet_id', outletId);
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<BarRecipe[]>(`/recipes${qs}`);
+  return apiArrayRequest<BarRecipe>(`/recipes${qs}`);
 }
 
 export async function fetchBarRecipe(id: string): Promise<BarRecipe> {
@@ -438,7 +451,7 @@ export async function fetchBarProductionOrders(status?: string, outletId?: strin
   if (status) params.set('status', status);
   if (outletId) params.set('outlet_id', outletId);
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<BarProductionOrder[]>(`/production-orders${qs}`);
+  return apiArrayRequest<BarProductionOrder>(`/production-orders${qs}`);
 }
 
 export async function createBarProductionOrder(data: {
@@ -484,7 +497,7 @@ export async function fetchBarInventory(itemType?: string, outletId?: string): P
   if (itemType) params.set('type', itemType);
   if (outletId) params.set('outlet_id', outletId);
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<BarInventoryItem[]>(`/inventory${qs}`);
+  return apiArrayRequest<BarInventoryItem>(`/inventory${qs}`);
 }
 
 export async function createBarInventoryItem(data: Partial<BarInventoryItem>): Promise<{ success: boolean; id: string }> {
@@ -501,13 +514,13 @@ export async function fetchBarBatches(status?: string, outletId?: string): Promi
   if (status) params.set('status', status);
   if (outletId) params.set('outlet_id', outletId);
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<BarInventoryBatch[]>(`/batches${qs}`);
+  return apiArrayRequest<BarInventoryBatch>(`/batches${qs}`);
 }
 
 // Movements
 export async function fetchBarMovements(limit?: number): Promise<BarInventoryMovement[]> {
   const qs = limit ? `?limit=${limit}` : '';
-  return apiRequest<BarInventoryMovement[]>(`/movements${qs}`);
+  return apiArrayRequest<BarInventoryMovement>(`/movements${qs}`);
 }
 
 // Transfers
@@ -516,7 +529,7 @@ export async function fetchBarTransfers(status?: string, outletId?: string): Pro
   if (status) params.set('status', status);
   if (outletId) params.set('outlet_id', outletId);
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<BarTransfer[]>(`/transfers${qs}`);
+  return apiArrayRequest<BarTransfer>(`/transfers${qs}`);
 }
 
 export async function createBarTransfer(data: {
@@ -543,7 +556,7 @@ export async function fetchBarWaste(status?: string, outletId?: string): Promise
   if (status) params.set('status', status);
   if (outletId) params.set('outlet_id', outletId);
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<BarWaste[]>(`/waste${qs}`);
+  return apiArrayRequest<BarWaste>(`/waste${qs}`);
 }
 
 export async function createBarWaste(data: {
@@ -569,13 +582,13 @@ export async function fetchBarExpiryAlerts(status?: string, outletId?: string): 
   if (status) params.set('status', status);
   if (outletId) params.set('outlet_id', outletId);
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<BarExpiryAlert[]>(`/expiry-alerts${qs}`);
+  return apiArrayRequest<BarExpiryAlert>(`/expiry-alerts${qs}`);
 }
 
 // Production Planning
 export async function fetchBarProductionPlan(outletId?: string): Promise<BarProductionPlan[]> {
   const qs = outletId ? `?outlet_id=${outletId}` : '';
-  return apiRequest<BarProductionPlan[]>(`/production-planning${qs}`);
+  return apiArrayRequest<BarProductionPlan>(`/production-planning${qs}`);
 }
 
 // Settings
@@ -594,5 +607,5 @@ export async function fetchBarAuditLog(module?: string, limit?: number, outletId
   if (limit) params.append('limit', String(limit));
   if (outletId) params.append('outlet_id', outletId);
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<BarAuditLog[]>(`/audit-log${qs}`);
+  return apiArrayRequest<BarAuditLog>(`/audit-log${qs}`);
 }

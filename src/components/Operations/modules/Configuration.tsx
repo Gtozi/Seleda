@@ -46,6 +46,26 @@ import {
   type DeptConfigOverview,
 } from '../../../services/operationsService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'levels', 'sections', 'approvals']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return isNaN(n) ? 0 : n;
+};
+
 type Tab = 'approval-matrix' | 'ops-settings' | 'global' | 'departments';
 
 const TABS: { key: Tab; label: string; icon: React.ElementType }[] = [
@@ -161,17 +181,22 @@ const Configuration: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const data = await fetchOpsConfiguration(currentPropertyId || undefined);
-      setLevels(data.approvalLevels);
-      setOpsConfig(data.opsConfig);
-      setGlobalSettings(data.globalSettings);
-      setDeptConfigs(data.deptConfigs);
+      const raw = await fetchOpsConfiguration(currentPropertyId || undefined);
+      const data = asObject(raw);
+      const approvalLevels = asArray(data.approvalLevels);
+      const opsConfigList = asArray(data.opsConfig);
+      const globalSettingsData = asObject(data.globalSettings);
+      const deptConfigsList = asArray(data.deptConfigs);
+      setLevels(approvalLevels);
+      setOpsConfig(opsConfigList);
+      setGlobalSettings(globalSettingsData);
+      setDeptConfigs(deptConfigsList);
       const od: Record<string, Record<string, any>> = {};
-      for (const s of data.opsConfig) od[s.section] = { ...s.data };
+      for (const s of opsConfigList) od[s?.section] = { ...asObject(s?.data) };
       setOpsDrafts(od);
-      setGlobalDraft({ ...data.globalSettings });
+      setGlobalDraft({ ...globalSettingsData });
       const ld: Record<string, any> = {};
-      for (const l of data.approvalLevels) ld[l.id] = { spendingLimit: l.spendingLimit, status: l.status, approvers: (l.approvers || []).join(', ') };
+      for (const l of approvalLevels) ld[l?.id] = { spendingLimit: num(l?.spendingLimit), status: l?.status || 'inactive', approvers: (asArray(l?.approvers) || []).join(', ') };
       setLevelDrafts(ld);
     } catch (e: any) {
       setError(e?.message || 'Failed to load configuration');
@@ -198,7 +223,8 @@ const Configuration: React.FC = () => {
   const saveGlobal = async () => {
     setSaving('global');
     try {
-      const { globalSettings: updated } = await updateGlobalSettings(globalDraft);
+      const res = await updateGlobalSettings(globalDraft);
+      const updated = asObject(asObject(res)?.globalSettings ?? res);
       setGlobalSettings(updated);
       addNotification('Global settings saved', 'success', 'Executive');
     } catch (e: any) {
@@ -209,6 +235,7 @@ const Configuration: React.FC = () => {
   };
 
   const saveLevel = async (l: ApprovalLevel) => {
+    if (!l?.id) return;
     const d = levelDrafts[l.id];
     if (!d) return;
     setSaving(`lvl-${l.id}`);
@@ -250,6 +277,7 @@ const Configuration: React.FC = () => {
   };
 
   const removeLevel = async (id: string) => {
+    if (!id) return;
     if (!window.confirm('Delete this approval level?')) return;
     setSaving(`del-${id}`);
     try {
@@ -262,9 +290,9 @@ const Configuration: React.FC = () => {
     }
   };
 
-  const activeLevels = levels.filter(l => l.status === 'active').length;
-  const configuredSections = opsConfig.length;
-  const deptConfigured = deptConfigs.filter(d => d.count > 0).length;
+  const activeLevels = asArray(levels).filter(l => l?.status === 'active').length;
+  const configuredSections = asArray(opsConfig).length;
+  const deptConfigured = asArray(deptConfigs).filter(d => num(d?.count) > 0).length;
 
   const renderField = (section: string, field: { key: string; label: string; type: string; options?: string[] }) => {
     const value = opsDrafts[section]?.[field.key];
@@ -356,46 +384,46 @@ const Configuration: React.FC = () => {
                 </div>
               )}
               <div className="space-y-3 p-4">
-                {levels.map(l => {
-                  const d = levelDrafts[l.id] || { spendingLimit: l.spendingLimit, status: l.status, approvers: (l.approvers || []).join(', ') };
+                {asArray(levels).map(l => {
+                  const d = levelDrafts[l?.id] || { spendingLimit: num(l?.spendingLimit), status: l?.status || 'inactive', approvers: asArray(l?.approvers).join(', ') };
                   return (
-                    <div key={l.id} className="p-4 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-gray-200 dark:border-slate-700">
+                    <div key={l?.id ?? Math.random()} className="p-4 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-gray-200 dark:border-slate-700">
                       <div className="flex items-center justify-between gap-4 flex-wrap">
                         <div className="flex items-center gap-3 min-w-0">
-                          <Badge tone="info">L{l.level}</Badge>
+                          <Badge tone="info">L{l?.level ?? '—'}</Badge>
                           <div className="min-w-0">
-                            <h4 className="font-semibold text-slate-900 dark:text-white">{l.name}</h4>
-                            {l.description && <p className="text-xs text-slate-500 dark:text-slate-400">{l.description}</p>}
+                            <h4 className="font-semibold text-slate-900 dark:text-white">{l?.name}</h4>
+                            {l?.description && <p className="text-xs text-slate-500 dark:text-slate-400">{l.description}</p>}
                           </div>
                         </div>
                         <div className="flex items-center gap-2 flex-wrap">
                           <label className="text-xs text-slate-500">Limit</label>
                           <input type="number" className={`${inputCls} w-32`} value={d.spendingLimit}
-                            onChange={e => setLevelDrafts(prev => ({ ...prev, [l.id]: { ...d, spendingLimit: Number(e.target.value) } }))} />
+                            onChange={e => setLevelDrafts(prev => ({ ...prev, [l?.id]: { ...d, spendingLimit: Number(e.target.value) } }))} />
                           <select className={inputCls} value={d.status}
-                            onChange={e => setLevelDrafts(prev => ({ ...prev, [l.id]: { ...d, status: e.target.value } }))}>
+                            onChange={e => setLevelDrafts(prev => ({ ...prev, [l?.id]: { ...d, status: e.target.value } }))}>
                             <option value="active">active</option>
                             <option value="inactive">inactive</option>
                           </select>
-                          <button className={button.secondary} onClick={() => saveLevel(l)} disabled={saving === `lvl-${l.id}`}>
-                            {saving === `lvl-${l.id}` ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} Save
+                          <button className={button.secondary} onClick={() => saveLevel(l)} disabled={saving === `lvl-${l?.id}`}>
+                            {saving === `lvl-${l?.id}` ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} Save
                           </button>
-                          <button className={button.ghost} onClick={() => removeLevel(l.id)} title="Delete">
+                          <button className={button.ghost} onClick={() => removeLevel(l?.id)} title="Delete">
                             <Trash2 size={14} />
                           </button>
                         </div>
                       </div>
                       <div className="mt-3">
                         <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">
-                          Approvers · limit {formatAmount(l.spendingLimit)}{l.requiresUnanimous ? ' · unanimous required' : ''}
+                          Approvers · limit {formatAmount(l?.spendingLimit)}{l?.requiresUnanimous ? ' · unanimous required' : ''}
                         </p>
                         <input className={`${inputCls} w-full`} value={d.approvers} placeholder="approver emails, comma-separated"
-                          onChange={e => setLevelDrafts(prev => ({ ...prev, [l.id]: { ...d, approvers: e.target.value } }))} />
+                          onChange={e => setLevelDrafts(prev => ({ ...prev, [l?.id]: { ...d, approvers: e.target.value } }))} />
                       </div>
                     </div>
                   );
                 })}
-                {!levels.length && <p className="text-sm text-slate-400 text-center py-6">No approval levels configured.</p>}
+                {!asArray(levels).length && <p className="text-sm text-slate-400 text-center py-6">No approval levels configured.</p>}
               </div>
             </SectionCard>
           )}
@@ -403,7 +431,7 @@ const Configuration: React.FC = () => {
           {tab === 'ops-settings' && (
             <div className="space-y-4">
               {Object.entries(OPS_SECTION_SCHEMA).map(([section, schema]) => {
-                const stored = opsConfig.find(s => s.section === section);
+                const stored = asArray(opsConfig).find(s => s?.section === section);
                 return (
                   <SectionCard
                     key={section}
@@ -464,24 +492,27 @@ const Configuration: React.FC = () => {
           {tab === 'departments' && (
             <SectionCard title="Department Configuration" subtitle="Read-only overview — each portal manages its own config" icon={Layers}>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 p-4">
-                {deptConfigs.map(d => (
-                  <div key={d.dept} className="rounded-xl border border-gray-200 dark:border-slate-700 p-4 bg-white dark:bg-slate-800/60">
+                {asArray(deptConfigs).map(d => {
+                  const sections = asArray(d?.sections);
+                  return (
+                  <div key={d?.dept} className="rounded-xl border border-gray-200 dark:border-slate-700 p-4 bg-white dark:bg-slate-800/60">
                     <div className="flex items-center justify-between">
-                      <h4 className="font-semibold text-slate-900 dark:text-white">{d.dept}</h4>
-                      <Badge tone={d.count > 0 ? 'success' : 'neutral'}>{d.count} item(s)</Badge>
+                      <h4 className="font-semibold text-slate-900 dark:text-white">{d?.dept}</h4>
+                      <Badge tone={num(d?.count) > 0 ? 'success' : 'neutral'}>{num(d?.count)} item(s)</Badge>
                     </div>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-mono">{d.table}</p>
-                    {d.sections.length > 0 && (
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-mono">{d?.table}</p>
+                    {sections.length > 0 && (
                       <div className="flex flex-wrap gap-1 mt-3">
-                        {d.sections.slice(0, 8).map(s => (
+                        {sections.slice(0, 8).map(s => (
                           <span key={s} className="text-xs bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 px-2 py-0.5 rounded">{s}</span>
                         ))}
-                        {d.sections.length > 8 && <span className="text-xs text-slate-400">+{d.sections.length - 8} more</span>}
+                        {sections.length > 8 && <span className="text-xs text-slate-400">+{sections.length - 8} more</span>}
                       </div>
                     )}
-                    <p className="text-xs text-slate-400 mt-3">Last updated {fmtTs(d.lastUpdated)}</p>
+                    <p className="text-xs text-slate-400 mt-3">Last updated {fmtTs(d?.lastUpdated)}</p>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </SectionCard>
           )}

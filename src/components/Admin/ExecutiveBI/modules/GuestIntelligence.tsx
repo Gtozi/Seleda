@@ -37,6 +37,16 @@ import {
   GuestComplaint,
 } from '../../../../services/executiveService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'metrics', 'recentReviews', 'complaints', 'segmentMix', 'topCountries']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
 const GUEST_CATEGORIES: { id: GuestCategory | 'all'; label: string; icon: any }[] = [
   { id: 'all', label: 'All Analytics', icon: Users },
   { id: 'demographics', label: 'Demographics', icon: Users },
@@ -70,11 +80,11 @@ const GuestIntelligence = () => {
     setError(null);
     try {
       const res = await fetchGuestIntelligence(currentPropertyId, days);
-      setMetrics(res.metrics);
-      setRecentReviews(res.recentReviews);
-      setComplaints(res.complaints);
-      setSegmentMix(res.segmentMix);
-      setTopCountries(res.topCountries);
+      setMetrics(asArray(res?.metrics ?? res));
+      setRecentReviews(asArray(res?.recentReviews));
+      setComplaints(asArray(res?.complaints));
+      setSegmentMix(asArray(res?.segmentMix));
+      setTopCountries(asArray(res?.topCountries));
       setGeneratedAt(res.generatedAt);
     } catch (e: any) {
       setError(e?.message || 'Failed to load guest intelligence');
@@ -89,23 +99,30 @@ const GuestIntelligence = () => {
   }, [currentPropertyId, days]);
 
   const formatValue = (value: number, unit: string): string => {
+    const n = typeof value === 'number' && isFinite(value) ? value : 0;
     switch (unit) {
       case 'currency':
-        return formatAmount(value);
+        return formatAmount(n);
       case '%':
-        return `${value.toLocaleString()}%`;
+        return `${n.toLocaleString()}%`;
       case '/5':
-        return `${value.toFixed(1)}/5`;
+        return `${n.toFixed(1)}/5`;
       case 'count':
-        return Math.round(value).toLocaleString();
+        return Math.round(n).toLocaleString();
       default:
-        return `${value.toLocaleString()} ${unit}`.trim();
+        return `${n.toLocaleString()} ${unit || ''}`.trim();
     }
   };
 
+  const metricsArr = Array.isArray(metrics) ? metrics : [];
+  const recentReviewsArr = Array.isArray(recentReviews) ? recentReviews : [];
+  const complaintsArr = Array.isArray(complaints) ? complaints : [];
+  const segmentMixArr = Array.isArray(segmentMix) ? segmentMix : [];
+  const topCountriesArr = Array.isArray(topCountries) ? topCountries : [];
+
   const exportCsv = () => {
     const header = 'Metric,Category,Current,Previous,Target,Unit,Trend %,Status';
-    const rows = metrics.map(m =>
+    const rows = metricsArr.map(m =>
       [m.name, m.category, m.value, m.previousValue ?? '', m.target, m.unit, m.trend ?? '', m.status]
         .map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
     const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv' });
@@ -118,12 +135,12 @@ const GuestIntelligence = () => {
   };
 
   const filteredMetrics = selectedCategory === 'all'
-    ? metrics
-    : metrics.filter(m => m.category === selectedCategory);
+    ? metricsArr
+    : metricsArr.filter(m => m.category === selectedCategory);
 
   const categoriesWithData = useMemo(
-    () => new Set(metrics.map(m => m.category)),
-    [metrics],
+    () => new Set(metricsArr.map(m => m.category || '')),
+    [metricsArr],
   );
 
   const getStatusColor = (status: string) => {
@@ -140,13 +157,13 @@ const GuestIntelligence = () => {
   };
 
   const trendColor = (trend: number | null, lowerIsBetter: boolean) => {
-    if (trend === null) return 'text-gray-500 dark:text-gray-400';
+    if (trend === null || trend === undefined) return 'text-gray-500 dark:text-gray-400';
     const good = lowerIsBetter ? trend <= 0 : trend >= 0;
     return good ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400';
   };
 
   const complaintStatusColor = (status: string) => {
-    const s = status.toLowerCase();
+    const s = (status || '').toLowerCase();
     if (s === 'resolved' || s === 'closed') {
       return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400';
     }
@@ -193,7 +210,7 @@ const GuestIntelligence = () => {
           </button>
           <button
             onClick={exportCsv}
-            disabled={metrics.length === 0}
+            disabled={metricsArr.length === 0}
             className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50"
           >
             <Download className="w-4 h-4" />
@@ -203,7 +220,7 @@ const GuestIntelligence = () => {
       </div>
 
       {/* Loading / Error */}
-      {loading && metrics.length === 0 && (
+      {loading && metricsArr.length === 0 && (
         <div className="flex items-center justify-center py-20">
           <RefreshCw className="w-6 h-6 animate-spin text-indigo-500" />
           <span className="ml-3 text-gray-500 dark:text-gray-400">Loading guest metrics…</span>
@@ -220,7 +237,7 @@ const GuestIntelligence = () => {
         </div>
       )}
 
-      {metrics.length > 0 && (
+      {metricsArr.length > 0 && (
         <>
           {/* Guest Categories */}
           <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4">
@@ -262,7 +279,7 @@ const GuestIntelligence = () => {
                   </div>
                   {metric.target !== 0 && (
                     <div className={`flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(metric.status)}`}>
-                      <span className="capitalize">{metric.status.replace('-', ' ')}</span>
+                      <span className="capitalize">{(metric.status || '').replace('-', ' ')}</span>
                     </div>
                   )}
                 </div>
@@ -287,19 +304,23 @@ const GuestIntelligence = () => {
                     </div>
                   </div>
 
-                  {metric.target !== 0 && (
-                    <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
-                      <div
-                        className={`h-2 rounded-full transition-all ${
-                          metric.status === 'on-track' ? 'bg-emerald-500' : metric.status === 'at-risk' ? 'bg-amber-500' : 'bg-rose-500'
-                        }`}
-                        style={{ width: `${Math.min(Math.abs(metric.value / metric.target) * 100, 100)}%` }}
-                      />
-                    </div>
-                  )}
+                  {(() => {
+                    const mv = Number(metric.value) || 0;
+                    const mt = Number(metric.target) || 0;
+                    return mt !== 0 && (
+                      <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
+                        <div
+                          className={`h-2 rounded-full transition-all ${
+                            metric.status === 'on-track' ? 'bg-emerald-500' : metric.status === 'at-risk' ? 'bg-amber-500' : 'bg-rose-500'
+                          }`}
+                          style={{ width: `${Math.min(Math.abs(mv / mt) * 100, 100)}%` }}
+                        />
+                      </div>
+                    );
+                  })()}
 
                   <div className={`flex items-center gap-1 text-xs ${trendColor(metric.trend, metric.lowerIsBetter)}`}>
-                    {metric.trend === null ? (
+                    {metric.trend === null || metric.trend === undefined ? (
                       <>
                         <Minus className="w-3 h-3" />
                         <span>No prior baseline</span>
@@ -332,16 +353,16 @@ const GuestIntelligence = () => {
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Recent Reviews
               </h3>
-              {recentReviews.length === 0 ? (
+              {recentReviewsArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No guest feedback recorded yet.
                 </p>
               ) : (
                 <div className="space-y-4">
-                  {recentReviews.map((review, index) => (
+                  {recentReviewsArr.map((review, index) => (
                     <div key={index} className="flex items-start gap-3 p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
                       <div className="flex">
-                        {[...Array(Math.max(0, Math.min(5, Math.round(review.rating))))].map((_, i) => (
+                        {[...Array(Math.max(0, Math.min(5, Math.round(Number(review.rating) || 0))))].map((_, i) => (
                           <Star key={i} className="w-4 h-4 text-yellow-400 fill-current" />
                         ))}
                       </div>
@@ -364,13 +385,13 @@ const GuestIntelligence = () => {
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Complaints &amp; Service Recovery
               </h3>
-              {complaints.length === 0 ? (
+              {complaintsArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No recovery cases logged.
                 </p>
               ) : (
                 <div className="space-y-4">
-                  {complaints.map((complaint, index) => (
+                  {complaintsArr.map((complaint, index) => (
                     <div key={index} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
                       <div className="flex items-center gap-3">
                         <AlertTriangle className={`w-4 h-4 ${
@@ -379,7 +400,7 @@ const GuestIntelligence = () => {
                         <div>
                           <p className="text-sm font-medium text-gray-900 dark:text-white">{complaint.category}</p>
                           <p className="text-xs text-gray-500 dark:text-gray-400">
-                            {complaint.complaint.slice(0, 60)}{complaint.complaint.length > 60 ? '…' : ''}
+                            {(complaint.complaint || '').slice(0, 60)}{(complaint.complaint || '').length > 60 ? '…' : ''}
                           </p>
                         </div>
                       </div>
@@ -399,14 +420,14 @@ const GuestIntelligence = () => {
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Guest Segmentation
               </h3>
-              {segmentMix.length === 0 ? (
+              {segmentMixArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No guest segments assigned yet.
                 </p>
               ) : (
                 <div className="space-y-4">
-                  {segmentMix.map((segment, i) => (
-                    <div key={segment.name} className="space-y-2">
+                  {segmentMixArr.map((segment, i) => (
+                    <div key={segment.name || i} className="space-y-2">
                       <div className="flex items-center justify-between">
                         <span className="font-medium text-gray-900 dark:text-white">{segment.name}</span>
                         <span className="text-sm text-gray-500 dark:text-gray-400">
@@ -431,14 +452,14 @@ const GuestIntelligence = () => {
                 <MapPin className="w-5 h-5 text-indigo-600" />
                 Top Guest Countries
               </h3>
-              {topCountries.length === 0 ? (
+              {topCountriesArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No guest country data recorded.
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {topCountries.map((c, i) => (
-                    <div key={c.country} className="flex items-center gap-3">
+                  {topCountriesArr.map((c, i) => (
+                    <div key={c.country || i} className="flex items-center gap-3">
                       <div className={`w-3 h-3 rounded-full ${SEGMENT_COLORS[i % SEGMENT_COLORS.length]}`} />
                       <div className="flex-1">
                         <div className="flex items-center justify-between mb-1">

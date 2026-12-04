@@ -211,7 +211,8 @@ export default function HKReportsModule() {
     setLoading(true);
     try {
       const [reports, s] = await Promise.all([apiGet(''), apiGet('/stats')]);
-      setAllReports(reports as Report[]);
+      // Ensure reports is always an array
+      setAllReports(Array.isArray(reports) ? reports : []);
       setStats(s as ReportStats);
     } catch (e: any) {
       addNotification(e.message || 'Failed to load HK reports', 'warning', 'Housekeeping');
@@ -228,7 +229,7 @@ export default function HKReportsModule() {
   // ── Derived data ──────────────────────────────────────────────────
   const reports = useMemo(
     () =>
-      allReports
+      (Array.isArray(allReports) ? allReports : [])
         .slice()
         .sort((a, b) => a.id.localeCompare(b.id))
         .filter(
@@ -247,10 +248,10 @@ export default function HKReportsModule() {
     return map;
   }, [reports]);
 
-  const totalReports = stats?.total ?? allReports.length;
-  const ready = stats?.ready ?? allReports.filter(r => r.status === 'Ready').length;
-  const scheduled = stats?.scheduled ?? allReports.filter(r => r.status === 'Scheduled').length;
-  const failed = stats?.failed ?? allReports.filter(r => r.status === 'Failed').length;
+  const totalReports = stats?.total ?? (Array.isArray(allReports) ? allReports.length : 0);
+  const ready = stats?.ready ?? (Array.isArray(allReports) ? allReports.filter(r => r.status === 'Ready').length : 0);
+  const scheduled = stats?.scheduled ?? (Array.isArray(allReports) ? allReports.filter(r => r.status === 'Scheduled').length : 0);
+  const failed = stats?.failed ?? (Array.isArray(allReports) ? allReports.filter(r => r.status === 'Failed').length : 0);
 
   // ── Actions ───────────────────────────────────────────────────────
   const runReport = async (r: Report) => {
@@ -348,14 +349,14 @@ export default function HKReportsModule() {
   };
 
   const scheduleDirty = useMemo(() => {
-    return allReports.some(r => {
+    return (Array.isArray(allReports) ? allReports : []).some(r => {
       const d = scheduleDraft[r.id];
       return d && (d.frequency !== r.frequency || d.format !== r.format || d.status !== r.status);
     });
   }, [allReports, scheduleDraft]);
 
   const saveSchedule = async () => {
-    const changed = allReports.filter(r => {
+    const changed = (Array.isArray(allReports) ? allReports : []).filter(r => {
       const d = scheduleDraft[r.id];
       return d && (d.frequency !== r.frequency || d.format !== r.format || d.status !== r.status);
     });
@@ -756,7 +757,7 @@ export default function HKReportsModule() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
-              {allReports.map(r => {
+              {(Array.isArray(allReports) ? allReports : []).map(r => {
                 const d = scheduleDraft[r.id];
                 if (!d) return null;
                 const changed = d.frequency !== r.frequency || d.format !== r.format || d.status !== r.status;

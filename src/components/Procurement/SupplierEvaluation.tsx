@@ -30,6 +30,21 @@ import {
   type SupplierEvaluation, type SupplierRating, type Supplier,
 } from '../../services/procurementService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'evaluations', 'suppliers', 'orders']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
 const RATINGS: SupplierRating[] = ['Excellent', 'Good', 'Acceptable', 'Poor', 'Critical'];
 
 const RATING_TONE: Record<SupplierRating, any> = {
@@ -78,8 +93,8 @@ const SupplierEvaluationModule: React.FC = () => {
         fetchSupplierEvaluations(),
         fetchSuppliers({ propertyId: currentPropertyId || undefined }),
       ]);
-      setEvaluations(evalData.evaluations);
-      setSuppliers(supData.suppliers);
+      setEvaluations(asArray(evalData?.evaluations ?? evalData));
+      setSuppliers(asArray(supData?.suppliers ?? supData));
     } catch (e: any) {
       setError(e?.message || 'Failed to load evaluations');
     } finally {
@@ -90,10 +105,10 @@ const SupplierEvaluationModule: React.FC = () => {
   useEffect(() => { load(); }, [load]);
 
   const filtered = useMemo(() => {
-    return evaluations.filter((e) => {
+    return asArray(evaluations).filter((e) => {
       if (ratingFilter !== 'All' && e.rating !== ratingFilter) return false;
-      const q = search.trim().toLowerCase();
-      return !q || (e.proc_suppliers?.legal_name || '').toLowerCase().includes(q) || (e.evaluation_period || '').toLowerCase().includes(q) || (e.evaluator || '').toLowerCase().includes(q);
+      const q = (search || '').trim().toLowerCase();
+      return !q || String(asObject(e.proc_suppliers)?.legal_name || '').toLowerCase().includes(q) || String(e.evaluation_period || '').toLowerCase().includes(q) || String(e.evaluator || '').toLowerCase().includes(q);
     });
   }, [evaluations, search, ratingFilter]);
 
@@ -124,11 +139,12 @@ const SupplierEvaluationModule: React.FC = () => {
     }
   };
 
-  const avgScore = evaluations.length > 0 ? evaluations.reduce((sum, e) => sum + e.overall_score, 0) / evaluations.length : 0;
+  const evalsArr = asArray(evaluations);
+  const avgScore = evalsArr.length > 0 ? evalsArr.reduce((sum, e) => sum + (Number(e.overall_score) || 0), 0) / evalsArr.length : 0;
   const counts = {
-    excellent: evaluations.filter((e) => e.rating === 'Excellent').length,
-    good: evaluations.filter((e) => e.rating === 'Good').length,
-    poor: evaluations.filter((e) => e.rating === 'Poor' || e.rating === 'Critical').length,
+    excellent: evalsArr.filter((e) => e.rating === 'Excellent').length,
+    good: evalsArr.filter((e) => e.rating === 'Good').length,
+    poor: evalsArr.filter((e) => e.rating === 'Poor' || e.rating === 'Critical').length,
   };
 
   return (
@@ -159,7 +175,7 @@ const SupplierEvaluationModule: React.FC = () => {
 
       {/* KPIs */}
       <div className={layout.kpiGrid}>
-        <StatCard title="Total Evaluations" value={evaluations.length} icon={BarChart3} tone="info" />
+        <StatCard title="Total Evaluations" value={evalsArr.length} icon={BarChart3} tone="info" />
         <StatCard title="Average Score" value={avgScore.toFixed(1)} icon={TrendingUp} tone="accent" />
         <StatCard title="Excellent" value={counts.excellent} icon={Award} tone="success" />
         <StatCard title="Poor/Critical" value={counts.poor} icon={AlertCircle} tone="danger" />
@@ -214,14 +230,14 @@ const SupplierEvaluationModule: React.FC = () => {
               <div key={e.id} className="px-6 py-4 hover:bg-gray-50 dark:hover:bg-slate-800/50 transition-colors">
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center gap-4 min-w-0 flex-1">
-                    <Badge tone={RATING_TONE[e.rating] || 'neutral'}>{e.rating || 'N/A'}</Badge>
+                    <Badge tone={(RATING_TONE as Record<string, any>)[e.rating] || 'neutral'}>{e.rating || 'N/A'}</Badge>
                     <div className="min-w-0">
-                      <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{e.proc_suppliers?.legal_name || e.supplier_id}</p>
+                      <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{asObject(e.proc_suppliers)?.legal_name || e.supplier_id}</p>
                       <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{e.evaluation_period} · {e.evaluator}</p>
                     </div>
                   </div>
                   <div className="flex items-center gap-3 shrink-0">
-                    <p className="text-2xl font-bold text-indigo-600 tabular-nums">{e.overall_score.toFixed(1)}</p>
+                    <p className="text-2xl font-bold text-indigo-600 tabular-nums">{(Number(e.overall_score) || 0).toFixed(1)}</p>
                     <button onClick={() => setViewing(e)} className="p-1.5 text-gray-400 hover:text-indigo-600 transition" title="View">
                       <Eye className="w-4 h-4" />
                     </button>
@@ -248,7 +264,7 @@ const SupplierEvaluationModule: React.FC = () => {
               <label className="block text-xs font-bold text-gray-500 mb-1">Supplier *</label>
               <select className={inputClass} value={form.supplierId} onChange={(e) => setForm({ ...form, supplierId: e.target.value })}>
                 <option value="">Select supplier...</option>
-                {suppliers.map((s) => <option key={s.id} value={s.id}>{s.legal_name}</option>)}
+                {asArray(suppliers).map((s) => <option key={s.id} value={s.id}>{s.legal_name}</option>)}
               </select>
             </div>
             <div>
@@ -294,11 +310,11 @@ const SupplierEvaluationModule: React.FC = () => {
         <ModalSystem isOpen={!!viewing} onClose={() => setViewing(null)} title="Evaluation Details" size="lg" showFooter={false}>
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
-              <div><p className="text-xs text-gray-500 uppercase">Supplier</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.proc_suppliers?.legal_name || viewing.supplier_id}</p></div>
-              <div><p className="text-xs text-gray-500 uppercase">Rating</p><Badge tone={RATING_TONE[viewing.rating] || 'neutral'}>{viewing.rating}</Badge></div>
+              <div><p className="text-xs text-gray-500 uppercase">Supplier</p><p className="text-sm font-medium text-gray-900 dark:text-white">{asObject(viewing.proc_suppliers)?.legal_name || viewing.supplier_id}</p></div>
+              <div><p className="text-xs text-gray-500 uppercase">Rating</p><Badge tone={(RATING_TONE as Record<string, any>)[viewing.rating ?? ''] || 'neutral'}>{viewing.rating}</Badge></div>
               <div><p className="text-xs text-gray-500 uppercase">Period</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.evaluation_period}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Evaluator</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.evaluator}</p></div>
-              <div><p className="text-xs text-gray-500 uppercase">Overall Score</p><p className="text-lg font-bold text-indigo-600 tabular-nums">{viewing.overall_score.toFixed(1)}</p></div>
+              <div><p className="text-xs text-gray-500 uppercase">Overall Score</p><p className="text-lg font-bold text-indigo-600 tabular-nums">{(Number(viewing.overall_score) || 0).toFixed(1)}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Date</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.evaluation_date ? new Date(viewing.evaluation_date).toLocaleDateString() : '—'}</p></div>
             </div>
 

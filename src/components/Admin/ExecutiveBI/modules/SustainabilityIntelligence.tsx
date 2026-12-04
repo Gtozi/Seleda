@@ -34,6 +34,16 @@ import {
   SusCategory,
 } from '../../../../services/executiveService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'metrics', 'utilityBreakdown', 'energyProjects', 'wasteByDept', 'equipmentBelowTarget', 'topSuppliers']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
 const SUS_CATEGORIES: { id: SusCategory | 'all'; label: string; icon: any }[] = [
   { id: 'all', label: 'All Analytics', icon: BarChart3 },
   { id: 'energy', label: 'Energy', icon: Zap },
@@ -82,13 +92,13 @@ const SustainabilityIntelligence = () => {
     try {
       const res = await fetchSustainabilityIntelligence(currentPropertyId, days);
       setData({
-        metrics: res.metrics,
-        utilityBreakdown: res.utilityBreakdown,
-        energyProjects: res.energyProjects,
-        wasteByDept: res.wasteByDept,
-        equipmentBelowTarget: res.equipmentBelowTarget,
-        topSuppliers: res.topSuppliers,
-        roomNights: res.roomNights,
+        metrics: asArray(res?.metrics ?? res),
+        utilityBreakdown: asArray(res?.utilityBreakdown),
+        energyProjects: asArray(res?.energyProjects),
+        wasteByDept: asArray(res?.wasteByDept),
+        equipmentBelowTarget: asArray(res?.equipmentBelowTarget),
+        topSuppliers: asArray(res?.topSuppliers),
+        roomNights: Number(res?.roomNights) || 0,
       });
       setGeneratedAt(res.generatedAt);
     } catch (e: any) {
@@ -104,26 +114,35 @@ const SustainabilityIntelligence = () => {
   }, [currentPropertyId, days]);
 
   const formatValue = (value: number, unit: string): string => {
+    const n = typeof value === 'number' && isFinite(value) ? value : 0;
     switch (unit) {
-      case 'currency': return formatAmount(value);
-      case '%': return `${value.toLocaleString()}%`;
-      case '/100': return `${value.toFixed(1)}/100`;
-      case 'kWh': return `${value.toLocaleString()} kWh`;
-      case 'liters': return `${value.toLocaleString()} L`;
-      case 'm³': return `${value.toLocaleString()} m³`;
-      case 'tons': return `${value.toLocaleString()} t`;
-      case 'units': return `${value.toLocaleString()} units`;
-      case 'count': return Math.round(value).toLocaleString();
-      default: return `${value.toLocaleString()} ${unit}`.trim();
+      case 'currency': return formatAmount(n);
+      case '%': return `${n.toLocaleString()}%`;
+      case '/100': return `${n.toFixed(1)}/100`;
+      case 'kWh': return `${n.toLocaleString()} kWh`;
+      case 'liters': return `${n.toLocaleString()} L`;
+      case 'm³': return `${n.toLocaleString()} m³`;
+      case 'tons': return `${n.toLocaleString()} t`;
+      case 'units': return `${n.toLocaleString()} units`;
+      case 'count': return Math.round(n).toLocaleString();
+      default: return `${n.toLocaleString()} ${unit || ''}`.trim();
     }
   };
 
   const formatUtil = (value: number, unit: string) =>
-    `${value.toLocaleString(undefined, { maximumFractionDigits: 1 })} ${unit}`;
+    `${(typeof value === 'number' && isFinite(value) ? value : 0).toLocaleString(undefined, { maximumFractionDigits: 1 })} ${unit || ''}`;
+
+  const metricsArr = Array.isArray(data?.metrics) ? data.metrics : [];
+  const utilityBreakdownArr = Array.isArray(data?.utilityBreakdown) ? data.utilityBreakdown : [];
+  const energyProjectsArr = Array.isArray(data?.energyProjects) ? data.energyProjects : [];
+  const wasteByDeptArr = Array.isArray(data?.wasteByDept) ? data.wasteByDept : [];
+  const equipmentBelowTargetArr = Array.isArray(data?.equipmentBelowTarget) ? data.equipmentBelowTarget : [];
+  const topSuppliersArr = Array.isArray(data?.topSuppliers) ? data.topSuppliers : [];
+  const roomNights = Number(data?.roomNights) || 0;
 
   const exportCsv = () => {
     const header = 'Metric,Category,Current,Previous,Target,Unit,Trend %,Status';
-    const rows = data.metrics.map(m =>
+    const rows = metricsArr.map(m =>
       [m.name, m.category, m.value, m.previousValue ?? '', m.target, m.unit, m.trend ?? '', m.status]
         .map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
     const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv' });
@@ -136,12 +155,12 @@ const SustainabilityIntelligence = () => {
   };
 
   const filteredMetrics = selectedCategory === 'all'
-    ? data.metrics
-    : data.metrics.filter(m => m.category === selectedCategory);
+    ? metricsArr
+    : metricsArr.filter(m => m.category === selectedCategory);
 
   const categoriesWithData = useMemo(
-    () => new Set(data.metrics.map(m => m.category)),
-    [data.metrics],
+    () => new Set(metricsArr.map(m => m.category || '')),
+    [metricsArr],
   );
 
   const getStatusColor = (status: string) => {
@@ -154,14 +173,16 @@ const SustainabilityIntelligence = () => {
   };
 
   const trendColor = (trend: number | null, lowerIsBetter: boolean) => {
-    if (trend === null) return 'text-gray-500 dark:text-gray-400';
+    if (trend === null || trend === undefined) return 'text-gray-500 dark:text-gray-400';
     const good = lowerIsBetter ? trend <= 0 : trend >= 0;
     return good ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400';
   };
 
   const utilDelta = (cur: number, prev: number) => {
-    if (!prev) return null;
-    return Math.round(((cur - prev) / prev) * 100);
+    const c = Number(cur) || 0;
+    const p = Number(prev) || 0;
+    if (!p) return null;
+    return Math.round(((c - p) / p) * 100);
   };
 
   return (
@@ -178,9 +199,9 @@ const SustainabilityIntelligence = () => {
                 · Updated {new Date(generatedAt).toLocaleString()}
               </span>
             )}
-            {data.roomNights > 0 && (
+            {roomNights > 0 && (
               <span className="ml-2 text-xs text-gray-400 dark:text-gray-500">
-                · {data.roomNights.toLocaleString()} occupied room nights
+                · {roomNights.toLocaleString()} occupied room nights
               </span>
             )}
           </p>
@@ -206,7 +227,7 @@ const SustainabilityIntelligence = () => {
           </button>
           <button
             onClick={exportCsv}
-            disabled={data.metrics.length === 0}
+            disabled={metricsArr.length === 0}
             className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50"
           >
             <Download className="w-4 h-4" />
@@ -216,7 +237,7 @@ const SustainabilityIntelligence = () => {
       </div>
 
       {/* Loading / Error */}
-      {loading && data.metrics.length === 0 && (
+      {loading && metricsArr.length === 0 && (
         <div className="flex items-center justify-center py-20">
           <RefreshCw className="w-6 h-6 animate-spin text-indigo-500" />
           <span className="ml-3 text-gray-500 dark:text-gray-400">Loading sustainability metrics…</span>
@@ -233,7 +254,7 @@ const SustainabilityIntelligence = () => {
         </div>
       )}
 
-      {data.metrics.length > 0 && (
+      {metricsArr.length > 0 && (
         <>
           {/* Categories */}
           <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4">
@@ -271,7 +292,7 @@ const SustainabilityIntelligence = () => {
                   </div>
                   {metric.target !== 0 && (
                     <div className={`flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(metric.status)}`}>
-                      <span className="capitalize">{metric.status.replace('-', ' ')}</span>
+                      <span className="capitalize">{(metric.status || '').replace('-', ' ')}</span>
                     </div>
                   )}
                 </div>
@@ -298,21 +319,21 @@ const SustainabilityIntelligence = () => {
                         className={`h-2 rounded-full transition-all ${
                           metric.status === 'on-track' ? 'bg-emerald-500' : metric.status === 'at-risk' ? 'bg-amber-500' : 'bg-rose-500'
                         }`}
-                        style={{ width: `${Math.min(Math.abs(metric.value / metric.target) * 100, 100)}%` }}
+                        style={{ width: `${Math.min(Math.abs((Number(metric.value) || 0) / (Number(metric.target) || 1)) * 100, 100)}%` }}
                       />
                     </div>
                   )}
 
                   <div className={`flex items-center gap-1 text-xs ${trendColor(metric.trend, metric.lowerIsBetter)}`}>
-                    {metric.trend === null ? (
+                    {metric.trend === null || metric.trend === undefined ? (
                       <>
                         <Minus className="w-3 h-3" />
                         <span>No prior baseline</span>
                       </>
                     ) : (
                       <>
-                        {metric.trend >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
-                        <span>{metric.trend >= 0 ? '+' : ''}{metric.trend}% vs previous period</span>
+                        {(Number(metric.trend) || 0) >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
+                        <span>{(Number(metric.trend) || 0) >= 0 ? '+' : ''}{Number(metric.trend) || 0}% vs previous period</span>
                       </>
                     )}
                   </div>
@@ -333,13 +354,13 @@ const SustainabilityIntelligence = () => {
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Utility Consumption
               </h3>
-              {data.utilityBreakdown.every(u => u.cur === 0 && u.prev === 0) ? (
+              {utilityBreakdownArr.every(u => (Number(u.cur) || 0) === 0 && (Number(u.prev) || 0) === 0) ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No utility readings recorded in this period.
                 </p>
               ) : (
                 <div className="space-y-4">
-                  {data.utilityBreakdown.map(u => {
+                  {utilityBreakdownArr.map(u => {
                     const delta = utilDelta(u.cur, u.prev);
                     const Icon = u.utility === 'Solar' ? Sun : u.utility === 'Water' ? Droplets : u.utility === 'Electricity' ? Zap : Fuel;
                     return (
@@ -370,24 +391,24 @@ const SustainabilityIntelligence = () => {
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Waste Cost by Department
               </h3>
-              {data.wasteByDept.length === 0 ? (
+              {wasteByDeptArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No waste records in this period.
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {data.wasteByDept.map(w => (
-                    <div key={w.department} className="space-y-1">
+                  {wasteByDeptArr.map(w => (
+                    <div key={w.department || 'unknown'} className="space-y-1">
                       <div className="flex items-center justify-between">
                         <span className="text-sm font-medium text-gray-900 dark:text-white">{w.department}</span>
                         <span className="text-sm text-gray-500 dark:text-gray-400">
-                          {formatAmount(w.value)} · {w.sharePct}%
+                          {formatAmount(Number(w.value) || 0)} · {Number(w.sharePct) || 0}%
                         </span>
                       </div>
                       <div className="w-full bg-gray-200 dark:bg-gray-600 rounded-full h-2">
                         <div
                           className="h-2 rounded-full bg-emerald-500"
-                          style={{ width: `${w.sharePct}%` }}
+                          style={{ width: `${Math.min(Number(w.sharePct) || 0, 100)}%` }}
                         />
                       </div>
                     </div>
@@ -403,23 +424,23 @@ const SustainabilityIntelligence = () => {
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Green Projects
               </h3>
-              {data.energyProjects.length === 0 ? (
+              {energyProjectsArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No energy projects defined.
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {data.energyProjects.map(p => (
-                    <div key={p.name} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                  {energyProjectsArr.map(p => (
+                    <div key={p.name || 'project'} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
                       <div className="flex-1 min-w-0">
                         <p className="font-medium text-gray-900 dark:text-white truncate">{p.name}</p>
                         <p className="text-xs text-gray-500 dark:text-gray-400">
-                          {p.type} · invest {formatAmount(p.investment)} · ROI {p.roi}%
+                          {p.type} · invest {formatAmount(Number(p.investment) || 0)} · ROI {Number(p.roi) || 0}%
                         </p>
                       </div>
                       <div className="flex items-center gap-3 ml-3">
                         <span className="text-xs text-gray-500 dark:text-gray-400">
-                          saves {formatAmount(p.actSavings || p.estSavings)}
+                          saves {formatAmount(Number(p.actSavings) || Number(p.estSavings) || 0)}
                         </span>
                         <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${PROJ_STATUS[p.status] || PROJ_STATUS.Planned}`}>
                           {p.status}
@@ -437,18 +458,18 @@ const SustainabilityIntelligence = () => {
                 <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                   Equipment Below Efficiency Target
                 </h3>
-                {data.equipmentBelowTarget.length === 0 ? (
+                {equipmentBelowTargetArr.length === 0 ? (
                   <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                     All monitored equipment is running at optimal efficiency.
                   </p>
                 ) : (
                   <div className="space-y-3">
-                    {data.equipmentBelowTarget.map(e => (
-                      <div key={e.name} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                    {equipmentBelowTargetArr.map(e => (
+                      <div key={e.name || 'equipment'} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
                         <div className="flex-1 min-w-0">
                           <p className="font-medium text-gray-900 dark:text-white truncate">{e.name}</p>
                           <p className="text-xs text-gray-500 dark:text-gray-400">
-                            {e.category} · {e.current}% vs {e.target}% target
+                            {e.category} · {Number(e.current) || 0}% vs {Number(e.target) || 0}% target
                           </p>
                         </div>
                         <span className={`px-2 py-0.5 rounded-full text-xs font-medium ml-3 ${EFF_STATUS[e.status] || EFF_STATUS.Warning}`}>
@@ -464,14 +485,14 @@ const SustainabilityIntelligence = () => {
                 <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                   Sustainable Suppliers
                 </h3>
-                {data.topSuppliers.length === 0 ? (
+                {topSuppliersArr.length === 0 ? (
                   <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                     No suppliers assessed for sustainability yet.
                   </p>
                 ) : (
                   <div className="space-y-3">
-                    {data.topSuppliers.map(s => (
-                      <div key={s.name} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                    {topSuppliersArr.map(s => (
+                      <div key={s.name || 'supplier'} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
                         <div className="flex-1 min-w-0">
                           <p className="font-medium text-gray-900 dark:text-white truncate">{s.name}</p>
                           <p className="text-xs text-gray-500 dark:text-gray-400">
@@ -479,7 +500,7 @@ const SustainabilityIntelligence = () => {
                           </p>
                         </div>
                         <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400 ml-3">
-                          {s.score}/100
+                          {Number(s.score) || 0}/100
                         </span>
                       </div>
                     ))}
@@ -491,7 +512,7 @@ const SustainabilityIntelligence = () => {
         </>
       )}
 
-      {!loading && !error && data.metrics.length === 0 && (
+      {!loading && !error && metricsArr.length === 0 && (
         <div className="text-center py-16 text-gray-500 dark:text-gray-400">
           <Database className="w-10 h-10 mx-auto mb-3 opacity-50" />
           <p className="font-medium">No sustainability data available for the selected period.</p>

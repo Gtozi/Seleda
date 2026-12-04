@@ -25,6 +25,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return data as T;
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 // Types
 export interface Table {
   id: string;
@@ -115,7 +128,7 @@ export async function fetchTables(outletId?: string, status?: string): Promise<T
   const params = new URLSearchParams();
   if (outletId) params.set('outletId', outletId);
   if (status) params.set('status', status);
-  return apiRequest<Table[]>(`/tables?${params.toString()}`);
+  return apiArrayRequest<Table>(`/tables?${params.toString()}`);
 }
 
 export async function createTable(table: Omit<Table, 'id' | 'created_at' | 'updated_at'>): Promise<Table> {
@@ -169,11 +182,11 @@ export async function getAvailableTables(
 ): Promise<Table[]> {
   const params = new URLSearchParams({ outletId, partySize: partySize.toString() });
   if (section) params.set('section', section);
-  return apiRequest<Table[]>(`/tables/available?${params.toString()}`);
+  return apiArrayRequest<Table>(`/tables/available?${params.toString()}`);
 }
 
 export async function getTableStatusSummary(outletId: string): Promise<TableStatusSummary[]> {
-  return apiRequest<TableStatusSummary[]>(`/tables/summary?outletId=${outletId}`);
+  return apiArrayRequest<TableStatusSummary>(`/tables/summary?outletId=${outletId}`);
 }
 
 // Table reservation operations
@@ -186,7 +199,7 @@ export async function fetchTableReservations(
   if (tableId) params.set('tableId', tableId);
   if (reservationId) params.set('reservationId', reservationId);
   if (status) params.set('status', status);
-  return apiRequest<TableReservation[]>(`/table-reservations?${params.toString()}`);
+  return apiArrayRequest<TableReservation>(`/table-reservations?${params.toString()}`);
 }
 
 export async function createTableReservation(
@@ -219,7 +232,7 @@ export async function fetchWaitlist(seated?: boolean, cancelled?: boolean): Prom
   const params = new URLSearchParams();
   if (seated !== undefined) params.set('seated', seated.toString());
   if (cancelled !== undefined) params.set('cancelled', cancelled.toString());
-  return apiRequest<WaitlistEntry[]>(`/waitlist?${params.toString()}`);
+  return apiArrayRequest<WaitlistEntry>(`/waitlist?${params.toString()}`);
 }
 
 export async function addToWaitlist(
@@ -268,7 +281,7 @@ export async function fetchServerSections(outletId?: string, serverId?: string):
   const params = new URLSearchParams();
   if (outletId) params.set('outletId', outletId);
   if (serverId) params.set('serverId', serverId);
-  return apiRequest<ServerSection[]>(`/server-sections?${params.toString()}`);
+  return apiArrayRequest<ServerSection>(`/server-sections?${params.toString()}`);
 }
 
 export async function createServerSection(
@@ -306,5 +319,5 @@ export async function fetchTableTurnHistory(
   if (tableId) params.set('tableId', tableId);
   if (startDate) params.set('startDate', startDate);
   if (endDate) params.set('endDate', endDate);
-  return apiRequest<TableTurnHistory[]>(`/table-turn-history?${params.toString()}`);
+  return apiArrayRequest<TableTurnHistory>(`/table-turn-history?${params.toString()}`);
 }

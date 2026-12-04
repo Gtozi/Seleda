@@ -27,6 +27,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return response.json();
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 // Types
 export interface BenchmarkingData {
   id: string;
@@ -108,7 +121,7 @@ export async function fetchBenchmarkingData(
   if (year) params.append('year', year.toString());
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<BenchmarkingData[]>(`/benchmarking-data${queryString}`);
+  return apiArrayRequest<BenchmarkingData>(`/benchmarking-data${queryString}`);
 }
 
 export async function fetchBenchmarkingDataById(id: string): Promise<BenchmarkingData> {
@@ -147,7 +160,7 @@ export async function fetchOutletBenchmarks(
   if (metricName) params.append('metricName', metricName);
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<OutletBenchmark[]>(`/outlet-benchmarks${queryString}`);
+  return apiArrayRequest<OutletBenchmark>(`/outlet-benchmarks${queryString}`);
 }
 
 export async function fetchOutletBenchmarkById(id: string): Promise<OutletBenchmark> {
@@ -197,7 +210,7 @@ export async function compareOutlets(
   outletIds: string[],
   benchmarkDate: string
 ): Promise<OutletComparison[]> {
-  return apiRequest<OutletComparison[]>('/benchmarking/compare-outlets', {
+  return apiArrayRequest<OutletComparison>('/benchmarking/compare-outlets', {
     method: 'POST',
     body: JSON.stringify({ outletIds, benchmarkDate }),
   });

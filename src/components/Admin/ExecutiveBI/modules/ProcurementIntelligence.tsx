@@ -31,6 +31,16 @@ import {
   ProcCategory,
 } from '../../../../services/executiveService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'metrics', 'spendByDept', 'topVendors', 'expiringContracts']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
 const PROC_CATEGORIES: { id: ProcCategory | 'all'; label: string; icon: any }[] = [
   { id: 'all', label: 'All Analytics', icon: BarChart3 },
   { id: 'spend', label: 'Spend', icon: DollarSign },
@@ -71,10 +81,10 @@ const ProcurementIntelligence = () => {
     try {
       const res = await fetchProcurementIntelligence(currentPropertyId, days);
       setData({
-        metrics: res.metrics,
-        spendByDept: res.spendByDept,
-        topVendors: res.topVendors,
-        expiringContracts: res.expiringContracts,
+        metrics: asArray(res?.metrics ?? res),
+        spendByDept: asArray(res?.spendByDept),
+        topVendors: asArray(res?.topVendors),
+        expiringContracts: asArray(res?.expiringContracts),
       });
       setGeneratedAt(res.generatedAt);
     } catch (e: any) {
@@ -90,19 +100,25 @@ const ProcurementIntelligence = () => {
   }, [currentPropertyId, days]);
 
   const formatValue = (value: number, unit: string): string => {
+    const n = typeof value === 'number' && isFinite(value) ? value : 0;
     switch (unit) {
-      case 'currency': return formatAmount(value);
-      case '%': return `${value.toLocaleString()}%`;
-      case 'days': return `${value.toFixed(1)} days`;
-      case '/5': return `${value.toFixed(1)}/5`;
-      case 'count': return Math.round(value).toLocaleString();
-      default: return `${value.toLocaleString()} ${unit}`.trim();
+      case 'currency': return formatAmount(n);
+      case '%': return `${n.toLocaleString()}%`;
+      case 'days': return `${n.toFixed(1)} days`;
+      case '/5': return `${n.toFixed(1)}/5`;
+      case 'count': return Math.round(n).toLocaleString();
+      default: return `${n.toLocaleString()} ${unit || ''}`.trim();
     }
   };
 
+  const metricsArr = Array.isArray(data?.metrics) ? data.metrics : [];
+  const spendByDeptArr = Array.isArray(data?.spendByDept) ? data.spendByDept : [];
+  const topVendorsArr = Array.isArray(data?.topVendors) ? data.topVendors : [];
+  const expiringContractsArr = Array.isArray(data?.expiringContracts) ? data.expiringContracts : [];
+
   const exportCsv = () => {
     const header = 'Metric,Category,Current,Previous,Target,Unit,Trend %,Status';
-    const rows = data.metrics.map(m =>
+    const rows = metricsArr.map(m =>
       [m.name, m.category, m.value, m.previousValue ?? '', m.target, m.unit, m.trend ?? '', m.status]
         .map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
     const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv' });
@@ -115,12 +131,12 @@ const ProcurementIntelligence = () => {
   };
 
   const filteredMetrics = selectedCategory === 'all'
-    ? data.metrics
-    : data.metrics.filter(m => m.category === selectedCategory);
+    ? metricsArr
+    : metricsArr.filter(m => m.category === selectedCategory);
 
   const categoriesWithData = useMemo(
-    () => new Set(data.metrics.map(m => m.category)),
-    [data.metrics],
+    () => new Set(metricsArr.map(m => m.category || '')),
+    [metricsArr],
   );
 
   const getStatusColor = (status: string) => {
@@ -133,7 +149,7 @@ const ProcurementIntelligence = () => {
   };
 
   const trendColor = (trend: number | null, lowerIsBetter: boolean) => {
-    if (trend === null) return 'text-gray-500 dark:text-gray-400';
+    if (trend === null || trend === undefined) return 'text-gray-500 dark:text-gray-400';
     const good = lowerIsBetter ? trend <= 0 : trend >= 0;
     return good ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400';
   };
@@ -175,7 +191,7 @@ const ProcurementIntelligence = () => {
           </button>
           <button
             onClick={exportCsv}
-            disabled={data.metrics.length === 0}
+            disabled={metricsArr.length === 0}
             className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50"
           >
             <Download className="w-4 h-4" />
@@ -185,7 +201,7 @@ const ProcurementIntelligence = () => {
       </div>
 
       {/* Loading / Error */}
-      {loading && data.metrics.length === 0 && (
+      {loading && metricsArr.length === 0 && (
         <div className="flex items-center justify-center py-20">
           <RefreshCw className="w-6 h-6 animate-spin text-indigo-500" />
           <span className="ml-3 text-gray-500 dark:text-gray-400">Loading procurement metrics…</span>
@@ -202,7 +218,7 @@ const ProcurementIntelligence = () => {
         </div>
       )}
 
-      {data.metrics.length > 0 && (
+      {metricsArr.length > 0 && (
         <>
           {/* Categories */}
           <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4">
@@ -240,7 +256,7 @@ const ProcurementIntelligence = () => {
                   </div>
                   {metric.target !== 0 && (
                     <div className={`flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(metric.status)}`}>
-                      <span className="capitalize">{metric.status.replace('-', ' ')}</span>
+                      <span className="capitalize">{(metric.status || '').replace('-', ' ')}</span>
                     </div>
                   )}
                 </div>
@@ -261,19 +277,23 @@ const ProcurementIntelligence = () => {
                     </div>
                   </div>
 
-                  {metric.target !== 0 && (
-                    <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
-                      <div
-                        className={`h-2 rounded-full transition-all ${
-                          metric.status === 'on-track' ? 'bg-emerald-500' : metric.status === 'at-risk' ? 'bg-amber-500' : 'bg-rose-500'
-                        }`}
-                        style={{ width: `${Math.min(Math.abs(metric.value / metric.target) * 100, 100)}%` }}
-                      />
-                    </div>
-                  )}
+                  {(() => {
+                    const mv = Number(metric.value) || 0;
+                    const mt = Number(metric.target) || 0;
+                    return mt !== 0 && (
+                      <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
+                        <div
+                          className={`h-2 rounded-full transition-all ${
+                            metric.status === 'on-track' ? 'bg-emerald-500' : metric.status === 'at-risk' ? 'bg-amber-500' : 'bg-rose-500'
+                          }`}
+                          style={{ width: `${Math.min(Math.abs(mv / mt) * 100, 100)}%` }}
+                        />
+                      </div>
+                    );
+                  })()}
 
                   <div className={`flex items-center gap-1 text-xs ${trendColor(metric.trend, metric.lowerIsBetter)}`}>
-                    {metric.trend === null ? (
+                    {metric.trend === null || metric.trend === undefined ? (
                       <>
                         <Minus className="w-3 h-3" />
                         <span>No prior baseline</span>
@@ -302,14 +322,14 @@ const ProcurementIntelligence = () => {
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Spend by Department
               </h3>
-              {data.spendByDept.length === 0 ? (
+              {spendByDeptArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No purchase orders in this period.
                 </p>
               ) : (
                 <div className="space-y-4">
-                  {data.spendByDept.map((item, i) => (
-                    <div key={item.department} className="space-y-2">
+                  {spendByDeptArr.map((item, i) => (
+                    <div key={item.department || i} className="space-y-2">
                       <div className="flex items-center justify-between">
                         <span className="font-medium text-gray-900 dark:text-white">{item.department}</span>
                         <div className="flex items-center gap-4">
@@ -336,14 +356,14 @@ const ProcurementIntelligence = () => {
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Top Vendor Performance
               </h3>
-              {data.topVendors.length === 0 ? (
+              {topVendorsArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No vendor activity or evaluations yet.
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {data.topVendors.map(vendor => (
-                    <div key={vendor.name} className="flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                  {topVendorsArr.map((vendor, vi) => (
+                    <div key={vendor.name || vi} className="flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-700 rounded-lg">
                       <div className="flex-1 min-w-0">
                         <p className="font-medium text-gray-900 dark:text-white truncate">{vendor.name}</p>
                         <p className="text-sm text-gray-500 dark:text-gray-400">
@@ -352,9 +372,9 @@ const ProcurementIntelligence = () => {
                         </p>
                       </div>
                       <div className="text-right ml-3">
-                        {vendor.score !== null ? (
+                        {vendor.score !== null && vendor.score !== undefined ? (
                           <>
-                            <p className="text-lg font-bold text-gray-900 dark:text-white">{vendor.score.toFixed(1)}</p>
+                            <p className="text-lg font-bold text-gray-900 dark:text-white">{(Number(vendor.score) || 0).toFixed(1)}</p>
                             <p className="text-xs text-gray-500 dark:text-gray-400">Score /100</p>
                           </>
                         ) : (
@@ -376,14 +396,14 @@ const ProcurementIntelligence = () => {
               <FileText className="w-5 h-5 text-indigo-600" />
               Contracts Expiring Within 60 Days
             </h3>
-            {data.expiringContracts.length === 0 ? (
+            {expiringContractsArr.length === 0 ? (
               <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                 No contracts expiring soon.
               </p>
             ) : (
               <div className="space-y-3">
-                {data.expiringContracts.map(c => (
-                  <div key={c.number} className="flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                {expiringContractsArr.map((c, ci) => (
+                  <div key={c.number || ci} className="flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-700 rounded-lg">
                     <div className="flex-1">
                       <p className="font-medium text-gray-900 dark:text-white">{c.number} — {c.supplier}</p>
                       <p className="text-sm text-gray-500 dark:text-gray-400">

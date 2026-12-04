@@ -125,6 +125,172 @@ function fmtTime(t?: string | null): string {
 
 const csv = (s: string) => s.split(',').map(v => v.trim()).filter(Boolean);
 
+// ── API response hardening helpers ──────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'staff', 'employees', 'summary', 'therapists']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s || null;
+};
+
+const toTextArray = (v: any): string[] =>
+  Array.isArray(v) ? v.map((x) => toText(x)).filter(Boolean) : [];
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? (s as T) : fallback;
+};
+
+function normalizeStaff(r: any, i: number): Staff {
+  const o = asObject(r);
+  const completion = o.completion_rate ?? o.completionRate;
+  return {
+    id: toText(o.id) || `staff-${i}`,
+    name: toText(o.name),
+    title: toText(o.title),
+    role: pickEnum(o.role, ROLES, 'Therapist'),
+    shift: pickEnum(o.shift, SHIFTS, 'Morning'),
+    workload: num(o.workload, 0),
+    status: pickEnum(o.status, STAFF_STATUSES, 'Active'),
+    employmentType: toText(o.employment_type ?? o.employmentType) || 'Full-time',
+    rating: num(o.rating, 0),
+    specializations: toTextArray(o.specialties ?? o.specializations),
+    certifications: toTextArray(o.certifications),
+    languages: toTextArray(o.languages),
+    email: toText(o.email),
+    phone: toText(o.phone),
+    hireDate: toText(o.hire_date ?? o.hireDate),
+    employeeId: nullableText(o.employee_id ?? o.employeeId),
+    totalAppointments: num(o.appointments_count ?? o.totalAppointments, 0),
+    revenueGenerated: num(o.revenue_generated ?? o.revenueGenerated, 0),
+    completionRate: completion == null ? null : num(completion, 0),
+  };
+}
+
+function normalizeEmployee(e: any, i: number): AvailableEmployee {
+  const o = asObject(e);
+  return {
+    id: toText(o.id) || `emp-${i}`,
+    name: toText(o.name),
+    email: nullableText(o.email),
+    position: nullableText(o.position),
+    hire_date: nullableText(o.hire_date ?? o.hireDate),
+  };
+}
+
+function normalizeShiftReq(s: any, i: number): ShiftReq {
+  const o = asObject(s);
+  return {
+    id: toText(o.id) || `shift-${i}`,
+    name: toText(o.name),
+    start_time: toText(o.start_time ?? o.startTime),
+    end_time: toText(o.end_time ?? o.endTime),
+    assigned_staff: num(o.assigned_staff ?? o.assignedStaff, 0),
+    required_staff: num(o.required_staff ?? o.requiredStaff, 0),
+  };
+}
+
+function normalizeStaffingReq(s: any, i: number): StaffingReq {
+  const o = asObject(s);
+  return {
+    id: toText(o.id) || `staffing-${i}`,
+    work_area: nullableText(o.work_area ?? o.workArea),
+    role: toText(o.role),
+    required_count: num(o.required_count ?? o.requiredCount, 0),
+    assigned_count: num(o.assigned_count ?? o.assignedCount, 0),
+    shift: toText(o.shift),
+  };
+}
+
+function normalizeTraining(t: any, i: number): Training {
+  const o = asObject(t);
+  return {
+    id: toText(o.id) || `training-${i}`,
+    course: toText(o.course),
+    employee_id: nullableText(o.employee_id ?? o.employeeId),
+    staff_id: nullableText(o.staff_id ?? o.staffId),
+    due_date: nullableText(o.due_date ?? o.dueDate),
+    status: toText(o.status),
+  };
+}
+
+function normalizeProductivity(p: any, i: number): ProductivityRow {
+  const o = asObject(p);
+  return {
+    id: toText(o.id) || `prod-${i}`,
+    employee_id: nullableText(o.employee_id ?? o.employeeId),
+    staff_id: nullableText(o.staff_id ?? o.staffId),
+    treatments_completed: num(o.treatments_completed ?? o.treatmentsCompleted, 0),
+    hours: num(o.hours, 0),
+    guest_satisfaction: num(o.guest_satisfaction ?? o.guestSatisfaction, 0),
+    productivity_score: num(o.productivity_score ?? o.productivityScore, 0),
+    period_date: nullableText(o.period_date ?? o.periodDate),
+  };
+}
+
+function normalizeAttendanceRecord(r: any, i: number): AttendanceRecord {
+  const o = asObject(r);
+  return {
+    id: toText(o.id) || `att-${i}`,
+    staffId: toText(o.staffId ?? o.staff_id),
+    staffName: toText(o.staffName ?? o.staff_name),
+    employeeId: nullableText(o.employeeId ?? o.employee_id),
+    attendanceDate: toText(o.attendanceDate ?? o.attendance_date),
+    shift: toText(o.shift),
+    checkIn: nullableText(o.checkIn ?? o.check_in),
+    checkOut: nullableText(o.checkOut ?? o.check_out),
+    status: toText(o.status),
+    hoursWorked: num(o.hoursWorked ?? o.hours_worked, 0),
+    overtimeHours: num(o.overtimeHours ?? o.overtime_hours, 0),
+    notes: nullableText(o.notes),
+  };
+}
+
+function normalizeAttSummary(a: any, i: number): StaffAttendanceSummary {
+  const o = asObject(a);
+  const count = (k: string, alt?: string) => num(o[k] ?? (alt ? o[alt] : undefined), 0);
+  return {
+    staffId: toText(o.staffId ?? o.staff_id),
+    staffName: toText(o.staffName ?? o.staff_name),
+    employeeId: nullableText(o.employeeId ?? o.employee_id),
+    records: asArray(o.records).filter((r) => r && typeof r === 'object').map(normalizeAttendanceRecord),
+    present: count('present'),
+    late: count('late'),
+    absent: count('absent'),
+    onLeave: count('onLeave', 'on_leave'),
+    sick: count('sick'),
+    halfDay: count('halfDay', 'half_day'),
+    dayOff: count('dayOff', 'day_off'),
+    publicHoliday: count('publicHoliday', 'public_holiday'),
+    workFromHome: count('workFromHome', 'work_from_home'),
+    mission: count('mission'),
+    trainingDay: count('trainingDay', 'training_day'),
+    totalHours: num(o.totalHours ?? o.total_hours, 0),
+    totalOvertime: num(o.totalOvertime ?? o.total_overtime, 0),
+    totalDays: num(o.totalDays ?? o.total_days, 0),
+    attendanceRate: num(o.attendanceRate ?? o.attendance_rate, 0),
+  };
+}
+
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="block">
@@ -347,27 +513,7 @@ const TherapistManagementModule: React.FC<TherapistManagementModuleProps> = ({
       const res = await fetch(`/api/spa-wellness/therapists?${params}`, { headers: authHeaders(), credentials: 'include' });
       if (!res.ok) throw new Error(`Failed to load staff (${res.status})`);
       const data = await res.json();
-      setStaff((data || []).map((r: any) => ({
-        id: r.id,
-        name: r.name,
-        title: r.title || '',
-        role: r.role || 'Therapist',
-        shift: r.shift || 'Morning',
-        workload: r.workload ?? 0,
-        status: r.status || 'Active',
-        employmentType: r.employment_type || 'Full-time',
-        rating: Number(r.rating) || 0,
-        specializations: r.specialties || [],
-        certifications: r.certifications || [],
-        languages: r.languages || [],
-        email: r.email || '',
-        phone: r.phone || '',
-        hireDate: r.hire_date || '',
-        employeeId: r.employee_id || null,
-        totalAppointments: r.appointments_count ?? 0,
-        revenueGenerated: Number(r.revenue_generated) || 0,
-        completionRate: r.completion_rate ?? null,
-      })));
+      setStaff(asArray(data).filter((r) => r && typeof r === 'object').map(normalizeStaff));
     } catch (e: any) {
       setError(e?.message || 'Failed to load staff');
     } finally {
@@ -378,18 +524,27 @@ const TherapistManagementModule: React.FC<TherapistManagementModuleProps> = ({
   const fetchAvailableEmployees = useCallback(async () => {
     try {
       const res = await fetch('/api/spa-wellness/staff/available-employees', { headers: authHeaders(), credentials: 'include' });
-      if (res.ok) setAvailableEmployees(((await res.json()).employees) || []);
+      if (res.ok) {
+        const raw = await res.json();
+        const payload = asObject(raw);
+        setAvailableEmployees(asArray(payload.employees ?? raw).filter((e) => e && typeof e === 'object').map(normalizeEmployee));
+      }
     } catch { /* non-fatal */ }
   }, []);
 
   const fetchOps = useCallback(async (kind: 'shifts' | 'staffing' | 'training' | 'productivity') => {
     const setLoading = { shifts: setLoadingShifts, staffing: setLoadingStaffing, training: setLoadingTraining, productivity: setLoadingProductivity }[kind];
-    const setData = { shifts: setShifts, staffing: setStaffing, training: setTraining, productivity: setProductivity }[kind];
     setLoading(true);
     try {
       const prop = currentPropertyId ? `?propertyId=${currentPropertyId}` : '';
       const res = await fetch(`/api/spa-wellness/staff/${kind}${prop}`, { headers: authHeaders(), credentials: 'include' });
-      if (res.ok) setData(await res.json());
+      if (res.ok) {
+        const rows = asArray(await res.json()).filter((r) => r && typeof r === 'object');
+        if (kind === 'shifts') setShifts(rows.map(normalizeShiftReq));
+        else if (kind === 'staffing') setStaffing(rows.map(normalizeStaffingReq));
+        else if (kind === 'training') setTraining(rows.map(normalizeTraining));
+        else setProductivity(rows.map(normalizeProductivity));
+      }
     } catch { /* non-fatal */ }
     finally { setLoading(false); }
   }, [currentPropertyId]);
@@ -399,7 +554,11 @@ const TherapistManagementModule: React.FC<TherapistManagementModuleProps> = ({
     try {
       const prop = currentPropertyId ? `?propertyId=${currentPropertyId}` : '';
       const res = await fetch(`/api/spa-wellness/attendance/summary${prop}`, { headers: authHeaders(), credentials: 'include' });
-      if (res.ok) setAttSummary(((await res.json()).summary) || []);
+      if (res.ok) {
+        const raw = await res.json();
+        const payload = asObject(raw);
+        setAttSummary(asArray(payload.summary ?? raw).filter((a) => a && typeof a === 'object').map(normalizeAttSummary));
+      }
     } catch { /* non-fatal */ }
     finally { setLoadingAttendance(false); }
   }, [currentPropertyId]);
@@ -477,7 +636,7 @@ const TherapistManagementModule: React.FC<TherapistManagementModuleProps> = ({
         body: JSON.stringify({ [field]: value }),
       });
       if (!res.ok) throw new Error(`Update failed (${res.status})`);
-      const updated = await res.json();
+      const updated = asObject(await res.json());
       setStaff(prev => prev.map(s => s.id === id ? { ...s, [field]: updated[field] ?? value } : s));
       addNotification(`Staff ${id} updated (${field})`, 'info', 'Spa');
     } catch (e: any) {
@@ -533,8 +692,8 @@ const TherapistManagementModule: React.FC<TherapistManagementModuleProps> = ({
             body: JSON.stringify({ ...payload, property_id: currentPropertyId }),
           });
       if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || `Save failed (${res.status})`);
+        const body = asObject(await res.json().catch(() => ({})));
+        throw new Error(toText(body.error) || `Save failed (${res.status})`);
       }
       addNotification(editingStaff ? `${form.name} updated` : `${form.name} added`, 'success', 'Spa');
       setShowForm(false);
@@ -665,8 +824,8 @@ const TherapistManagementModule: React.FC<TherapistManagementModuleProps> = ({
         body: JSON.stringify({ ...opsForm, property_id: currentPropertyId }),
       });
       if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || `Save failed (${res.status})`);
+        const body = asObject(await res.json().catch(() => ({})));
+        throw new Error(toText(body.error) || `Save failed (${res.status})`);
       }
       addNotification(`${kind} ${row ? 'updated' : 'created'}`, 'success', 'Spa');
       setOpsModal(null);

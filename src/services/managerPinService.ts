@@ -28,6 +28,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return data as T;
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 export async function verifyManagerPin(pin: string, outletId?: string, context?: string): Promise<PinVerifyResult> {
   return apiRequest<PinVerifyResult>('/verify', {
     method: 'POST',
@@ -55,5 +68,5 @@ export async function getPinStatus(): Promise<PinStatus> {
 
 export async function getPinAuditLog(limit?: number): Promise<any[]> {
   const qs = limit ? `?limit=${limit}` : '';
-  return apiRequest<any[]>(`/audit${qs}`);
+  return apiArrayRequest<any>(`/audit${qs}`);
 }

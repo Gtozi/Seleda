@@ -48,6 +48,45 @@ const ROUTE_TYPES = ['Standard Route', 'Dynamic Route', 'Express Route'];
 const ROUTE_CATEGORIES = ['Airport Transfer', 'City Transfer', 'Corporate Transfer', 'Tour Transportation', 'Staff Transportation'];
 const ROUTE_STATUSES = ['Active', 'Inactive', 'Seasonal'];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'routes']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+function normalizeRoute(raw: any, i: number): TransportRoute {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `route-${i}`,
+    route_number: toText(o.route_number),
+    name: toText(o.name),
+    type: toText(o.type),
+    category: toText(o.category),
+    start_point: toText(o.start_point),
+    end_point: toText(o.end_point),
+    distance: num(o.distance),
+    estimated_time: num(o.estimated_time),
+    toll_cost: num(o.toll_cost),
+    fuel_cost: num(o.fuel_cost),
+    status: toText(o.status),
+    frequent_stops: asArray(o.frequent_stops).map((s) => toText(s)).filter(Boolean),
+  };
+}
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -101,7 +140,7 @@ const RouteManagement = () => {
     setLoading(true);
     try {
       const res = await fetch(`/api/transport/routes/${currentPropertyId}`, { headers: authHeaders() });
-      if (res.ok) setRoutes(((await res.json()) as { routes: TransportRoute[] }).routes || []);
+      if (res.ok) setRoutes(asArray(await res.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeRoute(e, i)));
     } catch { /* non-fatal */ }
     setLoading(false);
   }, [currentPropertyId]);
@@ -164,7 +203,7 @@ const RouteManagement = () => {
         frequentStops: form.frequentStops.split(',').map((s) => s.trim()).filter(Boolean),
       };
       const res = await fetch(endpoint, { method: editingId ? 'PUT' : 'POST', headers: authHeaders(true), body: JSON.stringify(body) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(editingId ? 'Route updated' : 'Route created', 'success', 'Transportation');
       setShowModal(false); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -176,7 +215,7 @@ const RouteManagement = () => {
       const res = await fetch(`/api/transport/routes/${r.id}`, {
         method: 'PUT', headers: authHeaders(true), body: JSON.stringify({ status }),
       });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(`Route ${status.toLowerCase()}`, 'success', 'Transportation');
       setViewing(null); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -187,7 +226,7 @@ const RouteManagement = () => {
     setSaving(true);
     try {
       const res = await fetch(`/api/transport/routes/${id}`, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification('Route deleted', 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }

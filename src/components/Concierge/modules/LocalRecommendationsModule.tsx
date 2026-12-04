@@ -62,6 +62,44 @@ const CATEGORY_META: Record<string, { icon: LucideIcon; chip: string }> = {
 
 const EMPTY_FORM = { name: '', category: 'restaurants', rating: '', priceTier: '', address: '', phone: '', notes: '' };
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'recommendations']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v) || null);
+
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const normalizeRecommendation = (raw: any, i: number): Recommendation => {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `rec-${i}`,
+    name: toText(o.name),
+    category: toText(o.category) || 'attractions',
+    rating: numOrNull(o.rating),
+    address: nullableText(o.address),
+    phone: nullableText(o.phone),
+    notes: nullableText(o.notes),
+    price_tier: nullableText(o.price_tier),
+    active: o.active === undefined || o.active === null ? true : !!o.active,
+  };
+};
+
 const LocalRecommendationsModule: React.FC = () => {
   const { addNotification } = useERP();
   const [recommendations, setRecommendations] = useState<Recommendation[]>([]);
@@ -82,7 +120,8 @@ const LocalRecommendationsModule: React.FC = () => {
       throw new Error(`Unexpected response (${response.status})`);
     }
     const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+    const errBody = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+    if (!response.ok) throw new Error(errBody.error || `Request failed (${response.status})`);
     return payload;
   };
 
@@ -91,7 +130,7 @@ const LocalRecommendationsModule: React.FC = () => {
       setLoading(true);
       setError(null);
       const res = await conciergeFetch('/api/concierge/local-recommendations?active_only=false');
-      setRecommendations(await parseJson(res));
+      setRecommendations(asArray(await parseJson(res)).filter((r) => r && typeof r === 'object').map(normalizeRecommendation));
     } catch (e: any) {
       setError(e?.message || 'Failed to load recommendations');
     } finally {

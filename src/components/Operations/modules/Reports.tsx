@@ -56,6 +56,19 @@ import {
   type OpsReportStatus,
 } from '../../../services/operationsService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reports']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
 type Period = 'Today' | 'WTD' | 'MTD' | 'YTD' | 'Custom';
 
 const STATUS_TONE: Record<OpsReportStatus, 'success' | 'warning' | 'info' | 'danger'> = {
@@ -164,8 +177,8 @@ const Reports: React.FC = () => {
         fetchOpsReports(currentPropertyId || undefined),
         fetchOpsReportStats(currentPropertyId || undefined),
       ]);
-      setAllReports(reports);
-      setStats(s);
+      setAllReports(asArray(reports).filter((r) => r && typeof r === 'object'));
+      setStats(asObject(s));
     } catch (e: any) {
       addNotification(e?.message || 'Failed to load operations reports', 'warning', 'Executive');
     } finally {

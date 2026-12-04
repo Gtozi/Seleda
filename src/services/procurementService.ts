@@ -17,6 +17,19 @@ async function apiRequest<T = any>(url: string, options?: RequestInit): Promise<
   return res.json();
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 // ── Types ──────────────────────────────────────────────────────────────────
 
 // Dashboard
@@ -1415,7 +1428,7 @@ export async function createGRN(data: {
 }
 
 export async function fetchGRNs(): Promise<{ grns: GRN[] }> {
-  const rows = await apiRequest<any[]>('/api/uinv-portal/receipts');
+  const rows = await apiArrayRequest<any>('/api/uinv-portal/receipts');
   return {
     grns: (rows || []).map((r: any) => ({
       id: r.id,

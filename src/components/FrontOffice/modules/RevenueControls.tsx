@@ -228,7 +228,7 @@ const RevenueControls = () => {
     setSaving(true);
     try {
       const code = rateForm.name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').slice(0, 24) + '_' + Date.now().toString().slice(-4);
-      const { error } = await supabase.from('rms_rate_plans').insert({
+      const { error } = await (supabase as any).from('rms_rate_plans').insert({
         name: rateForm.name.trim(),
         code,
         plan_type: rateForm.type,
@@ -273,7 +273,7 @@ const RevenueControls = () => {
         ? `${restrictionForm.startDate} to ${restrictionForm.endDate}`
         : restrictionForm.startDate || 'All dates';
       const val = Number(restrictionForm.value) || null;
-      const { error } = await supabase.from('rms_restrictions').insert({
+      const { error } = await (supabase as any).from('rms_restrictions').insert({
         restriction_type: typeMap[restrictionForm.type] || 'los',
         room_type: restrictionForm.roomType.trim(),
         dates,

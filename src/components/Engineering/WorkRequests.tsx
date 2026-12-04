@@ -154,6 +154,16 @@ const ASSIGNEE_OPTIONS = [
 ] as const;
 
 // ── Field helper (matches HK modules) ────────────────────────────────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'requests', 'workRequests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
 const inputClass =
   'w-full px-3 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-operations)]';
 
@@ -213,7 +223,7 @@ const WorkRequests: React.FC = () => {
       const data = await fetchWorkRequests({
         propertyId: currentPropertyId || undefined,
       });
-      setRequests(data);
+      setRequests(asArray(data));
     } catch (e: any) {
       setError(e?.message || 'Failed to load work requests');
     } finally {
@@ -226,28 +236,29 @@ const WorkRequests: React.FC = () => {
   // ── Derived list ──────────────────────────────────────────────────────
   const filtered = useMemo(
     () =>
-      requests.filter(r => {
+      (Array.isArray(requests) ? requests : []).filter(r => {
         const matchesStatus = statusFilter === 'All' || r.status === statusFilter;
         const matchesSource = sourceFilter === 'All' || r.source === sourceFilter;
         const matchesType = typeFilter === 'All' || (r.type as RequestType) === typeFilter;
         const q = search.trim().toLowerCase();
         const matchesSearch =
           !q ||
-          r.wr_number.toLowerCase().includes(q) ||
-          r.description.toLowerCase().includes(q) ||
-          r.location.toLowerCase().includes(q) ||
-          r.type.toLowerCase().includes(q) ||
-          r.requested_by.toLowerCase().includes(q);
+          (r.wr_number || '').toLowerCase().includes(q) ||
+          (r.description || '').toLowerCase().includes(q) ||
+          (r.location || '').toLowerCase().includes(q) ||
+          (r.type || '').toLowerCase().includes(q) ||
+          (r.requested_by || '').toLowerCase().includes(q);
         return matchesStatus && matchesSource && matchesType && matchesSearch;
       }),
     [requests, statusFilter, sourceFilter, typeFilter, search]
   );
 
+  const reqArr = Array.isArray(requests) ? requests : [];
   const counts = {
-    pending: requests.filter(r => r.status === 'Pending').length,
-    approved: requests.filter(r => r.status === 'Approved').length,
-    emergency: requests.filter(r => r.priority === 'Emergency').length,
-    converted: requests.filter(r => r.status === 'Converted to WO').length,
+    pending: reqArr.filter(r => r.status === 'Pending').length,
+    approved: reqArr.filter(r => r.status === 'Approved').length,
+    emergency: reqArr.filter(r => r.priority === 'Emergency').length,
+    converted: reqArr.filter(r => r.status === 'Converted to WO').length,
   };
 
   // ── Actions ───────────────────────────────────────────────────────────
@@ -266,8 +277,9 @@ const WorkRequests: React.FC = () => {
         description: form.description.trim(),
         requestedBy: form.requestedBy.trim() || undefined,
       });
-      setRequests(prev => [created, ...prev]);
-      addNotification(`Work request ${created.wr_number} logged for ${created.location}.`, 'task', 'Maintenance');
+      const createdRow = ((created as any)?.wr_number ? created : (created as any)?.workRequest ?? created) as WorkRequest;
+      setRequests(prev => [createdRow, ...(Array.isArray(prev) ? prev : [])]);
+      addNotification(`Work request ${createdRow.wr_number} logged for ${createdRow.location}.`, 'task', 'Maintenance');
       setShowForm(false);
       setForm({
         source: 'Front Office', location: '', roomNumber: '',
@@ -351,7 +363,7 @@ const WorkRequests: React.FC = () => {
           {ALL_SOURCES.map(s => {
             const Icon = SOURCE_ICON[s];
             const active = sourceFilter === s;
-            const count = requests.filter(r => r.source === s).length;
+            const count = reqArr.filter(r => r.source === s).length;
             return (
               <button
                 key={s}
@@ -378,7 +390,7 @@ const WorkRequests: React.FC = () => {
           {ALL_TYPES.map(t => {
             const Icon = TYPE_ICON[t];
             const active = typeFilter === t;
-            const count = requests.filter(r => r.type === t).length;
+            const count = reqArr.filter(r => r.type === t).length;
             return (
               <button
                 key={t}
@@ -447,7 +459,7 @@ const WorkRequests: React.FC = () => {
 
         {!loading && !error && filtered.length === 0 && (
           <div className="p-8 text-center text-sm text-gray-500">
-            {requests.length === 0 ? 'No work requests logged yet.' : 'No work requests match the filters.'}
+            {reqArr.length === 0 ? 'No work requests logged yet.' : 'No work requests match the filters.'}
           </div>
         )}
 

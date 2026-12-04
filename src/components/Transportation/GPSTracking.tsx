@@ -84,6 +84,118 @@ interface GeofenceEvent {
   transport_vehicles: { vehicle_number: string } | null;
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'positions', 'geofences', 'events', 'history']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v) || null);
+
+function normalizeTelemetry(raw: any, i: number): Telemetry {
+  const o = asObject(raw);
+  const tv = o.transport_vehicles && typeof o.transport_vehicles === 'object' ? asObject(o.transport_vehicles) : null;
+  const tvd = tv && tv.transport_drivers && typeof tv.transport_drivers === 'object' ? asObject(tv.transport_drivers) : null;
+  const emp = tvd && tvd.employees && typeof tvd.employees === 'object' ? asObject(tvd.employees) : null;
+  const tr = o.transport_requests && typeof o.transport_requests === 'object' ? asObject(o.transport_requests) : null;
+  return {
+    id: toText(o.id) || `telemetry-${i}`,
+    vehicle_id: toText(o.vehicle_id),
+    latitude: numOrNull(o.latitude),
+    longitude: numOrNull(o.longitude),
+    speed_kmh: num(o.speed_kmh),
+    heading: num(o.heading),
+    status: toText(o.status),
+    location_label: nullableText(o.location_label),
+    last_update: toText(o.last_update),
+    destination: nullableText(o.destination),
+    eta_minutes: numOrNull(o.eta_minutes),
+    trip_id: nullableText(o.trip_id),
+    route_deviation: !!o.route_deviation,
+    transport_vehicles: tv ? {
+      vehicle_number: toText(tv.vehicle_number),
+      make: nullableText(tv.make),
+      model: nullableText(tv.model),
+      status: toText(tv.status),
+      current_location: nullableText(tv.current_location),
+      transport_drivers: tvd ? {
+        employees: emp ? { name: toText(emp.name), phone: nullableText(emp.phone) } : null,
+      } : null,
+    } : null,
+    transport_requests: tr ? {
+      request_number: toText(tr.request_number),
+      pickup_location: nullableText(tr.pickup_location),
+      destination: nullableText(tr.destination),
+      status: toText(tr.status),
+      scheduled_time: nullableText(tr.scheduled_time),
+    } : null,
+  };
+}
+
+function normalizeGeofence(raw: any, i: number): Geofence {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `geofence-${i}`,
+    name: toText(o.name),
+    center_latitude: num(o.center_latitude),
+    center_longitude: num(o.center_longitude),
+    radius_km: num(o.radius_km),
+    alert_on_enter: !!o.alert_on_enter,
+    alert_on_exit: !!o.alert_on_exit,
+    active: !!o.active,
+  };
+}
+
+function normalizeGeofenceEvent(raw: any, i: number): GeofenceEvent {
+  const o = asObject(raw);
+  const tv = o.transport_vehicles && typeof o.transport_vehicles === 'object' ? asObject(o.transport_vehicles) : null;
+  return {
+    id: toText(o.id) || `event-${i}`,
+    geofence_id: nullableText(o.geofence_id),
+    vehicle_id: nullableText(o.vehicle_id),
+    event_type: toText(o.event_type),
+    latitude: numOrNull(o.latitude),
+    longitude: numOrNull(o.longitude),
+    occurred_at: toText(o.occurred_at),
+    alerted: !!o.alerted,
+    transport_vehicles: tv ? { vehicle_number: toText(tv.vehicle_number) } : null,
+  };
+}
+
+function normalizeHistoryPoint(raw: any, i: number): any {
+  const o = asObject(raw);
+  return {
+    ...o,
+    id: toText(o.id) || `hist-${i}`,
+    location_label: nullableText(o.location_label),
+    latitude: numOrNull(o.latitude),
+    longitude: numOrNull(o.longitude),
+    speed_kmh: o.speed_kmh == null ? null : num(o.speed_kmh),
+    status: o.status == null ? null : toText(o.status) || null,
+    recorded_at: toText(o.recorded_at),
+  };
+}
+
 const TELEMETRY_STATUSES = ['In Transit', 'Parked', 'Waiting', 'Offline'];
 
 function authHeaders(json = false): Record<string, string> {
@@ -166,9 +278,9 @@ const GPSTracking = () => {
         fetch(`/api/transport/gps/geofences/${currentPropertyId}`, { headers: authHeaders() }),
         fetch(`/api/transport/gps/geofence-events/${currentPropertyId}?limit=50`, { headers: authHeaders() }),
       ]);
-      if (res.ok) setPositions(((await res.json()) as { positions: Telemetry[] }).positions || []);
-      if (gRes.ok) setGeofences(((await gRes.json()) as { geofences: Geofence[] }).geofences || []);
-      if (eRes.ok) setGeofenceEvents(((await eRes.json()) as { events: GeofenceEvent[] }).events || []);
+      if (res.ok) setPositions(asArray(await res.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeTelemetry(e, i)));
+      if (gRes.ok) setGeofences(asArray(await gRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeGeofence(e, i)));
+      if (eRes.ok) setGeofenceEvents(asArray(await eRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeGeofenceEvent(e, i)));
     } catch { /* non-fatal */ }
     setLoading(false);
   }, [currentPropertyId]);
@@ -264,7 +376,7 @@ const GPSTracking = () => {
           routeDeviation: form.routeDeviation,
         }),
       });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification('Telemetry updated', 'success', 'Transportation');
       setShowEdit(false); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -276,7 +388,7 @@ const GPSTracking = () => {
       const res = await fetch(`/api/transport/gps/vehicle/${p.vehicle_id}`, {
         method: 'PUT', headers: authHeaders(true), body: JSON.stringify({ status }),
       });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(`${p.transport_vehicles?.vehicle_number || 'Vehicle'} marked ${status}`, 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -323,7 +435,7 @@ const GPSTracking = () => {
       };
       const endpoint = editingGeofence ? `/api/transport/gps/geofences/${editingGeofence.id}` : '/api/transport/gps/geofences';
       const res = await fetch(endpoint, { method: editingGeofence ? 'PUT' : 'POST', headers: authHeaders(true), body: JSON.stringify(body) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(editingGeofence ? 'Geofence updated' : 'Geofence created', 'success', 'Transportation');
       setShowGeofence(false); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -334,7 +446,7 @@ const GPSTracking = () => {
     setSaving(true);
     try {
       const res = await fetch(`/api/transport/gps/geofences/${id}`, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification('Geofence deleted', 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -357,7 +469,7 @@ const GPSTracking = () => {
     try {
       const qs = selected.trip_id ? `?tripId=${encodeURIComponent(selected.trip_id)}` : '';
       const res = await fetch(`/api/transport/gps/vehicle/${selected.vehicle_id}/history${qs}`, { headers: authHeaders() });
-      if (res.ok) setHistory(((await res.json()) as { history: any[] }).history || []);
+      if (res.ok) setHistory(asArray(await res.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeHistoryPoint(e, i)));
     } catch { /* non-fatal */ } finally { setHistoryLoading(false); }
   };
 

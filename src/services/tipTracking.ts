@@ -27,6 +27,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return response.json();
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 // Types
 export interface TipRecord {
   id: string;
@@ -103,7 +116,7 @@ export async function fetchTipRecords(
   if (status) params.append('status', status);
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<TipRecord[]>(`/tips${queryString}`);
+  return apiArrayRequest<TipRecord>(`/tips${queryString}`);
 }
 
 export async function fetchTipRecordById(id: string): Promise<TipRecord> {
@@ -194,7 +207,7 @@ export async function fetchTipPools(
   if (status) params.append('status', status);
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<TipPool[]>(`/tips/pools${queryString}`);
+  return apiArrayRequest<TipPool>(`/tips/pools${queryString}`);
 }
 
 export async function closeTipPool(poolId: string): Promise<TipPool> {

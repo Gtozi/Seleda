@@ -221,6 +221,39 @@ const EMPTY_FORM: AppointmentForm = {
   notes: ''
 };
 
+// ── API response hardening helpers ──────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'appointments', 'treatments', 'therapists', 'rooms', 'guests', 'waitlist', 'history', 'entries']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const toTextArray = (v: any): string[] => {
+  if (Array.isArray(v)) return v.map(toText).filter(Boolean);
+  if (typeof v === 'string' && v.trim()) return v.split(',').map((s) => s.trim()).filter(Boolean);
+  return [];
+};
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? (s as T) : fallback;
+};
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -230,27 +263,111 @@ function authHeaders(json = false): Record<string, string> {
 }
 
 // DB row (snake_case) → UI model (camelCase)
-function mapAppointment(row: any): Appointment {
+function mapAppointment(row: any, i = -1): Appointment {
+  const o = asObject(row);
   return {
-    id: row.id,
-    guestName: row.guest_name,
-    guestId: row.guest_id || '',
-    treatment: row.treatment,
-    treatmentId: row.treatment_id || '',
-    therapist: row.therapist || 'Unassigned',
-    therapistId: row.therapist_id || '',
-    date: row.appointment_date,
-    time: row.start_time,
-    duration: row.duration_minutes,
-    status: row.status,
-    source: row.source,
-    room: row.room || 'TBD',
-    roomId: row.room_id || '',
-    amount: Number(row.amount) || 0,
-    notes: row.notes || '',
-    seriesId: row.series_id || ''
+    id: toText(o.id) || (i >= 0 ? `appt-${i}` : ''),
+    guestName: toText(o.guest_name),
+    guestId: toText(o.guest_id),
+    treatment: toText(o.treatment),
+    treatmentId: toText(o.treatment_id),
+    therapist: toText(o.therapist) || 'Unassigned',
+    therapistId: toText(o.therapist_id),
+    date: toText(o.appointment_date),
+    time: toText(o.start_time),
+    duration: num(o.duration_minutes, 60),
+    status: pickEnum(o.status, APPOINTMENT_STATUSES, 'Requested'),
+    source: pickEnum(o.source, APPOINTMENT_SOURCES, 'Reception'),
+    room: toText(o.room) || 'TBD',
+    roomId: toText(o.room_id),
+    amount: num(o.amount, 0),
+    notes: toText(o.notes),
+    seriesId: toText(o.series_id)
   };
 }
+
+function normalizeTreatment(t: any, i: number): Treatment {
+  const o = asObject(t);
+  return {
+    id: toText(o.id) || `treatment-${i}`,
+    name: toText(o.name),
+    category: toText(o.category),
+    duration_minutes: num(o.duration_minutes ?? o.duration, 60),
+    price: num(o.price, 0),
+    room_type: o.room_type == null ? null : toText(o.room_type),
+  };
+}
+
+function normalizeTherapist(t: any, i: number): Therapist {
+  const o = asObject(t);
+  return {
+    id: toText(o.id) || `therapist-${i}`,
+    name: toText(o.name),
+    title: toText(o.title),
+    specialties: toTextArray(o.specialties),
+    status: toText(o.status) || undefined,
+  };
+}
+
+function normalizeSpaRoom(r: any, i: number): SpaRoom {
+  const o = asObject(r);
+  return {
+    id: toText(o.id) || `room-${i}`,
+    name: toText(o.name),
+    room_type: toText(o.room_type),
+    status: toText(o.status) || undefined,
+    category: toText(o.category) || undefined,
+  };
+}
+
+function normalizeGuestOption(g: any, i: number): GuestOption {
+  const o = asObject(g);
+  return {
+    id: toText(o.id) || `guest-${i}`,
+    name: toText(o.name),
+    email: toText(o.email),
+    phone: toText(o.phone),
+  };
+}
+
+function normalizeWaitlistEntry(w: any, i: number): WaitlistEntry {
+  const o = asObject(w);
+  const status = toText(o.status);
+  return {
+    id: toText(o.id) || `waitlist-${i}`,
+    guest_id: o.guest_id == null ? null : toText(o.guest_id),
+    guest_name: toText(o.guest_name),
+    contact: o.contact == null ? null : toText(o.contact),
+    treatment_id: o.treatment_id == null ? null : toText(o.treatment_id),
+    treatment: toText(o.treatment),
+    therapist_id: o.therapist_id == null ? null : toText(o.therapist_id),
+    preferred_date: toText(o.preferred_date),
+    preferred_time: o.preferred_time == null ? null : toText(o.preferred_time),
+    status: (WAITLIST_STATUSES as string[]).includes(status) ? status : 'Waiting',
+    booked_appointment_id: o.booked_appointment_id == null ? null : toText(o.booked_appointment_id),
+    notes: o.notes == null ? null : toText(o.notes),
+  };
+}
+
+function normalizeHistoryEntry(h: any, i: number): HistoryEntry {
+  const o = asObject(h);
+  return {
+    id: toText(o.id) || `history-${i}`,
+    action: toText(o.action),
+    from_status: o.from_status == null ? null : toText(o.from_status),
+    to_status: o.to_status == null ? null : toText(o.to_status),
+    changed_by_name: o.changed_by_name == null ? null : toText(o.changed_by_name),
+    notes: o.notes == null ? null : toText(o.notes),
+    created_at: toText(o.created_at),
+  };
+}
+
+const notifyWarnings = (body: any, addNotification: (msg: string, type?: any, src?: string) => void) => {
+  asArray(asObject(body).warnings).forEach((w: any) => {
+    const t = toText(w);
+    if (t) addNotification(t, 'warning', 'Spa');
+  });
+};
 
 const inputClass =
   'w-full px-3 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-spa)]';
@@ -327,7 +444,7 @@ const AppointmentManagementModule: React.FC<AppointmentManagementModuleProps> = 
       });
       if (!res.ok) throw new Error(`Failed to load appointments (${res.status})`);
       const data = await res.json();
-      setAppointments((data || []).map(mapAppointment));
+      setAppointments(asArray(data).filter((r) => r && typeof r === 'object').map((r, i) => mapAppointment(r, i)));
     } catch (err: any) {
       setError(err.message || 'Failed to load appointments');
     } finally {
@@ -345,10 +462,10 @@ const AppointmentManagementModule: React.FC<AppointmentManagementModuleProps> = 
         fetch(`/api/spa-wellness/rooms${roomParams}`, { headers: authHeaders(), credentials: 'include' }),
         fetch('/api/spa-wellness/guests', { headers: authHeaders(), credentials: 'include' })
       ]);
-      if (tRes.ok) setTreatments(await tRes.json());
-      if (thRes.ok) setTherapists(await thRes.json());
-      if (rRes.ok) setRooms(await rRes.json());
-      if (gRes.ok) setGuestOptions(await gRes.json());
+      if (tRes.ok) setTreatments(asArray(await tRes.json()).filter((t) => t && typeof t === 'object').map(normalizeTreatment));
+      if (thRes.ok) setTherapists(asArray(await thRes.json()).filter((t) => t && typeof t === 'object').map(normalizeTherapist));
+      if (rRes.ok) setRooms(asArray(await rRes.json()).filter((r) => r && typeof r === 'object').map(normalizeSpaRoom));
+      if (gRes.ok) setGuestOptions(asArray(await gRes.json()).filter((g) => g && typeof g === 'object').map(normalizeGuestOption));
     } catch (err) {
       console.error('Error loading spa lookups:', err);
     }
@@ -376,7 +493,7 @@ const AppointmentManagementModule: React.FC<AppointmentManagementModuleProps> = 
         credentials: 'include'
       });
       if (!res.ok) throw new Error(`Failed to load waitlist (${res.status})`);
-      setWaitlist(await res.json());
+      setWaitlist(asArray(await res.json()).filter((w) => w && typeof w === 'object').map(normalizeWaitlistEntry));
     } catch (err: any) {
       setError(err.message || 'Failed to load waitlist');
     } finally {
@@ -407,7 +524,7 @@ const AppointmentManagementModule: React.FC<AppointmentManagementModuleProps> = 
           property_id: currentPropertyId
         })
       });
-      const body = await res.json().catch(() => ({}));
+      const body = asObject(await res.json().catch(() => ({})));
       if (!res.ok) throw new Error(body.error || `Failed (${res.status})`);
       addNotification(`${waitlistForm.guestName} added to waitlist`, 'success', 'Spa');
       setShowWaitlistModal(false);
@@ -496,12 +613,20 @@ const AppointmentManagementModule: React.FC<AppointmentManagementModuleProps> = 
           property_id: currentPropertyId
         })
       });
-      const body = await res.json().catch(() => ({}));
+      const body = asObject(await res.json().catch(() => ({})));
       if (!res.ok && res.status !== 409) throw new Error(body.error || `Failed (${res.status})`);
-      setSeriesResult({ created: body.created || [], skipped: body.skipped || [] });
-      (body.warnings || []).forEach((w: string) => addNotification(w, 'warning', 'Spa'));
-      if (body.created?.length) {
-        addNotification(`Series created: ${body.created.length} appointment${body.created.length === 1 ? '' : 's'}`, 'success', 'Spa');
+      const created = asArray(body.created).filter((c) => c && typeof c === 'object').map((c) => {
+        const o = asObject(c);
+        return { id: toText(o.id), appointment_date: toText(o.appointment_date), start_time: toText(o.start_time) };
+      });
+      const skipped = asArray(body.skipped).filter((s) => s && typeof s === 'object').map((s) => {
+        const o = asObject(s);
+        return { date: toText(o.date), reason: toText(o.reason) };
+      });
+      setSeriesResult({ created, skipped });
+      notifyWarnings(body, addNotification);
+      if (created.length) {
+        addNotification(`Series created: ${created.length} appointment${created.length === 1 ? '' : 's'}`, 'success', 'Spa');
         await fetchAppointments();
       }
     } catch (err: any) {
@@ -520,9 +645,9 @@ const AppointmentManagementModule: React.FC<AppointmentManagementModuleProps> = 
         credentials: 'include',
         body: JSON.stringify({ reason: 'Cancelled via Appointments' })
       });
-      const body = await res.json().catch(() => ({}));
+      const body = asObject(await res.json().catch(() => ({})));
       if (!res.ok) throw new Error(body.error || `Failed (${res.status})`);
-      addNotification(`Series ${seriesId} cancelled (${body.cancelledCount ?? 0} appointments)`, 'success', 'Spa');
+      addNotification(`Series ${seriesId} cancelled (${num(body.cancelledCount, 0)} appointments)`, 'success', 'Spa');
       setDetailAppointment(null);
       await fetchAppointments();
     } catch (err: any) {
@@ -539,7 +664,7 @@ const AppointmentManagementModule: React.FC<AppointmentManagementModuleProps> = 
       credentials: 'include'
     })
       .then(res => (res.ok ? res.json() : []))
-      .then(setHistory)
+      .then(data => setHistory(asArray(data).filter((h) => h && typeof h === 'object').map(normalizeHistoryEntry)))
       .catch(() => setHistory([]));
   }, [detailAppointment]);
 
@@ -556,7 +681,7 @@ const AppointmentManagementModule: React.FC<AppointmentManagementModuleProps> = 
       credentials: 'include'
     })
       .then(res => (res.ok ? res.json() : null))
-      .then(row => { if (row) setDetailAppointment(mapAppointment(row)); })
+      .then(row => { const mapped = mapAppointment(row); if (mapped.id) setDetailAppointment(mapped); })
       .catch(() => {});
   }, [selectedAppointmentId, appointments]);
 
@@ -612,10 +737,10 @@ const AppointmentManagementModule: React.FC<AppointmentManagementModuleProps> = 
         credentials: 'include',
         body: JSON.stringify({ status: newStatus })
       });
-      const body = await res.json().catch(() => ({}));
+      const body = asObject(await res.json().catch(() => ({})));
       if (!res.ok) throw new Error(body.error || `Status update failed (${res.status})`);
       addNotification(`Appointment ${appointmentId} → ${newStatus}`, 'success', 'Spa');
-      (body.warnings || []).forEach((w: string) => addNotification(w, 'warning', 'Spa'));
+      notifyWarnings(body, addNotification);
     } catch (err: any) {
       setAppointments(previous);
       addNotification(err?.message || 'Failed to update status', 'warning', 'Spa');
@@ -653,7 +778,7 @@ const AppointmentManagementModule: React.FC<AppointmentManagementModuleProps> = 
       credentials: 'include'
     })
       .then(res => (res.ok ? res.json() : null))
-      .then(row => { if (row) setDetailAppointment(mapAppointment(row)); })
+      .then(row => { const mapped = mapAppointment(row); if (mapped.id) setDetailAppointment(mapped); })
       .catch(() => {});
   };
 
@@ -716,10 +841,10 @@ const AppointmentManagementModule: React.FC<AppointmentManagementModuleProps> = 
             notes: form.notes
           })
         });
-        const body = await res.json().catch(() => ({}));
+        const body = asObject(await res.json().catch(() => ({})));
         if (!res.ok) throw new Error(body.error || `Update failed (${res.status})`);
         addNotification(`Appointment ${editingId} updated`, 'success', 'Spa');
-        (body.warnings || []).forEach((w: string) => addNotification(w, 'warning', 'Spa'));
+        notifyWarnings(body, addNotification);
       } else {
         const res = await fetch('/api/spa-wellness/appointments', {
           method: 'POST',
@@ -740,12 +865,12 @@ const AppointmentManagementModule: React.FC<AppointmentManagementModuleProps> = 
             property_id: currentPropertyId
           })
         });
-        const body = await res.json().catch(() => ({}));
+        const body = asObject(await res.json().catch(() => ({})));
         if (!res.ok) {
           throw new Error(body.error || `Create failed (${res.status})`);
         }
         addNotification('Appointment created', 'success', 'Spa');
-        (body.warnings || []).forEach((w: string) => addNotification(w, 'warning', 'Spa'));
+        notifyWarnings(body, addNotification);
         if (waitlistBookingRef && body.id) {
           fetch(`/api/spa-wellness/waitlist/${encodeURIComponent(waitlistBookingRef)}`, {
             method: 'PATCH',

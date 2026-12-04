@@ -30,6 +30,37 @@ const EMPTY_FORM = {
   maxUses: 100,
 };
 
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizePromotion = (p: any, index: number): Promotion => {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `promo-${index}`,
+    name: toText(o.name),
+    type: toText(o.type) || null,
+    code: toText(o.code) || null,
+    discount_percent: num(o.discount_percent),
+    start_date: toText(o.start_date) || null,
+    end_date: toText(o.end_date) || null,
+    uses: num(o.uses),
+    max_uses: num(o.max_uses),
+    revenue: num(o.revenue),
+    status: toText(o.status) || 'Active',
+    created_by: toText(o.created_by) || null,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as Promotion;
+};
+
 function daysUntil(date?: string | null) {
   if (!date) return null;
   const end = new Date(date);
@@ -52,7 +83,8 @@ const PromotionsOffers: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setPromos(await fetchPromotions());
+      const res = await fetchPromotions();
+      setPromos((Array.isArray(res) ? res : []).filter((x) => x && typeof x === 'object').map(normalizePromotion));
     } catch (err: any) {
       setError(err.message || 'Failed to load promotions');
       addNotification('Failed to load promotions', 'error', 'Sales');

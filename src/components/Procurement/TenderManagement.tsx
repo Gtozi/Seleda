@@ -31,6 +31,21 @@ import { ModalSystem } from '../Shared/ModalSystem';
 import { useERP } from '../../context/ERPContext';
 import { fetchTenders, createTender, updateTender, createNegotiationFromTender, type Tender, type TenderStatus } from '../../services/procurementService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'tenders']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
 const DEPARTMENTS = [
   'Food & Beverage', 'Kitchen', 'Housekeeping', 'Engineering & Maintenance',
   'Spa & Wellness', 'Banquet & Events', 'Transportation & Fleet',
@@ -106,7 +121,7 @@ const TenderManagement: React.FC = () => {
     setError(null);
     try {
       const data = await fetchTenders({ propertyId: currentPropertyId || undefined });
-      setTenders(data.tenders);
+      setTenders(asArray(data?.tenders ?? data));
     } catch (e: any) {
       setError(e?.message || 'Failed to load tenders');
     } finally {
@@ -173,10 +188,10 @@ const TenderManagement: React.FC = () => {
   };
 
   const counts = {
-    draft: tenders.filter((t) => t.status === 'Draft').length,
-    published: tenders.filter((t) => t.status === 'Published').length,
-    evaluation: tenders.filter((t) => t.status === 'Submission Closed' || t.status === 'Under Evaluation').length,
-    awarded: tenders.filter((t) => t.status === 'Awarded').length,
+    draft: asArray(tenders).filter((t) => t.status === 'Draft').length,
+    published: asArray(tenders).filter((t) => t.status === 'Published').length,
+    evaluation: asArray(tenders).filter((t) => t.status === 'Submission Closed' || t.status === 'Under Evaluation').length,
+    awarded: asArray(tenders).filter((t) => t.status === 'Awarded').length,
   };
 
   return (
@@ -228,10 +243,10 @@ const TenderManagement: React.FC = () => {
       </SectionCard>
 
       {/* Tenders List */}
-      <SectionCard title="Tenders" subtitle={`${tenders.length} tender${tenders.length !== 1 ? 's' : ''}`} pad="none">
+      <SectionCard title="Tenders" subtitle={`${asArray(tenders).length} tender${asArray(tenders).length !== 1 ? 's' : ''}`} pad="none">
         {loading ? (
           <div className="p-12 text-center"><Loader2 className="w-8 h-8 animate-spin text-indigo-600 mx-auto" /></div>
-        ) : tenders.length === 0 ? (
+        ) : asArray(tenders).length === 0 ? (
           <div className="p-12 text-center text-gray-500 dark:text-gray-400">
             <Gavel className="w-12 h-12 mx-auto mb-3 opacity-50" />
             <p className="text-sm">No tenders found</p>
@@ -239,10 +254,10 @@ const TenderManagement: React.FC = () => {
           </div>
         ) : (
           <div className="divide-y divide-gray-100 dark:divide-slate-700">
-            {tenders.map((t) => (
+            {asArray(tenders).map((t) => (
               <div key={t.id} className="px-6 py-4 flex items-center justify-between gap-4 hover:bg-gray-50 dark:hover:bg-slate-800/50 transition-colors group">
                 <div className="flex items-center gap-4 min-w-0 flex-1">
-                  <Badge tone={STATUS_TONE[t.status]}>{t.status}</Badge>
+                  <Badge tone={(STATUS_TONE as Record<string, any>)[t.status] || 'neutral'}>{t.status}</Badge>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{t.tender_number}</p>
@@ -255,15 +270,15 @@ const TenderManagement: React.FC = () => {
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  {t.estimated_value != null && <p className="text-sm font-mono text-gray-900 dark:text-white tabular-nums">{t.estimated_value.toLocaleString()} {t.currency}</p>}
-                  {NEXT_STATUS[t.status]?.map((status) => (
+                  {t.estimated_value != null && <p className="text-sm font-mono text-gray-900 dark:text-white tabular-nums">{(Number(t.estimated_value) || 0).toLocaleString()} {t.currency}</p>}
+                  {(NEXT_STATUS as Record<string, TenderStatus[]>)[t.status]?.map((status) => (
                     <button
                       key={status}
                       onClick={() => changeStatus(t.id, status)}
                       disabled={actingOn === t.id}
                       className="text-xs bg-indigo-600 text-white px-3 py-1 rounded-lg hover:bg-indigo-700 disabled:opacity-50"
                     >
-                      {ACTION_LABELS[status]}
+                      {(ACTION_LABELS as Record<string, string>)[status] || status}
                     </button>
                   ))}
                   <button onClick={() => setViewing(t)} className="text-sm font-medium text-indigo-600 dark:text-indigo-400 hover:underline">
@@ -395,7 +410,7 @@ const TenderManagement: React.FC = () => {
               <div><p className="text-xs text-gray-500 uppercase">Procurement Officer</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.procurement_officer}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Tender Type</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.tender_type}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Submission Deadline</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.submission_deadline}</p></div>
-              <div><p className="text-xs text-gray-500 uppercase">Estimated Value</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.estimated_value?.toLocaleString() || '—'} {viewing.currency}</p></div>
+              <div><p className="text-xs text-gray-500 uppercase">Estimated Value</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.estimated_value != null ? (Number(viewing.estimated_value) || 0).toLocaleString() : '—'} {viewing.currency}</p></div>
             </div>
             {viewing.description && (
               <div><p className="text-xs text-gray-500 uppercase mb-1">Description</p><p className="text-sm text-gray-700 dark:text-gray-300">{viewing.description}</p></div>
@@ -408,7 +423,7 @@ const TenderManagement: React.FC = () => {
             )}
 
             {/* Tender Lines */}
-            {viewing.proc_tender_lines && viewing.proc_tender_lines.length > 0 && (
+            {asArray(viewing.proc_tender_lines).length > 0 && (
               <div>
                 <p className="text-xs text-gray-500 uppercase mb-2">Tender Lines</p>
                 <div className="border border-gray-200 dark:border-slate-700 rounded-xl overflow-hidden">
@@ -421,7 +436,7 @@ const TenderManagement: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100 dark:divide-slate-700">
-                      {viewing.proc_tender_lines.map((line, i) => (
+                      {asArray(viewing.proc_tender_lines).map((line, i) => (
                         <tr key={line.id || i}>
                           <td className="px-4 py-2 text-gray-500">{line.line_number || i + 1}</td>
                           <td className="px-4 py-2 font-medium text-gray-900 dark:text-white">{line.item_name || line.description}</td>
@@ -435,19 +450,19 @@ const TenderManagement: React.FC = () => {
             )}
 
             {/* Submissions */}
-            {viewing.proc_tender_submissions && viewing.proc_tender_submissions.length > 0 && (
+            {asArray(viewing.proc_tender_submissions).length > 0 && (
               <div>
                 <p className="text-xs text-gray-500 uppercase mb-2">Submissions</p>
                 <div className="space-y-2">
-                  {viewing.proc_tender_submissions.map((s) => (
+                  {asArray(viewing.proc_tender_submissions).map((s) => (
                     <div key={s.id} className="p-3 border border-gray-200 dark:border-slate-700 rounded-xl flex justify-between items-center">
                       <div>
-                        <p className="text-sm font-medium text-gray-900 dark:text-white">{s.proc_suppliers?.legal_name || s.supplier_id}</p>
+                        <p className="text-sm font-medium text-gray-900 dark:text-white">{asObject(s.proc_suppliers)?.legal_name || s.supplier_id}</p>
                         <p className="text-xs text-gray-500 dark:text-gray-400">Score: {s.evaluation_score || 'N/A'} · Lead time: {s.lead_time || '—'} days · {s.payment_terms || '—'}</p>
                       </div>
                       <div className="text-right flex items-center gap-3">
                         <div>
-                          <p className="text-sm font-bold text-gray-900 dark:text-white tabular-nums">{s.total_amount?.toLocaleString() || '—'} {s.currency}</p>
+                          <p className="text-sm font-bold text-gray-900 dark:text-white tabular-nums">{s.total_amount != null ? (Number(s.total_amount) || 0).toLocaleString() : '—'} {s.currency}</p>
                           <Badge tone={s.status === 'Selected' ? 'success' : s.status === 'Rejected' ? 'danger' : 'neutral'}>{s.status}</Badge>
                         </div>
                         {(viewing.status === 'Submission Closed' || viewing.status === 'Under Evaluation') && s.status !== 'Rejected' && (

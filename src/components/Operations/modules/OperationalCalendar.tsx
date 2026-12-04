@@ -51,6 +51,16 @@ import {
   type CalendarEventType,
 } from '../../../services/operationsService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'events']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
 // ── Static maps ──────────────────────────────────────────────────────────
 
 const TYPE_META: Record<string, { label: string; icon: LucideIcon; tone: StatusTone; chip: string }> = {
@@ -99,7 +109,7 @@ const OperationalCalendar: React.FC = () => {
     if (silent) setRefreshing(true); else setLoading(true);
     try {
       const res = await fetchOpsCalendar(currentPropertyId || undefined, anchorDate);
-      setEvents(res.events);
+      setEvents(asArray(res?.events ?? res));
       setError(null);
     } catch (e: any) {
       setError(e?.message || 'Failed to load calendar');
@@ -445,7 +455,7 @@ const OperationalCalendar: React.FC = () => {
       <SectionCard pad="md">
         <div className="flex items-center gap-4 flex-wrap text-xs text-gray-500">
           <span className="font-semibold uppercase tracking-wide">Sources:</span>
-          {Array.from(new Set(events.map(e => e.source))).map(s => <span key={s}>{s}</span>)}
+          {Array.from(new Set(events.map(e => e.source).filter(Boolean).map(String))).map(s => <span key={s}>{s}</span>)}
         </div>
       </SectionCard>
 

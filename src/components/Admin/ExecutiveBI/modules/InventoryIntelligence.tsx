@@ -32,6 +32,16 @@ import {
   InvCategory,
 } from '../../../../services/executiveService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'metrics', 'stockByStore', 'stockByCategory', 'topMovers', 'expiringBatches', 'movementSplit']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
 const INV_CATEGORIES: { id: InvCategory | 'all'; label: string; icon: any }[] = [
   { id: 'all', label: 'All Analytics', icon: Package },
   { id: 'value', label: 'Stock Value', icon: DollarSign },
@@ -71,12 +81,12 @@ const InventoryIntelligence = () => {
     try {
       const res = await fetchInventoryIntelligence(currentPropertyId, days);
       setData({
-        metrics: res.metrics,
-        stockByStore: res.stockByStore,
-        stockByCategory: res.stockByCategory,
-        topMovers: res.topMovers,
-        expiringBatches: res.expiringBatches,
-        movementSplit: res.movementSplit,
+        metrics: asArray(res?.metrics ?? res),
+        stockByStore: asArray(res?.stockByStore),
+        stockByCategory: asArray(res?.stockByCategory),
+        topMovers: asArray(res?.topMovers),
+        expiringBatches: asArray(res?.expiringBatches),
+        movementSplit: asArray(res?.movementSplit),
       });
       setGeneratedAt(res.generatedAt);
     } catch (e: any) {
@@ -92,19 +102,27 @@ const InventoryIntelligence = () => {
   }, [currentPropertyId, days]);
 
   const formatValue = (value: number, unit: string): string => {
+    const n = typeof value === 'number' && isFinite(value) ? value : 0;
     switch (unit) {
-      case 'currency': return formatAmount(value);
-      case '%': return `${value.toLocaleString()}%`;
-      case 'x': return `${value.toFixed(2)}x`;
-      case 'days': return `${value.toFixed(1)} days`;
-      case 'count': return Math.round(value).toLocaleString();
-      default: return `${value.toLocaleString()} ${unit}`.trim();
+      case 'currency': return formatAmount(n);
+      case '%': return `${n.toLocaleString()}%`;
+      case 'x': return `${n.toFixed(2)}x`;
+      case 'days': return `${n.toFixed(1)} days`;
+      case 'count': return Math.round(n).toLocaleString();
+      default: return `${n.toLocaleString()} ${unit || ''}`.trim();
     }
   };
 
+  const metricsArr = Array.isArray(data?.metrics) ? data.metrics : [];
+  const stockByStoreArr = Array.isArray(data?.stockByStore) ? data.stockByStore : [];
+  const stockByCategoryArr = Array.isArray(data?.stockByCategory) ? data.stockByCategory : [];
+  const topMoversArr = Array.isArray(data?.topMovers) ? data.topMovers : [];
+  const expiringBatchesArr = Array.isArray(data?.expiringBatches) ? data.expiringBatches : [];
+  const movementSplitArr = Array.isArray(data?.movementSplit) ? data.movementSplit : [];
+
   const exportCsv = () => {
     const header = 'Metric,Category,Current,Previous,Target,Unit,Trend %,Status';
-    const rows = data.metrics.map(m =>
+    const rows = metricsArr.map(m =>
       [m.name, m.category, m.value, m.previousValue ?? '', m.target, m.unit, m.trend ?? '', m.status]
         .map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
     const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv' });
@@ -117,15 +135,15 @@ const InventoryIntelligence = () => {
   };
 
   const filteredMetrics = selectedCategory === 'all'
-    ? data.metrics
-    : data.metrics.filter(m => m.category === selectedCategory);
+    ? metricsArr
+    : metricsArr.filter(m => m.category === selectedCategory);
 
   const categoriesWithData = useMemo(
-    () => new Set(data.metrics.map(m => m.category)),
-    [data.metrics],
+    () => new Set(metricsArr.map(m => m.category || '')),
+    [metricsArr],
   );
 
-  const totalMovementVal = Math.max(1, data.movementSplit.reduce((s, m) => s + m.value, 0));
+  const totalMovementVal = Math.max(1, movementSplitArr.reduce((s, m) => s + (Number(m.value) || 0), 0));
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -137,7 +155,7 @@ const InventoryIntelligence = () => {
   };
 
   const trendColor = (trend: number | null, lowerIsBetter: boolean) => {
-    if (trend === null) return 'text-gray-500 dark:text-gray-400';
+    if (trend === null || trend === undefined) return 'text-gray-500 dark:text-gray-400';
     const good = lowerIsBetter ? trend <= 0 : trend >= 0;
     return good ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400';
   };
@@ -179,7 +197,7 @@ const InventoryIntelligence = () => {
           </button>
           <button
             onClick={exportCsv}
-            disabled={data.metrics.length === 0}
+            disabled={metricsArr.length === 0}
             className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50"
           >
             <Download className="w-4 h-4" />
@@ -189,7 +207,7 @@ const InventoryIntelligence = () => {
       </div>
 
       {/* Loading / Error */}
-      {loading && data.metrics.length === 0 && (
+      {loading && metricsArr.length === 0 && (
         <div className="flex items-center justify-center py-20">
           <RefreshCw className="w-6 h-6 animate-spin text-indigo-500" />
           <span className="ml-3 text-gray-500 dark:text-gray-400">Loading inventory metrics…</span>
@@ -206,7 +224,7 @@ const InventoryIntelligence = () => {
         </div>
       )}
 
-      {data.metrics.length > 0 && (
+      {metricsArr.length > 0 && (
         <>
           {/* Categories */}
           <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-3">
@@ -241,12 +259,12 @@ const InventoryIntelligence = () => {
                   <div className="flex-1">
                     <h3 className="font-semibold text-gray-900 dark:text-white">{metric.name}</h3>
                     <p className="text-sm text-gray-500 dark:text-gray-400 mt-1 capitalize">
-                      {metric.category.replace('moving', ' moving')}
+                      {metric.category ? (metric.category || '').replace('moving', ' moving') : ''}
                     </p>
                   </div>
                   {metric.target !== 0 && (
                     <div className={`flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(metric.status)}`}>
-                      <span className="capitalize">{metric.status.replace('-', ' ')}</span>
+                      <span className="capitalize">{(metric.status || '').replace('-', ' ')}</span>
                     </div>
                   )}
                 </div>
@@ -273,21 +291,21 @@ const InventoryIntelligence = () => {
                         className={`h-2 rounded-full transition-all ${
                           metric.status === 'on-track' ? 'bg-emerald-500' : metric.status === 'at-risk' ? 'bg-amber-500' : 'bg-rose-500'
                         }`}
-                        style={{ width: `${Math.min(Math.abs(metric.value / metric.target) * 100, 100)}%` }}
+                        style={{ width: `${Math.min(Math.abs((Number(metric.value) || 0) / (Number(metric.target) || 1)) * 100, 100)}%` }}
                       />
                     </div>
                   )}
 
                   <div className={`flex items-center gap-1 text-xs ${trendColor(metric.trend, metric.lowerIsBetter)}`}>
-                    {metric.trend === null ? (
+                    {metric.trend === null || metric.trend === undefined ? (
                       <>
                         <Minus className="w-3 h-3" />
                         <span>No prior baseline</span>
                       </>
                     ) : (
                       <>
-                        {metric.trend >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
-                        <span>{metric.trend >= 0 ? '+' : ''}{metric.trend}% vs previous period</span>
+                        {(Number(metric.trend) || 0) >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
+                        <span>{(Number(metric.trend) || 0) >= 0 ? '+' : ''}{Number(metric.trend) || 0}% vs previous period</span>
                       </>
                     )}
                   </div>
@@ -309,20 +327,20 @@ const InventoryIntelligence = () => {
                 Inventory Movement Analysis
               </h3>
               <div className="grid grid-cols-3 gap-4">
-                {data.movementSplit.map(item => (
-                  <div key={item.type} className="p-4 bg-gray-50 dark:bg-gray-700 rounded-lg text-center">
+                {movementSplitArr.map(item => (
+                  <div key={item.type || 'item'} className="p-4 bg-gray-50 dark:bg-gray-700 rounded-lg text-center">
                     <div className={`w-3 h-3 rounded-full ${MOVEMENT_COLORS[item.type] || 'bg-gray-500'} mx-auto mb-2`} />
                     <p className="text-sm font-medium text-gray-900 dark:text-white">{item.type}</p>
                     <p className="text-2xl font-bold text-gray-900 dark:text-white mt-1">
-                      {formatAmount(item.value)}
+                      {formatAmount(Number(item.value) || 0)}
                     </p>
                     <p className="text-xs text-gray-500 dark:text-gray-400">
-                      {Math.round((item.value / totalMovementVal) * 100)}% · {item.items} items
+                      {Math.round(((Number(item.value) || 0) / totalMovementVal) * 100)}% · {Number(item.items) || 0} items
                     </p>
                   </div>
                 ))}
               </div>
-              {data.movementSplit.every(m => m.value === 0) && (
+              {movementSplitArr.every(m => (Number(m.value) || 0) === 0) && (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center pt-4">
                   No stock on hand yet.
                 </p>
@@ -335,22 +353,22 @@ const InventoryIntelligence = () => {
                 <Warehouse className="w-5 h-5 text-indigo-600" />
                 Stock by Store
               </h3>
-              {data.stockByStore.length === 0 ? (
+              {stockByStoreArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No stock balances recorded.
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {data.stockByStore.map(s => (
-                    <div key={s.store} className="space-y-1">
+                  {stockByStoreArr.map(s => (
+                    <div key={s.store || 'store'} className="space-y-1">
                       <div className="flex items-center justify-between">
                         <span className="text-sm font-medium text-gray-900 dark:text-white">{s.store}</span>
                         <span className="text-xs text-gray-500 dark:text-gray-400">
-                          {formatAmount(s.value)} · {s.sharePct}%
+                          {formatAmount(Number(s.value) || 0)} · {Number(s.sharePct) || 0}%
                         </span>
                       </div>
                       <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
-                        <div className="h-2 rounded-full bg-indigo-500" style={{ width: `${s.sharePct}%` }} />
+                        <div className="h-2 rounded-full bg-indigo-500" style={{ width: `${Math.min(Number(s.sharePct) || 0, 100)}%` }} />
                       </div>
                     </div>
                   ))}
@@ -365,18 +383,18 @@ const InventoryIntelligence = () => {
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Stock by Category
               </h3>
-              {data.stockByCategory.length === 0 ? (
+              {stockByCategoryArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No stock balances recorded.
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {data.stockByCategory.map(c => (
-                    <div key={c.category} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                  {stockByCategoryArr.map(c => (
+                    <div key={c.category || 'cat'} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
                       <p className="font-medium text-gray-900 dark:text-white">{c.category}</p>
                       <div className="text-right">
-                        <p className="font-bold text-gray-900 dark:text-white">{formatAmount(c.value)}</p>
-                        <p className="text-xs text-gray-500 dark:text-gray-400">{c.sharePct}% of stock</p>
+                        <p className="font-bold text-gray-900 dark:text-white">{formatAmount(Number(c.value) || 0)}</p>
+                        <p className="text-xs text-gray-500 dark:text-gray-400">{Number(c.sharePct) || 0}% of stock</p>
                       </div>
                     </div>
                   ))}
@@ -390,22 +408,22 @@ const InventoryIntelligence = () => {
                 <Activity className="w-5 h-5 text-emerald-600" />
                 Top Moving Items
               </h3>
-              {data.topMovers.length === 0 ? (
+              {topMoversArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No consumption stats recorded yet.
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {data.topMovers.map(item => (
-                    <div key={item.name} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                  {topMoversArr.map(item => (
+                    <div key={item.name || 'mover'} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
                       <div className="flex-1 min-w-0">
                         <p className="font-medium text-gray-900 dark:text-white truncate">{item.name}</p>
                         <p className="text-xs text-gray-500 dark:text-gray-400">
-                          {item.category} · {item.dailyRate}/day avg
+                          {item.category} · {Number(item.dailyRate) || 0}/day avg
                         </p>
                       </div>
                       <div className="text-right ml-3">
-                        <p className="font-bold text-gray-900 dark:text-white">{item.consumed.toLocaleString()}</p>
+                        <p className="font-bold text-gray-900 dark:text-white">{(Number(item.consumed) || 0).toLocaleString()}</p>
                         <p className="text-xs text-gray-500 dark:text-gray-400">consumed</p>
                       </div>
                     </div>
@@ -421,22 +439,22 @@ const InventoryIntelligence = () => {
               <Timer className="w-5 h-5 text-amber-500" />
               Batches Expiring Within 30 Days
             </h3>
-            {data.expiringBatches.length === 0 ? (
+            {expiringBatchesArr.length === 0 ? (
               <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                 No batches expiring soon.
               </p>
             ) : (
               <div className="space-y-3">
-                {data.expiringBatches.map(b => (
-                  <div key={`${b.item}-${b.batch}`} className="flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                {expiringBatchesArr.map(b => (
+                  <div key={`${b.item}-${b.batch || 'b'}`} className="flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-700 rounded-lg">
                     <div className="flex-1">
                       <p className="font-medium text-gray-900 dark:text-white">{b.item}</p>
                       <p className="text-sm text-gray-500 dark:text-gray-400">
-                        Batch {b.batch} · {b.quantity.toLocaleString()} units · Expires {new Date(b.expiryDate).toLocaleDateString()}
+                        Batch {b.batch} · {(Number(b.quantity) || 0).toLocaleString()} units · Expires {b.expiryDate ? new Date(b.expiryDate).toLocaleDateString() : ''}
                       </p>
                     </div>
                     <div className="text-right">
-                      <p className="text-lg font-bold text-gray-900 dark:text-white">{formatAmount(b.value)}</p>
+                      <p className="text-lg font-bold text-gray-900 dark:text-white">{formatAmount(Number(b.value) || 0)}</p>
                       <p className="text-xs text-gray-500 dark:text-gray-400">at risk</p>
                     </div>
                   </div>

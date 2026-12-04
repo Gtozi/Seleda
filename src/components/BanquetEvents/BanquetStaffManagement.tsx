@@ -28,8 +28,8 @@ async function apiRequest(url: string, options?: RequestInit) {
     headers: { 'Content-Type': 'application/json', ...authHeaders(), ...(options?.headers || {}) },
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || `Request failed: ${res.status}`);
+    const err = asObject(await res.json().catch(() => ({})));
+    throw new Error(toText(err.error) || `Request failed: ${res.status}`);
   }
   return res.json();
 }
@@ -150,6 +150,166 @@ const TRAIN_TONE: Record<string, StatusTone> = {
 };
 
 const fmt = (n: number) => (n ? n.toLocaleString('en-US', { maximumFractionDigits: 0 }) : '0');
+
+// ── API response normalization helpers (malformed/null-safe) ─────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'staff', 'employees', 'assignments', 'schedules', 'shifts', 'attendance', 'training', 'productivity', 'shift_reqs', 'shiftReqs', 'staffing_reqs', 'staffingReqs']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s || null;
+};
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const fmtDateTime = (v: any): string => {
+  if (v == null || v === '') return '—';
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? '—' : d.toLocaleString();
+};
+
+const toLocalInput = (v: any): string => {
+  if (v == null || v === '') return '';
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 16);
+};
+
+// ── Entity normalizers ───────────────────────────────────────────────
+const normalizeStaffJoin = (v: any): { name: string; role: string } | undefined => {
+  if (v == null) return undefined;
+  const o = asObject(v);
+  return { name: toText(o.name), role: toText(o.role) };
+};
+
+const normalizeStaff = (row: any, i: number): BanquetStaff => {
+  const o = asObject(row);
+  const role = toText(o.role);
+  const shift = toText(o.shift);
+  const status = toText(o.status);
+  const fnArea = toText(o.function_area);
+  return {
+    ...o,
+    id: toText(o.id) || `staff-${i}`,
+    employee_id: nullableText(o.employee_id),
+    name: toText(o.name),
+    email: nullableText(o.email),
+    phone: nullableText(o.phone),
+    role: (ROLES as string[]).includes(role) ? role : 'Banquet Server',
+    shift: (SHIFTS as string[]).includes(shift) ? shift : 'Morning',
+    function_area: (FUNCTION_AREAS as string[]).includes(fnArea) ? fnArea : 'Ballroom',
+    status: (STATUSES as string[]).includes(status) ? status : 'Active Duty',
+    workload: num(o.workload, 0),
+    events_handled: num(o.events_handled, 0),
+    ytd_revenue: num(o.ytd_revenue, 0),
+    property_id: nullableText(o.property_id),
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as BanquetStaff;
+};
+
+const normalizeAttendance = (row: any, i: number): BanquetStaffAttendance => {
+  const o = asObject(row);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `attendance-${i}`,
+    staff_id: toText(o.staff_id),
+    attendance_date: toText(o.attendance_date),
+    status: (ATTENDANCE_STATUSES as string[]).includes(status) ? status : 'Present',
+    check_in: nullableText(o.check_in),
+    check_out: nullableText(o.check_out),
+    hours_worked: num(o.hours_worked, 0),
+    overtime_hours: num(o.overtime_hours, 0),
+    notes: nullableText(o.notes),
+    banquet_staff: normalizeStaffJoin(o.banquet_staff),
+  } as BanquetStaffAttendance;
+};
+
+const normalizeTraining = (row: any, i: number): BanquetStaffTraining => {
+  const o = asObject(row);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `training-${i}`,
+    staff_id: toText(o.staff_id),
+    course: toText(o.course),
+    due_date: nullableText(o.due_date),
+    status: (TRAIN_STATUSES as string[]).includes(status) ? status : 'Not Started',
+    banquet_staff: normalizeStaffJoin(o.banquet_staff),
+  } as BanquetStaffTraining;
+};
+
+const normalizeProductivity = (row: any, i: number): BanquetStaffProductivity => {
+  const o = asObject(row);
+  return {
+    ...o,
+    id: toText(o.id) || `productivity-${i}`,
+    staff_id: toText(o.staff_id),
+    period: toText(o.period) || 'MTD',
+    events_worked: num(o.events_worked, 0),
+    setup_hours: num(o.setup_hours, 0),
+    service_hours: num(o.service_hours, 0),
+    guest_satisfaction: num(o.guest_satisfaction, 0),
+    revenue: num(o.revenue, 0),
+    banquet_staff: normalizeStaffJoin(o.banquet_staff),
+  } as BanquetStaffProductivity;
+};
+
+const normalizeShiftReq = (row: any, i: number): BanquetStaffShiftReq => {
+  const o = asObject(row);
+  const role = toText(o.role);
+  const shift = toText(o.shift);
+  return {
+    ...o,
+    id: toText(o.id) || `shift-req-${i}`,
+    role: (ROLES as string[]).includes(role) ? role : 'Banquet Server',
+    shift: (SHIFTS as string[]).includes(shift) ? shift : 'Morning',
+    required_count: num(o.required_count, 0),
+    assigned_count: num(o.assigned_count, 0),
+  } as BanquetStaffShiftReq;
+};
+
+const normalizeStaffingReq = (row: any, i: number): BanquetStaffStaffingReq => {
+  const o = asObject(row);
+  const role = toText(o.role);
+  const fnArea = toText(o.function_area);
+  return {
+    ...o,
+    id: toText(o.id) || `staffing-req-${i}`,
+    function_area: (FUNCTION_AREAS as string[]).includes(fnArea) ? fnArea : 'Ballroom',
+    role: (ROLES as string[]).includes(role) ? role : 'Banquet Server',
+    required_count: num(o.required_count, 0),
+    assigned_count: num(o.assigned_count, 0),
+  } as BanquetStaffStaffingReq;
+};
+
+const normalizeEmployee = (row: any, i: number): any => {
+  const o = asObject(row);
+  return {
+    ...o,
+    id: toText(o.id) || `emp-${i}`,
+    name: toText(o.name),
+    department: toText(o.department),
+    position: toText(o.position),
+    email: nullableText(o.email),
+    phone: nullableText(o.phone),
+  };
+};
 
 // ── Shared DataTable ─────────────────────────────────────────────────
 type ColumnAlign = 'left' | 'center' | 'right';
@@ -297,10 +457,15 @@ export default function BanquetStaffManagement() {
         apiRequest(`${API_BASE}/staff/staffing-reqs`),
         currentPropertyId ? apiRequest(`${API_BASE}/staff/employees/${currentPropertyId}`).catch(() => []) : Promise.resolve([]),
       ]);
-      setStaff(s); setAttendance(a); setTraining(t); setProductivity(p);
-      setShiftReqs(sr); setStaffingReqs(st); setEmployees(e);
+      setStaff(asArray(s).map(normalizeStaff));
+      setAttendance(asArray(a).map(normalizeAttendance));
+      setTraining(asArray(t).map(normalizeTraining));
+      setProductivity(asArray(p).map(normalizeProductivity));
+      setShiftReqs(asArray(sr).map(normalizeShiftReq));
+      setStaffingReqs(asArray(st).map(normalizeStaffingReq));
+      setEmployees(asArray(e).map(normalizeEmployee));
     } catch (e: any) {
-      addNotification(e.message || 'Failed to load staff data', 'warning', 'Banquet & Events');
+      addNotification(e?.message || 'Failed to load staff data', 'warning', 'Banquet & Events');
     } finally {
       setRefreshing(false); setLoading(false);
     }
@@ -327,8 +492,8 @@ export default function BanquetStaffManagement() {
     } else if (kind === 'attendance') {
       setAttForm(row ? {
         staffId: row.staff_id, attendanceDate: row.attendance_date, status: row.status,
-        checkIn: row.check_in ? new Date(row.check_in).toISOString().slice(0, 16) : '',
-        checkOut: row.check_out ? new Date(row.check_out).toISOString().slice(0, 16) : '',
+        checkIn: toLocalInput(row.check_in),
+        checkOut: toLocalInput(row.check_out),
         hoursWorked: Number(row.hours_worked || 0), overtimeHours: Number(row.overtime_hours || 0), notes: row.notes || '',
       } : { staffId: '', attendanceDate: new Date().toISOString().split('T')[0], status: 'Present', checkIn: '', checkOut: '', hoursWorked: 0, overtimeHours: 0, notes: '' });
     } else if (kind === 'training') {
@@ -381,7 +546,7 @@ export default function BanquetStaffManagement() {
       }
       closeModal(); loadAll();
     } catch (e: any) {
-      addNotification(e.message || 'Save failed', 'warning', 'Banquet & Events');
+      addNotification(e?.message || 'Save failed', 'warning', 'Banquet & Events');
     } finally {
       setSaving(false);
     }
@@ -396,7 +561,7 @@ export default function BanquetStaffManagement() {
       else if (kind === 'productivity') await apiRequest(`${API_BASE}/staff/productivity/${id}`, { method: 'DELETE' });
       addNotification('Deleted', 'info', 'Banquet & Events');
       loadAll();
-    } catch (e: any) { addNotification(e.message || 'Delete failed', 'warning', 'Banquet & Events'); }
+    } catch (e: any) { addNotification(e?.message || 'Delete failed', 'warning', 'Banquet & Events'); }
   };
 
   const onSelectEmployee = (empId: string) => {
@@ -425,18 +590,18 @@ export default function BanquetStaffManagement() {
   ];
 
   const attColumns: Column<BanquetStaffAttendance>[] = [
-    { key: 'staff', label: 'Staff', render: a => a.banquet_staff ? `${a.banquet_staff.name} · ${a.banquet_staff.role}` : a.staff_id },
+    { key: 'staff', label: 'Staff', render: a => a.banquet_staff && (a.banquet_staff.name || a.banquet_staff.role) ? `${a.banquet_staff.name} · ${a.banquet_staff.role}` : a.staff_id },
     { key: 'attendance_date', label: 'Date' },
     { key: 'status', label: 'Status', render: a => <Badge tone={ATT_STATUS_TONE[a.status] || 'neutral'}>{a.status}</Badge> },
-    { key: 'check_in', label: 'Check In', render: a => a.check_in ? new Date(a.check_in).toLocaleString() : '—' },
-    { key: 'check_out', label: 'Check Out', render: a => a.check_out ? new Date(a.check_out).toLocaleString() : '—' },
+    { key: 'check_in', label: 'Check In', render: a => fmtDateTime(a.check_in) },
+    { key: 'check_out', label: 'Check Out', render: a => fmtDateTime(a.check_out) },
     { key: 'hours_worked', label: 'Hours', align: 'right' },
     { key: 'overtime_hours', label: 'OT', align: 'right' },
     { key: 'actions', label: '', align: 'right', render: a => actionButtons('attendance', a) },
   ];
 
   const trainColumns: Column<BanquetStaffTraining>[] = [
-    { key: 'staff', label: 'Staff', render: t => t.banquet_staff ? `${t.banquet_staff.name} · ${t.banquet_staff.role}` : t.staff_id },
+    { key: 'staff', label: 'Staff', render: t => t.banquet_staff && (t.banquet_staff.name || t.banquet_staff.role) ? `${t.banquet_staff.name} · ${t.banquet_staff.role}` : t.staff_id },
     { key: 'course', label: 'Course' },
     { key: 'due_date', label: 'Due Date', render: t => t.due_date || '—' },
     { key: 'status', label: 'Status', render: t => <Badge tone={TRAIN_TONE[t.status] || 'neutral'}>{t.status}</Badge> },
@@ -444,7 +609,7 @@ export default function BanquetStaffManagement() {
   ];
 
   const prodColumns: Column<BanquetStaffProductivity>[] = [
-    { key: 'staff', label: 'Staff', render: p => p.banquet_staff ? `${p.banquet_staff.name} · ${p.banquet_staff.role}` : p.staff_id },
+    { key: 'staff', label: 'Staff', render: p => p.banquet_staff && (p.banquet_staff.name || p.banquet_staff.role) ? `${p.banquet_staff.name} · ${p.banquet_staff.role}` : p.staff_id },
     { key: 'period', label: 'Period' },
     { key: 'events_worked', label: 'Events', align: 'right' },
     { key: 'setup_hours', label: 'Setup Hrs', align: 'right' },

@@ -73,6 +73,81 @@ const TRIP_STATUSES = ['Requested', 'Confirmed', 'Assigned', 'Driver En Route', 
 const PAYMENT_METHODS = ['Guest Folio', 'Corporate Billing', 'Event Billing', 'Cash Payment', 'Credit Card', 'Complimentary', 'Internal Department Charge'];
 const ACTIVE_STATUSES = ['Driver En Route', 'Guest Picked Up', 'In Progress'];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'requests', 'drivers']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v) || null);
+
+function normalizeTrip(raw: any, i: number): Trip {
+  const o = asObject(raw);
+  const td = o.transport_drivers && typeof o.transport_drivers === 'object' ? asObject(o.transport_drivers) : null;
+  const emp = td && td.employees && typeof td.employees === 'object' ? asObject(td.employees) : null;
+  return {
+    id: toText(o.id) || `trip-${i}`,
+    request_number: toText(o.request_number),
+    guest_name: toText(o.guest_name),
+    room: nullableText(o.room),
+    type: toText(o.type),
+    source: toText(o.source),
+    pickup_location: toText(o.pickup_location),
+    destination: toText(o.destination),
+    scheduled_time: toText(o.scheduled_time),
+    actual_start_time: nullableText(o.actual_start_time),
+    actual_end_time: nullableText(o.actual_end_time),
+    passenger_count: num(o.passenger_count),
+    luggage_count: num(o.luggage_count),
+    status: toText(o.status),
+    priority: toText(o.priority),
+    special_instructions: nullableText(o.special_instructions),
+    assigned_vehicle: nullableText(o.assigned_vehicle),
+    driver_id: nullableText(o.driver_id),
+    estimated_duration: nullableText(o.estimated_duration),
+    estimated_distance: numOrNull(o.estimated_distance),
+    actual_duration: nullableText(o.actual_duration),
+    actual_distance: numOrNull(o.actual_distance),
+    amount: num(o.amount),
+    payment_method: nullableText(o.payment_method),
+    transport_drivers: td ? {
+      id: toText(td.id),
+      employees: emp ? { name: toText(emp.name) } : null,
+    } : null,
+  };
+}
+
+function normalizeDriver(raw: any, i: number): Driver {
+  const o = asObject(raw);
+  const emp = o.employees && typeof o.employees === 'object' ? asObject(o.employees) : null;
+  return {
+    id: toText(o.id) || `driver-${i}`,
+    assigned_vehicle: nullableText(o.assigned_vehicle),
+    status: toText(o.status),
+    employees: emp ? { name: toText(emp.name) } : null,
+  };
+}
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -160,8 +235,11 @@ const TripManagement = () => {
         fetch(`/api/transport/requests/${currentPropertyId}`, { headers: authHeaders() }),
         fetch(`/api/transport/drivers/${currentPropertyId}`, { headers: authHeaders() }),
       ]);
-      if (rRes.ok) setTrips(((await rRes.json()) as { requests: Trip[] }).requests || []);
-      if (dRes.ok) setDrivers(((await dRes.json()) as { drivers: Driver[] }).drivers || []);
+      if (rRes.ok) {
+        const rdata = asObject(await rRes.json());
+        setTrips(asArray(rdata.requests ?? rdata.data).filter((e) => e && typeof e === 'object').map((e, i) => normalizeTrip(e, i)));
+      }
+      if (dRes.ok) setDrivers(asArray(await dRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeDriver(e, i)));
     } catch { /* non-fatal */ }
     setLoading(false);
   }, [currentPropertyId]);
@@ -255,7 +333,7 @@ const TripManagement = () => {
         }
       }
       const res = await fetch(endpoint, { method, headers: authHeaders(true), body: JSON.stringify(body) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(editingId ? 'Trip updated' : 'Trip created', 'success', 'Transportation');
       setShowModal(false); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -268,7 +346,7 @@ const TripManagement = () => {
       if (!t.actual_start_time && ACTIVE_STATUSES.includes(status)) body.actualStartTime = new Date().toISOString();
       if (status === 'Completed' && !t.actual_end_time) body.actualEndTime = new Date().toISOString();
       const res = await fetch(`/api/transport/requests/${t.id}`, { method: 'PUT', headers: authHeaders(true), body: JSON.stringify(body) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(`Trip ${status.toLowerCase()}`, 'success', 'Transportation');
       setViewing(null); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }

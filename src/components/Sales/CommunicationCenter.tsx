@@ -45,6 +45,28 @@ const EMPTY_FORM = {
   communicationDate: '',
 };
 
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const normalizeCommunication = (m: any, index: number): Communication => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `comm-${index}`,
+    channel: toText(o.channel) || null,
+    subject: toText(o.subject) || null,
+    recipient: toText(o.recipient) || null,
+    body: toText(o.body) || null,
+    status: toText(o.status) || 'Pending',
+    communication_date: toText(o.communication_date) || null,
+    created_by: toText(o.created_by) || null,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as Communication;
+};
+
 const CommunicationCenter: React.FC = () => {
   const { addNotification } = useERP();
 
@@ -59,7 +81,8 @@ const CommunicationCenter: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setMessages(await fetchCommunications());
+      const res = await fetchCommunications();
+      setMessages((Array.isArray(res) ? res : []).filter((x) => x && typeof x === 'object').map(normalizeCommunication));
     } catch (err: any) {
       setError(err.message || 'Failed to load communications');
       addNotification('Failed to load communications', 'error', 'Sales');

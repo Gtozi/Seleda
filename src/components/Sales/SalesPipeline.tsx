@@ -28,6 +28,64 @@ const PRIORITY_TONE: Record<string, string> = {
   Low: 'neutral',
 };
 
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const normalizeLead = (l: any, index: number): SalesLead => {
+  const o = asObject(l);
+  return {
+    ...o,
+    id: toText(o.id) || `lead-${index}`,
+    lead_number: toText(o.lead_number) || null,
+    lead_name: toText(o.lead_name),
+    company: toText(o.company) || null,
+    contact_person: toText(o.contact_person) || null,
+    contact_email: toText(o.contact_email) || null,
+    contact_phone: toText(o.contact_phone) || null,
+    source: toText(o.source) || 'Direct',
+    stage: toText(o.stage) || 'Prospect',
+    opportunity_value: num(o.opportunity_value),
+    expected_close_date: toText(o.expected_close_date) || null,
+    assigned_to: toText(o.assigned_to) || null,
+    corporate_account_id: toText(o.corporate_account_id) || null,
+    priority: toText(o.priority) || 'Medium',
+    notes: toText(o.notes) || null,
+    conversion_date: toText(o.conversion_date) || null,
+    lost_reason: toText(o.lost_reason) || null,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SalesLead;
+};
+
+const normalizeAnalytics = (a: any): SalesAnalytics => {
+  const o = asObject(a);
+  const sc = asObject(o.stageCounts);
+  const stageCounts: Record<string, number> = {};
+  for (const [k, v] of Object.entries(sc)) stageCounts[k] = num(v);
+  return {
+    totalLeads: num(o.totalLeads),
+    wonLeads: num(o.wonLeads),
+    conversionRate: numOrNull(o.conversionRate) ?? 0,
+    totalPipelineValue: num(o.totalPipelineValue),
+    totalContractValue: num(o.totalContractValue),
+    totalProposedValue: num(o.totalProposedValue),
+    stageCounts,
+  } as SalesAnalytics;
+};
+
 const SalesPipeline: React.FC = () => {
   const { addNotification, formatAmount } = useERP();
 
@@ -50,8 +108,8 @@ const SalesPipeline: React.FC = () => {
     setError(null);
     try {
       const [l, a] = await Promise.all([fetchLeads(), fetchSalesAnalytics()]);
-      setLeads(l);
-      setAnalytics(a);
+      setLeads((Array.isArray(l) ? l : []).filter((x) => x && typeof x === 'object').map(normalizeLead));
+      setAnalytics(normalizeAnalytics(a));
     } catch (err: any) {
       setError(err.message || 'Failed to load data');
       addNotification('Failed to load pipeline data', 'error', 'Sales');

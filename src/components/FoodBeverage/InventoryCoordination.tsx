@@ -1091,7 +1091,7 @@ export default function InventoryCoordination() {
                           item.location.toLowerCase().includes(searchTerm.toLowerCase());
                         return matchesType && matchesLocation && matchesCategory && matchesStorage && matchesSearch;
                       })
-                      .map((item) => {
+                      .map((item, itemIdx) => {
                         const stockStatus = item.current_quantity <= item.minimum_stock && item.minimum_stock > 0 ? 'critical' : 
                                          item.current_quantity <= item.reorder_point && item.reorder_point > 0 ? 'low' : 'normal';
                         const stockValue = item.current_quantity * item.unit_cost;
@@ -1099,7 +1099,7 @@ export default function InventoryCoordination() {
                         const maxRef = item.maximum_stock || (item.reorder_point > 0 ? item.reorder_point * 3 : 100);
                         const stockPct = Math.min(100, Math.max(0, (item.current_quantity / maxRef) * 100));
                         return (
-                          <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
+                          <tr key={item.id ?? `inv-item-${itemIdx}`} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
                             <td className="px-4 py-3 font-medium text-slate-900 dark:text-white">{item.name}</td>
                             <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{item.category}</td>
                             <td className="px-4 py-3">

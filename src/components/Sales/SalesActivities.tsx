@@ -44,6 +44,30 @@ const EMPTY_FORM = {
   notes: '',
 };
 
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const normalizeActivity = (a: any, index: number): SalesActivity => {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `activity-${index}`,
+    activity_type: toText(o.activity_type) || 'Call',
+    title: toText(o.title),
+    related_to: toText(o.related_to) || null,
+    assigned_to: toText(o.assigned_to) || null,
+    due_date: toText(o.due_date) || null,
+    status: toText(o.status) || 'Pending',
+    priority: toText(o.priority) || 'Medium',
+    notes: toText(o.notes) || null,
+    created_by: toText(o.created_by) || null,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SalesActivity;
+};
+
 const SalesActivities: React.FC = () => {
   const { addNotification } = useERP();
 
@@ -59,7 +83,7 @@ const SalesActivities: React.FC = () => {
     setError(null);
     try {
       const data = await fetchSalesActivities();
-      setActivities(data || []);
+      setActivities((Array.isArray(data) ? data : []).filter((x) => x && typeof x === 'object').map(normalizeActivity));
     } catch (err: any) {
       setError(err.message || 'Failed to load sales activities');
       addNotification('Failed to load sales activities', 'error', 'Sales');

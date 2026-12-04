@@ -96,6 +96,107 @@ const INCIDENT_TYPES = ['Accident', 'Traffic Violation', 'Speeding', 'Breakdown'
 const SEVERITIES = ['Minor', 'Moderate', 'Major', 'Critical'];
 const INCIDENT_STATUSES = ['Reported', 'Under Review', 'Resolved', 'Closed'];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'drivers', 'employees', 'incidents', 'scores', 'vehicles']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v) || null);
+
+function normalizeDriver(raw: any, i: number): Driver {
+  const o = asObject(raw);
+  const emp = o.employees && typeof o.employees === 'object' ? asObject(o.employees) : null;
+  return {
+    id: toText(o.id) || `driver-${i}`,
+    employee_id: toText(o.employee_id),
+    license_number: toText(o.license_number),
+    license_category: nullableText(o.license_category),
+    license_expiry: nullableText(o.license_expiry),
+    medical_certificate: nullableText(o.medical_certificate),
+    certifications: asArray(o.certifications).map((c) => toText(c)).filter(Boolean),
+    assigned_vehicle: nullableText(o.assigned_vehicle),
+    shift: nullableText(o.shift),
+    incidents: num(o.incidents),
+    total_trips: num(o.total_trips),
+    performance: num(o.performance),
+    status: toText(o.status),
+    employees: emp ? {
+      name: toText(emp.name),
+      phone: nullableText(emp.phone),
+      email: nullableText(emp.email),
+      hire_date: nullableText(emp.hire_date),
+      status: toText(emp.status),
+    } : { name: '', phone: null, email: null, hire_date: null, status: '' },
+  };
+}
+
+function normalizeEmployee(raw: any, i: number): Employee {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `employee-${i}`,
+    name: toText(o.name),
+    phone: nullableText(o.phone),
+    email: nullableText(o.email),
+    status: toText(o.status),
+  };
+}
+
+function normalizeIncident(raw: any, i: number): Incident {
+  const o = asObject(raw);
+  const td = o.transport_drivers && typeof o.transport_drivers === 'object' ? asObject(o.transport_drivers) : null;
+  const tdEmp = td && td.employees && typeof td.employees === 'object' ? asObject(td.employees) : null;
+  const tv = o.transport_vehicles && typeof o.transport_vehicles === 'object' ? asObject(o.transport_vehicles) : null;
+  const tr = o.transport_requests && typeof o.transport_requests === 'object' ? asObject(o.transport_requests) : null;
+  return {
+    id: toText(o.id) || `incident-${i}`,
+    incident_number: toText(o.incident_number),
+    driver_id: nullableText(o.driver_id),
+    vehicle_id: nullableText(o.vehicle_id),
+    trip_id: nullableText(o.trip_id),
+    occurred_at: toText(o.occurred_at),
+    type: toText(o.type),
+    severity: toText(o.severity),
+    location: nullableText(o.location),
+    description: nullableText(o.description),
+    status: toText(o.status),
+    reported_by: nullableText(o.reported_by),
+    resolution_notes: nullableText(o.resolution_notes),
+    transport_drivers: td ? { id: toText(td.id), employees: tdEmp ? { name: toText(tdEmp.name) } : null } : null,
+    transport_vehicles: tv ? { vehicle_number: toText(tv.vehicle_number) } : null,
+    transport_requests: tr ? { request_number: toText(tr.request_number), guest_name: nullableText(tr.guest_name) } : null,
+  };
+}
+
+function normalizeSafetyScore(raw: any, i: number): SafetyScore {
+  const o = asObject(raw);
+  return {
+    driverId: toText(o.driverId ?? o.driver_id) || `driver-${i}`,
+    name: toText(o.name),
+    incidentCount: num(o.incidentCount ?? o.incident_count),
+    safetyScore: num(o.safetyScore ?? o.safety_score),
+  };
+}
+
+function normalizeVehicleRef(raw: any, i: number): VehicleRef {
+  const o = asObject(raw);
+  return { id: toText(o.id) || `vehicle-${i}`, vehicle_number: toText(o.vehicle_number) };
+}
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -188,11 +289,11 @@ const DriverManagement = () => {
         fetch(`/api/transport/incidents/safety/${currentPropertyId}`, { headers: authHeaders() }),
         fetch(`/api/transport/vehicles/${currentPropertyId}`, { headers: authHeaders() }),
       ]);
-      if (dRes.ok) setDrivers(((await dRes.json()) as { drivers: Driver[] }).drivers || []);
-      if (eRes.ok) setEmployees(((await eRes.json()) as { employees: Employee[] }).employees || []);
-      if (iRes.ok) setIncidents(((await iRes.json()) as { incidents: Incident[] }).incidents || []);
-      if (sRes.ok) setSafetyScores(((await sRes.json()) as { scores: SafetyScore[] }).scores || []);
-      if (vRes.ok) setVehicles(((await vRes.json()) as { vehicles: VehicleRef[] }).vehicles || []);
+      if (dRes.ok) setDrivers(asArray(await dRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeDriver(e, i)));
+      if (eRes.ok) setEmployees(asArray(await eRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeEmployee(e, i)));
+      if (iRes.ok) setIncidents(asArray(await iRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeIncident(e, i)));
+      if (sRes.ok) setSafetyScores(asArray(await sRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeSafetyScore(e, i)));
+      if (vRes.ok) setVehicles(asArray(await vRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeVehicleRef(e, i)));
     } catch { /* non-fatal */ }
     setLoading(false);
   }, [currentPropertyId]);
@@ -251,7 +352,7 @@ const DriverManagement = () => {
         incidents: form.incidents, totalTrips: form.totalTrips, performance: form.performance, status: form.status,
       };
       const res = await fetch(endpoint, { method, headers: authHeaders(true), body: JSON.stringify(body) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification('Saved', 'success', 'Transportation');
       setShowModal(false); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -262,7 +363,7 @@ const DriverManagement = () => {
     setSaving(true);
     try {
       const res = await fetch(`/api/transport/drivers/${id}`, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification('Deleted', 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -292,7 +393,7 @@ const DriverManagement = () => {
           description: incidentForm.description || null,
         }),
       });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification('Incident reported', 'success', 'Transportation');
       setShowIncidentModal(false); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -304,7 +405,7 @@ const DriverManagement = () => {
       const res = await fetch(`/api/transport/incidents/${inc.id}`, {
         method: 'PUT', headers: authHeaders(true), body: JSON.stringify({ status }),
       });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(`Incident ${status.toLowerCase()}`, 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -315,7 +416,7 @@ const DriverManagement = () => {
     setSaving(true);
     try {
       const res = await fetch(`/api/transport/incidents/${id}`, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification('Incident deleted', 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }

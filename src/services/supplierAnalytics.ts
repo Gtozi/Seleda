@@ -27,6 +27,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return response.json();
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 // Types
 export interface SupplierPerformanceMetrics {
   supplierId: string;
@@ -129,7 +142,7 @@ export async function fetchAllSupplierPerformance(
   if (category) params.append('category', category);
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<SupplierPerformanceMetrics[]>(`/supplier-analytics/performance${queryString}`);
+  return apiArrayRequest<SupplierPerformanceMetrics>(`/supplier-analytics/performance${queryString}`);
 }
 
 export async function calculatePerformanceTrend(
@@ -157,7 +170,7 @@ export async function benchmarkAllSuppliers(
   const params = new URLSearchParams();
   if (category) params.append('category', category);
 
-  return apiRequest<SupplierBenchmark[]>(
+  return apiArrayRequest<SupplierBenchmark>(
     `/supplier-analytics/benchmark-all?${params.toString()}`
   );
 }
@@ -170,7 +183,7 @@ export async function assessSupplierRisk(
 }
 
 export async function assessAllSupplierRisks(): Promise<SupplierRiskAssessment[]> {
-  return apiRequest<SupplierRiskAssessment[]>('/supplier-analytics/risk-all');
+  return apiArrayRequest<SupplierRiskAssessment>('/supplier-analytics/risk-all');
 }
 
 // Savings Opportunity Analysis
@@ -182,7 +195,7 @@ export async function identifySavingsOpportunities(
   if (category) params.append('category', category);
   if (minSpend) params.append('minSpend', minSpend.toString());
 
-  return apiRequest<SupplierSavingsOpportunity[]>(
+  return apiArrayRequest<SupplierSavingsOpportunity>(
     `/supplier-analytics/savings-opportunities?${params.toString()}`
   );
 }

@@ -45,6 +45,42 @@ const EMPTY_FORM = {
   notes: '',
 };
 
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeLead = (l: any, index: number): SalesLead => {
+  const o = asObject(l);
+  return {
+    ...o,
+    id: toText(o.id) || `lead-${index}`,
+    lead_number: toText(o.lead_number) || null,
+    lead_name: toText(o.lead_name),
+    company: toText(o.company) || null,
+    contact_person: toText(o.contact_person) || null,
+    contact_email: toText(o.contact_email) || null,
+    contact_phone: toText(o.contact_phone) || null,
+    source: toText(o.source) || 'Direct',
+    stage: toText(o.stage) || 'Prospect',
+    opportunity_value: num(o.opportunity_value),
+    expected_close_date: toText(o.expected_close_date) || null,
+    assigned_to: toText(o.assigned_to) || null,
+    corporate_account_id: toText(o.corporate_account_id) || null,
+    priority: toText(o.priority) || 'Medium',
+    notes: toText(o.notes) || null,
+    conversion_date: toText(o.conversion_date) || null,
+    lost_reason: toText(o.lost_reason) || null,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SalesLead;
+};
+
 const OpportunityManagement: React.FC = () => {
   const { addNotification, formatAmount } = useERP();
 
@@ -59,7 +95,8 @@ const OpportunityManagement: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setLeads(await fetchLeads());
+      const res = await fetchLeads();
+      setLeads((Array.isArray(res) ? res : []).filter((x) => x && typeof x === 'object').map(normalizeLead));
     } catch (err: any) {
       setError(err.message || 'Failed to load opportunities');
       addNotification('Failed to load opportunities', 'error', 'Sales');

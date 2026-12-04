@@ -42,6 +42,34 @@ const EMPTY_FORM = {
   recipients: 0,
 };
 
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeSMSMessage = (m: any, index: number): SMSMessage => {
+  const o = asObject(m);
+  return {
+    ...o,
+    id: toText(o.id) || `sms-${index}`,
+    message_type: toText(o.message_type) || 'Promotional SMS',
+    content: toText(o.content),
+    recipients: num(o.recipients),
+    delivered: num(o.delivered),
+    failed: num(o.failed),
+    status: toText(o.status) || 'Draft',
+    sent_date: toText(o.sent_date) || null,
+    created_by: toText(o.created_by) || null,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SMSMessage;
+};
+
 const SMSMessaging: React.FC = () => {
   const { addNotification } = useERP();
 
@@ -56,7 +84,8 @@ const SMSMessaging: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setMessages(await fetchSMSMessaging());
+      const res = await fetchSMSMessaging();
+      setMessages((Array.isArray(res) ? res : []).filter((x) => x && typeof x === 'object').map(normalizeSMSMessage));
     } catch (err: any) {
       setError(err.message || 'Failed to load messages');
       addNotification('Failed to load messages', 'error', 'Sales');
@@ -92,8 +121,9 @@ const SMSMessaging: React.FC = () => {
   const handleSend = async (msg: SMSMessage) => {
     try {
       const recipientList: string[] = [];
-      const result = await sendSMSMessage(msg.id, recipientList);
-      addNotification(`SMS dispatched via ${result.dispatch?.provider || 'default'} (${result.dispatch?.delivered || 0} delivered)`, 'success', 'Sales');
+      const result = asObject(await sendSMSMessage(msg.id, recipientList));
+      const dispatch = asObject(result.dispatch);
+      addNotification(`SMS dispatched via ${toText(dispatch.provider) || 'default'} (${num(dispatch.delivered)} delivered)`, 'success', 'Sales');
       loadData();
     } catch (err: any) {
       setError(err.message || 'Failed to send message');

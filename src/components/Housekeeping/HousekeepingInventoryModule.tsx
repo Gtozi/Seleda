@@ -298,14 +298,21 @@ export default function HousekeepingInventoryModule() {
       ]);
       if (!invRes.ok) throw new Error(`Failed to load inventory (${invRes.status})`);
       const invJson = (await invRes.json()) as InventoryData;
-      setData(invJson);
+      // Normalize data to ensure arrays exist
+      setData({
+        ...invJson,
+        items: Array.isArray(invJson.items) ? invJson.items : [],
+        lowStock: Array.isArray(invJson.lowStock) ? invJson.lowStock : [],
+        critical: Array.isArray(invJson.critical) ? invJson.critical : [],
+        summary: invJson.summary || { total: 0, totalValue: 0, lowStock: 0, critical: 0 },
+      });
       if (trRes.ok) {
         const trJson = await trRes.json();
-        setTransactions(trJson.transfers || []);
+        setTransactions(Array.isArray(trJson.transfers) ? trJson.transfers : []);
       }
       if (reqRes.ok) {
         const reqJson = await reqRes.json();
-        setRequisitions(reqJson.requisitions || []);
+        setRequisitions(Array.isArray(reqJson.requisitions) ? reqJson.requisitions : []);
       }
       // Fetch HK and property secondary locations
       try {
@@ -322,7 +329,11 @@ export default function HousekeepingInventoryModule() {
         const varRes = await fetch(`/api/hk-portal/inventory/variance/${currentPropertyId}`, { headers: authHeaders() });
         if (varRes.ok) {
           const varJson = await varRes.json();
-          setVarianceData(varJson || { records: [], aggregated: [], summary: { high: 0, medium: 0, low: 0, na: 0, total: 0 } });
+          setVarianceData({
+            records: Array.isArray(varJson?.records) ? varJson.records : [],
+            aggregated: Array.isArray(varJson?.aggregated) ? varJson.aggregated : [],
+            summary: varJson?.summary || { high: 0, medium: 0, low: 0, na: 0, total: 0 },
+          });
         }
       } catch {
         // Variance may not exist yet
@@ -337,15 +348,15 @@ export default function HousekeepingInventoryModule() {
   useEffect(() => { fetchData(); }, [fetchData]);
 
   const filteredItems = useMemo(() => {
-    if (!data) return [];
+    if (!data || !data.items) return [];
     return data.items.filter(item => {
       const s = search.toLowerCase();
       const matchesSearch =
         !s ||
-        item.name.toLowerCase().includes(s) ||
-        item.supplier.toLowerCase().includes(s) ||
-        item.unitOfMeasure.toLowerCase().includes(s);
-      const matchesCat = catFilter === 'all' || item.category === catFilter || item.categoryLabel === catFilter;
+        (item.name?.toLowerCase().includes(s) ?? false) ||
+        (item.supplier?.toLowerCase().includes(s) ?? false) ||
+        (item.unitOfMeasure?.toLowerCase().includes(s) ?? false);
+      const matchesCat = catFilter === 'all' || (item.category || '') === catFilter || (item.categoryLabel || '') === catFilter;
       const matchesType = typeFilter === 'all' || (typeFilter === 'linen' && item.isLinen) || (typeFilter === 'regular' && !item.isLinen);
       const matchesItemType = itemTypeFilter === 'all' || (itemTypeFilter === 'consumable' && !item.isLinen) || (itemTypeFilter === 'non-consumable' && item.isLinen);
       const matchesStorage = storageFilter === 'all' || (storageFilter === 'perishable' && item.categoryLabel === 'Cleaning Supplies') || (storageFilter === 'non-perishable' && item.categoryLabel !== 'Cleaning Supplies');
@@ -665,10 +676,10 @@ export default function HousekeepingInventoryModule() {
     { id: 'inter-dept-transfer' as const, label: 'Inter-Dept Transfer', icon: ArrowRightLeft },
   ];
 
-  const totalInventoryValue = data?.summary.totalValue || 0;
-  const lowStockItems = data?.lowStock.length || 0;
-  const criticalStockItems = data?.critical.length || 0;
-  const totalItemsCount = data?.summary.total || 0;
+  const totalInventoryValue = data?.summary?.totalValue || 0;
+  const lowStockItems = data?.lowStock?.length || 0;
+  const criticalStockItems = data?.critical?.length || 0;
+  const totalItemsCount = data?.summary?.total || 0;
 
   // Dynamic stats — change based on the active sub-tab
   const stats = useMemo(() => {
@@ -741,10 +752,10 @@ export default function HousekeepingInventoryModule() {
         ];
       case 'variance':
         return [
-          { label: 'Variance Records', value: String(varianceData.summary.total), caption: 'Total entries', icon: BarChart3, tone: 'info' as const },
-          { label: 'High Severity', value: String(varianceData.summary.high), caption: 'Needs attention', icon: AlertCircle, tone: 'danger' as const },
-          { label: 'Medium Severity', value: String(varianceData.summary.medium), caption: 'Monitor closely', icon: AlertTriangle, tone: 'warning' as const },
-          { label: 'Low/None', value: String(varianceData.summary.low + varianceData.summary.na), caption: 'Within tolerance', icon: CheckCircle2, tone: 'success' as const },
+          { label: 'Variance Records', value: String(varianceData?.summary?.total || 0), caption: 'Total entries', icon: BarChart3, tone: 'info' as const },
+          { label: 'High Severity', value: String(varianceData?.summary?.high || 0), caption: 'Needs attention', icon: AlertCircle, tone: 'danger' as const },
+          { label: 'Medium Severity', value: String(varianceData?.summary?.medium || 0), caption: 'Monitor closely', icon: AlertTriangle, tone: 'warning' as const },
+          { label: 'Low/None', value: String((varianceData?.summary?.low || 0) + (varianceData?.summary?.na || 0)), caption: 'Within tolerance', icon: CheckCircle2, tone: 'success' as const },
         ];
       default:
         return [
@@ -757,14 +768,14 @@ export default function HousekeepingInventoryModule() {
   }, [activeTab, data, transactions, requisitions, varianceData, totalItemsCount, totalInventoryValue, lowStockItems, criticalStockItems]);
 
   const tabCounts = {
-    inventory: data?.items.length || 0,
+    inventory: data?.items?.length || 0,
     requisitions: requisitions.filter(r => r.status === 'pending').length,
     consumption: transactions.filter(t => t.transactionType === 'consumption').length,
     waste: transactions.filter(t => t.transactionType === 'waste').length,
     transfers: transactions.filter(t => t.transactionType === 'transfer').length,
     movements: transactions.filter(t => ['goods_receipt', 'stock_count', 'cycle_count', 'adjustment'].includes(t.transactionType)).length,
     'stock-count': undefined,
-    variance: varianceData.aggregated.length,
+    variance: varianceData?.aggregated?.length || 0,
   };
 
   return (
@@ -1366,7 +1377,7 @@ export default function HousekeepingInventoryModule() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-200 dark:divide-slate-700">
-                  {varianceData.aggregated.length === 0 ? (
+                  {(!varianceData?.aggregated || varianceData.aggregated.length === 0) ? (
                     <tr>
                       <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
                         No variance data available. Variance is calculated from consumption transactions with theoretical vs actual quantities.

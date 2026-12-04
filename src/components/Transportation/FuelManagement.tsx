@@ -67,6 +67,104 @@ interface Driver { id: string; employees: { name: string } | null; }
 const FUEL_TYPES = ['Gasoline', 'Diesel', 'Electric', 'Hybrid'];
 const CARD_STATUSES = ['Active', 'Blocked', 'Expired', 'Lost'];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'cards', 'purchases', 'vehicles', 'drivers']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v) || null);
+
+function normalizeFuelCard(raw: any, i: number): FuelCard {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `card-${i}`,
+    card_number: toText(o.card_number),
+    masked_number: nullableText(o.masked_number),
+    type: toText(o.type),
+    status: toText(o.status),
+    credit_limit: num(o.credit_limit),
+    balance: num(o.balance),
+    assigned_vehicle: nullableText(o.assigned_vehicle),
+    expiry_date: nullableText(o.expiry_date),
+  };
+}
+
+function normalizeFuelPurchase(raw: any, i: number): FuelPurchase {
+  const o = asObject(raw);
+  const tv = o.transport_vehicles && typeof o.transport_vehicles === 'object' ? asObject(o.transport_vehicles) : null;
+  const td = o.transport_drivers && typeof o.transport_drivers === 'object' ? asObject(o.transport_drivers) : null;
+  const tdEmp = td && td.employees && typeof td.employees === 'object' ? asObject(td.employees) : null;
+  const tfc = o.transport_fuel_cards && typeof o.transport_fuel_cards === 'object' ? asObject(o.transport_fuel_cards) : null;
+  return {
+    id: toText(o.id) || `purchase-${i}`,
+    purchase_number: toText(o.purchase_number),
+    purchase_date: toText(o.purchase_date),
+    vehicle_id: nullableText(o.vehicle_id),
+    driver_id: nullableText(o.driver_id),
+    station: nullableText(o.station),
+    fuel_type: toText(o.fuel_type),
+    gallons: num(o.gallons),
+    price_per_gallon: num(o.price_per_gallon),
+    total_cost: num(o.total_cost),
+    odometer: numOrNull(o.odometer),
+    fuel_card_id: nullableText(o.fuel_card_id),
+    efficiency: numOrNull(o.efficiency),
+    flagged: !!o.flagged,
+    flag_reason: nullableText(o.flag_reason),
+    transport_vehicles: tv ? {
+      vehicle_number: toText(tv.vehicle_number),
+      make: nullableText(tv.make),
+      model: nullableText(tv.model),
+    } : null,
+    transport_drivers: td ? {
+      employees: tdEmp ? { name: toText(tdEmp.name) } : null,
+    } : null,
+    transport_fuel_cards: tfc ? {
+      card_number: toText(tfc.card_number),
+      type: toText(tfc.type),
+    } : null,
+  };
+}
+
+function normalizeFuelVehicle(raw: any, i: number): Vehicle {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `vehicle-${i}`,
+    vehicle_number: toText(o.vehicle_number),
+    driver_id: nullableText(o.driver_id),
+  };
+}
+
+function normalizeFuelDriver(raw: any, i: number): Driver {
+  const o = asObject(raw);
+  const emp = o.employees && typeof o.employees === 'object' ? asObject(o.employees) : null;
+  return {
+    id: toText(o.id) || `driver-${i}`,
+    employees: emp ? { name: toText(emp.name) } : null,
+  };
+}
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -137,12 +235,12 @@ const FuelManagement = () => {
         fetch(`/api/transport/drivers/${currentPropertyId}`, { headers: authHeaders() }),
       ]);
       if (fRes.ok) {
-        const data = (await fRes.json()) as { cards: FuelCard[]; purchases: FuelPurchase[] };
-        setCards(data.cards || []);
-        setPurchases(data.purchases || []);
+        const data = asObject(await fRes.json());
+        setCards(asArray(data.cards).filter((e) => e && typeof e === 'object').map((e, i) => normalizeFuelCard(e, i)));
+        setPurchases(asArray(data.purchases).filter((e) => e && typeof e === 'object').map((e, i) => normalizeFuelPurchase(e, i)));
       }
-      if (vRes.ok) setVehicles(((await vRes.json()) as { vehicles: Vehicle[] }).vehicles || []);
-      if (dRes.ok) setDrivers(((await dRes.json()) as { drivers: Driver[] }).drivers || []);
+      if (vRes.ok) setVehicles(asArray(await vRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeFuelVehicle(e, i)));
+      if (dRes.ok) setDrivers(asArray(await dRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeFuelDriver(e, i)));
     } catch { /* non-fatal */ }
     setLoading(false);
   }, [currentPropertyId]);
@@ -239,7 +337,7 @@ const FuelManagement = () => {
         efficiency: purchaseForm.efficiency === '' ? null : Number(purchaseForm.efficiency),
       };
       const res = await fetch(endpoint, { method: editingPurchase ? 'PUT' : 'POST', headers: authHeaders(true), body: JSON.stringify(body) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(editingPurchase ? 'Purchase updated' : 'Purchase recorded', 'success', 'Transportation');
       setShowPurchaseModal(false); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -261,7 +359,7 @@ const FuelManagement = () => {
         expiryDate: cardForm.expiryDate || null,
       };
       const res = await fetch(endpoint, { method: editingCard ? 'PUT' : 'POST', headers: authHeaders(true), body: JSON.stringify(body) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(editingCard ? 'Card updated' : 'Card created', 'success', 'Transportation');
       setShowCardModal(false); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -273,7 +371,7 @@ const FuelManagement = () => {
       const res = await fetch(`/api/transport/fuel/cards/${c.id}`, {
         method: 'PUT', headers: authHeaders(true), body: JSON.stringify({ status }),
       });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(`Card ${status.toLowerCase()}`, 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -284,7 +382,7 @@ const FuelManagement = () => {
     setSaving(true);
     try {
       const res = await fetch(`/api/transport/fuel/purchases/${id}`, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification('Purchase deleted', 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -295,7 +393,7 @@ const FuelManagement = () => {
     setSaving(true);
     try {
       const res = await fetch(`/api/transport/fuel/cards/${id}`, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification('Fuel card deleted', 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }

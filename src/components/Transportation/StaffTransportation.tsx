@@ -76,6 +76,86 @@ const TRIP_TYPES = ['Staff Pickup', 'Staff Drop-off', 'Shift Transportation'];
 const TRIP_STATUS = ['Scheduled', 'In Progress', 'Completed', 'Cancelled'];
 const SHUTTLE_STATUS = ['Active', 'Scheduled', 'Completed', 'Cancelled'];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'shuttles', 'trips', 'drivers', 'employees']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v) || null);
+
+const nestedEmployee = (v: any): { name: string } | null => {
+  if (!v || typeof v !== 'object') return null;
+  return { name: toText(asObject(v).name) };
+};
+
+function normalizeShuttle(raw: any, i: number): Shuttle {
+  const o = asObject(raw);
+  const td = o.transport_drivers && typeof o.transport_drivers === 'object' ? asObject(o.transport_drivers) : null;
+  return {
+    id: toText(o.id) || `shuttle-${i}`,
+    name: toText(o.name),
+    type: toText(o.type),
+    route: toText(o.route),
+    stops: asArray(o.stops).map(toText).filter(Boolean),
+    schedule: toText(o.schedule),
+    assigned_vehicle: toText(o.assigned_vehicle),
+    transport_drivers: td ? { id: toText(td.id), employees: nestedEmployee(td.employees) as { name: string } } : null,
+    capacity: num(o.capacity),
+    current_occupancy: num(o.current_occupancy),
+    status: toText(o.status),
+    department: nullableText(o.department),
+  };
+}
+
+function normalizeTrip(raw: any, i: number): Trip {
+  const o = asObject(raw);
+  const emp = o.employees && typeof o.employees === 'object' ? asObject(o.employees) : {};
+  const td = o.transport_drivers && typeof o.transport_drivers === 'object' ? asObject(o.transport_drivers) : null;
+  return {
+    id: toText(o.id) || `trip-${i}`,
+    employee_id: toText(o.employee_id),
+    employees: { name: toText(emp.name), department: toText(emp.department) },
+    type: toText(o.type),
+    pickup: toText(o.pickup),
+    destination: toText(o.destination),
+    scheduled_at: toText(o.scheduled_at),
+    actual_at: nullableText(o.actual_at),
+    vehicle: toText(o.vehicle),
+    transport_drivers: td ? { id: toText(td.id), employees: nestedEmployee(td.employees) as { name: string } } : null,
+    status: toText(o.status),
+    shift: toText(o.shift),
+  };
+}
+
+function normalizeDriver(raw: any, i: number): Driver {
+  const o = asObject(raw);
+  return { id: toText(o.id) || `driver-${i}`, employees: nestedEmployee(o.employees) as { name: string } };
+}
+
+function normalizeEmployee(raw: any, i: number): Employee {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `employee-${i}`,
+    name: toText(o.name),
+    department: toText(o.department),
+  };
+}
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -142,12 +222,12 @@ const StaffTransportation = () => {
         fetch(`/api/hr-portal/employees/${currentPropertyId}`, { headers: authHeaders() }),
       ]);
       if (stRes.ok) {
-        const data = (await stRes.json()) as { shuttles: Shuttle[]; trips: Trip[] };
-        setShuttles(data.shuttles || []);
-        setTrips(data.trips || []);
+        const data = asObject(await stRes.json());
+        setShuttles(asArray(data.shuttles ?? data.data).filter((e) => e && typeof e === 'object').map((e, i) => normalizeShuttle(e, i)));
+        setTrips(asArray(data.trips).filter((e) => e && typeof e === 'object').map((e, i) => normalizeTrip(e, i)));
       }
-      if (drvRes.ok) setDrivers(((await drvRes.json()) as { drivers: Driver[] }).drivers || []);
-      if (empRes.ok) setEmployees(((await empRes.json()) as { employees: Employee[] }).employees || []);
+      if (drvRes.ok) setDrivers(asArray(await drvRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeDriver(e, i)));
+      if (empRes.ok) setEmployees(asArray(await empRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeEmployee(e, i)));
     } catch { /* non-fatal */ }
     setLoading(false);
   }, [currentPropertyId]);
@@ -165,7 +245,7 @@ const StaffTransportation = () => {
       t.employee_id.toLowerCase().includes(q) ||
       t.employees?.department?.toLowerCase().includes(q) ||
       t.vehicle?.toLowerCase().includes(q) ||
-      (t.transport_drivers?.employees.name || '').toLowerCase().includes(q)
+      (t.transport_drivers?.employees?.name || '').toLowerCase().includes(q)
     );
   }, [trips, search, typeFilter, statusFilter]);
 
@@ -206,7 +286,7 @@ const StaffTransportation = () => {
           currentOccupancy: shuttleForm.currentOccupancy, status: shuttleForm.status, department: shuttleForm.department,
         };
         const res = await fetch(endpoint, { method, headers: authHeaders(true), body: JSON.stringify(body) });
-        if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+        if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       } else {
         const endpoint = editingId ? `/api/transport/shuttles-trips/trips/${editingId}` : '/api/transport/shuttles-trips/trips';
         const method = editingId ? 'PUT' : 'POST';
@@ -218,7 +298,7 @@ const StaffTransportation = () => {
           status: tripForm.status, shift: tripForm.shift,
         };
         const res = await fetch(endpoint, { method, headers: authHeaders(true), body: JSON.stringify(body) });
-        if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+        if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       }
       addNotification('Saved', 'success', 'Transportation');
       setShowModal(false); fetchAll();
@@ -230,7 +310,7 @@ const StaffTransportation = () => {
     setSaving(true);
     try {
       const res = await fetch(`/api/transport/shuttles-trips/${kind}/${id}`, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification('Deleted', 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -301,7 +381,7 @@ const StaffTransportation = () => {
                   <div className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-400 mb-3"><MapPin size={14} /><span>{s.route}</span></div>
                   <div className="grid grid-cols-2 gap-2 text-sm mb-3 text-slate-500">
                     <div className="flex items-center gap-2"><Bus size={14} />{s.assigned_vehicle || '—'}</div>
-                    <div className="flex items-center gap-2"><Users size={14} />{s.transport_drivers?.employees.name || '—'}</div>
+                    <div className="flex items-center gap-2"><Users size={14} />{s.transport_drivers?.employees?.name || '—'}</div>
                     <div className="col-span-2 flex items-center gap-2"><UserCheck size={14} />{s.stops.join(', ')}</div>
                   </div>
                   <div className="flex items-center justify-between">
@@ -332,7 +412,7 @@ const StaffTransportation = () => {
                     <div className="flex items-center gap-1"><MapPin size={12} />{t.pickup} → {t.destination}</div>
                     <div className="flex items-center gap-1"><Clock size={12} />{parseTime(t.scheduled_at)} / {parseTime(t.actual_at)}</div>
                     <div className="flex items-center gap-1"><Bus size={12} />{t.vehicle || '—'}</div>
-                    <div className="flex items-center gap-1"><Users size={12} />{t.transport_drivers?.employees.name || '—'}</div>
+                    <div className="flex items-center gap-1"><Users size={12} />{t.transport_drivers?.employees?.name || '—'}</div>
                   </div>
                 </div>
               ))}
@@ -364,7 +444,7 @@ const StaffTransportation = () => {
             <Field label="Driver">
               <select className={inputCls} value={shuttleForm.driverId} onChange={(e) => setShuttleForm(f => ({ ...f, driverId: e.target.value }))}>
                 <option value="">Select driver…</option>
-                {drivers.map((d) => <option key={d.id} value={d.id}>{d.employees.name}</option>)}
+                {drivers.map((d) => <option key={d.id} value={d.id}>{d.employees?.name ?? 'Driver'}</option>)}
               </select>
             </Field>
             <Field label="Capacity"><input type="number" className={inputCls} value={shuttleForm.capacity} onChange={(e) => setShuttleForm(f => ({ ...f, capacity: Number(e.target.value) }))} /></Field>
@@ -402,7 +482,7 @@ const StaffTransportation = () => {
             <Field label="Driver">
               <select className={inputCls} value={tripForm.driverId} onChange={(e) => setTripForm(f => ({ ...f, driverId: e.target.value }))}>
                 <option value="">Select driver…</option>
-                {drivers.map((d) => <option key={d.id} value={d.id}>{d.employees.name}</option>)}
+                {drivers.map((d) => <option key={d.id} value={d.id}>{d.employees?.name ?? 'Driver'}</option>)}
               </select>
             </Field>
             <Field label="Status">

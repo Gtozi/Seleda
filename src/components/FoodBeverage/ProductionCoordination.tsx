@@ -187,19 +187,30 @@ export default function ProductionCoordination() {
         fetch('/api/inventory/recipes'),
         fetch('/api/inventory/production-history'),
       ]);
-      if (stationsRes.ok && stationsRes.headers.get('content-type')?.includes('json')) setStations(await stationsRes.json());
-      if (ticketsRes.ok && ticketsRes.headers.get('content-type')?.includes('json')) setTickets(await ticketsRes.json());
-      if (plansRes.ok && plansRes.headers.get('content-type')?.includes('json')) setProductionPlans(await plansRes.json());
-      if (prepRes.ok && prepRes.headers.get('content-type')?.includes('json')) setPrepItems(await prepRes.json());
-      if (batchesRes.ok && batchesRes.headers.get('content-type')?.includes('json')) setBatches(await batchesRes.json());
-      if (messagesRes.ok && messagesRes.headers.get('content-type')?.includes('json')) setMessages(await messagesRes.json());
-      if (outletsRes.ok && outletsRes.headers.get('content-type')?.includes('json')) {
-        const o = await outletsRes.json();
-        setOutlets((o || []).map((x: any) => ({ id: x.id, name: x.name })));
-      }
-      if (subRecipesRes.ok && subRecipesRes.headers.get('content-type')?.includes('json')) setSubRecipes(await subRecipesRes.json());
-      if (recipesRes.ok && recipesRes.headers.get('content-type')?.includes('json')) setRecipes(await recipesRes.json());
-      if (historyRes.ok && historyRes.headers.get('content-type')?.includes('json')) setProductionHistory(await historyRes.json());
+      const toArray = async (res: Response) => {
+        if (!res.ok || !res.headers.get('content-type')?.includes('json')) return [];
+        const data = await res.json();
+        return Array.isArray(data) ? data : [];
+      };
+      const withLines = (arr: any[]) => arr.map(x => ({
+        ...x,
+        lines: Array.isArray(x?.lines) ? x.lines : [],
+        used_by: Array.isArray(x?.used_by) ? x.used_by : [],
+      }));
+      const [stationsData, ticketsData, plansData, prepData, batchesData, messagesData, outletsData, subRecipesData, recipesData, historyData] = await Promise.all([
+        toArray(stationsRes), toArray(ticketsRes), toArray(plansRes), toArray(prepRes), toArray(batchesRes),
+        toArray(messagesRes), toArray(outletsRes), toArray(subRecipesRes), toArray(recipesRes), toArray(historyRes),
+      ]);
+      setStations(stationsData);
+      setTickets(ticketsData);
+      setProductionPlans(plansData);
+      setPrepItems(prepData);
+      setBatches(batchesData);
+      setMessages(messagesData);
+      setOutlets(outletsData.map((x: any) => ({ id: x?.id, name: x?.name })));
+      setSubRecipes(withLines(subRecipesData));
+      setRecipes(withLines(recipesData));
+      setProductionHistory(historyData);
     } catch (err) {
       console.error('Failed to fetch production coordination data:', err);
       addNotification('Failed to load production coordination data', 'warning', 'F&B');
@@ -212,18 +223,24 @@ export default function ProductionCoordination() {
     fetchData();
   }, []);
 
-  const stats = useMemo(() => ({
-    onlineStations: stations.filter(s => s.status === 'Online').length,
-    openTickets: tickets.filter(t => t.status === 'Queued' || t.status === 'In Progress').length,
-    avgLoad: stations.length > 0 ? Math.round(stations.filter(s => s.status === 'Online').reduce((a, s) => a + s.load, 0) / stations.filter(s => s.status === 'Online').length || 0) : 0,
-    readyPrep: prepItems.filter(p => p.status === 'Ready').length,
-  }), [stations, tickets, prepItems]);
+  const stats = useMemo(() => {
+    const safeStations = Array.isArray(stations) ? stations : [];
+    const safeTickets = Array.isArray(tickets) ? tickets : [];
+    const safePrep = Array.isArray(prepItems) ? prepItems : [];
+    const online = safeStations.filter(s => s.status === 'Online');
+    return {
+      onlineStations: online.length,
+      openTickets: safeTickets.filter(t => t.status === 'Queued' || t.status === 'In Progress').length,
+      avgLoad: online.length > 0 ? Math.round(online.reduce((a, s) => a + (s.load || 0), 0) / online.length || 0) : 0,
+      readyPrep: safePrep.filter(p => p.status === 'Ready').length,
+    };
+  }, [stations, tickets, prepItems]);
 
-  const filteredStations = stations.filter(s => s.name.toLowerCase().includes(search.toLowerCase()));
-  const filteredTickets = tickets.filter(t => t.id.toLowerCase().includes(search.toLowerCase()));
-  const filteredPlans = productionPlans.filter(p => p.outlet_id.toLowerCase().includes(search.toLowerCase()));
-  const filteredPrep = prepItems.filter(p =>
-    p.name.toLowerCase().includes(search.toLowerCase()) &&
+  const filteredStations = (Array.isArray(stations) ? stations : []).filter(s => (s.name || '').toLowerCase().includes(search.toLowerCase()));
+  const filteredTickets = (Array.isArray(tickets) ? tickets : []).filter(t => (t.id || '').toLowerCase().includes(search.toLowerCase()));
+  const filteredPlans = (Array.isArray(productionPlans) ? productionPlans : []).filter(p => (p.outlet_id || '').toLowerCase().includes(search.toLowerCase()));
+  const filteredPrep = (Array.isArray(prepItems) ? prepItems : []).filter(p =>
+    (p.name || '').toLowerCase().includes(search.toLowerCase()) &&
     (!prepPlanFilter || p.plan_id === prepPlanFilter)
   );
 
@@ -240,7 +257,7 @@ export default function ProductionCoordination() {
     setSubTab('prep-planning');
     setSearch('');
     // Filter prep items by batch via a temporary search on batch_name
-    const batch = batches.find(b => b.id === batchId);
+    const batch = (Array.isArray(batches) ? batches : []).find(b => b.id === batchId);
     if (batch) setSearch(batch.name);
   };
 
@@ -268,7 +285,7 @@ export default function ProductionCoordination() {
         body: JSON.stringify({ status: next }),
       });
       if (!res.ok) throw new Error('Failed to update ticket');
-      addNotification(`Ticket ${t.id.substring(0, 8)} → ${next}`, 'info', 'F&B');
+      addNotification(`Ticket ${(t.id || '').substring(0, 8)} → ${next}`, 'info', 'F&B');
       fetchData();
     } catch (err) {
       console.error('Ticket update error:', err);
@@ -500,7 +517,7 @@ export default function ProductionCoordination() {
       />
 
       <div className={layout.kpiGrid}>
-        <StatCard title="Online Stations" value={stats.onlineStations} icon={Monitor} tone="success" caption={`${stations.length} total`} />
+        <StatCard title="Online Stations" value={stats.onlineStations} icon={Monitor} tone="success" caption={`${(Array.isArray(stations) ? stations : []).length} total`} />
         <StatCard title="Open Tickets" value={stats.openTickets} icon={Flame} tone="warning" />
         <StatCard title="Avg Station Load" value={`${stats.avgLoad}%`} icon={Layers} tone="accent" />
         <StatCard title="Prep Ready" value={stats.readyPrep} icon={ChefHat} tone="info" />
@@ -594,13 +611,13 @@ export default function ProductionCoordination() {
                 ) : filteredTickets.length === 0 ? (
                   <tr><td colSpan={8} className="px-6 py-4 text-center text-slate-500">No tickets found</td></tr>
                 ) : filteredTickets.map(t => {
-                  const station = stations.find(s => s.id === t.station_id);
+                  const station = (Array.isArray(stations) ? stations : []).find(s => s.id === t.station_id);
                   return (
                   <tr key={t.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
-                    <td className="px-6 py-3 font-medium text-gray-900 dark:text-white">{t.id.substring(0, 8)}</td>
+                    <td className="px-6 py-3 font-medium text-gray-900 dark:text-white">{(t.id || '').substring(0, 8)}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{t.order_id}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{t.outlet_name || t.outlet_id}</td>
-                    <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{station?.name || t.station_id.substring(0, 8)}</td>
+                    <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{station?.name || (t.station_id || '').substring(0, 8)}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{t.items}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{t.age}</td>
                     <td className="px-6 py-3"><Badge tone={TICKET_TONE[t.status]}>{t.status}</Badge></td>
@@ -647,7 +664,7 @@ export default function ProductionCoordination() {
                   <tr><td colSpan={8} className="px-6 py-4 text-center text-slate-500">No plans found</td></tr>
                 ) : filteredPlans.map(p => (
                   <tr key={p.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
-                    <td className="px-6 py-3 font-medium text-gray-900 dark:text-white">{p.id.substring(0, 8)}</td>
+                    <td className="px-6 py-3 font-medium text-gray-900 dark:text-white">{(p.id || '').substring(0, 8)}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{p.outlet_name || p.outlet_id}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{p.plan_date}</td>
                     <td className="px-6 py-3 text-slate-600 dark:text-slate-400">{p.meal_period}</td>
@@ -679,7 +696,7 @@ export default function ProductionCoordination() {
           {prepPlanFilter && (
             <div className="flex items-center justify-between px-6 py-3 bg-[var(--color-accent-operations)]/10 border-b border-gray-200 dark:border-slate-700">
               <span className="text-sm text-gray-700 dark:text-gray-300">
-                Filtered by plan: <strong className="text-gray-900 dark:text-white">{productionPlans.find(pl => pl.id === prepPlanFilter)?.meal_period} {productionPlans.find(pl => pl.id === prepPlanFilter)?.plan_date}</strong>
+                Filtered by plan: <strong className="text-gray-900 dark:text-white">{(Array.isArray(productionPlans) ? productionPlans : []).find(pl => pl.id === prepPlanFilter)?.meal_period} {(Array.isArray(productionPlans) ? productionPlans : []).find(pl => pl.id === prepPlanFilter)?.plan_date}</strong>
               </span>
               <button onClick={() => setPrepPlanFilter(null)} className="text-xs text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 underline">Clear filter</button>
             </div>
@@ -779,7 +796,7 @@ export default function ProductionCoordination() {
                             <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{sr.yield_qty} {sr.yield_unit}</td>
                             <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{sr.portions}</td>
                             <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{sr.shelf_life_hours ? `${sr.shelf_life_hours}h` : '—'}</td>
-                            <td className="px-4 py-3 text-slate-600 dark:text-slate-400">${sr.unit_cost.toFixed(2)}</td>
+                            <td className="px-4 py-3 text-slate-600 dark:text-slate-400">${(sr.unit_cost ?? 0).toFixed(2)}</td>
                             <td className="px-4 py-3">
                               <Badge tone={sr.current_stock > 0 ? 'success' : 'neutral'}>
                                 {sr.current_stock} {sr.yield_unit}
@@ -903,7 +920,7 @@ export default function ProductionCoordination() {
                             </td>
                             <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{r.portions}</td>
                             <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{r.yield}</td>
-                            <td className="px-4 py-3 text-slate-600 dark:text-slate-400">${r.unit_cost.toFixed(2)}</td>
+                            <td className="px-4 py-3 text-slate-600 dark:text-slate-400">${(r.unit_cost ?? 0).toFixed(2)}</td>
                             <td className="px-4 py-3">
                               <Badge tone={r.current_stock > 0 ? 'success' : 'neutral'}>
                                 {r.current_stock} pcs

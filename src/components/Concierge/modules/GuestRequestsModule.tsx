@@ -104,6 +104,62 @@ const PRIORITY_TONE: Record<string, StatusTone> = {
   Low: 'neutral',
 };
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'requests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const normalizeRequest = (r: any, i: number): GuestRequest => {
+  const o = asObject(r);
+  const res = o.reservation && typeof o.reservation === 'object' ? asObject(o.reservation) : null;
+  return {
+    ...o,
+    id: toText(o.id) || `req-${i}`,
+    request_number: toText(o.request_number),
+    reservation_id: toText(o.reservation_id) || null,
+    room_number: toText(o.room_number) || null,
+    guest_name: toText(o.guest_name),
+    request_type: toText(o.request_type),
+    description: toText(o.description),
+    priority: toText(o.priority) || 'Normal',
+    status: toText(o.status) || 'Open',
+    assigned_to: toText(o.assigned_to) || null,
+    assigned_department: toText(o.assigned_department) || null,
+    submitted_at: toText(o.submitted_at),
+    scheduled_for: toText(o.scheduled_for) || null,
+    acknowledged_at: toText(o.acknowledged_at) || null,
+    completed_at: toText(o.completed_at) || null,
+    notes: toText(o.notes) || null,
+    rating: numOrNull(o.rating),
+    feedback: toText(o.feedback) || null,
+    guest_id: toText(o.guest_id) || null,
+    reservation: res ? {
+      id: toText(res.id),
+      guest_id: toText(res.guest_id),
+      room_type: toText(res.room_type) || undefined,
+      check_in_date: toText(res.check_in_date) || undefined,
+      check_out_date: toText(res.check_out_date) || undefined,
+      status: toText(res.status) || undefined,
+    } : null,
+  } as GuestRequest;
+};
+
 const STATUS_FILTERS = ['', 'Open', 'Assigned', 'In Progress', 'Waiting', 'Completed', 'Cancelled'];
 
 const dateTimeFmt = new Intl.DateTimeFormat('en-GB', {
@@ -159,7 +215,8 @@ const GuestRequestsModule: React.FC<GuestRequestsModuleProps> = ({
       if (filterPriority) params.set('priority', filterPriority);
       if (search.trim()) params.set('search', search.trim());
       const response = await conciergeFetch(`/api/concierge/requests?${params.toString()}`);
-      setRequests(await parseJson(response));
+      const payload = await parseJson(response);
+      setRequests(asArray(payload).filter((r) => r && typeof r === 'object').map(normalizeRequest));
     } catch (e: any) {
       setError(e?.message || 'Failed to load requests');
     } finally {
@@ -181,7 +238,11 @@ const GuestRequestsModule: React.FC<GuestRequestsModuleProps> = ({
       setDetailLoading(true);
       setDetailError(null);
       const response = await conciergeFetch(`/api/concierge/requests/${selectedRequestId}`);
-      setDetail(await parseJson(response));
+      const payload = await parseJson(response);
+      const obj = asObject(payload);
+      const inner = asObject(obj.request ?? obj.data);
+      const src = Object.keys(inner).length ? inner : obj;
+      setDetail(Object.keys(src).length ? normalizeRequest(src, 0) : null);
     } catch (e: any) {
       setDetail(null);
       setDetailError(e?.message || 'Failed to load request');

@@ -55,6 +55,62 @@ interface OverviewGuest {
   isVIP?: boolean;
 }
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'charges', 'guests', 'inHouse', 'arriving', 'departing']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  if (v == null || v === '') return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v) || null);
+
+const normalizeCharge = (raw: any, i: number): Charge => {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `charge-${i}`,
+    folio_id: toText(o.folio_id),
+    description: toText(o.description),
+    amount: num(o.amount),
+    quantity: num(o.quantity, 1),
+    unit_price: num(o.unit_price),
+    line_type: toText(o.line_type),
+    is_voided: !!o.is_voided,
+    posting_date: toText(o.posting_date),
+    reservation_id: nullableText(o.reservation_id),
+    guest_name: nullableText(o.guest_name),
+    room_number: nullableText(o.room_number),
+    guest_id: nullableText(o.guest_id),
+    folio_status: nullableText(o.folio_status),
+    currency: nullableText(o.currency),
+  };
+};
+
+const normalizeOverviewGuest = (raw: any): OverviewGuest | null => {
+  const o = asObject(raw);
+  const reservationId = toText(o.reservationId || o.reservation_id || o.id);
+  if (!reservationId) return null;
+  return {
+    reservationId,
+    name: toText(o.name || o.guest_name),
+    roomNumber: toText(o.roomNumber || o.room_number),
+    isVIP: !!o.isVIP || !!o.is_vip,
+  };
+};
+
 const FOLIO_TONE: Record<string, StatusTone> = {
   Open: 'warning',
   Closed: 'success',
@@ -88,7 +144,7 @@ const BillingChargesModule: React.FC<BillingChargesModuleProps> = ({ onViewGuest
       throw new Error(`Unexpected response (${response.status})`);
     }
     const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+    if (!response.ok) throw new Error(asObject(payload).error || `Request failed (${response.status})`);
     return payload;
   };
 
@@ -100,13 +156,14 @@ const BillingChargesModule: React.FC<BillingChargesModuleProps> = ({ onViewGuest
         conciergeFetch('/api/concierge/billing/charges?limit=100'),
         conciergeFetch('/api/concierge/service-center/overview'),
       ]);
-      setCharges(await parseJson(chargesRes));
-      const overview = await parseJson(overviewRes);
+      setCharges(asArray(await parseJson(chargesRes)).filter((c) => c && typeof c === 'object').map(normalizeCharge));
+      const overview = asObject(await parseJson(overviewRes));
       const seen = new Set<string>();
       setGuests(
-        [...(overview.inHouse || []), ...(overview.arriving || []), ...(overview.departing || [])]
-          .map((g: any) => ({ reservationId: g.reservationId, name: g.name, roomNumber: g.roomNumber, isVIP: g.isVIP }))
-          .filter((g: OverviewGuest) => {
+        [...asArray(overview.inHouse), ...asArray(overview.arriving), ...asArray(overview.departing)]
+          .map(normalizeOverviewGuest)
+          .filter((g): g is OverviewGuest => g !== null)
+          .filter((g) => {
             if (!g.reservationId || seen.has(g.reservationId)) return false;
             seen.add(g.reservationId);
             return true;

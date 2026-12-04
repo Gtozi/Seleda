@@ -55,6 +55,26 @@ import {
   type ApprovalDecision,
 } from '../../../services/operationsService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'requests', 'approvals']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return isNaN(n) ? 0 : n;
+};
+
 // ── Static maps ──────────────────────────────────────────────────────────
 
 const DEPARTMENTS: Array<{ id: string; name: string; icon: LucideIcon }> = [
@@ -131,7 +151,7 @@ const ManagerApprovalCenter: React.FC = () => {
     if (silent) setRefreshing(true); else setLoading(true);
     try {
       const data = await fetchOpsApprovals(currentPropertyId || undefined);
-      setRequests(data.requests);
+      setRequests(asArray(asObject(data).requests ?? data));
       setError(null);
     } catch (e: any) {
       setError(e?.message || 'Failed to load approvals');
@@ -143,41 +163,43 @@ const ManagerApprovalCenter: React.FC = () => {
 
   useEffect(() => { load(); }, [load]);
 
-  const filtered = useMemo(() => requests.filter(r => {
-    const matchesStatus = statusFilter === 'all' || r.status === statusFilter ||
-      (statusFilter === 'pending' && r.status === 'escalated');
-    const matchesDept = deptFilter === 'all' || r.department === deptFilter;
+  const filtered = useMemo(() => asArray(requests).filter(r => {
+    const matchesStatus = statusFilter === 'all' || r?.status === statusFilter ||
+      (statusFilter === 'pending' && r?.status === 'escalated');
+    const matchesDept = deptFilter === 'all' || r?.department === deptFilter;
     const q = search.trim().toLowerCase();
     const matchesSearch = !q ||
-      r.title.toLowerCase().includes(q) ||
-      r.description.toLowerCase().includes(q) ||
-      r.requestedBy.toLowerCase().includes(q);
+      (r?.title || '').toLowerCase().includes(q) ||
+      (r?.description || '').toLowerCase().includes(q) ||
+      (r?.requestedBy || '').toLowerCase().includes(q);
     return matchesStatus && matchesDept && matchesSearch;
   }), [requests, statusFilter, deptFilter, search]);
 
   const selected = useMemo(
-    () => requests.find(r => r.id === selectedId) || null,
+    () => asArray(requests).find(r => r?.id === selectedId) || null,
     [requests, selectedId],
   );
 
   const stats = useMemo(() => {
-    const open = requests.filter(r => r.status === 'pending' || r.status === 'escalated');
+    const reqs = asArray(requests);
+    const open = reqs.filter(r => r?.status === 'pending' || r?.status === 'escalated');
     return {
       pending: open.length,
-      critical: open.filter(r => r.urgency === 'critical').length,
-      decided: requests.filter(r => r.status === 'approved' || r.status === 'rejected').length,
-      value: open.reduce((s, r) => s + (r.amount || 0), 0),
+      critical: open.filter(r => r?.urgency === 'critical').length,
+      decided: reqs.filter(r => r?.status === 'approved' || r?.status === 'rejected').length,
+      value: open.reduce((s, r) => s + num(r?.amount), 0),
     };
   }, [requests]);
 
   // ── Decisions — write back to the source table, optimistic + rollback ──
 
   const decide = async (request: OpsApprovalRequest, decision: ApprovalDecision) => {
+    if (!request?.id || !request?.source || !request?.sourceId) return;
     const newStatus: ApprovalStatus =
       decision === 'approve' ? 'approved' : decision === 'reject' ? 'rejected' : 'escalated';
     const previous = requests;
     setDeciding(true);
-    setRequests(prev => prev.map(r => (r.id === request.id ? { ...r, status: newStatus } : r)));
+    setRequests(prev => asArray(prev).map(r => (r?.id === request.id ? { ...r, status: newStatus } : r)));
     setSelectedId(null);
     try {
       await decideApproval(request.source, request.sourceId, decision, decisionNotes || undefined);
@@ -193,7 +215,7 @@ const ManagerApprovalCenter: React.FC = () => {
 
   // ── Render ────────────────────────────────────────────────────────────
 
-  if (loading && requests.length === 0) {
+  if (loading && asArray(requests).length === 0) {
     return (
       <div className="flex items-center justify-center py-24">
         <Loader2 size={28} className="animate-spin text-[var(--color-accent-operations)]" />
@@ -283,13 +305,15 @@ const ManagerApprovalCenter: React.FC = () => {
               </div>
             </SectionCard>
           ) : (
-            filtered.map(request => {
-              const DeptIcon = deptIcon(request.department);
-              const isSelected = selected?.id === request.id;
+            asArray(filtered).map((request, ri) => {
+              const DeptIcon = deptIcon(request?.department);
+              const isSelected = selected?.id === request?.id;
+              const urgencyTone = URGENCY_TONE[request?.urgency] || 'neutral';
+              const reqStatusTone = STATUS_TONE[request?.status] || 'neutral';
               return (
                 <button
-                  key={request.id}
-                  onClick={() => { setSelectedId(request.id); setDecisionNotes(''); }}
+                  key={request?.id ?? `req-${ri}`}
+                  onClick={() => { setSelectedId(request?.id ?? null); setDecisionNotes(''); }}
                   className={`w-full text-left p-4 rounded-2xl border transition-all ${
                     isSelected
                       ? 'bg-[var(--color-accent-operations)]/5 border-[var(--color-accent-operations)]/40'
@@ -297,32 +321,32 @@ const ManagerApprovalCenter: React.FC = () => {
                   }`}
                 >
                   <div className="flex items-start gap-3">
-                    <div className={`shrink-0 p-2 rounded-xl ${statusTone[URGENCY_TONE[request.urgency]].soft}`}>
+                    <div className={`shrink-0 p-2 rounded-xl ${(statusTone[urgencyTone] || statusTone.neutral || { soft: '' }).soft}`}>
                       <DeptIcon size={18} />
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <span className="text-xs font-mono uppercase text-gray-500 font-bold">
-                            {request.category}
+                            {request?.category}
                           </span>
                           <h4 className="font-semibold text-gray-900 dark:text-white mt-0.5 truncate">
-                            {request.title}
+                            {request?.title}
                           </h4>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
-                          <Badge tone={URGENCY_TONE[request.urgency]} className="capitalize">{request.urgency}</Badge>
-                          <Badge tone={STATUS_TONE[request.status]} className="capitalize">{request.status}</Badge>
+                          <Badge tone={urgencyTone} className="capitalize">{request?.urgency}</Badge>
+                          <Badge tone={reqStatusTone} className="capitalize">{request?.status}</Badge>
                         </div>
                       </div>
                       <p className="text-sm text-gray-600 dark:text-gray-400 mt-1 line-clamp-2">
-                        {request.description}
+                        {request?.description}
                       </p>
                       <div className="flex items-center gap-3 mt-2 text-xs text-gray-500 dark:text-gray-500 flex-wrap">
-                        <span>{request.requestedBy}</span>
+                        <span>{request?.requestedBy}</span>
                         <span>·</span>
-                        <span>{timeAgo(request.requestedAt)}</span>
-                        {request.amount != null && (
+                        <span>{timeAgo(request?.requestedAt)}</span>
+                        {request?.amount != null && (
                           <>
                             <span>·</span>
                             <span className="font-semibold text-gray-700 dark:text-gray-300">
@@ -331,7 +355,7 @@ const ManagerApprovalCenter: React.FC = () => {
                           </>
                         )}
                         <span>·</span>
-                        <Badge tone="neutral">{SOURCE_LABEL[request.source] || request.source}</Badge>
+                        <Badge tone="neutral">{SOURCE_LABEL[request?.source] || request?.source}</Badge>
                       </div>
                     </div>
                     <ChevronRight size={18} className="text-gray-400 shrink-0 mt-1" />
@@ -361,29 +385,29 @@ const ManagerApprovalCenter: React.FC = () => {
               <div className="space-y-4">
                 <div>
                   <span className="text-xs font-mono uppercase text-gray-500 font-bold">
-                    {selected.category} · {SOURCE_LABEL[selected.source] || selected.source}
+                    {selected?.category} · {SOURCE_LABEL[selected?.source] || selected?.source}
                   </span>
-                  <h4 className="font-semibold text-gray-900 dark:text-white mt-1">{selected.title}</h4>
+                  <h4 className="font-semibold text-gray-900 dark:text-white mt-1">{selected?.title}</h4>
                 </div>
 
                 <div className="space-y-2 text-sm">
                   <div className="flex justify-between">
                     <span className="text-gray-500">Status</span>
-                    <Badge tone={STATUS_TONE[selected.status]} className="capitalize">{selected.status}</Badge>
+                    <Badge tone={STATUS_TONE[selected?.status] || 'neutral'} className="capitalize">{selected?.status}</Badge>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-gray-500">Urgency</span>
-                    <Badge tone={URGENCY_TONE[selected.urgency]} className="capitalize">{selected.urgency}</Badge>
+                    <Badge tone={URGENCY_TONE[selected?.urgency] || 'neutral'} className="capitalize">{selected?.urgency}</Badge>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-gray-500">Requested by</span>
-                    <span className="font-medium text-gray-900 dark:text-white">{selected.requestedBy}</span>
+                    <span className="font-medium text-gray-900 dark:text-white">{selected?.requestedBy}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-gray-500">Requested</span>
-                    <span className="text-gray-900 dark:text-white">{timeAgo(selected.requestedAt)}</span>
+                    <span className="text-gray-900 dark:text-white">{timeAgo(selected?.requestedAt)}</span>
                   </div>
-                  {selected.amount != null && (
+                  {selected?.amount != null && (
                     <div className="flex justify-between">
                       <span className="text-gray-500">Amount</span>
                       <span className="font-semibold text-gray-900 dark:text-white">
@@ -393,14 +417,14 @@ const ManagerApprovalCenter: React.FC = () => {
                   )}
                 </div>
 
-                <p className="text-sm text-gray-600 dark:text-gray-400">{selected.description}</p>
+                <p className="text-sm text-gray-600 dark:text-gray-400">{selected?.description}</p>
 
-                {Object.keys(selected.details || {}).length > 0 && (
+                {Object.keys(asObject(selected?.details)).length > 0 && (
                   <div className="p-3 bg-gray-50 dark:bg-slate-900/50 rounded-xl space-y-2">
                     <h5 className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase">
                       Additional Details
                     </h5>
-                    {Object.entries(selected.details)
+                    {Object.entries(asObject(selected?.details))
                       .filter(([, v]) => v !== undefined && v !== null && v !== '')
                       .map(([key, value]) => (
                         <div key={key} className="flex justify-between gap-3 text-xs">
@@ -415,7 +439,7 @@ const ManagerApprovalCenter: React.FC = () => {
                   </div>
                 )}
 
-                {selected.status === 'pending' && (
+                {selected?.status === 'pending' && (
                   <div className="space-y-2 pt-3 border-t border-gray-200 dark:border-slate-700">
                     <textarea
                       value={decisionNotes}

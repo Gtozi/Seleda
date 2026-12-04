@@ -121,6 +121,19 @@ interface ProductivityData {
 
 const API = '/api/eng-portal/dashboard';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'alerts']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+
 const ALERT_ICON: Record<string, LucideIcon> = {
   'Critical Equipment Failure': Flame,
   'Safety Incident': ShieldAlert,
@@ -163,6 +176,9 @@ export default function EngineeringDashboard() {
   const [loading, setLoading] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => { setMounted(true); }, []);
 
   const apiGet = async (path: string) => {
     const r = await fetch(`${API}${path}`, { headers: { 'Content-Type': 'application/json' } });
@@ -195,9 +211,9 @@ export default function EngineeringDashboard() {
         apiGet(`/alerts${qs}`),
         apiGet(`/productivity${qs}`),
       ]);
-      setKpis(k);
-      setAlerts(a);
-      setProductivity(p);
+      setKpis(asObject(k));
+      setAlerts(asArray(a));
+      setProductivity(asObject(p));
       setLastUpdated(new Date());
     } catch (e) {
       console.error('Failed to fetch Engineering dashboard data:', e);
@@ -216,7 +232,7 @@ export default function EngineeringDashboard() {
     setActionLoading(id);
     try {
       const updated: DashboardAlert = await apiPost(`/alerts/${encodeURIComponent(id)}/acknowledge`);
-      setAlerts(prev => prev.map(a => (a.id === id ? updated : a)));
+      setAlerts(prev => (Array.isArray(prev) ? prev.map(a => (a.id === id ? updated : a)) : prev));
     } catch (e) {
       console.error('Failed to acknowledge alert:', e);
     } finally {
@@ -228,7 +244,7 @@ export default function EngineeringDashboard() {
     setActionLoading(id);
     try {
       const updated: DashboardAlert = await apiPost(`/alerts/${encodeURIComponent(id)}/snooze`, { hours: 1 });
-      setAlerts(prev => prev.map(a => (a.id === id ? updated : a)));
+      setAlerts(prev => (Array.isArray(prev) ? prev.map(a => (a.id === id ? updated : a)) : prev));
     } catch (e) {
       console.error('Failed to snooze alert:', e);
     } finally {
@@ -243,16 +259,17 @@ export default function EngineeringDashboard() {
   const assetStats = kpis?.assetStats;
   const roomStats = kpis?.roomStats;
   const techStats = kpis?.techStats;
-  const woStatusDist = kpis?.woStatusDist || [];
+  const woStatusDist = Array.isArray(kpis?.woStatusDist) ? kpis.woStatusDist : [];
+  const alertsArr = Array.isArray(alerts) ? alerts : [];
 
-  const sortedAlerts = [...alerts].sort((a, b) => {
+  const sortedAlerts = [...alertsArr].sort((a, b) => {
     const po = PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority];
     if (po !== 0) return po;
     return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
   });
 
   const activeAlerts = sortedAlerts.filter(a => a.status === 'Active');
-  const productivityDays = productivity?.days || [];
+  const productivityDays = Array.isArray(productivity?.days) ? productivity.days : [];
 
   return (
     <div className={layout.sectionStack}>
@@ -341,6 +358,7 @@ export default function EngineeringDashboard() {
               className="lg:col-span-7"
             >
               <div className="h-72 w-full">
+                {mounted && (
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
@@ -359,6 +377,7 @@ export default function EngineeringDashboard() {
                     <Tooltip contentStyle={{ fontSize: 12, borderRadius: '8px', border: '1px solid #e2e8f0' }} />
                   </PieChart>
                 </ResponsiveContainer>
+                )}
               </div>
               <div className="flex flex-wrap gap-x-4 gap-y-2 mt-4 justify-center">
                 {woStatusDist.map(d => (
@@ -477,6 +496,7 @@ export default function EngineeringDashboard() {
             pad="md"
           >
             <div className="h-64 w-full">
+              {mounted && (
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={productivityDays}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" strokeOpacity={0.3} />
@@ -488,6 +508,7 @@ export default function EngineeringDashboard() {
                   <Bar dataKey="verified" name="WOs Verified" fill="#10b981" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
+              )}
             </div>
           </SectionCard>
         </>

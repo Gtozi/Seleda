@@ -60,6 +60,60 @@ const CATEGORY_ICONS: Record<string, any> = {
   'Operational Reports': Percent,
 };
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeReport = (r: any, index: number): SalesReport => {
+  const o = asObject(r);
+  return {
+    ...o,
+    id: toText(o.id) || `report-${index}`,
+    name: toText(o.name),
+    category: toText(o.category) || null,
+    description: toText(o.description) || null,
+    status: toText(o.status) || 'Ready',
+    last_run: toText(o.last_run) || null,
+    format: toText(o.format) || 'PDF',
+    frequency: toText(o.frequency) || 'Daily',
+    created_by: toText(o.created_by) || null,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as SalesReport;
+};
+
+const normalizeStats = (s: any): SalesReportStats => {
+  const o = asObject(s);
+  const byCategoryRaw = asObject(o.byCategory);
+  const byCategory: Record<string, number> = {};
+  for (const [k, v] of Object.entries(byCategoryRaw)) byCategory[k] = num(v);
+  return {
+    total: num(o.total),
+    ready: num(o.ready),
+    scheduled: num(o.scheduled),
+    failed: num(o.failed),
+    byCategory,
+  } as SalesReportStats;
+};
+
+const normalizePreviewRow = (r: any): any => asObject(r);
+
 function formatLastRun(iso: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -109,7 +163,7 @@ function buildGenericReportDoc(report: SalesReport, data: any[]): ReportDocument
   const businessDate = new Date().toISOString().split('T')[0];
   const cols = data.length > 0 ? Object.keys(data[0]) : ['Field', 'Value'];
   const section: ReportSection = data.length > 0
-    ? { title: `${report.name} — Preview`, columns: cols, rows: data.map(r => cols.map(c => String(r[c] ?? '—'))) }
+    ? { title: `${report.name} — Preview`, columns: cols, rows: data.map(r => cols.map(c => String(asObject(r)[c] ?? '—'))) }
     : { title: 'No preview data', columns: ['Field', 'Value'], rows: [['Status', 'No data available for the selected period']] };
   return {
     reportName: `${DEPT_TAG} ${report.name}`,
@@ -155,8 +209,8 @@ const SalesReports: React.FC = () => {
     setLoading(true);
     try {
       const [reports, s] = await Promise.all([fetchSalesReports(), fetchSalesReportStats()]);
-      setAllReports(reports);
-      setStats(s);
+      setAllReports(asArray(reports).filter((x) => x && typeof x === 'object').map(normalizeReport));
+      setStats(s && typeof s === 'object' && !Array.isArray(s) ? normalizeStats(s) : null);
     } catch (e: any) {
       addNotification(e.message || 'Failed to load reports', 'warning', 'Sales');
     } finally {
@@ -172,7 +226,7 @@ const SalesReports: React.FC = () => {
     setPreviewLoading(true);
     try {
       const data = await previewSalesReport(r.id);
-      setPreviewData(data || []);
+      setPreviewData(asArray(data).filter((x) => x && typeof x === 'object').map(normalizePreviewRow));
     } catch {
       setPreviewData([]);
     } finally {
@@ -185,7 +239,8 @@ const SalesReports: React.FC = () => {
     setAllReports(prev => prev.map(x => (x.id === r.id ? { ...x, status: 'Generating' } : x)));
     try {
       const updated = await runSalesReport(r.id);
-      setAllReports(prev => prev.map(x => (x.id === r.id ? updated as unknown as SalesReport : x)));
+      const uo = asObject(updated);
+      setAllReports(prev => prev.map(x => (x.id === r.id ? normalizeReport({ ...uo, id: uo.id ?? r.id }, 0) : x)));
       addNotification(`${r.name} refreshed`, 'success', 'Sales');
     } catch (e: any) {
       setAllReports(prev => prev.map(x => (x.id === r.id ? { ...x, status: r.status } : x)));
@@ -200,7 +255,7 @@ const SalesReports: React.FC = () => {
     try {
       const result = await runAllSalesReports();
       await fetchAll();
-      addNotification(`${result.refreshed || 0} report(s) queued for refresh`, 'info', 'Sales');
+      addNotification(`${num(asObject(result).refreshed)} report(s) queued for refresh`, 'info', 'Sales');
     } catch (e: any) {
       addNotification(e.message || 'Failed to run all reports', 'warning', 'Sales');
     } finally {
@@ -212,7 +267,7 @@ const SalesReports: React.FC = () => {
     setDownloadingId(r.id);
     try {
       const data = await previewSalesReport(r.id);
-      const doc = buildGenericReportDoc(r, data || []);
+      const doc = buildGenericReportDoc(r, asArray(data));
       if (r.format === 'PDF') exportReportToPDF(doc);
       else if (r.format === 'Excel') exportReportToExcel(doc);
       else exportReportToCSV(doc);

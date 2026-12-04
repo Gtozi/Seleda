@@ -95,18 +95,42 @@ function authHeaders(json = false): Record<string, string> {
   return headers;
 }
 
-function mapTreatment(row: any): Treatment {
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'treatments', 'rooms', 'facilities']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+function mapTreatment(row: any, i = 0): Treatment {
+  const o = asObject(row);
   return {
-    id: row.id,
-    name: row.name,
-    category: row.category,
-    duration: row.duration_minutes,
-    price: Number(row.price) || 0,
-    description: row.description || '',
-    popular: !!row.is_popular,
-    isActive: row.is_active !== false,
-    therapistQualifications: row.therapist_qualifications || [],
-    roomType: row.room_type || ''
+    id: toText(o.id) || `treatment-${i}`,
+    name: toText(o.name),
+    category: toText(o.category),
+    duration: num(o.duration_minutes ?? o.duration, 0),
+    price: num(o.price, 0),
+    description: toText(o.description),
+    popular: !!(o.is_popular ?? o.popular),
+    isActive: o.is_active !== false && o.isActive !== false,
+    therapistQualifications: Array.isArray(o.therapist_qualifications) ? o.therapist_qualifications.map(toText).filter(Boolean)
+      : Array.isArray(o.therapistQualifications) ? o.therapistQualifications.map(toText).filter(Boolean)
+      : typeof o.therapist_qualifications === 'string' && o.therapist_qualifications.trim() ? o.therapist_qualifications.split(',').map((s: string) => s.trim()).filter(Boolean)
+      : [],
+    roomType: toText(o.room_type ?? o.roomType),
   };
 }
 
@@ -148,7 +172,7 @@ const TreatmentCatalogModule: React.FC = () => {
       });
       if (!res.ok) throw new Error(`Failed to load treatments (${res.status})`);
       const data = await res.json();
-      setTreatments((data || []).map(mapTreatment));
+      setTreatments(asArray(data).filter((t) => t && typeof t === 'object').map(mapTreatment));
     } catch (err: any) {
       setError(err.message || 'Failed to load treatments');
     } finally {
@@ -165,7 +189,7 @@ const TreatmentCatalogModule: React.FC = () => {
       });
       if (res.ok) {
         const rooms = await res.json();
-        setRoomTypes([...new Set((rooms || []).map((r: any) => r.room_type).filter(Boolean))] as string[]);
+        setRoomTypes([...new Set(asArray(rooms).map((r: any) => asObject(r).room_type).filter((t): t is string => typeof t === 'string' && !!t.trim()).map((t) => t.trim()))]);
       }
     } catch (err) {
       console.error('Error loading room types:', err);

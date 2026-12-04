@@ -67,6 +67,71 @@ interface Conflict {
 const SCHEDULE_STATUSES = ['Scheduled', 'In Progress', 'Completed', 'Unassigned', 'Cancelled'];
 const SCHEDULE_TYPES = ['Airport Pickup', 'City Transfer', 'Corporate Transfer', 'Staff Shuttle', 'VIP Transfer', 'Tour Transportation', 'Conference Shuttle', 'Shopping Trip', 'Other'];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'drivers', 'vehicles']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v) || null);
+
+function normalizeScheduleItem(raw: any, i: number): ScheduleItem {
+  const o = asObject(raw);
+  const td = o.transport_drivers && typeof o.transport_drivers === 'object' ? asObject(o.transport_drivers) : null;
+  const emp = td && td.employees && typeof td.employees === 'object' ? asObject(td.employees) : null;
+  return {
+    id: toText(o.id) || `schedule-${i}`,
+    schedule_number: toText(o.schedule_number),
+    scheduled_time: toText(o.scheduled_time),
+    duration_minutes: num(o.duration_minutes),
+    driver_id: nullableText(o.driver_id),
+    assigned_vehicle: nullableText(o.assigned_vehicle),
+    type: toText(o.type),
+    route: nullableText(o.route),
+    status: toText(o.status),
+    passenger_count: num(o.passenger_count),
+    transport_drivers: td ? {
+      id: toText(td.id),
+      assigned_vehicle: nullableText(td.assigned_vehicle),
+      employees: emp ? { name: toText(emp.name), phone: nullableText(emp.phone) } : null,
+    } : null,
+  };
+}
+
+function normalizeDriver(raw: any, i: number): Driver {
+  const o = asObject(raw);
+  const emp = o.employees && typeof o.employees === 'object' ? asObject(o.employees) : null;
+  return {
+    id: toText(o.id) || `driver-${i}`,
+    assigned_vehicle: nullableText(o.assigned_vehicle),
+    status: toText(o.status),
+    employees: emp ? { name: toText(emp.name) } : null,
+  };
+}
+
+function normalizeVehicle(raw: any, i: number): Vehicle {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `vehicle-${i}`,
+    vehicle_number: toText(o.vehicle_number),
+    status: toText(o.status),
+  };
+}
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -170,9 +235,9 @@ const SchedulingDispatch = () => {
         fetch(`/api/transport/drivers/${currentPropertyId}`, { headers: authHeaders() }),
         fetch(`/api/transport/vehicles/${currentPropertyId}`, { headers: authHeaders() }),
       ]);
-      if (iRes.ok) setItems(((await iRes.json()) as { items: ScheduleItem[] }).items || []);
-      if (dRes.ok) setDrivers(((await dRes.json()) as { drivers: Driver[] }).drivers || []);
-      if (vRes.ok) setVehicles(((await vRes.json()) as { vehicles: Vehicle[] }).vehicles || []);
+      if (iRes.ok) setItems(asArray(await iRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeScheduleItem(e, i)));
+      if (dRes.ok) setDrivers(asArray(await dRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeDriver(e, i)));
+      if (vRes.ok) setVehicles(asArray(await vRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeVehicle(e, i)));
     } catch { /* non-fatal */ }
     setLoading(false);
   }, [currentPropertyId, selectedDate, viewMode]);
@@ -260,7 +325,7 @@ const SchedulingDispatch = () => {
         passengerCount: form.passengerCount,
       };
       const res = await fetch(endpoint, { method: editingId ? 'PUT' : 'POST', headers: authHeaders(true), body: JSON.stringify(body) });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(editingId ? 'Schedule item updated' : 'Schedule item created', 'success', 'Transportation');
       setShowModal(false); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -279,8 +344,8 @@ const SchedulingDispatch = () => {
         method: 'POST', headers: authHeaders(true),
         body: JSON.stringify({ propertyId: currentPropertyId, from, to }),
       });
-      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `HTTP ${res.status}`);
-      const { assigned } = (await res.json()) as { assigned: ScheduleItem[]; skipped: string[] };
+      if (!res.ok) throw new Error(asObject(await res.json().catch(() => null)).error || `HTTP ${res.status}`);
+      const assigned = asArray(asObject(await res.json()).assigned);
       addNotification(assigned.length > 0 ? `Auto-scheduled ${assigned.length} item(s)` : 'No free drivers for unassigned items', assigned.length > 0 ? 'success' : 'warning', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Auto-schedule failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -292,7 +357,7 @@ const SchedulingDispatch = () => {
       const res = await fetch(`/api/transport/schedule/${i.id}`, {
         method: 'PUT', headers: authHeaders(true), body: JSON.stringify({ status }),
       });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(`Item ${status.toLowerCase()}`, 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -303,7 +368,7 @@ const SchedulingDispatch = () => {
     setSaving(true);
     try {
       const res = await fetch(`/api/transport/schedule/${id}`, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification('Schedule item deleted', 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }

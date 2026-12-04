@@ -13,6 +13,38 @@ const STATUS_FILTERS = ['all', 'pending', 'approved', 'hidden'] as const;
 const emptyForm = { guest_name: '', location: '', rating: 5, comment: '', stay_date: '', room_type: '' };
 const field = 'w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[var(--color-accent-operations)]';
 
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const VALID_STATUS = ['pending', 'approved', 'hidden'];
+
+const normalizeTestimonial = (t: any, index: number): Testimonial => {
+  const o = asObject(t);
+  const status = toText(o.status);
+  return {
+    ...o,
+    id: toText(o.id) || `testimonial-${index}`,
+    property_id: toText(o.property_id),
+    guest_name: toText(o.guest_name),
+    location: toText(o.location) || null,
+    rating: num(o.rating),
+    comment: toText(o.comment),
+    stay_date: toText(o.stay_date) || null,
+    room_type: toText(o.room_type) || null,
+    status: (VALID_STATUS.includes(status) ? status : 'pending') as Testimonial['status'],
+    source: toText(o.source) || 'manual',
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as Testimonial;
+};
+
 /** Moderation of the testimonials shown on the public website (/public-portal → Stay → Reviews). */
 const WebsiteTestimonials: React.FC = () => {
   const { addNotification } = useERP();
@@ -30,7 +62,8 @@ const WebsiteTestimonials: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setItems(await fetchTestimonials());
+      const res = await fetchTestimonials();
+      setItems((Array.isArray(res) ? res : []).filter((x) => x && typeof x === 'object').map(normalizeTestimonial));
     } catch (e: any) {
       setError(e.message || 'Failed to load testimonials');
     } finally {

@@ -116,6 +116,85 @@ const emptyForm = {
   is_active: true,
 };
 
+// ── API response hardening helpers ──────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'packages', 'purchases', 'guests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s || null;
+};
+
+const toTextArray = (v: any): string[] =>
+  Array.isArray(v) ? v.map((x) => toText(x)).filter(Boolean) : [];
+
+const asBool = (v: any, fallback = false): boolean =>
+  v == null ? fallback : (v === true || v === 'true' || v === 1 || v === '1');
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? (s as T) : fallback;
+};
+
+function normalizePackage(p: any, i: number): WellnessPackage {
+  const o = asObject(p);
+  const op = o.original_price ?? o.originalPrice;
+  return {
+    ...o,
+    id: toText(o.id) || `pkg-${i}`,
+    name: toText(o.name),
+    package_type: toText(o.package_type ?? o.packageType),
+    description: nullableText(o.description),
+    price: num(o.price, 0),
+    original_price: op == null || op === '' ? null : num(op, 0),
+    duration_minutes: num(o.duration_minutes ?? o.durationMinutes, 60),
+    sessions: num(o.sessions, 1),
+    validity_days: num(o.validity_days ?? o.validityDays, 90),
+    included_treatments: toTextArray(o.included_treatments ?? o.includedTreatments),
+    amenities: toTextArray(o.amenities),
+    is_active: asBool(o.is_active ?? o.isActive, true),
+    purchase_count: num(o.purchase_count ?? o.purchaseCount, 0),
+  };
+}
+
+function normalizePurchase(p: any, i: number): Purchase {
+  const o = asObject(p);
+  return {
+    ...o,
+    id: toText(o.id) || `purchase-${i}`,
+    package_id: toText(o.package_id ?? o.packageId),
+    guest_id: toText(o.guest_id ?? o.guestId),
+    guest_name: toText(o.guest_name ?? o.guestName),
+    purchase_date: toText(o.purchase_date ?? o.purchaseDate),
+    amount_paid: num(o.amount_paid ?? o.amountPaid, 0),
+    sessions_used: num(o.sessions_used ?? o.sessionsUsed, 0),
+    status: pickEnum(o.status, PURCHASE_STATUSES, 'Active'),
+  };
+}
+
+function normalizeGuestOption(g: any, i: number): GuestOption {
+  const o = asObject(g);
+  return { id: toText(o.id) || `guest-${i}`, name: toText(o.name) };
+}
+
 const WellnessPackagesModule: React.FC<WellnessPackagesModuleProps> = ({ onViewGuestProfile }) => {
   const { currentPropertyId, addNotification } = useERP();
 
@@ -149,8 +228,8 @@ const WellnessPackagesModule: React.FC<WellnessPackagesModuleProps> = ({ onViewG
     try {
       const prop = currentPropertyId ? `?propertyId=${currentPropertyId}` : '';
       const res = await fetch(`/api/spa-wellness/wellness-packages${prop}`, { credentials: 'include' });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-      setPackages(await res.json());
+      if (!res.ok) throw new Error(toText(asObject(await res.json().catch(() => ({}))).error) || `HTTP ${res.status}`);
+      setPackages(asArray(await res.json()).filter((p) => p && typeof p === 'object').map(normalizePackage));
     } catch (e: any) {
       setError(e.message || 'Failed to load packages');
     } finally {
@@ -162,7 +241,7 @@ const WellnessPackagesModule: React.FC<WellnessPackagesModuleProps> = ({ onViewG
     fetchPackages();
     fetch('/api/spa-wellness/guests', { credentials: 'include' })
       .then(r => (r.ok ? r.json() : []))
-      .then(setGuests)
+      .then((raw) => setGuests(asArray(raw).filter((g) => g && typeof g === 'object').map(normalizeGuestOption)))
       .catch(() => {});
   }, [fetchPackages]);
 
@@ -170,7 +249,7 @@ const WellnessPackagesModule: React.FC<WellnessPackagesModuleProps> = ({ onViewG
     setLoadingPurchases(true);
     try {
       const res = await fetch(`/api/spa-wellness/wellness-packages/${pkgId}/purchases`, { credentials: 'include' });
-      if (res.ok) setPurchases(await res.json());
+      if (res.ok) setPurchases(asArray(await res.json()).filter((p) => p && typeof p === 'object').map(normalizePurchase));
     } finally {
       setLoadingPurchases(false);
     }
@@ -211,8 +290,8 @@ const WellnessPackagesModule: React.FC<WellnessPackagesModuleProps> = ({ onViewG
         credentials: 'include',
         body: JSON.stringify(updates),
       });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-      const saved = await res.json();
+      if (!res.ok) throw new Error(toText(asObject(await res.json().catch(() => ({}))).error) || `HTTP ${res.status}`);
+      const saved = normalizePackage({ id, ...asObject(await res.json()) }, 0);
       setPackages(prev => prev.map(p => (p.id === id ? { ...saved, purchase_count: p.purchase_count } : p)));
     } catch (e: any) {
       if (revert) setPackages(prev => prev.map(p => (p.id === id ? { ...p, ...revert } : p)));
@@ -270,7 +349,7 @@ const WellnessPackagesModule: React.FC<WellnessPackagesModuleProps> = ({ onViewG
         credentials: 'include',
         body: JSON.stringify(payload),
       });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(toText(asObject(await res.json().catch(() => ({}))).error) || `HTTP ${res.status}`);
       setShowForm(false);
       setEditing(null);
       addNotification(editing ? 'Package updated' : 'Package created', 'success', 'Spa');
@@ -286,7 +365,7 @@ const WellnessPackagesModule: React.FC<WellnessPackagesModuleProps> = ({ onViewG
     setActingOn(p.id);
     try {
       const res = await fetch(`/api/spa-wellness/wellness-packages/${p.id}`, { method: 'DELETE', credentials: 'include' });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(toText(asObject(await res.json().catch(() => ({}))).error) || `HTTP ${res.status}`);
       setPackages(prev => prev.filter(x => x.id !== p.id));
       setDeleteTarget(null);
       addNotification(`${p.name} removed`, 'success', 'Spa');
@@ -309,7 +388,7 @@ const WellnessPackagesModule: React.FC<WellnessPackagesModuleProps> = ({ onViewG
         credentials: 'include',
         body: JSON.stringify({ guest_id: sellGuestId, propertyId: currentPropertyId || null }),
       });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(toText(asObject(await res.json().catch(() => ({}))).error) || `HTTP ${res.status}`);
       setSellGuestId('');
       addNotification('Package sold', 'success', 'Spa');
       fetchPurchases(purchasePkg.id);
@@ -329,8 +408,8 @@ const WellnessPackagesModule: React.FC<WellnessPackagesModuleProps> = ({ onViewG
         credentials: 'include',
         body: JSON.stringify(updates),
       });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-      const saved = await res.json();
+      if (!res.ok) throw new Error(toText(asObject(await res.json().catch(() => ({}))).error) || `HTTP ${res.status}`);
+      const saved = normalizePurchase({ id, ...asObject(await res.json()) }, 0);
       setPurchases(prev => prev.map(p => (p.id === id ? saved : p)));
       if (updates.redeem) addNotification('Session redeemed', 'success', 'Spa');
     } catch (e: any) {
@@ -341,7 +420,7 @@ const WellnessPackagesModule: React.FC<WellnessPackagesModuleProps> = ({ onViewG
   const removePurchase = async (p: Purchase) => {
     try {
       const res = await fetch(`/api/spa-wellness/purchases/${p.id}`, { method: 'DELETE', credentials: 'include' });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+      if (!res.ok) throw new Error(toText(asObject(await res.json().catch(() => ({}))).error) || `HTTP ${res.status}`);
       setPurchases(prev => prev.filter(x => x.id !== p.id));
       addNotification(`Purchase for ${p.guest_name} removed`, 'success', 'Spa');
       fetchPackages();

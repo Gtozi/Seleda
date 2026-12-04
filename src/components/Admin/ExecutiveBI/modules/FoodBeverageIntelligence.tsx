@@ -36,6 +36,16 @@ import {
   FbTopMenuItem,
 } from '../../../../services/executiveService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'metrics', 'outletPerformance', 'menuEngineering', 'topMenuItems', 'mealPeriodMix']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
 const FB_CATEGORIES: { id: FbCategory | 'all'; label: string; icon: any }[] = [
   { id: 'all', label: 'All Analytics', icon: BarChart3 },
   { id: 'revenue', label: 'Revenue', icon: DollarSign },
@@ -82,11 +92,11 @@ const FoodBeverageIntelligence = () => {
     try {
       const res = await fetchFbIntelligence(currentPropertyId, days);
       setData({
-        metrics: res.metrics,
-        outletPerformance: res.outletPerformance,
-        menuEngineering: res.menuEngineering,
-        topMenuItems: res.topMenuItems,
-        mealPeriodMix: res.mealPeriodMix,
+        metrics: asArray(res?.metrics ?? res),
+        outletPerformance: asArray(res?.outletPerformance),
+        menuEngineering: asArray(res?.menuEngineering),
+        topMenuItems: asArray(res?.topMenuItems),
+        mealPeriodMix: asArray(res?.mealPeriodMix),
       });
       setGeneratedAt(res.generatedAt);
     } catch (e: any) {
@@ -102,19 +112,26 @@ const FoodBeverageIntelligence = () => {
   }, [currentPropertyId, days]);
 
   const formatValue = (value: number, unit: string): string => {
+    const n = typeof value === 'number' && isFinite(value) ? value : 0;
     switch (unit) {
-      case 'currency': return formatAmount(value);
-      case '%': return `${value.toLocaleString()}%`;
-      case 'x': return `${value.toFixed(2)}x`;
-      case 'min': return `${value.toFixed(1)} min`;
-      case 'count': return Math.round(value).toLocaleString();
-      default: return `${value.toLocaleString()} ${unit}`.trim();
+      case 'currency': return formatAmount(n);
+      case '%': return `${n.toLocaleString()}%`;
+      case 'x': return `${n.toFixed(2)}x`;
+      case 'min': return `${n.toFixed(1)} min`;
+      case 'count': return Math.round(n).toLocaleString();
+      default: return `${n.toLocaleString()} ${unit || ''}`.trim();
     }
   };
 
+  const metricsArr = Array.isArray(data?.metrics) ? data.metrics : [];
+  const outletPerformanceArr = Array.isArray(data?.outletPerformance) ? data.outletPerformance : [];
+  const menuEngineeringArr = Array.isArray(data?.menuEngineering) ? data.menuEngineering : [];
+  const topMenuItemsArr = Array.isArray(data?.topMenuItems) ? data.topMenuItems : [];
+  const mealPeriodMixArr = Array.isArray(data?.mealPeriodMix) ? data.mealPeriodMix : [];
+
   const exportCsv = () => {
     const header = 'Metric,Category,Current,Previous,Target,Unit,Trend %,Status';
-    const rows = data.metrics.map(m =>
+    const rows = metricsArr.map(m =>
       [m.name, m.category, m.value, m.previousValue ?? '', m.target, m.unit, m.trend ?? '', m.status]
         .map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
     const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv' });
@@ -127,16 +144,16 @@ const FoodBeverageIntelligence = () => {
   };
 
   const filteredMetrics = selectedCategory === 'all'
-    ? data.metrics
-    : data.metrics.filter(m => m.category === selectedCategory);
+    ? metricsArr
+    : metricsArr.filter(m => m.category === selectedCategory);
 
   const categoriesWithData = useMemo(
-    () => new Set(data.metrics.map(m => m.category)),
-    [data.metrics],
+    () => new Set(metricsArr.map(m => m.category || '')),
+    [metricsArr],
   );
 
-  const totalMenuMargin = Math.max(1, data.menuEngineering.reduce((s, c) => s + c.margin, 0));
-  const totalMealOrders = Math.max(1, data.mealPeriodMix.reduce((s, m) => s + m.orders, 0));
+  const totalMenuMargin = Math.max(1, menuEngineeringArr.reduce((s, c) => s + (Number(c.margin) || 0), 0));
+  const totalMealOrders = Math.max(1, mealPeriodMixArr.reduce((s, m) => s + (Number(m.orders) || 0), 0));
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -148,7 +165,7 @@ const FoodBeverageIntelligence = () => {
   };
 
   const trendColor = (trend: number | null, lowerIsBetter: boolean) => {
-    if (trend === null) return 'text-gray-500 dark:text-gray-400';
+    if (trend === null || trend === undefined) return 'text-gray-500 dark:text-gray-400';
     const good = lowerIsBetter ? trend <= 0 : trend >= 0;
     return good ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400';
   };
@@ -190,7 +207,7 @@ const FoodBeverageIntelligence = () => {
           </button>
           <button
             onClick={exportCsv}
-            disabled={data.metrics.length === 0}
+            disabled={metricsArr.length === 0}
             className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50"
           >
             <Download className="w-4 h-4" />
@@ -200,7 +217,7 @@ const FoodBeverageIntelligence = () => {
       </div>
 
       {/* Loading / Error */}
-      {loading && data.metrics.length === 0 && (
+      {loading && metricsArr.length === 0 && (
         <div className="flex items-center justify-center py-20">
           <RefreshCw className="w-6 h-6 animate-spin text-indigo-500" />
           <span className="ml-3 text-gray-500 dark:text-gray-400">Loading F&amp;B metrics…</span>
@@ -217,7 +234,7 @@ const FoodBeverageIntelligence = () => {
         </div>
       )}
 
-      {data.metrics.length > 0 && (
+      {metricsArr.length > 0 && (
         <>
           {/* F&B Categories */}
           <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4">
@@ -255,7 +272,7 @@ const FoodBeverageIntelligence = () => {
                   </div>
                   {metric.target !== 0 && (
                     <div className={`flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(metric.status)}`}>
-                      <span className="capitalize">{metric.status.replace('-', ' ')}</span>
+                      <span className="capitalize">{(metric.status || '').replace('-', ' ')}</span>
                     </div>
                   )}
                 </div>
@@ -282,21 +299,21 @@ const FoodBeverageIntelligence = () => {
                         className={`h-2 rounded-full transition-all ${
                           metric.status === 'on-track' ? 'bg-emerald-500' : metric.status === 'at-risk' ? 'bg-amber-500' : 'bg-rose-500'
                         }`}
-                        style={{ width: `${Math.min(Math.abs(metric.value / metric.target) * 100, 100)}%` }}
+                        style={{ width: `${Math.min(Math.abs((Number(metric.value) || 0) / (Number(metric.target) || 1)) * 100, 100)}%` }}
                       />
                     </div>
                   )}
 
                   <div className={`flex items-center gap-1 text-xs ${trendColor(metric.trend, metric.lowerIsBetter)}`}>
-                    {metric.trend === null ? (
+                    {metric.trend === null || metric.trend === undefined ? (
                       <>
                         <Minus className="w-3 h-3" />
                         <span>No prior baseline</span>
                       </>
                     ) : (
                       <>
-                        {metric.trend >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
-                        <span>{metric.trend >= 0 ? '+' : ''}{metric.trend}% vs previous period</span>
+                        {(Number(metric.trend) || 0) >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
+                        <span>{(Number(metric.trend) || 0) >= 0 ? '+' : ''}{Number(metric.trend) || 0}% vs previous period</span>
                       </>
                     )}
                   </div>
@@ -317,14 +334,14 @@ const FoodBeverageIntelligence = () => {
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Outlet Performance
               </h3>
-              {data.outletPerformance.length === 0 ? (
+              {outletPerformanceArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No outlet activity in this period.
                 </p>
               ) : (
                 <div className="space-y-4">
-                  {data.outletPerformance.map(outlet => (
-                    <div key={outlet.name} className="flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                  {outletPerformanceArr.map(outlet => (
+                    <div key={outlet.name || 'outlet'} className="flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-700 rounded-lg">
                       <div className="flex-1">
                         <div className="flex items-center gap-2">
                           <p className="font-medium text-gray-900 dark:text-white">{outlet.name}</p>
@@ -333,8 +350,8 @@ const FoodBeverageIntelligence = () => {
                           </span>
                         </div>
                         <p className="text-sm text-gray-500 dark:text-gray-400">
-                          {outlet.orders} orders{outlet.covers > 0 ? ` · ${outlet.covers.toLocaleString()} covers` : ''} · Avg check: {formatAmount(outlet.avgCheck)}
-                          {outlet.turnover > 0 ? ` · ${outlet.turnover}x turnover` : ''}
+                          {Number(outlet.orders) || 0} orders{(Number(outlet.covers) || 0) > 0 ? ` · ${(Number(outlet.covers) || 0).toLocaleString()} covers` : ''} · Avg check: {formatAmount(Number(outlet.avgCheck) || 0)}
+                          {(Number(outlet.turnover) || 0) > 0 ? ` · ${Number(outlet.turnover) || 0}x turnover` : ''}
                         </p>
                       </div>
                       <div className="text-right">
@@ -354,7 +371,7 @@ const FoodBeverageIntelligence = () => {
                 <PieChart className="w-5 h-5 text-indigo-600" />
                 Meal Period Mix
               </h3>
-              {data.mealPeriodMix.length === 0 ? (
+              {mealPeriodMixArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No meal-period-tagged orders in this period.
                 </p>
@@ -387,21 +404,24 @@ const FoodBeverageIntelligence = () => {
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Menu Engineering Analysis
               </h3>
-              {data.menuEngineering.every(c => c.count === 0) ? (
+              {menuEngineeringArr.every(c => (Number(c.count) || 0) === 0) ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No menu engineering data yet — classifications are generated from sales mix.
                 </p>
               ) : (
                 <div className="grid grid-cols-2 gap-4">
-                  {data.menuEngineering.map(c => {
+                  {menuEngineeringArr.map(c => {
                     const style = CLASS_STYLES[c.classification] || { color: 'bg-gray-500', label: c.classification };
+                    const cCount = Number(c.count) || 0;
+                    const cSold = Number(c.sold) || 0;
+                    const cMargin = Number(c.margin) || 0;
                     return (
-                      <div key={c.classification} className="p-4 bg-gray-50 dark:bg-gray-700 rounded-lg text-center">
+                      <div key={c.classification || 'class'} className="p-4 bg-gray-50 dark:bg-gray-700 rounded-lg text-center">
                         <div className={`w-3 h-3 rounded-full ${style.color} mx-auto mb-2`} />
                         <p className="text-sm font-medium text-gray-900 dark:text-white">{style.label}</p>
-                        <p className="text-2xl font-bold text-gray-900 dark:text-white mt-1">{c.count}</p>
+                        <p className="text-2xl font-bold text-gray-900 dark:text-white mt-1">{cCount}</p>
                         <p className="text-xs text-gray-500 dark:text-gray-400">
-                          {c.sold.toLocaleString()} sold · {Math.round((c.margin / totalMenuMargin) * 100)}% of margin
+                          {cSold.toLocaleString()} sold · {Math.round((cMargin / totalMenuMargin) * 100)}% of margin
                         </p>
                       </div>
                     );
@@ -416,22 +436,26 @@ const FoodBeverageIntelligence = () => {
                 <Star className="w-5 h-5 text-amber-500" />
                 Top Menu Items by Margin
               </h3>
-              {data.topMenuItems.length === 0 ? (
+              {topMenuItemsArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No menu item performance data yet.
                 </p>
               ) : (
                 <div className="space-y-2">
-                  {data.topMenuItems.slice(0, 6).map((item, i) => (
-                    <div key={i} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                  {topMenuItemsArr.slice(0, 6).map((item, i) => {
+                    const itemSold = Number(item.sold) || 0;
+                    const itemMargin = Number(item.margin) || 0;
+                    const itemFoodCostPct = Number(item.foodCostPct) || 0;
+                    return (
+                    <div key={item.name || i} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
                       <div className="flex-1 min-w-0">
                         <p className="font-medium text-gray-900 dark:text-white truncate">{item.name}</p>
                         <p className="text-xs text-gray-500 dark:text-gray-400">
-                          {item.category} · {item.sold} sold · {item.foodCostPct}% food cost
+                          {item.category} · {itemSold} sold · {itemFoodCostPct}% food cost
                         </p>
                       </div>
                       <div className="text-right ml-3">
-                        <p className="font-bold text-gray-900 dark:text-white">{formatAmount(item.margin)}</p>
+                        <p className="font-bold text-gray-900 dark:text-white">{formatAmount(itemMargin)}</p>
                         <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${
                           item.classification === 'Star' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
                           : item.classification === 'Dog' ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400'
@@ -441,7 +465,8 @@ const FoodBeverageIntelligence = () => {
                         </span>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

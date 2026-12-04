@@ -55,6 +55,66 @@ interface Trip { id: string; request_number: string; guest_name: string | null; 
 const MESSAGE_TYPES = ['Driver Message', 'Guest Notification', 'Dispatch Notification', 'Emergency Alert'];
 const PRIORITIES = ['Critical', 'High', 'Normal', 'Low'];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'messages', 'drivers', 'requests']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v) || null);
+
+function normalizeMessage(raw: any, i: number): Message {
+  const o = asObject(raw);
+  const tr = o.transport_requests && typeof o.transport_requests === 'object' ? asObject(o.transport_requests) : null;
+  return {
+    id: toText(o.id) || `message-${i}`,
+    message_number: toText(o.message_number),
+    type: toText(o.type),
+    from_party: toText(o.from_party),
+    to_party: toText(o.to_party),
+    subject: nullableText(o.subject),
+    content: nullableText(o.content),
+    sent_at: toText(o.sent_at),
+    status: toText(o.status),
+    priority: toText(o.priority),
+    related_trip_id: nullableText(o.related_trip_id),
+    transport_requests: tr ? {
+      request_number: toText(tr.request_number),
+      guest_name: nullableText(tr.guest_name),
+      status: toText(tr.status),
+    } : null,
+  };
+}
+
+function normalizeDriver(raw: any, i: number): Driver {
+  const o = asObject(raw);
+  const emp = o.employees && typeof o.employees === 'object' ? asObject(o.employees) : null;
+  return {
+    id: toText(o.id) || `driver-${i}`,
+    status: toText(o.status),
+    employees: emp ? { name: toText(emp.name), phone: nullableText(emp.phone) } : null,
+  };
+}
+
+function normalizeTrip(raw: any, i: number): Trip {
+  const o = asObject(raw);
+  return {
+    id: toText(o.id) || `trip-${i}`,
+    request_number: toText(o.request_number),
+    guest_name: nullableText(o.guest_name),
+    status: toText(o.status),
+  };
+}
+
 function authHeaders(json = false): Record<string, string> {
   const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
   const headers: Record<string, string> = {};
@@ -146,9 +206,9 @@ const CommunicationCenter = () => {
         fetch(`/api/transport/drivers/${currentPropertyId}`, { headers: authHeaders() }),
         fetch(`/api/transport/requests/${currentPropertyId}`, { headers: authHeaders() }),
       ]);
-      if (mRes.ok) setMessages(((await mRes.json()) as { messages: Message[] }).messages || []);
-      if (dRes.ok) setDrivers(((await dRes.json()) as { drivers: Driver[] }).drivers || []);
-      if (tRes.ok) setTrips(((await tRes.json()) as { requests: Trip[] }).requests || []);
+      if (mRes.ok) setMessages(asArray(await mRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeMessage(e, i)));
+      if (dRes.ok) setDrivers(asArray(await dRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeDriver(e, i)));
+      if (tRes.ok) setTrips(asArray(await tRes.json()).filter((e) => e && typeof e === 'object').map((e, i) => normalizeTrip(e, i)));
     } catch { /* non-fatal */ }
     setLoading(false);
   }, [currentPropertyId]);
@@ -202,7 +262,7 @@ const CommunicationCenter = () => {
           relatedTripId: form.relatedTripId || null,
         }),
       });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification(form.type === 'Emergency Alert' ? 'Emergency alert broadcast' : 'Message sent', 'success', 'Transportation');
       setShowCompose(false); fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }
@@ -228,7 +288,7 @@ const CommunicationCenter = () => {
     setSaving(true);
     try {
       const res = await fetch(`/api/transport/messages/${id}`, { method: 'DELETE', headers: authHeaders() });
-      if (!res.ok) { const err = await res.json().catch(() => ({})); throw new Error(err.error || `Failed (${res.status})`); }
+      if (!res.ok) { const err = asObject(await res.json().catch(() => ({}))); throw new Error(err.error || `Failed (${res.status})`); }
       addNotification('Message deleted', 'success', 'Transportation');
       fetchAll();
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'Transportation'); } finally { setSaving(false); }

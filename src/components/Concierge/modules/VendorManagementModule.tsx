@@ -56,6 +56,51 @@ const STATUS_TONE: Record<string, StatusTone> = {
 const CATEGORIES = ['Operations', 'Transportation', 'Food & Beverage', 'Tours', 'Medical', 'Entertainment'];
 const STATUSES = ['Active', 'Inactive', 'Hold'];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'vendors']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v) || null);
+
+const numOrNull = (v: any): number | null => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+const normalizeVendor = (raw: any, i: number): Vendor => {
+  const o = asObject(raw);
+  const statusRaw = toText(o.status);
+  const status = (STATUSES as string[]).includes(statusRaw) ? statusRaw : 'Active';
+  return {
+    id: toText(o.id) || `vendor-${i}`,
+    name: toText(o.name),
+    contact_name: nullableText(o.contact_name),
+    email: nullableText(o.email),
+    phone: nullableText(o.phone),
+    address: nullableText(o.address),
+    tax_id: nullableText(o.tax_id),
+    category: toText(o.category) || 'Operations',
+    status,
+    withholding_rate: numOrNull(o.withholding_rate),
+    balance: numOrNull(o.balance),
+    rating: numOrNull(o.rating),
+    below_min_rating: !!o.below_min_rating,
+    created_at: toText(o.created_at || o.createdAt),
+  };
+};
+
 const EMPTY_FORM = {
   name: '',
   contact_name: '',
@@ -88,7 +133,8 @@ const VendorManagementModule: React.FC = () => {
       throw new Error(`Unexpected response (${response.status})`);
     }
     const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+    const errBody = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+    if (!response.ok) throw new Error(errBody.error || `Request failed (${response.status})`);
     return payload;
   };
 
@@ -97,7 +143,7 @@ const VendorManagementModule: React.FC = () => {
       setLoading(true);
       setError(null);
       const response = await conciergeFetch('/api/concierge/vendors?limit=200');
-      setVendors(await parseJson(response));
+      setVendors(asArray(await parseJson(response)).filter((v) => v && typeof v === 'object').map(normalizeVendor));
     } catch (e: any) {
       setError(e?.message || 'Failed to load vendors');
     } finally {

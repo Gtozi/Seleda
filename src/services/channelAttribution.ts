@@ -27,6 +27,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return response.json();
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 // Types
 export interface ChannelAttribution {
   id: string;
@@ -103,7 +116,7 @@ export async function fetchChannelAttributions(
   if (endDate) params.append('endDate', endDate);
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<ChannelAttribution[]>(`/channel-attribution${queryString}`);
+  return apiArrayRequest<ChannelAttribution>(`/channel-attribution${queryString}`);
 }
 
 export async function fetchChannelAttributionById(id: string): Promise<ChannelAttribution> {
@@ -138,7 +151,7 @@ export async function compareChannelPerformance(
   previousPeriodStart: string,
   previousPeriodEnd: string
 ): Promise<ChannelComparison[]> {
-  return apiRequest<ChannelComparison[]>('/channel-attribution/compare', {
+  return apiArrayRequest<ChannelComparison>('/channel-attribution/compare', {
     method: 'POST',
     body: JSON.stringify({
       outletId,

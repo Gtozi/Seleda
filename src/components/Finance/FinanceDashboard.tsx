@@ -98,6 +98,8 @@ function parseCurrency(value?: string): number {
   return Number.isNaN(n) ? 0 : n;
 }
 
+const arr = (v: any): any[] => (Array.isArray(v) ? v : []);
+
 // Empty snapshot used when the backend has no data yet, so the UI still renders.
 const EMPTY_SNAPSHOT: FinDashboardSnapshotFE = {
   id: '',
@@ -142,12 +144,15 @@ export default function FinanceDashboard() {
   const [dateRange, setDateRange] = useState<'mtd' | 'ytd' | 'custom'>('mtd');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => { setMounted(true); }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const data = await fetchFinanceDashboard({ propertyId: currentPropertyId || undefined });
-      setSnapshot(data);
+      setSnapshot(data && typeof data === 'object' && !Array.isArray(data) ? data : EMPTY_SNAPSHOT);
       setLastUpdated(new Date());
     } catch (err: any) {
       // Keep the UI rendered with empty state — don't blank out the page.
@@ -169,7 +174,7 @@ export default function FinanceDashboard() {
     addNotification('Dashboard refreshed', 'success', 'Finance');
   };
 
-  const kpiTiles = useMemo(() => snapshot?.kpis || [], [snapshot]);
+  const kpiTiles = useMemo(() => arr(snapshot?.kpis), [snapshot]);
   // Merge DB KPIs over the default definitions so StatCards always render.
   const mergedKpis = useMemo(() => {
     const byLabel = new Map(kpiTiles.map(k => [k.label, k]));
@@ -186,13 +191,13 @@ export default function FinanceDashboard() {
       };
     });
   }, [kpiTiles]);
-  const trendData = useMemo(() => snapshot?.revenue_expense_trend || [], [snapshot]);
-  const deptData = useMemo(() => snapshot?.dept_revenue || [], [snapshot]);
-  const arAging = useMemo(() => snapshot?.ar_aging || [], [snapshot]);
-  const apAging = useMemo(() => snapshot?.ap_aging || [], [snapshot]);
-  const alerts = useMemo(() => snapshot?.alerts || [], [snapshot]);
-  const bankAccounts = useMemo(() => snapshot?.bank_accounts || [], [snapshot]);
-  const ratios = useMemo(() => snapshot?.ratios || [], [snapshot]);
+  const trendData = useMemo(() => arr(snapshot?.revenue_expense_trend), [snapshot]);
+  const deptData = useMemo(() => arr(snapshot?.dept_revenue), [snapshot]);
+  const arAging = useMemo(() => arr(snapshot?.ar_aging), [snapshot]);
+  const apAging = useMemo(() => arr(snapshot?.ap_aging), [snapshot]);
+  const alerts = useMemo(() => arr(snapshot?.alerts), [snapshot]);
+  const bankAccounts = useMemo(() => arr(snapshot?.bank_accounts), [snapshot]);
+  const ratios = useMemo(() => arr(snapshot?.ratios), [snapshot]);
 
   const totalAr = useMemo(() => arAging.reduce((sum, b) => sum + (b.amount || 0), 0), [arAging]);
   const maxAr = useMemo(() => Math.max(...arAging.map(b => b.amount || 0), 1), [arAging]);
@@ -318,7 +323,7 @@ export default function FinanceDashboard() {
                   <div className="h-full flex items-center justify-center text-sm text-gray-400 dark:text-gray-500">
                     No revenue/expense trend data available.
                   </div>
-                ) : (
+                ) : !mounted ? null : (
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={trendData}>
                     <defs>
@@ -359,7 +364,7 @@ export default function FinanceDashboard() {
                   <div className="h-full flex items-center justify-center text-sm text-gray-400 dark:text-gray-500">
                     No department revenue data available.
                   </div>
-                ) : (
+                ) : !mounted ? null : (
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie data={deptData} cx="50%" cy="50%" innerRadius={60} outerRadius={85} paddingAngle={5} dataKey="value">

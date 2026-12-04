@@ -34,6 +34,21 @@ import {
   fetchDeliveries, updateDelivery, type Delivery, type DeliveryStatus,
 } from '../../services/procurementService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'deliveries', 'goods_receipts']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
 const STATUS_TONE: Record<DeliveryStatus, any> = {
   Expected: 'neutral', 'In Transit': 'info', Delayed: 'warning',
   'Partial Received': 'accent', 'Fully Received': 'success', Cancelled: 'danger',
@@ -69,7 +84,7 @@ const GoodsReceiving: React.FC = () => {
     setError(null);
     try {
       const data = await fetchDeliveries({ propertyId: currentPropertyId || undefined });
-      setDeliveries(data.deliveries);
+      setDeliveries(asArray(data?.deliveries ?? data));
     } catch (e: any) {
       setError(e?.message || 'Failed to load deliveries');
     } finally {
@@ -80,16 +95,16 @@ const GoodsReceiving: React.FC = () => {
   useEffect(() => { load(); }, [load]);
 
   const filtered = useMemo(() => {
-    return deliveries.filter((d) => {
+    return asArray(deliveries).filter((d) => {
       if (statusFilter !== 'All' && d.status !== statusFilter) return false;
-      const q = search.trim().toLowerCase();
-      return !q || (d.proc_suppliers?.legal_name || '').toLowerCase().includes(q) || (d.proc_purchase_orders?.po_number || '').toLowerCase().includes(q);
+      const q = (search || '').trim().toLowerCase();
+      return !q || String(asObject(d.proc_suppliers)?.legal_name || '').toLowerCase().includes(q) || String(asObject(d.proc_purchase_orders)?.po_number || '').toLowerCase().includes(q);
     });
   }, [deliveries, search, statusFilter]);
 
   const openReceive = (d: Delivery) => {
     setShowReceive(d);
-    setReceiveForm({ receivedQuantity: d.total_quantity, receivedBy: '', notes: '', delayReason: '', receivingType: 'Full receipt' });
+    setReceiveForm({ receivedQuantity: Number(d.total_quantity) || 0, receivedBy: '', notes: '', delayReason: '', receivingType: 'Full receipt' });
   };
 
   const submitReceive = async () => {
@@ -100,8 +115,9 @@ const GoodsReceiving: React.FC = () => {
     }
     setActingOn(showReceive.id);
     try {
-      const isFull = receiveForm.receivedQuantity >= showReceive.total_quantity;
-      const isPartial = receiveForm.receivedQuantity > 0 && receiveForm.receivedQuantity < showReceive.total_quantity;
+      const totalQty = Number(showReceive.total_quantity) || 0;
+      const isFull = receiveForm.receivedQuantity >= totalQty;
+      const isPartial = receiveForm.receivedQuantity > 0 && receiveForm.receivedQuantity < totalQty;
       const status: DeliveryStatus = isFull ? 'Fully Received' : isPartial ? 'Partial Received' : showReceive.status;
       const { delivery } = await updateDelivery(showReceive.id, {
         status, actualDate: new Date().toISOString().slice(0, 10),
@@ -132,10 +148,10 @@ const GoodsReceiving: React.FC = () => {
   };
 
   const counts = {
-    expected: deliveries.filter((d) => d.status === 'Expected').length,
-    inTransit: deliveries.filter((d) => d.status === 'In Transit').length,
-    delayed: deliveries.filter((d) => d.status === 'Delayed').length,
-    received: deliveries.filter((d) => d.status === 'Fully Received' || d.status === 'Partial Received').length,
+    expected: asArray(deliveries).filter((d) => d.status === 'Expected').length,
+    inTransit: asArray(deliveries).filter((d) => d.status === 'In Transit').length,
+    delayed: asArray(deliveries).filter((d) => d.status === 'Delayed').length,
+    received: asArray(deliveries).filter((d) => d.status === 'Fully Received' || d.status === 'Partial Received').length,
   };
 
   return (
@@ -249,11 +265,11 @@ const GoodsReceiving: React.FC = () => {
             {filtered.map((d) => (
               <div key={d.id} className="px-6 py-4 flex items-center justify-between gap-4 hover:bg-gray-50 dark:hover:bg-slate-800/50 transition-colors">
                 <div className="flex items-center gap-4 min-w-0 flex-1">
-                  <Badge tone={STATUS_TONE[d.status] || 'neutral'}>{d.status}</Badge>
+                  <Badge tone={(STATUS_TONE as Record<string, any>)[d.status] || 'neutral'}>{d.status}</Badge>
                   <div className="min-w-0">
-                    <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{d.proc_suppliers?.legal_name || d.supplier_id}</p>
-                    <p className="text-xs text-gray-500 dark:text-gray-400 truncate">PO: {d.proc_purchase_orders?.po_number || d.po_id} · Expected: {d.expected_date}</p>
-                    <p className="text-xs text-gray-400 dark:text-gray-500 truncate">Items: {d.total_items} · Qty: {d.received_quantity}/{d.total_quantity}</p>
+                    <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{asObject(d.proc_suppliers)?.legal_name || d.supplier_id}</p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 truncate">PO: {asObject(d.proc_purchase_orders)?.po_number || d.po_id} · Expected: {d.expected_date}</p>
+                    <p className="text-xs text-gray-400 dark:text-gray-500 truncate">Items: {Number(d.total_items) || 0} · Qty: {Number(d.received_quantity) || 0}/{Number(d.total_quantity) || 0}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -278,14 +294,14 @@ const GoodsReceiving: React.FC = () => {
         <ModalSystem isOpen={!!viewing} onClose={() => setViewing(null)} title="Delivery Details" size="md" showFooter={false}>
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
-              <div><p className="text-xs text-gray-500 uppercase">Supplier</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.proc_suppliers?.legal_name || viewing.supplier_id}</p></div>
+              <div><p className="text-xs text-gray-500 uppercase">Supplier</p><p className="text-sm font-medium text-gray-900 dark:text-white">{asObject(viewing.proc_suppliers)?.legal_name || viewing.supplier_id}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Status</p><Badge tone={STATUS_TONE[viewing.status] || 'neutral'}>{viewing.status}</Badge></div>
-              <div><p className="text-xs text-gray-500 uppercase">PO Number</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.proc_purchase_orders?.po_number || viewing.po_id}</p></div>
+              <div><p className="text-xs text-gray-500 uppercase">PO Number</p><p className="text-sm font-medium text-gray-900 dark:text-white">{asObject(viewing.proc_purchase_orders)?.po_number || viewing.po_id}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Expected Date</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.expected_date}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Actual Date</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.actual_date || '—'}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Received By</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.received_by || '—'}</p></div>
-              <div><p className="text-xs text-gray-500 uppercase">Total Items</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.total_items}</p></div>
-              <div><p className="text-xs text-gray-500 uppercase">Quantity</p><p className="text-sm font-medium text-gray-900 dark:text-white tabular-nums">{viewing.received_quantity} / {viewing.total_quantity}</p></div>
+              <div><p className="text-xs text-gray-500 uppercase">Total Items</p><p className="text-sm font-medium text-gray-900 dark:text-white">{Number(viewing.total_items) || 0}</p></div>
+              <div><p className="text-xs text-gray-500 uppercase">Quantity</p><p className="text-sm font-medium text-gray-900 dark:text-white tabular-nums">{Number(viewing.received_quantity) || 0} / {Number(viewing.total_quantity) || 0}</p></div>
             </div>
             {viewing.delay_reason && <div><p className="text-xs text-gray-500 uppercase mb-1">Delay Reason</p><p className="text-sm text-amber-600">{viewing.delay_reason}</p></div>}
             {viewing.delivery_note && <div><p className="text-xs text-gray-500 uppercase mb-1">Delivery Note</p><p className="text-sm text-gray-700 dark:text-gray-300">{viewing.delivery_note}</p></div>}
@@ -300,9 +316,9 @@ const GoodsReceiving: React.FC = () => {
           <div className="space-y-4">
             <div className="p-3 rounded-xl bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700">
               <p className="text-xs text-gray-500">Supplier</p>
-              <p className="text-sm font-medium text-gray-900 dark:text-white">{showReceive.proc_suppliers?.legal_name || showReceive.supplier_id}</p>
+              <p className="text-sm font-medium text-gray-900 dark:text-white">{asObject(showReceive.proc_suppliers)?.legal_name || showReceive.supplier_id}</p>
               <p className="text-xs text-gray-500 mt-2">Expected Quantity</p>
-              <p className="text-sm font-medium text-gray-900 dark:text-white tabular-nums">{showReceive.total_quantity}</p>
+              <p className="text-sm font-medium text-gray-900 dark:text-white tabular-nums">{Number(showReceive.total_quantity) || 0}</p>
             </div>
             <div>
               <label className="block text-xs font-bold text-gray-500 mb-1">Receiving Type</label>
@@ -313,7 +329,7 @@ const GoodsReceiving: React.FC = () => {
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-bold text-gray-500 mb-1">Received Quantity *</label>
-                <input type="number" min={0} max={showReceive.total_quantity * 1.2} className={inputClass} value={receiveForm.receivedQuantity} onChange={(e) => setReceiveForm({ ...receiveForm, receivedQuantity: parseFloat(e.target.value) || 0 })} />
+                <input type="number" min={0} max={(Number(showReceive.total_quantity) || 0) * 1.2} className={inputClass} value={receiveForm.receivedQuantity} onChange={(e) => setReceiveForm({ ...receiveForm, receivedQuantity: parseFloat(e.target.value) || 0 })} />
               </div>
               <div>
                 <label className="block text-xs font-bold text-gray-500 mb-1">Received By *</label>

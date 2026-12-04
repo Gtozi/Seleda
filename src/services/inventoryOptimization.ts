@@ -27,6 +27,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return response.json();
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 // Types
 export interface ParLevel {
   ingredientId: string;
@@ -85,7 +98,7 @@ export async function fetchParLevels(
   if (outletId) params.append('outletId', outletId);
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<ParLevel[]>(`/inventory-optimization/par-levels${queryString}`);
+  return apiArrayRequest<ParLevel>(`/inventory-optimization/par-levels${queryString}`);
 }
 
 export async function calculateParLevels(
@@ -123,7 +136,7 @@ export async function bulkCalculateParLevels(
     leadTimeDays?: number;
   }
 ): Promise<ParLevel[]> {
-  return apiRequest<ParLevel[]>('/inventory-optimization/bulk-calculate-par', {
+  return apiArrayRequest<ParLevel>('/inventory-optimization/bulk-calculate-par', {
     method: 'POST',
     body: JSON.stringify({ ingredientIds, options }),
   });
@@ -139,7 +152,7 @@ export async function fetchInventoryOptimizations(
   if (category) params.append('category', category);
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<InventoryOptimization[]>(`/inventory-optimization${queryString}`);
+  return apiArrayRequest<InventoryOptimization>(`/inventory-optimization${queryString}`);
 }
 
 export async function runInventoryOptimization(
@@ -148,7 +161,7 @@ export async function runInventoryOptimization(
   const params = new URLSearchParams();
   if (outletId) params.append('outletId', outletId);
 
-  return apiRequest<InventoryOptimization[]>(
+  return apiArrayRequest<InventoryOptimization>(
     `/inventory-optimization/run-optimization?${params.toString()}`
   );
 }
@@ -156,7 +169,7 @@ export async function runInventoryOptimization(
 export async function getStockoutPredictions(
   daysAhead: number = 30
 ): Promise<StockoutPrediction[]> {
-  return apiRequest<StockoutPrediction[]>(
+  return apiArrayRequest<StockoutPrediction>(
     `/inventory-optimization/stockout-predictions?daysAhead=${daysAhead}`
   );
 }
@@ -164,7 +177,7 @@ export async function getStockoutPredictions(
 export async function getOverstockAlerts(
   thresholdPercent: number = 150
 ): Promise<OverstockAlert[]> {
-  return apiRequest<OverstockAlert[]>(
+  return apiArrayRequest<OverstockAlert>(
     `/inventory-optimization/overstock-alerts?threshold=${thresholdPercent}`
   );
 }

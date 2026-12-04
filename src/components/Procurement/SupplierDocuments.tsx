@@ -30,6 +30,21 @@ import {
   type SupplierDocument, type Supplier,
 } from '../../services/procurementService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'documents', 'suppliers']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
 // Spec section 27: Supported document types
 const DOC_TYPES = [
   'Business License', 'Tax Certificate', 'Insurance', 'Food Safety Certificate',
@@ -77,8 +92,8 @@ const SupplierDocumentsModule: React.FC = () => {
         fetchSupplierDocuments(),
         fetchSuppliers({ propertyId: currentPropertyId || undefined }),
       ]);
-      setDocuments(docData.documents);
-      setSuppliers(supData.suppliers);
+      setDocuments(asArray(docData?.documents ?? docData));
+      setSuppliers(asArray(supData?.suppliers ?? supData));
     } catch (e: any) {
       setError(e?.message || 'Failed to load documents');
     } finally {
@@ -89,11 +104,11 @@ const SupplierDocumentsModule: React.FC = () => {
   useEffect(() => { load(); }, [load]);
 
   const filtered = useMemo(() => {
-    return documents.filter((d) => {
+    return asArray(documents).filter((d) => {
       if (typeFilter !== 'All' && d.document_type !== typeFilter) return false;
       if (verificationFilter !== 'All' && d.verification_status !== verificationFilter) return false;
-      const q = search.trim().toLowerCase();
-      return !q || (d.document_name || '').toLowerCase().includes(q) || (d.proc_suppliers?.legal_name || '').toLowerCase().includes(q) || (d.document_type || '').toLowerCase().includes(q);
+      const q = (search || '').trim().toLowerCase();
+      return !q || String(d.document_name || '').toLowerCase().includes(q) || String(asObject(d.proc_suppliers)?.legal_name || '').toLowerCase().includes(q) || String(d.document_type || '').toLowerCase().includes(q);
     });
   }, [documents, search, typeFilter, verificationFilter]);
 
@@ -159,12 +174,13 @@ const SupplierDocumentsModule: React.FC = () => {
     }
   };
 
+  const docsArr = asArray(documents);
   const counts = {
-    total: documents.length,
-    verified: documents.filter((d) => d.verification_status === 'Verified').length,
-    pending: documents.filter((d) => d.verification_status === 'Pending').length,
-    expiringSoon: documents.filter((d) => isExpiringSoon(d.expiry_date)).length,
-    expired: documents.filter((d) => isExpired(d.expiry_date)).length,
+    total: docsArr.length,
+    verified: docsArr.filter((d) => d.verification_status === 'Verified').length,
+    pending: docsArr.filter((d) => d.verification_status === 'Pending').length,
+    expiringSoon: docsArr.filter((d) => isExpiringSoon(d.expiry_date)).length,
+    expired: docsArr.filter((d) => isExpired(d.expiry_date)).length,
   };
 
   return (
@@ -239,7 +255,7 @@ const SupplierDocumentsModule: React.FC = () => {
                   <Badge tone={VERIFICATION_TONE[d.verification_status] || 'neutral'}>{d.verification_status}</Badge>
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{d.document_name}</p>
-                    <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{d.proc_suppliers?.legal_name || d.supplier_id} · {d.document_type}</p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{asObject(d.proc_suppliers)?.legal_name || d.supplier_id} · {d.document_type}</p>
                     {d.expiry_date && (
                       <p className={`text-xs ${isExpired(d.expiry_date) ? 'text-red-500' : isExpiringSoon(d.expiry_date) ? 'text-amber-500' : 'text-gray-400'}`}>
                         {isExpired(d.expiry_date) ? 'Expired: ' : isExpiringSoon(d.expiry_date) ? 'Expiring soon: ' : 'Expires: '}{d.expiry_date}
@@ -274,7 +290,7 @@ const SupplierDocumentsModule: React.FC = () => {
             <label className="block text-xs font-bold text-gray-500 mb-1">Supplier *</label>
             <select className={inputClass} value={form.supplierId} onChange={(e) => setForm({ ...form, supplierId: e.target.value })}>
               <option value="">Select supplier...</option>
-              {suppliers.map((s) => <option key={s.id} value={s.id}>{s.legal_name}</option>)}
+              {asArray(suppliers).map((s) => <option key={s.id} value={s.id}>{s.legal_name}</option>)}
             </select>
           </div>
           <div className="grid grid-cols-2 gap-4">
@@ -315,7 +331,7 @@ const SupplierDocumentsModule: React.FC = () => {
             <div className="grid grid-cols-2 gap-4">
               <div><p className="text-xs text-gray-500 uppercase">Document Name</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.document_name}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Verification</p><Badge tone={VERIFICATION_TONE[viewing.verification_status] || 'neutral'}>{viewing.verification_status}</Badge></div>
-              <div><p className="text-xs text-gray-500 uppercase">Supplier</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.proc_suppliers?.legal_name || viewing.supplier_id}</p></div>
+              <div><p className="text-xs text-gray-500 uppercase">Supplier</p><p className="text-sm font-medium text-gray-900 dark:text-white">{asObject(viewing.proc_suppliers)?.legal_name || viewing.supplier_id}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Type</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.document_type}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Issue Date</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.issue_date || '—'}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Expiry Date</p><p className={`text-sm font-medium ${isExpired(viewing.expiry_date) ? 'text-red-500' : isExpiringSoon(viewing.expiry_date) ? 'text-amber-500' : 'text-gray-900 dark:text-white'}`}>{viewing.expiry_date || '—'}</p></div>

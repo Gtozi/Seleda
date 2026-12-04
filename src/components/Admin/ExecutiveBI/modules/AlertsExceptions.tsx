@@ -44,6 +44,21 @@ import {
   type ExecWindow,
 } from '../../../../services/executiveService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'alerts']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
 const CATEGORIES: { id: AlertCategory | 'all'; label: string; icon: typeof AlertTriangle }[] = [
   { id: 'all', label: 'All', icon: AlertTriangle },
   { id: 'revenue', label: 'Revenue', icon: DollarSign },
@@ -99,7 +114,14 @@ const AlertsExceptions = () => {
     setLoading(true);
     setError(null);
     try {
-      setData(await fetchAlertsExceptions(currentPropertyId, days));
+      const res = await fetchAlertsExceptions(currentPropertyId, days);
+      setData({
+        alerts: asArray(res?.alerts ?? res),
+        summary: asObject(res?.summary) || {
+          total: 0, active: 0, acknowledged: 0, resolved: 0, byCategory: [], bySeverity: []
+        },
+        generatedAt: res?.generatedAt || null,
+      });
     } catch (e: any) {
       setError(e?.message || 'Failed to load alerts');
     } finally {
@@ -111,29 +133,36 @@ const AlertsExceptions = () => {
 
   const exportCsv = () => {
     if (!data) return;
+    const alertsArr = asArray(data?.alerts ?? []);
     const rows: string[][] = [
       ['Title', 'Category', 'Severity', 'Status', 'Source', 'Department', 'Value', 'Threshold', 'Timestamp', 'Description'],
-      ...data.alerts.map(a => [
+      ...alertsArr.map(a => [
         a.title, a.category, a.severity, a.status, a.source, a.department ?? '',
         a.value != null ? String(a.value) : '', a.threshold != null ? String(a.threshold) : '',
         a.timestamp ?? '', a.description,
       ]),
     ];
     const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
-    a.download = `alerts-exceptions-${String(days)}.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    const a_el = document.createElement('a');
+    a_el.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    a_el.download = `alerts-exceptions-${String(days)}.csv`;
+    a_el.click();
+    URL.revokeObjectURL(a_el.href);
   };
 
-  const filtered = (data?.alerts ?? []).filter(a =>
+  const alertsArr = asArray(data?.alerts ?? []);
+  const summary = asObject(data?.summary) || {
+    total: 0, active: 0, acknowledged: 0, resolved: 0, byCategory: [], bySeverity: []
+  };
+  const generatedAt = data?.generatedAt || null;
+
+  const filtered = alertsArr.filter(a =>
     (category === 'all' || a.category === category) &&
     (severity === 'all' || a.severity === severity) &&
     (status === 'all' || a.status === status));
 
   const catCount = (c: AlertCategory) =>
-    data?.summary.byCategory.find(x => x.category === c)?.count ?? 0;
+    summary.byCategory?.find((x: any) => x.category === c)?.count ?? 0;
 
   const fmtTs = (ts: string | null) => {
     if (!ts) return '';
@@ -170,7 +199,7 @@ const AlertsExceptions = () => {
           </p>
           {data && (
             <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">
-              Updated {new Date(data.generatedAt).toLocaleTimeString()}
+              Updated {generatedAt ? new Date(generatedAt).toLocaleTimeString() : ''}
             </p>
           )}
         </div>
@@ -392,13 +421,13 @@ const AlertsExceptions = () => {
       )}
 
       {/* Source breakdown */}
-      {data && data.summary.bySource.length > 0 && (
+      {summary.bySource && summary.bySource.length > 0 && (
         <div className="bg-white dark:bg-gray-800 rounded-lg p-6 border border-gray-200 dark:border-gray-700">
           <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Alerts by Source System</h3>
           <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
-            {data.summary.bySource.map(s => (
+            {summary.bySource.map(s => (
               <div key={s.source} className="p-3 bg-gray-50 dark:bg-gray-700 rounded-lg text-center">
-                <p className="text-2xl font-bold text-gray-900 dark:text-white">{s.count}</p>
+                <p className="text-2xl font-bold text-gray-900 dark:text-white">{Number(s.count) || 0}</p>
                 <p className="text-xs text-gray-500 dark:text-gray-400">{s.source}</p>
               </div>
             ))}

@@ -21,6 +21,7 @@ import {
   Lightbulb,
   Tv,
   Wifi,
+  AlertTriangle,
   Plus,
   Search,
   ArrowRight,
@@ -37,7 +38,7 @@ import { ModalSystem } from '../Shared/ModalSystem';
 import { button, layout, statusTone, type StatusTone } from '../FrontOffice/brandTheme';
 import { useERP } from '../../context/ERPContext';
 
-type IssueType = 'Plumbing' | 'Electrical' | 'HVAC' | 'Furniture Damage' | 'Lock Problems' | 'Lighting' | 'TV' | 'Internet';
+type IssueType = 'Plumbing' | 'Electrical' | 'HVAC' | 'Furniture Damage' | 'Lock Problems' | 'Lighting' | 'TV' | 'Internet' | 'General';
 type WorkflowStage = 'Reported' | 'Assigned to Engineering' | 'In Progress' | 'Completed' | 'Verified' | 'Room Released';
 
 interface MaintenanceIssue {
@@ -60,11 +61,12 @@ const TYPE_ICON: Record<IssueType, LucideIcon> = {
   Lighting: Lightbulb,
   TV: Tv,
   Internet: Wifi,
+  General: AlertTriangle,
 };
 
 const ISSUE_TYPES: IssueType[] = [
   'Plumbing', 'Electrical', 'HVAC', 'Furniture Damage',
-  'Lock Problems', 'Lighting', 'TV', 'Internet',
+  'Lock Problems', 'Lighting', 'TV', 'Internet', 'General',
 ];
 
 const STAGE_FLOW: WorkflowStage[] = ['Reported', 'Assigned to Engineering', 'In Progress', 'Completed', 'Verified', 'Room Released'];
@@ -148,10 +150,10 @@ export default function MaintenanceCoordinationModule() {
         const matchesStage = filter === 'All' || i.stage === filter;
         const matchesType = typeFilter === 'All' || i.type === typeFilter;
         const matchesSearch =
-          i.room.toLowerCase().includes(search.toLowerCase()) ||
-          i.type.toLowerCase().includes(search.toLowerCase()) ||
+          (i.room?.toLowerCase().includes(search.toLowerCase()) ?? false) ||
+          (i.type?.toLowerCase().includes(search.toLowerCase()) ?? false) ||
           (i.assignedTo?.toLowerCase().includes(search.toLowerCase()) ?? false) ||
-          i.id.toLowerCase().includes(search.toLowerCase());
+          (i.id?.toLowerCase().includes(search.toLowerCase()) ?? false);
         return matchesStage && matchesType && matchesSearch;
       }),
     [issues, filter, typeFilter, search]
@@ -170,7 +172,7 @@ export default function MaintenanceCoordinationModule() {
       }
       const updated = (await res.json()) as MaintenanceIssue;
       setIssues(prev => prev.map(i => (i.id === id ? updated : i)));
-      addNotification(`Maintenance issue ${id} advanced to ${updated.stage}.`, 'task', 'Housekeeping');
+      addNotification(`Maintenance issue ${id} advanced to ${updated.stage || 'next stage'}.`, 'task', 'Housekeeping');
     } catch (e: any) {
       addNotification(e?.message || 'Failed to advance issue', 'error', 'Housekeeping');
     } finally {
@@ -200,7 +202,7 @@ export default function MaintenanceCoordinationModule() {
       }
       const created = (await res.json()) as MaintenanceIssue;
       setIssues(prev => [created, ...prev]);
-      addNotification(`Maintenance issue ${created.id} reported for Room ${created.room}.`, 'task', 'Housekeeping');
+      addNotification(`Maintenance issue ${created.id || 'new'} reported for Room ${created.room || 'N/A'}.`, 'task', 'Housekeeping');
       setShowForm(false);
       setForm({ type: 'Plumbing', room: '', reportedBy: '', notes: '' });
     } catch (e: any) {
@@ -211,11 +213,11 @@ export default function MaintenanceCoordinationModule() {
   };
 
   const counts = {
-    reported: issues.filter(i => i.stage === 'Reported').length,
-    assigned: issues.filter(i => i.stage === 'Assigned to Engineering').length,
-    inProgress: issues.filter(i => i.stage === 'In Progress').length,
-    completed: issues.filter(i => i.stage === 'Completed' || i.stage === 'Verified').length,
-    released: issues.filter(i => i.stage === 'Room Released').length,
+    reported: issues.filter(i => (i.stage || '') === 'Reported').length,
+    assigned: issues.filter(i => (i.stage || '') === 'Assigned to Engineering').length,
+    inProgress: issues.filter(i => (i.stage || '') === 'In Progress').length,
+    completed: issues.filter(i => (i.stage || '') === 'Completed' || (i.stage || '') === 'Verified').length,
+    released: issues.filter(i => (i.stage || '') === 'Room Released').length,
   };
 
   return (
@@ -303,9 +305,9 @@ export default function MaintenanceCoordinationModule() {
           </div>
         )}
         {!loading && !error && filtered.map(i => {
-          const Icon = TYPE_ICON[i.type];
-          const stageIdx = STAGE_FLOW.indexOf(i.stage);
-          const tone = STAGE_TONE[i.stage];
+          const Icon = TYPE_ICON[i.type] || TYPE_ICON['General'];
+          const stageIdx = STAGE_FLOW.indexOf(i.stage || '');
+          const tone = STAGE_TONE[i.stage] || 'neutral';
           return (
             <div key={i.id} className="p-4 flex flex-col md:flex-row md:items-center gap-4">
               <div className="flex items-center gap-3 md:w-56 shrink-0">
@@ -313,19 +315,19 @@ export default function MaintenanceCoordinationModule() {
                   <Icon size={16} className={statusTone[tone].text} />
                 </div>
                 <div>
-                  <h4 className="text-[11px] font-black text-gray-900 dark:text-white uppercase">{i.type}</h4>
-                  <p className="text-[9px] text-gray-400 font-mono">{i.id} · Room {i.room}</p>
+                  <h4 className="text-[11px] font-black text-gray-900 dark:text-white uppercase">{i.type || 'Unknown'}</h4>
+                  <p className="text-[9px] text-gray-400 font-mono">{i.id || 'N/A'} · Room {i.room || 'N/A'}</p>
                 </div>
               </div>
               <div className="flex-1 text-[10px] font-mono">
-                <p className="font-bold text-gray-700 dark:text-gray-200">{i.notes}</p>
-                <p className="text-gray-400">Reported by {i.reportedBy} at {i.reportedAt}{i.assignedTo ? ` · Assigned: ${i.assignedTo}` : ''}</p>
+                <p className="font-bold text-gray-700 dark:text-gray-200">{i.notes || 'No description'}</p>
+                <p className="text-gray-400">Reported by {i.reportedBy || 'Unknown'} at {i.reportedAt || 'N/A'}{i.assignedTo ? ` · Assigned: ${i.assignedTo}` : ''}</p>
               </div>
               {/* Workflow progress */}
               <div className="md:w-72 shrink-0">
                 <div className="flex items-center justify-between text-[8px] font-mono mb-1">
-                  <Badge tone={tone} variant="soft">{i.stage}</Badge>
-                  <span className="text-gray-400">{stageIdx + 1}/{STAGE_FLOW.length}</span>
+                  <Badge tone={tone} variant="soft">{i.stage || 'Pending'}</Badge>
+                  <span className="text-gray-400">{(stageIdx >= 0 ? stageIdx + 1 : 0)}/{STAGE_FLOW.length}</span>
                 </div>
                 <div className="flex gap-1">
                   {STAGE_FLOW.map((s, idx) => (

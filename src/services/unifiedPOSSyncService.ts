@@ -66,6 +66,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return data as T;
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 export async function fetchSyncQueue(
   outletId?: string,
   status?: string,
@@ -78,7 +91,7 @@ export async function fetchSyncQueue(
   if (operationType) params.set('operation_type', operationType);
   if (limit) params.set('limit', limit.toString());
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<SyncQueueItem[]>(`/queue${qs}`);
+  return apiArrayRequest<SyncQueueItem>(`/queue${qs}`);
 }
 
 export async function fetchSyncStatus(outletId?: string): Promise<{ queue: SyncQueueItem[]; summary: SyncStatusSummary }> {
@@ -89,11 +102,11 @@ export async function fetchSyncStatus(outletId?: string): Promise<{ queue: SyncQ
 }
 
 export async function fetchUnifiedSyncStatus(): Promise<UnifiedSyncStatus[]> {
-  return apiRequest<UnifiedSyncStatus[]>('/unified-status');
+  return apiArrayRequest<UnifiedSyncStatus>('/unified-status');
 }
 
 export async function fetchSyncHealth(): Promise<SyncHealthSummary[]> {
-  return apiRequest<SyncHealthSummary[]>('/health');
+  return apiArrayRequest<SyncHealthSummary>('/health');
 }
 
 export async function flushSyncQueue(outletId?: string, limit?: number): Promise<{

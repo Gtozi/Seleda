@@ -185,7 +185,18 @@ const CommunicationCenter = () => {
       const response = await fetch('/api/front-office/communications/stats');
       if (!response.ok) throw new Error('Failed to fetch stats');
       const data = await response.json();
-      setStats(data);
+      // Ensure data has all required fields before setting
+      setStats({
+        unread: data.unread ?? 0,
+        read: data.read ?? 0,
+        replied: data.replied ?? 0,
+        messages: data.messages ?? 0,
+        notifications: data.notifications ?? 0,
+        alerts: data.alerts ?? 0,
+        reminders: data.reminders ?? 0,
+        urgent: data.urgent ?? 0,
+        high: data.high ?? 0,
+      });
     } catch (err) {
       console.error('Error fetching stats:', err);
     }
@@ -386,9 +397,9 @@ const CommunicationCenter = () => {
 
       {/* Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard label="Unread" value={stats.unread.toString()} icon={Bell} variant="alert" />
-        <StatCard label="Pending Replies" value={stats.replied.toString()} icon={MessageSquare} variant="alert" />
-        <StatCard label="Messages Today" value={stats.messages.toString()} icon={Send} variant="primary" />
+        <StatCard label="Unread" value={(stats.unread ?? 0).toString()} icon={Bell} variant="alert" />
+        <StatCard label="Pending Replies" value={(stats.replied ?? 0).toString()} icon={MessageSquare} variant="alert" />
+        <StatCard label="Messages Today" value={(stats.messages ?? 0).toString()} icon={Send} variant="primary" />
         <StatCard label="Active Templates" value={templates.filter(t => t.active).length.toString()} icon={FileText} variant="primary" />
       </div>
 

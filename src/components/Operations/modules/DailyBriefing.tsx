@@ -54,6 +54,67 @@ import {
   type DailyBriefingStaffingDept,
 } from '../../../services/operationsService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return isNaN(n) ? 0 : n;
+};
+
+const normalizeBriefing = (b: any): DailyBriefingData => {
+  const o = asObject(b);
+  const occupancy = asObject(o.occupancy);
+  const revenue = asObject(o.revenue);
+  const staffing = asObject(o.staffing);
+  return {
+    ...o,
+    date: o.date || todayStr(),
+    persisted: !!o.persisted,
+    generatedBy: o.generatedBy ?? null,
+    generatedAt: o.generatedAt || new Date().toISOString(),
+    occupancy: {
+      ...occupancy,
+      current: num(occupancy.current),
+      expected: num(occupancy.expected),
+      occupied: num(occupancy.occupied),
+      roomsTotal: num(occupancy.roomsTotal),
+      arrivals: num(occupancy.arrivals),
+      departures: num(occupancy.departures),
+      inHouseGuests: num(occupancy.inHouseGuests),
+    },
+    revenue: {
+      ...revenue,
+      yesterday: num(revenue.yesterday),
+      forecast: num(revenue.forecast),
+      variance: num(revenue.variance),
+    },
+    staffing: {
+      ...staffing,
+      overall: staffing.overall === null || staffing.overall === undefined ? null : num(staffing.overall),
+      departments: asArray(staffing.departments).filter((d) => d && typeof d === 'object'),
+    },
+    vipArrivals: asArray(o.vipArrivals).filter((v) => v && typeof v === 'object'),
+    groupArrivals: asArray(o.groupArrivals).filter((g) => g && typeof g === 'object'),
+    events: asArray(o.events).filter((e) => e && typeof e === 'object'),
+    flights: asArray(o.flights).filter((f) => f && typeof f === 'object'),
+    maintenance: asArray(o.maintenance).filter((m) => m && typeof m === 'object'),
+    outstandingIssues: asArray(o.outstandingIssues).filter((i) => i && typeof i === 'object'),
+  } as DailyBriefingData;
+};
+
 // ── Static maps ──────────────────────────────────────────────────────────
 
 const SEVERITY_TONE: Record<string, StatusTone> = {
@@ -134,7 +195,7 @@ const DailyBriefing: React.FC = () => {
     setLoading(true);
     try {
       const data = await fetchDailyBriefing(currentPropertyId || undefined, selectedDate);
-      setBriefing(data);
+      setBriefing(normalizeBriefing(data));
       setError(null);
     } catch (e: any) {
       setError(e?.message || 'Failed to load daily briefing');
@@ -150,7 +211,7 @@ const DailyBriefing: React.FC = () => {
     setGenerating(true);
     try {
       const data = await generateDailyBriefing(currentPropertyId || undefined, selectedDate);
-      setBriefing(data);
+      setBriefing(normalizeBriefing(data));
       setError(null);
       addNotification('Daily briefing generated and saved.', 'task', 'Executive');
     } catch (e: any) {
@@ -182,7 +243,7 @@ const DailyBriefing: React.FC = () => {
     }
   };
 
-  const staffing = useMemo(() => briefing?.staffing.departments || [], [briefing]);
+  const staffing = useMemo(() => briefing?.staffing?.departments || [], [briefing]);
 
   // ── Render ────────────────────────────────────────────────────────────
 
@@ -287,7 +348,7 @@ const DailyBriefing: React.FC = () => {
               value={briefing.staffing.overall !== null ? `${briefing.staffing.overall}%` : '—'}
               icon={Briefcase}
               tone="warning"
-              caption={briefing.staffing.departments.filter(d => (d.gap ?? 0) > 0).map(d => d.name).join(', ') || 'all tracked departments covered'}
+              caption={staffing.filter(d => (d.gap ?? 0) > 0).map(d => d.name).join(', ') || 'all tracked departments covered'}
             />
           </div>
 
@@ -444,7 +505,7 @@ const DailyBriefing: React.FC = () => {
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         {f.delay && <Badge tone="warning">delay {f.delay}</Badge>}
-                        <Badge tone={FLIGHT_TONE[f.flightStatus.toLowerCase()] ?? 'neutral'}>{f.flightStatus}</Badge>
+                        <Badge tone={FLIGHT_TONE[(f.flightStatus || '').toLowerCase()] ?? 'neutral'}>{f.flightStatus || 'Unknown'}</Badge>
                       </div>
                     </div>
                   ))}

@@ -42,6 +42,16 @@ import {
   type RiskLevel,
 } from '../../services/procurementService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'suppliers', 'orders', 'risks', 'evaluations', 'onboarding', 'qualification']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
 const STATUS_TONE: Record<SupplierStatus, typeof statusTone[keyof typeof statusTone]> = {
   Application: 'neutral',
   'Under Review': 'info',
@@ -128,7 +138,7 @@ const SupplierManagement: React.FC = () => {
         category: categoryFilter === 'All' ? undefined : categoryFilter,
         propertyId: currentPropertyId || undefined,
       });
-      setSuppliers(data.suppliers);
+      setSuppliers(asArray(data?.suppliers ?? data));
     } catch (e: any) {
       setError(e?.message || 'Failed to load suppliers');
     } finally {
@@ -140,23 +150,23 @@ const SupplierManagement: React.FC = () => {
 
   const filtered = useMemo(
     () =>
-      suppliers.filter((s) => {
-        const q = search.trim().toLowerCase();
+      asArray(suppliers).filter((s) => {
+        const q = (search || '').trim().toLowerCase();
         return (
           !q ||
-          s.legal_name.toLowerCase().includes(q) ||
-          s.supplier_code.toLowerCase().includes(q) ||
-          s.city?.toLowerCase().includes(q)
+          String(s.legal_name || '').toLowerCase().includes(q) ||
+          String(s.supplier_code || '').toLowerCase().includes(q) ||
+          String(s.city || '').toLowerCase().includes(q)
         );
       }),
     [suppliers, search]
   );
 
   const counts = {
-    active: suppliers.filter((s) => s.status === 'Active').length,
-    preferred: suppliers.filter((s) => s.status === 'Preferred').length,
-    pending: suppliers.filter((s) => s.status === 'Application' || s.status === 'Under Review' || s.status === 'Pending Approval').length,
-    highRisk: suppliers.filter((s) => s.risk_level === 'High' || s.risk_level === 'Critical').length,
+    active: asArray(suppliers).filter((s) => s.status === 'Active').length,
+    preferred: asArray(suppliers).filter((s) => s.status === 'Preferred').length,
+    pending: asArray(suppliers).filter((s) => s.status === 'Application' || s.status === 'Under Review' || s.status === 'Pending Approval').length,
+    highRisk: asArray(suppliers).filter((s) => s.risk_level === 'High' || s.risk_level === 'Critical').length,
   };
 
   const submitCreate = async () => {
@@ -224,8 +234,8 @@ const SupplierManagement: React.FC = () => {
         fetchSupplierPerformance(id),
         fetchSupplierRisk(id),
       ]);
-      setPerformanceData(perf.performance);
-      setRiskData(risk.risks);
+      setPerformanceData(asArray(perf?.performance ?? perf));
+      setRiskData(asArray(risk?.risks ?? risk));
     } catch (e: any) {
       addNotification('Failed to load supplier details', 'warning', 'Procurement');
     }
@@ -315,8 +325,8 @@ const SupplierManagement: React.FC = () => {
                 <div className="flex items-center gap-4 min-w-0 flex-1">
                   <div className="flex flex-col gap-1">
                     <div className="flex items-center gap-2">
-                      <Badge tone={STATUS_TONE[supplier.status]}>{supplier.status}</Badge>
-                      <Badge tone={RISK_TONE[supplier.risk_level]}>{supplier.risk_level} Risk</Badge>
+                      <Badge tone={(STATUS_TONE as Record<string, any>)[supplier.status] || 'neutral'}>{supplier.status}</Badge>
+                      <Badge tone={(RISK_TONE as Record<string, any>)[supplier.risk_level] || 'neutral'}>{supplier.risk_level} Risk</Badge>
                     </div>
                     <p className="text-sm font-medium text-gray-900 dark:text-white">{supplier.legal_name}</p>
                     <p className="text-xs text-gray-500 dark:text-gray-400">{supplier.supplier_code} • {supplier.supplier_category}</p>
@@ -324,7 +334,7 @@ const SupplierManagement: React.FC = () => {
                   </div>
                   <div className="text-right">
                     <p className="text-xs text-gray-500 uppercase">Score</p>
-                    <p className="text-lg font-bold text-indigo-600">{supplier.overall_score.toFixed(0)}</p>
+                    <p className="text-lg font-bold text-indigo-600">{(Number(supplier.overall_score) || 0).toFixed(0)}</p>
                   </div>
                 </div>
                 <button
@@ -460,7 +470,7 @@ const SupplierManagement: React.FC = () => {
       {viewingId && (
         <ModalSystem isOpen={!!viewingId} onClose={() => setViewingId(null)} title="Supplier Details" size="xl" showFooter={false}>
           {(() => {
-            const supplier = suppliers.find((s) => s.id === viewingId);
+            const supplier = asArray(suppliers).find((s) => s.id === viewingId);
             if (!supplier) return null;
             return (
               <div>
@@ -479,7 +489,7 @@ const SupplierManagement: React.FC = () => {
                       </div>
                       <div>
                         <p className="text-xs text-gray-500 uppercase">Status</p>
-                        <Badge tone={STATUS_TONE[supplier.status]}>{supplier.status}</Badge>
+                        <Badge tone={(STATUS_TONE as Record<string, any>)[supplier.status] || 'neutral'}>{supplier.status}</Badge>
                       </div>
                       <div>
                         <p className="text-xs text-gray-500 uppercase">Legal Name</p>
@@ -519,7 +529,7 @@ const SupplierManagement: React.FC = () => {
                       </div>
                       <div>
                         <p className="text-xs text-gray-500 uppercase">Overall Score</p>
-                        <p className="text-lg font-bold text-indigo-600">{supplier.overall_score.toFixed(1)}</p>
+                        <p className="text-lg font-bold text-indigo-600">{(Number(supplier.overall_score) || 0).toFixed(1)}</p>
                       </div>
                     </div>
                     {supplier.address && (
@@ -533,9 +543,9 @@ const SupplierManagement: React.FC = () => {
 
                 {viewingTab === 'performance' && (
                   <div>
-                    {performanceData && performanceData.length > 0 ? (
+                    {asArray(performanceData).length > 0 ? (
                       <div className="space-y-3">
-                        {performanceData.map((perf: any) => (
+                        {asArray(performanceData).map((perf: any) => (
                           <div key={perf.id} className="p-4 bg-gray-50 dark:bg-slate-800 rounded-xl">
                             <div className="flex justify-between items-center mb-2">
                               <p className="text-sm font-medium">{perf.period_start} to {perf.period_end}</p>
@@ -544,19 +554,19 @@ const SupplierManagement: React.FC = () => {
                             <div className="grid grid-cols-4 gap-4 text-xs">
                               <div>
                                 <p className="text-gray-500">On-Time Delivery</p>
-                                <p className="font-medium">{perf.on_time_delivery_rate.toFixed(1)}%</p>
+                                <p className="font-medium">{(Number(perf.on_time_delivery_rate) || 0).toFixed(1)}%</p>
                               </div>
                               <div>
                                 <p className="text-gray-500">Quality Score</p>
-                                <p className="font-medium">{perf.quality_score.toFixed(1)}</p>
+                                <p className="font-medium">{(Number(perf.quality_score) || 0).toFixed(1)}</p>
                               </div>
                               <div>
                                 <p className="text-gray-500">Total Spend</p>
-                                <p className="font-medium">${perf.total_spend.toLocaleString()}</p>
+                                <p className="font-medium">${(Number(perf.total_spend) || 0).toLocaleString()}</p>
                               </div>
                               <div>
                                 <p className="text-gray-500">Overall</p>
-                                <p className="font-medium">{perf.overall_score.toFixed(1)}</p>
+                                <p className="font-medium">{(Number(perf.overall_score) || 0).toFixed(1)}</p>
                               </div>
                             </div>
                           </div>
@@ -570,16 +580,16 @@ const SupplierManagement: React.FC = () => {
 
                 {viewingTab === 'risk' && (
                   <div>
-                    {riskData && riskData.length > 0 ? (
+                    {asArray(riskData).length > 0 ? (
                       <div className="space-y-3">
-                        {riskData.map((risk: any) => (
+                        {asArray(riskData).map((risk: any) => (
                           <div key={risk.id} className="p-4 border border-gray-200 dark:border-slate-700 rounded-xl">
                             <div className="flex justify-between items-start mb-2">
                               <div>
                                 <p className="text-sm font-medium">{risk.risk_type}</p>
                                 <p className="text-xs text-gray-500 mt-1">{risk.risk_description}</p>
                               </div>
-                              <Badge tone={RISK_TONE[risk.risk_level]}>{risk.risk_level}</Badge>
+                              <Badge tone={(RISK_TONE as Record<string, any>)[risk.risk_level] || 'neutral'}>{risk.risk_level}</Badge>
                             </div>
                             {risk.mitigation_plan && (
                               <div>

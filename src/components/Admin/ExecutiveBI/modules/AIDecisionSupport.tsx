@@ -41,6 +41,16 @@ import {
   type ExecWindow,
 } from '../../../../services/executiveService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'recommendations', 'insights', 'bySource']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
 const AI_CATEGORIES: { id: AiCategory | 'all'; label: string; icon: any }[] = [
   { id: 'all', label: 'All', icon: Brain },
   { id: 'revenue', label: 'Revenue', icon: DollarSign },
@@ -108,9 +118,11 @@ const AIDecisionSupport = () => {
     try {
       const res = await fetchAiDecisionSupport(currentPropertyId, days);
       setData({
-        recommendations: res.recommendations,
-        insights: res.insights,
-        summary: res.summary,
+        recommendations: asArray(res?.recommendations ?? res),
+        insights: asArray(res?.insights),
+        summary: res?.summary && typeof res.summary === 'object' ? res.summary : {
+          totalImpact: 0, pending: 0, inProgress: 0, implemented: 0, dismissed: 0, bySource: []
+        },
       });
       setGeneratedAt(res.generatedAt);
     } catch (e: any) {

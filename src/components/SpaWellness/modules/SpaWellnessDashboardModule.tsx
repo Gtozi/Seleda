@@ -86,6 +86,77 @@ const ALERT_ICON: Record<string, any> = {
   'Package Expiry': Ticket,
 };
 
+// ── API response hardening helpers ──────────────────────────────────────────
+
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'alerts', 'notifications']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | null => {
+  const s = toText(v);
+  return s || null;
+};
+
+const asBool = (v: any, fallback = false): boolean =>
+  v == null ? fallback : (v === true || v === 'true' || v === 1 || v === '1');
+
+const pickEnum = <T extends string>(v: any, allowed: readonly T[], fallback: T): T => {
+  const s = toText(v);
+  return (allowed as readonly string[]).includes(s) ? (s as T) : fallback;
+};
+
+const ALERT_SEVERITIES = ['Critical', 'Warning', 'Info'] as const;
+
+function normalizeKpis(k: any): DashboardKpis | null {
+  if (k == null) return null;
+  const o = asObject(k);
+  if (Object.keys(o).length === 0) return null;
+  return {
+    todaysAppointments: num(o.todaysAppointments, 0),
+    activeTreatments: num(o.activeTreatments, 0),
+    therapistUtilization: num(o.therapistUtilization, 0),
+    treatmentRoomOccupancy: num(o.treatmentRoomOccupancy, 0),
+    membershipCount: num(o.membershipCount, 0),
+    retailRevenue: num(o.retailRevenue, 0),
+    spaRevenue: num(o.spaRevenue, 0),
+    programsEnrolled: num(o.programsEnrolled, 0),
+    averageTreatmentValue: num(o.averageTreatmentValue, 0),
+    cancellationRate: num(o.cancellationRate, 0),
+  };
+}
+
+function normalizeAlert(a: any, i: number): SpaAlert {
+  const o = asObject(a);
+  return {
+    ...o,
+    id: toText(o.id) || `alert-${i}`,
+    alert_type: toText(o.alert_type),
+    message: toText(o.message),
+    severity: pickEnum(o.severity, ALERT_SEVERITIES, 'Info'),
+    guest_id: nullableText(o.guest_id),
+    appointment_id: nullableText(o.appointment_id),
+    therapist_id: nullableText(o.therapist_id),
+    is_read: asBool(o.is_read, false),
+    created_at: toText(o.created_at),
+  };
+}
+
 const SpaWellnessDashboardModule: React.FC<SpaWellnessDashboardModuleProps> = ({
   onViewGuestProfile,
   onViewAppointment,
@@ -108,9 +179,9 @@ const SpaWellnessDashboardModule: React.FC<SpaWellnessDashboardModuleProps> = ({
       const prop = currentPropertyId ? `?propertyId=${currentPropertyId}` : '';
       const res = await fetch(`/api/spa-wellness/dashboard${prop}`, { credentials: 'include' });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-      const data = await res.json();
-      setKpis(data.kpis || null);
-      setAlerts(data.alerts || []);
+      const data = asObject(await res.json());
+      setKpis(normalizeKpis(data.kpis));
+      setAlerts(asArray(data.alerts).filter((a) => a && typeof a === 'object').map(normalizeAlert));
     } catch (e: any) {
       setError(e.message || 'Failed to load dashboard');
     } finally {

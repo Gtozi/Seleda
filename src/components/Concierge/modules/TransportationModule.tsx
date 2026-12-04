@@ -97,6 +97,75 @@ const TRANSFER_TYPES = [
 const AIRPORT = 'Bole International Airport (ADD)';
 const HOTEL = 'Hotel Main Entrance';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'requests', 'shuttle_requests', 'transport_requests', 'guests', 'inHouse', 'arriving', 'departing']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  if (v == null || v === '') return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const nullableText = (v: any): string | null => (v == null || v === '' ? null : toText(v) || null);
+
+const normalizeShuttle = (raw: any, i: number): ShuttleRequest => {
+  const o = asObject(raw);
+  const guestsJoin = o.guests && typeof o.guests === 'object' ? asObject(o.guests) : null;
+  const reservationsJoin = o.reservations && typeof o.reservations === 'object' ? asObject(o.reservations) : null;
+  return {
+    id: toText(o.id) || `shuttle-${i}`,
+    request_number: nullableText(o.request_number),
+    guest_id: nullableText(o.guest_id),
+    reservation_id: nullableText(o.reservation_id),
+    guest_name: toText(o.guest_name || guestsJoin?.name || reservationsJoin?.guest_name),
+    room: nullableText(o.room ?? o.room_number),
+    type: nullableText(o.type),
+    flight_number: nullableText(o.flight_number),
+    scheduled_time: nullableText(o.scheduled_time),
+    pickup_location: nullableText(o.pickup_location),
+    dropoff_location: nullableText(o.dropoff_location ?? o.destination),
+    quantity: num(o.quantity ?? o.passenger_count, 1) || undefined,
+    status: toText(o.status) || 'Pending',
+    assigned_vehicle: nullableText(o.assigned_vehicle),
+    notes: nullableText(o.notes),
+    created_at: toText(o.created_at || o.createdAt || o.submitted_at),
+  };
+};
+
+const normalizeOverviewGuest = (raw: any): OverviewGuest => {
+  const o = asObject(raw);
+  return {
+    reservationId: toText(o.reservationId || o.reservation_id || o.id),
+    name: toText(o.name || o.guest_name),
+    roomNumber: toText(o.roomNumber || o.room_number),
+    isVIP: !!o.isVIP || !!o.is_vip || undefined,
+  };
+};
+
+const normalizeOverviewGuests = (raw: any): OverviewGuest[] => {
+  const o = asObject(raw);
+  const seen = new Set<string>();
+  return [...asArray(o.inHouse), ...asArray(o.arriving), ...asArray(o.departing)]
+    .map(normalizeOverviewGuest)
+    .filter((g) => {
+      if (!g.reservationId || seen.has(g.reservationId)) return false;
+      seen.add(g.reservationId);
+      return true;
+    });
+};
+
 function routeFor(type: string): { pickup: string; dropoff: string } {
   switch (type) {
     case 'Airport Pickup':
@@ -146,7 +215,8 @@ const TransportationModule: React.FC<TransportationModuleProps> = ({ onViewGuest
       throw new Error(`Unexpected response (${response.status})`);
     }
     const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+    const errBody = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+    if (!response.ok) throw new Error(errBody.error || `Request failed (${response.status})`);
     return payload;
   };
 
@@ -160,18 +230,8 @@ const TransportationModule: React.FC<TransportationModuleProps> = ({ onViewGuest
         conciergeFetch(`/api/concierge/transportation/shuttle-requests?${params}`),
         conciergeFetch('/api/concierge/service-center/overview'),
       ]);
-      setShuttleRequests(await parseJson(shuttleRes));
-      const overview = await parseJson(overviewRes);
-      const seen = new Set<string>();
-      setGuests(
-        [...(overview.inHouse || []), ...(overview.arriving || []), ...(overview.departing || [])]
-          .map((g: any) => ({ reservationId: g.reservationId, name: g.name, roomNumber: g.roomNumber, isVIP: g.isVIP }))
-          .filter((g: OverviewGuest) => {
-            if (!g.reservationId || seen.has(g.reservationId)) return false;
-            seen.add(g.reservationId);
-            return true;
-          })
-      );
+      setShuttleRequests(asArray(await parseJson(shuttleRes)).filter((r) => r && typeof r === 'object').map(normalizeShuttle));
+      setGuests(normalizeOverviewGuests(await parseJson(overviewRes)));
     } catch (e: any) {
       setError(e?.message || 'Failed to load transportation requests');
     } finally {
@@ -216,8 +276,10 @@ const TransportationModule: React.FC<TransportationModuleProps> = ({ onViewGuest
         json: true,
         body: JSON.stringify({ status }),
       });
-      const updated = await parseJson(response);
-      setShuttleRequests((prev) => prev.map((x) => (x.id === r.id ? { ...x, ...updated } : x)));
+      const updated = asObject(await parseJson(response));
+      // Re-normalize so a malformed update payload can't inject non-string
+      // values (e.g. objects) into fields rendered as JSX children.
+      setShuttleRequests((prev) => prev.map((x) => (x.id === r.id ? normalizeShuttle({ ...x, ...updated, id: x.id }, 0) : x)));
       addNotification(`Transfer ${status.toLowerCase()}`, 'success', 'Concierge');
     } catch (e: any) {
       setError(e?.message || 'Failed to update status');

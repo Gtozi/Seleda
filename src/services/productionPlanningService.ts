@@ -79,11 +79,24 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return data as T;
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 export async function fetchForecastCovers(date: string, outletId?: string): Promise<ForecastCover[]> {
   const params = new URLSearchParams();
   params.set('date', date);
   if (outletId) params.set('outlet_id', outletId);
-  return apiRequest<ForecastCover[]>(`/forecast-covers?${params.toString()}`);
+  return apiArrayRequest<ForecastCover>(`/forecast-covers?${params.toString()}`);
 }
 
 export async function generatePrepList(
@@ -99,7 +112,7 @@ export async function generatePrepList(
   if (mealPeriod) params.set('meal_period', mealPeriod);
   if (portionsPerCoverKitchen) params.set('ppc_kitchen', portionsPerCoverKitchen.toString());
   if (portionsPerCoverBar) params.set('ppc_bar', portionsPerCoverBar.toString());
-  return apiRequest<PrepListLine[]>(`/generate?${params.toString()}`);
+  return apiArrayRequest<PrepListLine>(`/generate?${params.toString()}`);
 }
 
 export async function savePrepList(data: {
@@ -141,7 +154,7 @@ export async function fetchPrepLists(outletId?: string, date?: string, status?: 
   if (date) params.set('date', date);
   if (status) params.set('status', status);
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<PrepList[]>(`/prep-lists${qs}`);
+  return apiArrayRequest<PrepList>(`/prep-lists${qs}`);
 }
 
 export async function fetchPrepListDetail(id: string): Promise<PrepList> {

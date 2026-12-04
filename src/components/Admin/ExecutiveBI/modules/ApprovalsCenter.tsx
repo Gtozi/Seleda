@@ -30,6 +30,16 @@ import {
   type ExecApprovalItem,
 } from '../../../../services/executiveService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
 const SOURCE_LABEL: Record<string, string> = {
   operations: 'Operations',
   finance: 'Finance',
@@ -63,8 +73,10 @@ const ApprovalsCenter = () => {
     setError(null);
     try {
       const res = await fetchExecApprovals(currentPropertyId);
-      setItems(res.items);
-      setSummary(res.summary);
+      setItems(asArray(res?.items ?? res));
+      setSummary(res?.summary && typeof res.summary === 'object' ? res.summary : {
+        total: 0, escalated: 0, critical: 0, pendingAmount: 0
+      });
       setGeneratedAt(res.generatedAt);
     } catch (e: any) {
       setError(e?.message || 'Failed to load approvals');

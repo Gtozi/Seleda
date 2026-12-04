@@ -38,7 +38,22 @@ import {
   fetchSavings, fetchSuppliers, fetchPurchaseOrders, fetchBudgets,
 } from '../../services/procurementService';
 
-const fmtMoney = (n: number, currency = 'ETB') => `${currency} ${(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'savings', 'suppliers', 'purchaseOrders', 'budgets']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
+const fmtMoney = (n: number, currency = 'ETB') => `${currency} ${(Number(n) || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
 
 const ProcurementAnalytics: React.FC = () => {
   const { currentPropertyId, addNotification } = useERP();
@@ -61,11 +76,11 @@ const ProcurementAnalytics: React.FC = () => {
         fetchPurchaseOrders({ propertyId: currentPropertyId || undefined }),
         fetchBudgets({ propertyId: currentPropertyId || undefined }),
       ]);
-      setSavings(savingsData.savings);
-      setTotalSavings(savingsData.totalSavings);
-      setSuppliers(suppliersData.suppliers);
-      setPos(posData.purchaseOrders);
-      setBudgets(budgetsData.budgets);
+      setSavings(asArray(savingsData?.savings ?? savingsData));
+      setTotalSavings(Number((savingsData as any)?.totalSavings ?? (savingsData as any)?.total_savings) || 0);
+      setSuppliers(asArray(suppliersData?.suppliers ?? suppliersData));
+      setPos(asArray((posData as any)?.purchaseOrders ?? (posData as any)?.purchase_orders ?? posData));
+      setBudgets(asArray(budgetsData?.budgets ?? budgetsData));
     } catch (e: any) {
       setError(e?.message || 'Failed to load analytics');
     } finally {
@@ -76,57 +91,62 @@ const ProcurementAnalytics: React.FC = () => {
   useEffect(() => { load(); }, [load]);
 
   // Spec section 64: Spend Analytics
-  const totalSpend = pos.reduce((sum, p) => sum + (p.total_amount || 0), 0);
+  const posArr = asArray(pos);
+  const savingsArr = asArray(savings);
+  const suppliersArr = asArray(suppliers);
+  const budgetsArr = asArray(budgets);
+
+  const totalSpend = posArr.reduce((sum, p) => sum + (Number(p.total_amount) || 0), 0);
 
   // Spend by department (spec section 64)
   const spendByDepartment = useMemo(() => {
     const map: Record<string, number> = {};
-    pos.forEach((p) => { map[p.department] = (map[p.department] || 0) + (p.total_amount || 0); });
+    posArr.forEach((p) => { const d = p.department || 'Unassigned'; map[d] = (map[d] || 0) + (Number(p.total_amount) || 0); });
     return Object.entries(map).sort((a, b) => b[1] - a[1]).slice(0, 8);
-  }, [pos]);
+  }, [posArr]);
 
   // Spend by supplier (spec section 64)
   const spendBySupplier = useMemo(() => {
     const map: Record<string, number> = {};
-    pos.forEach((p) => {
-      const name = p.proc_suppliers?.legal_name || p.supplier_id;
-      map[name] = (map[name] || 0) + (p.total_amount || 0);
+    posArr.forEach((p) => {
+      const name = asObject(p.proc_suppliers)?.legal_name || p.supplier_id || 'Unknown';
+      map[name] = (map[name] || 0) + (Number(p.total_amount) || 0);
     });
     return Object.entries(map).sort((a, b) => b[1] - a[1]).slice(0, 8);
-  }, [pos]);
+  }, [posArr]);
 
   // Spend by category (spec section 64)
   const spendByCategory = useMemo(() => {
     const map: Record<string, number> = {};
-    pos.forEach((p) => { map[p.category] = (map[p.category] || 0) + (p.total_amount || 0); });
+    posArr.forEach((p) => { const c = p.category || 'Uncategorized'; map[c] = (map[c] || 0) + (Number(p.total_amount) || 0); });
     return Object.entries(map).sort((a, b) => b[1] - a[1]);
-  }, [pos]);
+  }, [posArr]);
 
   // Spec section 64: Savings by type
   const savingsByType = useMemo(() => {
     const map: Record<string, number> = {};
-    savings.forEach((s) => { map[s.savings_type] = (map[s.savings_type] || 0) + s.amount; });
+    savingsArr.forEach((s) => { const t = s.savings_type || 'Other'; map[t] = (map[t] || 0) + (Number(s.amount) || 0); });
     return Object.entries(map).sort((a, b) => b[1] - a[1]);
-  }, [savings]);
+  }, [savingsArr]);
 
   // Spec section 64: Supplier Analytics
-  const avgSupplierScore = suppliers.length > 0 ? suppliers.reduce((sum, s) => sum + (s.overall_score || 0), 0) / suppliers.length : 0;
-  const topSuppliers = [...suppliers].sort((a, b) => (b.overall_score || 0) - (a.overall_score || 0)).slice(0, 5);
+  const avgSupplierScore = suppliersArr.length > 0 ? suppliersArr.reduce((sum, s) => sum + (Number(s.overall_score) || 0), 0) / suppliersArr.length : 0;
+  const topSuppliers = [...suppliersArr].sort((a, b) => (Number(b.overall_score) || 0) - (Number(a.overall_score) || 0)).slice(0, 5);
 
   // Spec section 65: Procurement KPIs
-  const activePOs = pos.filter((p) => p.status === 'Approved' || p.status === 'Sent to Supplier' || p.status === 'Supplier Acknowledged').length;
-  const spendUnderContract = pos.filter((p) => p.contract_id).reduce((sum, p) => sum + (p.total_amount || 0), 0);
+  const activePOs = posArr.filter((p) => p.status === 'Approved' || p.status === 'Sent to Supplier' || p.status === 'Supplier Acknowledged').length;
+  const spendUnderContract = posArr.filter((p) => p.contract_id).reduce((sum, p) => sum + (Number(p.total_amount) || 0), 0);
   const spendUnderManagement = totalSpend; // All PO spend is under management
 
   // Spec section 65: Financial KPIs
-  const totalBudget = budgets.reduce((sum, b) => sum + (b.budgeted_amount || 0), 0);
-  const actualSpend = budgets.reduce((sum, b) => sum + (b.actual_spend || 0), 0);
+  const totalBudget = budgetsArr.reduce((sum, b) => sum + (Number(b.budgeted_amount) || 0), 0);
+  const actualSpend = budgetsArr.reduce((sum, b) => sum + (Number(b.actual_spend) || 0), 0);
   const budgetUtilization = totalBudget > 0 ? (actualSpend / totalBudget) * 100 : 0;
-  const contractSavings = savings.filter((s) => s.savings_type === 'Contract Savings').reduce((sum, s) => sum + s.amount, 0);
-  const costAvoidance = savings.filter((s) => s.savings_type === 'Cost Avoidance').reduce((sum, s) => sum + s.amount, 0);
+  const contractSavings = savingsArr.filter((s) => s.savings_type === 'Contract Savings').reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
+  const costAvoidance = savingsArr.filter((s) => s.savings_type === 'Cost Avoidance').reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
 
   // Spec section 65: Supplier KPIs
-  const onTimeDelivery = suppliers.length > 0 ? suppliers.filter((s) => s.risk_level === 'Low').length / suppliers.length * 100 : 0;
+  const onTimeDelivery = suppliersArr.length > 0 ? suppliersArr.filter((s) => s.risk_level === 'Low').length / suppliersArr.length * 100 : 0;
 
   return (
     <div className={layout.sectionStack}>
@@ -174,9 +194,9 @@ const ProcurementAnalytics: React.FC = () => {
           <SectionCard title="Supplier KPIs" subtitle="Per specification section 65" icon={Users} pad="md">
             <div className={layout.kpiGrid}>
               <StatCard title="On-Time Delivery %" value={`${onTimeDelivery.toFixed(1)}%`} icon={Clock} tone="success" />
-              <StatCard title="Active Suppliers" value={suppliers.length} icon={Users} tone="accent" />
+              <StatCard title="Active Suppliers" value={suppliersArr.length} icon={Users} tone="accent" />
               <StatCard title="Avg Supplier Score" value={avgSupplierScore.toFixed(1)} icon={PieChart} tone="neutral" />
-              <StatCard title="Top Supplier Score" value={topSuppliers[0]?.overall_score?.toFixed(1) || '—'} icon={Award} tone="success" />
+              <StatCard title="Top Supplier Score" value={topSuppliers[0]?.overall_score != null ? (Number(topSuppliers[0].overall_score) || 0).toFixed(1) : '—'} icon={Award} tone="success" />
             </div>
           </SectionCard>
 
@@ -286,7 +306,7 @@ const ProcurementAnalytics: React.FC = () => {
                       </div>
                     </div>
                     <div className="text-right">
-                      <p className="text-lg font-bold text-indigo-600 tabular-nums">{(supplier.overall_score || 0).toFixed(1)}</p>
+                      <p className="text-lg font-bold text-indigo-600 tabular-nums">{(Number(supplier.overall_score) || 0).toFixed(1)}</p>
                       <p className="text-xs text-gray-500">Score</p>
                     </div>
                   </div>

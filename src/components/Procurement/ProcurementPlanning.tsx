@@ -58,6 +58,21 @@ import {
   type PlanItem,
 } from '../../services/procurementService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'planItems', 'kpis', 'planningFactors', 'budgetByDept']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
 const HORIZONS: PlanningHorizon[] = ['Daily', 'Weekly', 'Monthly', 'Quarterly', 'Annual'];
 
 const PLAN_DEPARTMENTS = [
@@ -91,7 +106,7 @@ const PLANNING_FACTORS = [
   { key: 'budgetAvailability', label: 'Budget Availability', icon: Wallet },
 ] as const;
 
-const fmtMoney = (n: number) => `$${(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+const fmtMoney = (n: number) => `$${(Number(n) || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
 
 const itemStatusTone = (status: string): 'danger' | 'warning' | 'info' | 'success' | 'neutral' => {
   if (status === 'Pending') return 'warning';
@@ -128,7 +143,25 @@ const ProcurementPlanning: React.FC = () => {
         horizon,
         department: department !== 'All' ? department : undefined,
       });
-      setPlan(data);
+      const raw = asObject(data);
+      const kpis = asObject(raw?.kpis ?? (raw as any).Kpis);
+      setPlan({
+        ...raw,
+        kpis: {
+          totalPlanItems: Number(kpis.totalPlanItems) || 0,
+          pendingCount: Number(kpis.pendingCount) || 0,
+          convertedCount: Number(kpis.convertedCount) || 0,
+          totalPlannedValue: Number(kpis.totalPlannedValue) || 0,
+          openPOs: Number(kpis.openPOs) || 0,
+          expectedDeliveries: Number(kpis.expectedDeliveries) || 0,
+        },
+        planningFactors: asObject(raw?.planningFactors),
+        budgetByDept: asObject(raw?.budgetByDept),
+        planItems: asArray(raw?.planItems ?? (raw as any).items ?? (raw as any).Items),
+        openPOsInHorizon: Number((raw as any).openPOsInHorizon ?? (raw as any).openPOs) || 0,
+        expectedDeliveries: Number((raw as any).expectedDeliveries) || 0,
+        activeContracts: Number((raw as any).activeContracts) || 0,
+      } as ProcurementPlan);
     } catch (e: any) {
       setError(e?.message || 'Failed to load procurement plan');
     } finally {
@@ -261,14 +294,15 @@ const ProcurementPlanning: React.FC = () => {
         <SectionCard title="Budget Availability" subtitle="Remaining budget by department" icon={Wallet} pad="none">
           <div className="divide-y divide-gray-100 dark:divide-slate-700">
             {Object.entries(plan.budgetByDept).map(([dept, b]) => {
-              const used = b.committed + b.actual;
-              const pct = b.budgeted > 0 ? Math.round((used / b.budgeted) * 100) : 0;
+              const used = (Number(b.committed) || 0) + (Number(b.actual) || 0);
+              const budgeted = Number(b.budgeted) || 0;
+              const pct = budgeted > 0 ? Math.round((used / budgeted) * 100) : 0;
               return (
                 <div key={dept} className="px-6 py-3 hover:bg-gray-50 dark:hover:bg-slate-800/50 transition-colors">
                   <div className="flex items-center justify-between gap-3 mb-1">
                     <span className="text-sm font-medium text-gray-900 dark:text-white truncate">{dept}</span>
                     <div className="flex items-center gap-3 shrink-0">
-                      <span className="text-xs text-gray-500 dark:text-gray-400 tabular-nums">{fmtMoney(used)} / {fmtMoney(b.budgeted)}</span>
+                      <span className="text-xs text-gray-500 dark:text-gray-400 tabular-nums">{fmtMoney(used)} / {fmtMoney(budgeted)}</span>
                       <Badge tone={pct > 90 ? 'danger' : pct > 70 ? 'warning' : 'success'}>{pct}%</Badge>
                     </div>
                   </div>
@@ -291,13 +325,13 @@ const ProcurementPlanning: React.FC = () => {
       {/* ── Procurement Plan Table ─────────────────────────────────────── */}
       <SectionCard
         title="Procurement Plan"
-        subtitle={plan ? `${plan.planItems.length} items · ${plan.horizon} horizon · ${plan.rangeStart} to ${plan.rangeEnd}` : 'Loading...'}
+        subtitle={plan ? `${asArray(plan.planItems).length} items · ${plan.horizon} horizon · ${plan.rangeStart ?? '—'} to ${plan.rangeEnd ?? '—'}` : 'Loading...'}
         icon={Calendar}
         pad="none"
       >
         {loading ? (
           <div className="p-12 text-center"><Loader2 className="w-8 h-8 animate-spin text-indigo-600 mx-auto" /></div>
-        ) : !plan || plan.planItems.length === 0 ? (
+        ) : !plan || asArray(plan.planItems).length === 0 ? (
           <div className="p-12 text-center text-gray-500 dark:text-gray-400">
             <Calendar className="w-12 h-12 mx-auto mb-3 opacity-50" />
             <p className="text-sm">No plan items for this horizon and department.</p>
@@ -305,7 +339,7 @@ const ProcurementPlanning: React.FC = () => {
           </div>
         ) : (
           <div className="divide-y divide-gray-100 dark:divide-slate-700">
-            {plan.planItems.map((item) => (
+            {asArray(plan.planItems).map((item) => (
               <div key={`${item.type}-${item.id}`} className="px-6 py-4 flex items-center justify-between gap-4 hover:bg-gray-50 dark:hover:bg-slate-800/50 transition-colors">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 mb-1">
@@ -315,14 +349,14 @@ const ProcurementPlanning: React.FC = () => {
                   <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
                     {item.date}
                     {item.source && ` · Source: ${item.source}`}
-                    {item.estimatedValue > 0 && ` · Est. ${fmtMoney(item.estimatedValue)}`}
+                    {(Number(item.estimatedValue) || 0) > 0 && ` · Est. ${fmtMoney(item.estimatedValue)}`}
                   </p>
                 </div>
                 <div className="flex items-center gap-3 shrink-0">
-                  {item.quantity > 0 && (
+                  {(Number(item.quantity) || 0) > 0 && (
                     <div className="text-right">
                       <p className="text-sm font-bold text-gray-900 dark:text-white tabular-nums">
-                        {item.quantity.toLocaleString()} <span className="text-xs font-normal text-gray-500">{item.unit}</span>
+                        {(Number(item.quantity) || 0).toLocaleString()} <span className="text-xs font-normal text-gray-500">{item.unit}</span>
                       </p>
                     </div>
                   )}
@@ -382,7 +416,7 @@ const ProcurementPlanning: React.FC = () => {
                 <span className="text-sm font-medium text-gray-900 dark:text-white">{convertItem.department}</span>
               </div>
               <p className="text-xs text-gray-500 dark:text-gray-400">
-                {convertItem.quantity.toLocaleString()} {convertItem.unit} · due {convertItem.date}
+                {(Number(convertItem.quantity) || 0).toLocaleString()} {convertItem.unit} · due {convertItem.date ?? '—'}
               </p>
             </div>
             <div>
@@ -390,7 +424,7 @@ const ProcurementPlanning: React.FC = () => {
               <input className={inputClass} value={convertRequester} onChange={(e) => setConvertRequester(e.target.value)} placeholder="Your name" />
             </div>
             <p className="text-xs text-gray-500 dark:text-gray-400">
-              A Draft requisition will be created for {convertItem.quantity.toLocaleString()} {convertItem.unit} of {convertItem.category}.
+              A Draft requisition will be created for {(Number(convertItem.quantity) || 0).toLocaleString()} {convertItem.unit} of {convertItem.category}.
             </p>
           </div>
         )}

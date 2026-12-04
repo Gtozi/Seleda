@@ -137,6 +137,61 @@ const EMPTY_KPI: KPIData = {
   escalationThreshold: 45,
 };
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'alerts', 'dashboard_alerts']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  if (v == null || v === '') return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const normalizeKpi = (raw: any): KPIData => {
+  const o = asObject(raw);
+  return {
+    activeGuestRequests: num(o.activeGuestRequests ?? o.active_guest_requests),
+    vipGuestsInHouse: num(o.vipGuestsInHouse ?? o.vip_guests_in_house),
+    openConciergeTasks: num(o.openConciergeTasks ?? o.open_concierge_tasks),
+    transportationRequests: num(o.transportationRequests ?? o.transportation_requests),
+    restaurantReservations: num(o.restaurantReservations ?? o.restaurant_reservations),
+    tourBookings: num(o.tourBookings ?? o.tour_bookings),
+    pendingDeliveries: num(o.pendingDeliveries ?? o.pending_deliveries),
+    guestSatisfactionScore: num(o.guestSatisfactionScore ?? o.guest_satisfaction_score),
+    averageResponseTime: num(o.averageResponseTime ?? o.average_response_time),
+    serviceCompletionRate: num(o.serviceCompletionRate ?? o.service_completion_rate),
+    overdueRequests: num(o.overdueRequests ?? o.overdue_requests),
+    escalationThreshold: num(o.escalationThreshold ?? o.escalation_threshold, 45),
+  };
+};
+
+const normalizeAlert = (raw: any, i: number): Alert => {
+  const o = asObject(raw);
+  const severityRaw = toText(o.severity);
+  const severity: Alert['severity'] =
+    severityRaw === 'Critical' || severityRaw === 'Warning' ? severityRaw : 'Info';
+  return {
+    id: toText(o.id) || `alert-${i}`,
+    type: toText(o.type) as AlertType,
+    message: toText(o.message),
+    severity,
+    timestamp: toText(o.timestamp),
+    guestId: toText(o.guestId ?? o.guest_id) || undefined,
+    requestId: toText(o.requestId ?? o.request_id) || undefined,
+  };
+};
+
 const timeAgo = (iso: string) => {
   const mins = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
   if (!isFinite(mins) || mins < 0) return 'just now';
@@ -166,8 +221,8 @@ export default function ConciergeDashboardModule({
         conciergeFetch('/api/concierge/dashboard/alerts'),
       ]);
       if (!kpiRes.ok || !alertsRes.ok) throw new Error('Failed to load dashboard data');
-      setKpi({ ...EMPTY_KPI, ...(await kpiRes.json()) });
-      setAlerts(await alertsRes.json());
+      setKpi(normalizeKpi(await kpiRes.json()));
+      setAlerts(asArray(await alertsRes.json()).filter((a) => a && typeof a === 'object').map(normalizeAlert));
     } catch (e: any) {
       setError(e.message || 'Failed to load dashboard');
     } finally {

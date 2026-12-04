@@ -32,6 +32,21 @@ import {
   type SupplierOnboarding, type OnboardingStage,
 } from '../../services/procurementService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'onboarding']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
 // Spec section 25: Onboarding stages
 const STAGES: OnboardingStage[] = [
   'Application', 'Document Submission', 'Procurement Review',
@@ -81,7 +96,7 @@ const SupplierOnboardingModule: React.FC = () => {
         stage: stageFilter === 'All' ? undefined : stageFilter,
         propertyId: currentPropertyId || undefined,
       });
-      setOnboarding(data.onboarding);
+      setOnboarding(asArray(data?.onboarding ?? data));
     } catch (e: any) {
       setError(e?.message || 'Failed to load onboarding data');
     } finally {
@@ -92,9 +107,10 @@ const SupplierOnboardingModule: React.FC = () => {
   useEffect(() => { load(); }, [load]);
 
   const filtered = useMemo(() => {
-    return onboarding.filter((o) => {
-      const q = search.trim().toLowerCase();
-      return !q || (o.proc_suppliers?.legal_name || '').toLowerCase().includes(q) || (o.proc_suppliers?.supplier_code || '').toLowerCase().includes(q);
+    return asArray(onboarding).filter((o) => {
+      const q = (search || '').trim().toLowerCase();
+      const sup = asObject(o.proc_suppliers);
+      return !q || String(sup?.legal_name || '').toLowerCase().includes(q) || String(sup?.supplier_code || '').toLowerCase().includes(q);
     });
   }, [onboarding, search]);
 
@@ -134,11 +150,12 @@ const SupplierOnboardingModule: React.FC = () => {
     }
   };
 
+  const onboardingArr = asArray(onboarding);
   const counts = {
-    pending: onboarding.filter((o) => o.current_stage !== 'Activated' && o.current_stage !== 'Rejected').length,
-    activated: onboarding.filter((o) => o.current_stage === 'Activated').length,
-    rejected: onboarding.filter((o) => o.current_stage === 'Rejected').length,
-    compliance: onboarding.filter((o) => o.current_stage === 'Compliance Review' || o.current_stage === 'Finance Verification').length,
+    pending: onboardingArr.filter((o) => o.current_stage !== 'Activated' && o.current_stage !== 'Rejected').length,
+    activated: onboardingArr.filter((o) => o.current_stage === 'Activated').length,
+    rejected: onboardingArr.filter((o) => o.current_stage === 'Rejected').length,
+    compliance: onboardingArr.filter((o) => o.current_stage === 'Compliance Review' || o.current_stage === 'Finance Verification').length,
   };
 
   return (
@@ -217,8 +234,8 @@ const SupplierOnboardingModule: React.FC = () => {
                   <div className="flex items-center gap-4 min-w-0 flex-1">
                     <Badge tone={STAGE_TONE[o.current_stage] || 'neutral'}>{o.current_stage}</Badge>
                     <div className="min-w-0">
-                      <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{o.proc_suppliers?.legal_name || o.supplier_id}</p>
-                      <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{o.proc_suppliers?.supplier_category || '—'}</p>
+                      <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{asObject(o.proc_suppliers)?.legal_name || o.supplier_id}</p>
+                      <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{asObject(o.proc_suppliers)?.supplier_category || '—'}</p>
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
@@ -256,10 +273,10 @@ const SupplierOnboardingModule: React.FC = () => {
         <ModalSystem isOpen={!!viewing} onClose={() => setViewing(null)} title="Onboarding Details" size="lg" showFooter={false}>
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
-              <div><p className="text-xs text-gray-500 uppercase">Supplier</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.proc_suppliers?.legal_name || viewing.supplier_id}</p></div>
+              <div><p className="text-xs text-gray-500 uppercase">Supplier</p><p className="text-sm font-medium text-gray-900 dark:text-white">{asObject(viewing.proc_suppliers)?.legal_name || viewing.supplier_id}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Current Stage</p><Badge tone={STAGE_TONE[viewing.current_stage] || 'neutral'}>{viewing.current_stage}</Badge></div>
-              <div><p className="text-xs text-gray-500 uppercase">Category</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.proc_suppliers?.supplier_category || '—'}</p></div>
-              <div><p className="text-xs text-gray-500 uppercase">Type</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.proc_suppliers?.supplier_type || '—'}</p></div>
+              <div><p className="text-xs text-gray-500 uppercase">Category</p><p className="text-sm font-medium text-gray-900 dark:text-white">{asObject(viewing.proc_suppliers)?.supplier_category || '—'}</p></div>
+              <div><p className="text-xs text-gray-500 uppercase">Type</p><p className="text-sm font-medium text-gray-900 dark:text-white">{asObject(viewing.proc_suppliers)?.supplier_type || '—'}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Started</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.created_at ? new Date(viewing.created_at).toLocaleDateString() : '—'}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Last Updated</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.updated_at ? new Date(viewing.updated_at).toLocaleDateString() : '—'}</p></div>
             </div>

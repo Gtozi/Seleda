@@ -310,13 +310,23 @@ export default function StaffOperations() {
   const [saving, setSaving] = useState(false);
 
   // ── Lookups ──────────────────────────────────────────────────────
+  const asArray = (v: any): any[] => {
+    if (Array.isArray(v)) return v;
+    if (v && typeof v === 'object') {
+      for (const k of ['data', 'items', 'staff', 'employees', 'summary', 'records', 'rows']) {
+        if (Array.isArray(v[k])) return v[k];
+      }
+    }
+    return [];
+  };
+
   const fetchHREmployees = useCallback(async () => {
     setLoadingEmployees(true);
     try {
       const response = await fetch('/api/hr/employees', { headers: authHeaders(true) });
       if (response.ok) {
         const data = await response.json();
-        setHrEmployees(data);
+        setHrEmployees(asArray(data));
       } else {
         setHrEmployees([]);
         addNotification('No employees found in HR', 'warning', 'F&B');
@@ -335,7 +345,7 @@ export default function StaffOperations() {
       const response = await fetch(`${API}/outlets`, { headers: authHeaders(true) });
       if (response.ok) {
         const data = await response.json();
-        setOutlets(data);
+        setOutlets(asArray(data));
       } else {
         setOutlets([]);
       }
@@ -358,8 +368,8 @@ export default function StaffOperations() {
     try {
       const res = await fetch(`${API}/staff/${currentPropertyId}`, { headers: authHeaders() });
       if (!res.ok) throw new Error(`Failed to load staff (${res.status})`);
-      const data = await res.json() as { staff: FBStaff[] };
-      setStaff(data.staff || []);
+      const data = await res.json() as { staff?: FBStaff[] };
+      setStaff(Array.isArray(data?.staff) ? data.staff : []);
     } catch (e: any) {
       setStaffError(e?.message || 'Failed to load staff');
     } finally {
@@ -372,8 +382,8 @@ export default function StaffOperations() {
     try {
       const res = await fetch(`${API}/staff/available-employees/${currentPropertyId}`, { headers: authHeaders() });
       if (!res.ok) return;
-      const data = await res.json() as { employees: AvailableEmployee[] };
-      setAvailableEmployees(data.employees || []);
+      const data = await res.json() as { employees?: AvailableEmployee[] };
+      setAvailableEmployees(Array.isArray(data?.employees) ? data.employees : []);
     } catch { /* non-fatal */ }
   }, [currentPropertyId]);
 
@@ -383,7 +393,7 @@ export default function StaffOperations() {
     setLoadingData(s => ({ ...s, assignments: true }));
     try {
       const r = await fetch(`${API}/assignments/${currentPropertyId}`, { headers: authHeaders(true) });
-      if (r.ok) setAssignments(await r.json());
+      if (r.ok) setAssignments(asArray(await r.json()));
       else addNotification('Failed to load assignments', 'warning', 'F&B');
     } catch {
       addNotification('Failed to load assignments', 'warning', 'F&B');
@@ -397,7 +407,7 @@ export default function StaffOperations() {
     setLoadingData(s => ({ ...s, staffing: true }));
     try {
       const r = await fetch(`${API}/staffing/${currentPropertyId}`, { headers: authHeaders(true) });
-      if (r.ok) setStaffing(await r.json());
+      if (r.ok) setStaffing(asArray(await r.json()));
       else addNotification('Failed to load staffing', 'warning', 'F&B');
     } catch {
       addNotification('Failed to load staffing', 'warning', 'F&B');
@@ -411,7 +421,7 @@ export default function StaffOperations() {
     setLoadingData(s => ({ ...s, shifts: true }));
     try {
       const r = await fetch(`${API}/shifts/${currentPropertyId}`, { headers: authHeaders(true) });
-      if (r.ok) setShifts(await r.json());
+      if (r.ok) setShifts(asArray(await r.json()));
       else addNotification('Failed to load shifts', 'warning', 'F&B');
     } catch {
       addNotification('Failed to load shifts', 'warning', 'F&B');
@@ -425,7 +435,7 @@ export default function StaffOperations() {
     setLoadingData(s => ({ ...s, training: true }));
     try {
       const r = await fetch(`${API}/training/${currentPropertyId}`, { headers: authHeaders(true) });
-      if (r.ok) setTraining(await r.json());
+      if (r.ok) setTraining(asArray(await r.json()));
       else addNotification('Failed to load training', 'warning', 'F&B');
     } catch {
       addNotification('Failed to load training', 'warning', 'F&B');
@@ -439,7 +449,7 @@ export default function StaffOperations() {
     setLoadingData(s => ({ ...s, productivity: true }));
     try {
       const r = await fetch(`${API}/productivity/${currentPropertyId}`, { headers: authHeaders(true) });
-      if (r.ok) setProductivity(await r.json());
+      if (r.ok) setProductivity(asArray(await r.json()));
       else addNotification('Failed to load productivity', 'warning', 'F&B');
     } catch {
       addNotification('Failed to load productivity', 'warning', 'F&B');
@@ -576,8 +586,8 @@ export default function StaffOperations() {
     try {
       const r = await fetch(`${API}/attendance/summary`, { headers: authHeaders(true) });
       if (!r.ok) throw new Error(`Failed to load attendance (${r.status})`);
-      const data = await r.json() as { summary: StaffAttendanceSummary[] };
-      setAttSummary(data.summary || []);
+      const data = await r.json() as { summary?: StaffAttendanceSummary[] };
+      setAttSummary(Array.isArray(data?.summary) ? data.summary : []);
     } catch {
       setAttSummary([]);
     } finally {
@@ -691,40 +701,40 @@ export default function StaffOperations() {
   };
 
   const stats = useMemo(() => ({
-    onDuty: assignments.filter(a => a.status === 'On Duty').length,
-    scheduled: assignments.filter(a => a.status === 'Scheduled').length,
-    absent: assignments.filter(a => a.status === 'Absent').length,
-    understaffed: staffing.filter(s => s.assigned_count < s.required_count).length,
-    overdueTraining: training.filter(t => t.status === 'Overdue').length,
-    attPresent: attSummary.reduce((s, a) => s + a.present, 0),
-    attLate: attSummary.reduce((s, a) => s + a.late, 0),
-    attAbsent: attSummary.reduce((s, a) => s + a.absent, 0),
+    onDuty: (Array.isArray(assignments) ? assignments : []).filter(a => a.status === 'On Duty').length,
+    scheduled: (Array.isArray(assignments) ? assignments : []).filter(a => a.status === 'Scheduled').length,
+    absent: (Array.isArray(assignments) ? assignments : []).filter(a => a.status === 'Absent').length,
+    understaffed: (Array.isArray(staffing) ? staffing : []).filter(s => s.assigned_count < s.required_count).length,
+    overdueTraining: (Array.isArray(training) ? training : []).filter(t => t.status === 'Overdue').length,
+    attPresent: (Array.isArray(attSummary) ? attSummary : []).reduce((s, a) => s + (a.present ?? 0), 0),
+    attLate: (Array.isArray(attSummary) ? attSummary : []).reduce((s, a) => s + (a.late ?? 0), 0),
+    attAbsent: (Array.isArray(attSummary) ? attSummary : []).reduce((s, a) => s + (a.absent ?? 0), 0),
   }), [assignments, staffing, training, attSummary]);
 
-  const filteredAssign = assignments.filter(a =>
+  const filteredAssign = (Array.isArray(assignments) ? assignments : []).filter(a =>
     getEmployeeName(a.employee_id).toLowerCase().includes(search.toLowerCase()) ||
     (a.outlets?.name || '').toLowerCase().includes(search.toLowerCase()) ||
-    a.role.toLowerCase().includes(search.toLowerCase()));
-  const filteredStaffing = staffing.filter(s =>
+    (a.role || '').toLowerCase().includes(search.toLowerCase()));
+  const filteredStaffing = (Array.isArray(staffing) ? staffing : []).filter(s =>
     (s.outlets?.name || '').toLowerCase().includes(search.toLowerCase()) ||
-    s.role.toLowerCase().includes(search.toLowerCase()));
-  const filteredShifts = shifts.filter(s =>
+    (s.role || '').toLowerCase().includes(search.toLowerCase()));
+  const filteredShifts = (Array.isArray(shifts) ? shifts : []).filter(s =>
     (s.outlets?.name || '').toLowerCase().includes(search.toLowerCase()) ||
-    s.name.toLowerCase().includes(search.toLowerCase()));
-  const filteredTraining = training.filter(t =>
-    resolveStaffName(t).toLowerCase().includes(search.toLowerCase()) ||
-    t.course.toLowerCase().includes(search.toLowerCase()));
-  const filteredProd = productivity.filter(p =>
-    resolveStaffName(p).toLowerCase().includes(search.toLowerCase()) ||
+    (s.name || '').toLowerCase().includes(search.toLowerCase()));
+  const filteredTraining = (Array.isArray(training) ? training : []).filter(t =>
+    (resolveStaffName(t) || '').toLowerCase().includes(search.toLowerCase()) ||
+    (t.course || '').toLowerCase().includes(search.toLowerCase()));
+  const filteredProd = (Array.isArray(productivity) ? productivity : []).filter(p =>
+    (resolveStaffName(p) || '').toLowerCase().includes(search.toLowerCase()) ||
     (p.outlets?.name || '').toLowerCase().includes(search.toLowerCase()));
 
   // ── Staff roster: filtered by search + shift/role filters ──────────
   const filteredStaff = useMemo(() => {
     const q = search.toLowerCase();
-    return staff.filter(s => {
+    return (Array.isArray(staff) ? staff : []).filter(s => {
       const matchesSearch = !q ||
-        s.name.toLowerCase().includes(q) ||
-        s.role.toLowerCase().includes(q) ||
+        (s.name || '').toLowerCase().includes(q) ||
+        (s.role || '').toLowerCase().includes(q) ||
         (s.outletName || '').toLowerCase().includes(q) ||
         (s.email || '').toLowerCase().includes(q);
       const matchesShift = shiftFilter === 'All' || s.shift === shiftFilter;
@@ -733,13 +743,16 @@ export default function StaffOperations() {
     });
   }, [staff, search, shiftFilter, roleFilter]);
 
-  const staffStats = useMemo(() => ({
-    total: staff.length,
-    onDuty: staff.filter(s => s.status === 'Active Duty').length,
-    linked: staff.filter(s => !!s.employeeId).length,
-    avgWorkload: staff.length ? Math.round(staff.reduce((sum, s) => sum + s.workload, 0) / staff.length) : 0,
-    avgInspection: staff.length ? Math.round(staff.reduce((sum, s) => sum + s.inspectionScore, 0) / staff.length) : 0,
-  }), [staff]);
+  const staffStats = useMemo(() => {
+    const arr = Array.isArray(staff) ? staff : [];
+    return {
+      total: arr.length,
+      onDuty: arr.filter(s => s.status === 'Active Duty').length,
+      linked: arr.filter(s => !!s.employeeId).length,
+      avgWorkload: arr.length ? Math.round(arr.reduce((sum, s) => sum + (s.workload ?? 0), 0) / arr.length) : 0,
+      avgInspection: arr.length ? Math.round(arr.reduce((sum, s) => sum + (s.inspectionScore ?? 0), 0) / arr.length) : 0,
+    };
+  }, [staff]);
 
   // ── Assignments: DataTable rows (HK-style cells) ───────────────────
   const selectCls = 'bg-slate-50 dark:bg-slate-850 border border-transparent dark:border-slate-800 rounded-lg px-2 py-1 text-[9px] font-bold text-slate-600 dark:text-slate-300 outline-none cursor-pointer disabled:opacity-50';
@@ -747,7 +760,7 @@ export default function StaffOperations() {
   const assignmentRows = useMemo(() => filteredStaff.map(a => [
     <div className="flex items-center gap-3">
       <div className="w-9 h-9 rounded-full bg-indigo-100 dark:bg-indigo-900 flex items-center justify-center text-[11px] font-black text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 shrink-0">
-        {a.avatar || a.name.split(' ').map(n => n[0]).join('')}
+        {a.avatar || (a.name || '').split(' ').map(n => n[0]).join('')}
       </div>
       <div className="min-w-0">
         <div className="font-bold text-slate-900 dark:text-white truncate">{a.name}</div>
@@ -877,7 +890,7 @@ export default function StaffOperations() {
   // ── Attendance: filtered summary rows (one per staff) ──────────────
   const filteredAttSummary = useMemo(() => {
     const q = search.toLowerCase();
-    return attSummary.filter(a => {
+    return (Array.isArray(attSummary) ? attSummary : []).filter(a => {
       const matchesStatus = attStatusFilter === 'All' ||
         (attStatusFilter === 'Present' && a.present > 0) ||
         (attStatusFilter === 'Late' && a.late > 0) ||
@@ -890,7 +903,7 @@ export default function StaffOperations() {
         (attStatusFilter === 'Work From Home' && a.workFromHome > 0) ||
         (attStatusFilter === 'Mission' && a.mission > 0) ||
         (attStatusFilter === 'Training Day' && a.trainingDay > 0);
-      const matchesSearch = !q || a.staffName.toLowerCase().includes(q);
+      const matchesSearch = !q || (a.staffName || '').toLowerCase().includes(q);
       return matchesStatus && matchesSearch;
     });
   }, [attSummary, attStatusFilter, search]);
@@ -898,7 +911,7 @@ export default function StaffOperations() {
   const attendanceSummaryRows = useMemo(() => filteredAttSummary.map(a => [
     <button onClick={() => setCalendarStaff(a)} className="flex items-center gap-3 group text-left">
       <div className="w-9 h-9 rounded-full bg-indigo-100 dark:bg-indigo-900 flex items-center justify-center text-[11px] font-black text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 shrink-0">
-        {a.staffName.split(' ').map(n => n[0]).join('')}
+        {(a.staffName || '').split(' ').map(n => n[0]).join('')}
       </div>
       <div>
         <div className="font-bold text-slate-900 dark:text-white group-hover:text-indigo-600 transition">{a.staffName}</div>
@@ -925,8 +938,8 @@ export default function StaffOperations() {
       {a.mission > 0 && <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-orange-600"><span className="w-2 h-2 rounded-full bg-orange-500" />{a.mission}</span>}
       {a.trainingDay > 0 && <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-violet-600"><span className="w-2 h-2 rounded-full bg-violet-500" />{a.trainingDay}</span>}
     </div>,
-    <span className="font-bold text-slate-900 dark:text-white">{a.totalHours.toFixed(1)}h</span>,
-    <span className="font-bold text-amber-600 dark:text-amber-400">{a.totalOvertime > 0 ? `${a.totalOvertime.toFixed(1)}h` : '—'}</span>,
+    <span className="font-bold text-slate-900 dark:text-white">{(a.totalHours ?? 0).toFixed(1)}h</span>,
+    <span className="font-bold text-amber-600 dark:text-amber-400">{(a.totalOvertime ?? 0) > 0 ? `${(a.totalOvertime ?? 0).toFixed(1)}h` : '—'}</span>,
     a.email ? (
       <div className="space-y-0.5">
         {a.position && <div className="text-[10px] font-bold text-slate-600 dark:text-slate-300">{a.position}</div>}
@@ -1359,7 +1372,7 @@ export default function StaffOperations() {
             <div className="flex items-center justify-between p-5 border-b border-slate-100 dark:border-slate-700">
               <div className="flex items-center gap-3">
                 <div className="w-11 h-11 rounded-full bg-indigo-100 dark:bg-indigo-900 flex items-center justify-center text-sm font-black text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800">
-                  {calendarStaff.staffName.split(' ').map(n => n[0]).join('')}
+                  {(calendarStaff.staffName || '').split(' ').map(n => n[0]).join('')}
                 </div>
                 <div>
                   <h2 className="text-lg font-bold text-slate-900 dark:text-white">{calendarStaff.staffName}</h2>
@@ -1383,11 +1396,11 @@ export default function StaffOperations() {
                 <div className="text-[10px] font-bold text-slate-400 uppercase">Present</div>
               </div>
               <div className="text-center">
-                <div className="text-2xl font-bold text-slate-900 dark:text-white">{calendarStaff.totalHours.toFixed(0)}h</div>
+                <div className="text-2xl font-bold text-slate-900 dark:text-white">{(calendarStaff.totalHours ?? 0).toFixed(0)}h</div>
                 <div className="text-[10px] font-bold text-slate-400 uppercase">Total Hours</div>
               </div>
               <div className="text-center">
-                <div className="text-2xl font-bold text-amber-600">{calendarStaff.totalOvertime.toFixed(1)}h</div>
+                <div className="text-2xl font-bold text-amber-600">{(calendarStaff.totalOvertime ?? 0).toFixed(1)}h</div>
                 <div className="text-[10px] font-bold text-slate-400 uppercase">Overtime</div>
               </div>
             </div>
@@ -1411,7 +1424,7 @@ export default function StaffOperations() {
             <div className="overflow-y-auto p-5" style={{ maxHeight: '300px' }}>
               <div className="text-[10px] font-black text-slate-400 uppercase mb-3">Attendance History</div>
               <div className="space-y-2">
-                {calendarStaff.records.map(r => (
+                {(Array.isArray(calendarStaff.records) ? calendarStaff.records : []).map(r => (
                   <div key={r.id} className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-850 hover:bg-slate-100 dark:hover:bg-slate-800 transition group">
                     <div className={`w-1 h-10 rounded-full ${ATT_STATUS_COLOR[r.status] || 'bg-slate-300'}`} />
                     <div className="flex-1 min-w-0">
@@ -1423,8 +1436,8 @@ export default function StaffOperations() {
                       <div className="flex items-center gap-3 mt-1 text-[10px] text-slate-500">
                         {r.checkIn && <span className="flex items-center gap-0.5"><LogIn size={10} /> {new Date(r.checkIn).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
                         {r.checkOut && <span className="flex items-center gap-0.5"><LogOut size={10} /> {new Date(r.checkOut).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
-                        {r.hoursWorked > 0 && <span>{r.hoursWorked.toFixed(1)}h</span>}
-                        {r.overtimeHours > 0 && <span className="text-amber-500">+{r.overtimeHours.toFixed(1)}h OT</span>}
+                        {(r.hoursWorked ?? 0) > 0 && <span>{(r.hoursWorked ?? 0).toFixed(1)}h</span>}
+                        {(r.overtimeHours ?? 0) > 0 && <span className="text-amber-500">+{(r.overtimeHours ?? 0).toFixed(1)}h OT</span>}
                         {r.notes && <span className="truncate">· {r.notes}</span>}
                       </div>
                     </div>

@@ -150,6 +150,29 @@ interface RequisitionItem {
   reason: string;
 }
 
+// ── API response normalization helpers (malformed/null-safe) ─────────
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'inventory', 'balances', 'stock', 'issues', 'transfers', 'waste', 'ledger', 'stores', 'categories', 'menu_items', 'menuItems', 'outlets']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any, fallback = 0): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const WASTE_TYPES: WasteType[] = ['waste', 'spoilage', 'breakage', 'preparation', 'expired', 'overproduction', 'plate', 'complimentary'];
+
 export default function BanquetInventoryModule() {
   const { formatAmount, addNotification, currentPropertyId } = useERP();
   const addNotificationRef = useRef(addNotification);
@@ -246,152 +269,161 @@ export default function BanquetInventoryModule() {
 
       // ── SINGLE SOURCE OF TRUTH: unified uinv_* system ──
       // Identify Banquet stores for this property
-      const allStores = await fetchStores({ propertyId: currentPropertyId || undefined, active: 'true' }).catch(() => [] as UinvStore[]);
+      const allStores: any[] = asArray(await fetchStores({ propertyId: currentPropertyId || undefined, active: 'true' }).catch(() => [] as UinvStore[]));
       const banquetStoreIds = allStores
-        .filter(s =>
-          s.department === 'Banquet & Events' ||
-          /^UINV-ST-BANQ$/i.test(s.store_code || '') ||
-          /banquet/i.test(s.store_name || '')
+        .filter((s: any) => s &&
+          (s.department === 'Banquet & Events' ||
+          /^UINV-ST-BANQ$/i.test(toText(s.store_code)) ||
+          /banquet/i.test(toText(s.store_name)))
         )
-        .map(s => s.id);
-      setBanquetStores(allStores.filter(s => banquetStoreIds.includes(s.id)));
-      setOutlets(allStores.filter(s => banquetStoreIds.includes(s.id)).map(s => ({ id: s.id, name: s.store_name })));
+        .map((s: any) => s.id)
+        .filter((id: any) => id != null && id !== '');
+      setBanquetStores(allStores.filter((s: any) => s && banquetStoreIds.includes(s.id)));
+      setOutlets(allStores.filter((s: any) => s && banquetStoreIds.includes(s.id)).map((s: any) => ({ id: toText(s.id), name: toText(s.store_name) })));
 
       // Fetch stock balances for Banquet & Events department and ensure only Banquet-store items are shown
-      let stockBalances = await fetchStockByDepartment('Banquet & Events', currentPropertyId || undefined).catch(() => [] as UinvStockBalance[]);
-      stockBalances = stockBalances.filter(b => !b.store_id || banquetStoreIds.includes(b.store_id));
+      let stockBalances: any[] = asArray(await fetchStockByDepartment('Banquet & Events', currentPropertyId || undefined).catch(() => [] as UinvStockBalance[])).map(asObject);
+      stockBalances = stockBalances.filter((b: any) => !b.store_id || banquetStoreIds.includes(b.store_id));
 
       // Map unified stock balances to component shape
-      const mappedItems: InventoryItem[] = stockBalances.map((b: UinvStockBalance) => ({
-        id: b.item_id,
-        name: b.item?.item_name || 'Unknown',
-        category: b.item?.category || 'Uncategorized',
-        subcategory: b.item?.subcategory || 'Supplies',
-        category_id: b.item?.category || '',
-        item_type: b.item?.subcategory || 'Supplies',
+      const mappedItems: InventoryItem[] = stockBalances.map((b: any, idx: number) => ({
+        id: toText(b.item_id) || `item-${idx}`,
+        name: toText(b.item?.item_name) || 'Unknown',
+        category: toText(b.item?.category) || 'Uncategorized',
+        subcategory: toText(b.item?.subcategory) || 'Supplies',
+        category_id: toText(b.item?.category),
+        item_type: toText(b.item?.subcategory) || 'Supplies',
         type: b.item?.item_type === 'Consumable' ? 'consumable' : 'non-consumable',
-        unit_of_measure: b.item?.unit_of_measure || 'PCS',
-        current_quantity: Number(b.on_hand || 0),
-        minimum_stock: Number(b.item?.min_stock || 0),
-        maximum_stock: b.item?.max_stock ? Number(b.item?.max_stock) : null,
-        reorder_point: Number(b.item?.reorder_point || 0),
-        unit_cost: Number(b.unit_cost || 0),
-        location: b.store?.store_name || b.location?.location_name || 'Unassigned',
-        last_updated: b.updated_at ? b.updated_at.slice(0, 10) : '',
-        main_store_stock: Number(b.on_hand || 0),
+        unit_of_measure: toText(b.item?.unit_of_measure) || 'PCS',
+        current_quantity: num(b.on_hand, 0),
+        minimum_stock: num(b.item?.min_stock, 0),
+        maximum_stock: b.item?.max_stock != null && b.item?.max_stock !== '' ? num(b.item?.max_stock) : null,
+        reorder_point: num(b.item?.reorder_point, 0),
+        unit_cost: num(b.unit_cost, 0),
+        location: toText(b.store?.store_name) || toText(b.location?.location_name) || 'Unassigned',
+        last_updated: toText(b.updated_at).slice(0, 10),
+        main_store_stock: num(b.on_hand, 0),
       }));
       setInventoryItems(mappedItems);
 
       // Derive categories from unified items (replaces /api/inventory/categories)
-      const categorySet = new Set(stockBalances.map(b => b.item?.category).filter(Boolean) as string[]);
+      const categorySet = new Set(stockBalances.map((b: any) => toText(b.item?.category)).filter(Boolean));
       setCategories(Array.from(categorySet).map(c => ({ id: c, name: c, code: c, sub_categories: [] })));
 
       // Fetch unified issues (requisitions) for Banquet department
       try {
-        const issues = await fetchIssues({ propertyId: currentPropertyId || undefined, department: 'Banquet & Events' }).catch(() => []);
-        const mappedReqs: Requisition[] = (issues as any[]).map((iss: any) => ({
-          id: iss.id,
-          requisition_number: iss.issue_number,
-          requested_by: iss.requester || '—',
-          request_date: iss.created_at ? iss.created_at.slice(0, 10) : '',
-          from_location: iss.store?.store_name || 'Main Store',
-          to_location: iss.department || 'Banquet & Events',
-          status: (iss.approval_status?.toLowerCase() === 'pending' ? 'pending'
-            : iss.approval_status?.toLowerCase() === 'approved' ? 'approved'
-            : iss.approval_status?.toLowerCase() === 'rejected' ? 'rejected'
-            : iss.approval_status?.toLowerCase() === 'partially issued' ? 'partially issued'
-            : 'completed') as 'pending' | 'approved' | 'rejected' | 'completed' | 'partially issued',
-          items: (iss.lines || []).map((line: any) => ({
-            id: line.itemId,
-            item_id: line.itemId,
-            item_name: line.itemName || '—',
-            requested_quantity: Number(line.requestedQty || 0),
-            issued_quantity: Number(line.issuedQty || 0),
-            unit: line.unit || 'PCS',
-            unit_cost: Number(line.unitCost || 0),
-            approved_quantity: line.approvedQty != null ? Number(line.approvedQty) : null,
-            reason: iss.purpose || '',
-          })),
-          total_cost: (iss.lines || []).reduce((s: number, l: any) => s + Number(l.issuedQty || l.requestedQty || 0) * Number(l.unitCost || 0), 0),
-        }));
+        const issues: any[] = asArray(await fetchIssues({ propertyId: currentPropertyId || undefined, department: 'Banquet & Events' }).catch(() => [])).map(asObject);
+        const mappedReqs: Requisition[] = issues.map((iss: any, reqIdx: number) => {
+          const approvalStatus = toText(iss.approval_status).toLowerCase();
+          const items: RequisitionItem[] = asArray(iss.lines).map(asObject).map((line: any, lineIdx: number) => ({
+            id: toText(line.itemId) || `line-${reqIdx}-${lineIdx}`,
+            item_id: toText(line.itemId),
+            item_name: toText(line.itemName) || '—',
+            requested_quantity: num(line.requestedQty, 0),
+            issued_quantity: num(line.issuedQty, 0),
+            unit: toText(line.unit) || 'PCS',
+            unit_cost: num(line.unitCost, 0),
+            approved_quantity: line.approvedQty != null && line.approvedQty !== '' ? num(line.approvedQty) : null,
+            reason: toText(iss.purpose),
+          }));
+          return {
+            id: toText(iss.id) || `req-${reqIdx}`,
+            requisition_number: toText(iss.issue_number) || toText(iss.id),
+            requested_by: toText(iss.requester) || '—',
+            request_date: toText(iss.created_at).slice(0, 10),
+            from_location: toText(iss.store?.store_name) || 'Main Store',
+            to_location: toText(iss.department) || 'Banquet & Events',
+            status: (approvalStatus === 'pending' ? 'pending'
+              : approvalStatus === 'approved' ? 'approved'
+              : approvalStatus === 'rejected' ? 'rejected'
+              : approvalStatus === 'partially issued' ? 'partially issued'
+              : 'completed') as 'pending' | 'approved' | 'rejected' | 'completed' | 'partially issued',
+            items,
+            total_cost: items.reduce((s: number, li: RequisitionItem) => s + (li.issued_quantity || li.requested_quantity) * li.unit_cost, 0),
+          };
+        });
         setRequisitions(mappedReqs);
       } catch (e) { console.error('Error fetching issues:', e); }
 
       // Fetch unified transfers and filter to Banquet stores
       try {
-        const transfers = await fetchTransfers({ propertyId: currentPropertyId || undefined }).catch(() => []);
-        const mappedTransfers: TransferRecord[] = (transfers as any[])
+        const transfers: any[] = asArray(await fetchTransfers({ propertyId: currentPropertyId || undefined }).catch(() => [])).map(asObject);
+        const mappedTransfers: TransferRecord[] = transfers
           .filter((t: any) =>
             banquetStoreIds.includes(t.from_store_id) ||
             banquetStoreIds.includes(t.to_store_id) ||
-            (t.lines || []).some((l: any) => banquetStoreIds.includes(l.store_id))
+            asArray(t.lines).some((l: any) => banquetStoreIds.includes(asObject(l).store_id))
           )
-          .flatMap((t: any) =>
-            (t.lines || []).map((line: any) => ({
-              id: t.id,
-              date: t.created_at ? t.created_at.slice(0, 10) : '',
-              from_outlet_id: t.from_store_id || '',
-              from_outlet_name: t.from_store?.store_name || '—',
-              to_outlet_id: t.to_store_id || '',
-              to_outlet_name: t.to_store?.store_name || '—',
-              item_id: line.itemId,
-              item_name: line.itemName || '—',
-              quantity: Number(line.quantity || 0),
-              unit: line.unit || 'PCS',
-              reason: t.reason || 'Transfer',
-              status: (t.status?.toLowerCase() === 'received' || t.status?.toLowerCase() === 'completed') ? 'completed' as const
-                : (t.status?.toLowerCase() === 'pending' ? 'pending' as const : 'approved' as const),
-            }))
-          );
+          .flatMap((t: any, tIdx: number) => {
+            const transferStatus = toText(t.status).toLowerCase();
+            return asArray(t.lines).map(asObject).map((line: any, lineIdx: number) => ({
+              id: toText(t.id) || `transfer-${tIdx}-${lineIdx}`,
+              date: toText(t.created_at).slice(0, 10),
+              from_outlet_id: toText(t.from_store_id),
+              from_outlet_name: toText(t.from_store?.store_name) || '—',
+              to_outlet_id: toText(t.to_store_id),
+              to_outlet_name: toText(t.to_store?.store_name) || '—',
+              item_id: toText(line.itemId),
+              item_name: toText(line.itemName) || '—',
+              quantity: num(line.quantity, 0),
+              unit: toText(line.unit) || 'PCS',
+              reason: toText(t.reason) || 'Transfer',
+              status: (transferStatus === 'received' || transferStatus === 'completed') ? 'completed' as const
+                : (transferStatus === 'pending' ? 'pending' as const : 'approved' as const),
+            }));
+          });
         setTransfers(mappedTransfers);
       } catch (e) { console.error('Error fetching transfers:', e); }
 
       // Fetch unified waste records and filter to Banquet stores
       try {
-        const wasteRecords = await fetchWaste({ propertyId: currentPropertyId || undefined }).catch(() => []);
-        const mappedWaste: WasteRecord[] = (wasteRecords as any[])
+        const wasteRecords: any[] = asArray(await fetchWaste({ propertyId: currentPropertyId || undefined }).catch(() => [])).map(asObject);
+        const mappedWaste: WasteRecord[] = wasteRecords
           .filter((w: any) => banquetStoreIds.includes(w.store_id))
-          .map((w: any) => ({
-            id: w.id,
-            date: w.created_at ? w.created_at.slice(0, 10) : '',
-            outlet_id: w.store_id || '',
-            outlet_name: w.store?.store_name || '—',
-            item_id: w.item_id,
-            item_name: w.item?.item_name || '—',
-            waste_type: (w.waste_type || 'waste').toLowerCase() as WasteType,
-            quantity: Number(w.quantity || 0),
-            unit: w.item?.unit_of_measure || 'PCS',
-            reason: w.reason || 'Not specified',
-            cost: Number(w.total_cost || 0),
-            reported_by: w.created_by || 'System',
-          }));
+          .map((w: any, wIdx: number) => {
+            const wt = toText(w.waste_type).toLowerCase();
+            return {
+              id: toText(w.id) || `waste-${wIdx}`,
+              date: toText(w.created_at).slice(0, 10),
+              outlet_id: toText(w.store_id),
+              outlet_name: toText(w.store?.store_name) || '—',
+              item_id: toText(w.item_id),
+              item_name: toText(w.item?.item_name) || '—',
+              waste_type: (WASTE_TYPES as string[]).includes(wt) ? (wt as WasteType) : 'waste',
+              quantity: num(w.quantity, 0),
+              unit: toText(w.item?.unit_of_measure) || 'PCS',
+              reason: toText(w.reason) || 'Not specified',
+              cost: num(w.total_cost, 0),
+              reported_by: toText(w.created_by) || 'System',
+            };
+          });
         setWaste(mappedWaste);
       } catch (e) { console.error('Error fetching waste:', e); }
 
       // Fetch unified stock ledger for consumption/variance data and filter to Banquet stores
       let ledger: any[] = [];
       try {
-        ledger = await fetchLedger({ propertyId: currentPropertyId || undefined }).catch(() => []) as any[];
+        ledger = asArray(await fetchLedger({ propertyId: currentPropertyId || undefined }).catch(() => [])).map(asObject);
         ledger = ledger.filter((l: any) => !l.store_id || banquetStoreIds.includes(l.store_id));
         setAllTransactions(ledger || []);
         // Map ledger entries to consumption records
         const consumptionRecords: ConsumptionRecord[] = (ledger as any[])
           .filter((l: any) => l.transaction_type === 'Department Issue' || l.transaction_type === 'Consumption')
           .slice(0, 50)
-          .map((l: any) => ({
-            id: l.id,
-            date: l.transaction_date ? l.transaction_date.slice(0, 10) : '',
-            outlet_id: l.store_id || '',
-            outlet_name: l.store?.store_name || '—',
+          .map((l: any, lIdx: number) => ({
+            id: toText(l.id) || `cons-${lIdx}`,
+            date: toText(l.transaction_date).slice(0, 10),
+            outlet_id: toText(l.store_id),
+            outlet_name: toText(l.store?.store_name) || '—',
             menu_item_id: null,
             recipe_id: null,
-            item_name: l.item?.item_name || '—',
+            item_name: toText(l.item?.item_name) || '—',
             theoretical_qty: 0,
-            actual_qty: Number(l.quantity_out || 0),
+            actual_qty: num(l.quantity_out, 0),
             variance_qty: 0,
             variance_percent: 0,
-            unit: l.item?.unit_of_measure || 'PCS',
-            cost: Number(l.value || 0),
+            unit: toText(l.item?.unit_of_measure) || 'PCS',
+            cost: num(l.value, 0),
           }));
         setConsumption(consumptionRecords);
       } catch (e) { console.error('Error fetching ledger:', e); }
@@ -406,28 +438,28 @@ export default function BanquetInventoryModule() {
         VARIANCE_TX_TYPES.includes(l.transaction_type)
       );
 
-      const varianceRecords = varianceLedger.map((t: any) => {
-        const qtyIn = Number(t.quantity_in || 0);
-        const qtyOut = Number(t.quantity_out || 0);
-        const balance = Number(t.balance || 0);
+      const varianceRecords = varianceLedger.map((t: any, vIdx: number) => {
+        const qtyIn = num(t.quantity_in, 0);
+        const qtyOut = num(t.quantity_out, 0);
+        const balance = num(t.balance, 0);
         const reconstructedVariance = qtyIn - qtyOut;
         const hasExplicit = t.theoretical_qty != null || t.actual_qty != null;
-        const theoreticalQty = hasExplicit ? Number(t.theoretical_qty ?? 0) : balance + reconstructedVariance;
-        const actualQty = hasExplicit ? Number(t.actual_qty ?? 0) : balance;
+        const theoreticalQty = hasExplicit ? num(t.theoretical_qty ?? 0) : balance + reconstructedVariance;
+        const actualQty = hasExplicit ? num(t.actual_qty ?? 0) : balance;
         const varianceQty = hasExplicit ? (actualQty - theoreticalQty) : reconstructedVariance;
         return {
-          id: t.id,
-          date: t.transaction_date ? String(t.transaction_date).slice(0, 10) : '',
-          item_id: t.item_id,
-          item_name: t.item?.item_name || '—',
-          category: t.item?.category || t.item?.subcategory || 'Uncategorized',
+          id: toText(t.id) || `var-${vIdx}`,
+          date: toText(t.transaction_date).slice(0, 10),
+          item_id: toText(t.item_id) || `var-item-${vIdx}`,
+          item_name: toText(t.item?.item_name) || '—',
+          category: toText(t.item?.category) || toText(t.item?.subcategory) || 'Uncategorized',
           theoretical_qty: theoreticalQty,
           actual_qty: actualQty,
           variance_qty: varianceQty,
           variance_percent: theoreticalQty !== 0 ? (varianceQty / theoreticalQty) * 100 : 0,
-          unit: t.item?.unit_of_measure || 'PCS',
-          cost: Number(t.value || 0),
-          transaction_type: t.transaction_type,
+          unit: toText(t.item?.unit_of_measure) || 'PCS',
+          cost: num(t.value, 0),
+          transaction_type: toText(t.transaction_type),
         };
       });
 
@@ -486,36 +518,41 @@ export default function BanquetInventoryModule() {
 
   // When a menu item is selected, pre-calculate theoretical quantities from recipe lines
   const onConsumptionMenuItemChange = (menuItemId: string) => {
-    const mi = menuItems.find(m => m.id === menuItemId);
-    if (!mi || !mi.recipe_lines || mi.recipe_lines.length === 0) {
+    const mi = asObject(menuItems.find((m: any) => asObject(m).id === menuItemId));
+    const recipeLines = asArray(mi.recipe_lines).map(asObject);
+    if (recipeLines.length === 0) {
       setConsumptionForm(prev => ({ ...prev, menu_item_id: menuItemId, actual_quantities: [] }));
       return;
     }
-    const portions = mi.portions || 1;
+    const portions = num(mi.portions) || 1;
     const multiplier = consumptionForm.servings_sold / portions;
-    const actualQuantities = mi.recipe_lines.map((rl: any) => ({
-      ingredient_id: rl.ingredient_id,
-      ingredient_name: rl.ingredient_name,
-      theoretical_qty: Number((rl.quantity_per_portion * multiplier).toFixed(4)),
-      actual_qty: Number((rl.quantity_per_portion * multiplier).toFixed(4)), // default: same as theoretical
-      unit: rl.unit,
+    const actualQuantities = recipeLines.map((rl: any) => ({
+      ingredient_id: toText(rl.ingredient_id),
+      ingredient_name: toText(rl.ingredient_name),
+      theoretical_qty: Number((num(rl.quantity_per_portion) * multiplier).toFixed(4)),
+      actual_qty: Number((num(rl.quantity_per_portion) * multiplier).toFixed(4)), // default: same as theoretical
+      unit: toText(rl.unit) || 'PCS',
     }));
     setConsumptionForm(prev => ({ ...prev, menu_item_id: menuItemId, actual_quantities: actualQuantities }));
   };
 
   // When servings change, re-calculate theoretical for all lines
   const onServingsChange = (servings: number) => {
-    const mi = menuItems.find(m => m.id === consumptionForm.menu_item_id);
-    if (!mi || !mi.recipe_lines) {
+    const mi = asObject(menuItems.find((m: any) => asObject(m).id === consumptionForm.menu_item_id));
+    const recipeLines = asArray(mi.recipe_lines).map(asObject);
+    if (recipeLines.length === 0) {
       setConsumptionForm(prev => ({ ...prev, servings_sold: servings }));
       return;
     }
-    const portions = mi.portions || 1;
+    const portions = num(mi.portions) || 1;
     const multiplier = servings / portions;
-    const actualQuantities = consumptionForm.actual_quantities.map(aq => ({
-      ...aq,
-      theoretical_qty: Number(((mi.recipe_lines.find((rl: any) => rl.ingredient_id === aq.ingredient_id)?.quantity_per_portion || 0) * multiplier).toFixed(4)),
-    }));
+    const actualQuantities = consumptionForm.actual_quantities.map(aq => {
+      const rl = recipeLines.find((r: any) => toText(r.ingredient_id) === aq.ingredient_id);
+      return {
+        ...aq,
+        theoretical_qty: Number((num(rl?.quantity_per_portion) * multiplier).toFixed(4)),
+      };
+    });
     setConsumptionForm(prev => ({ ...prev, servings_sold: servings, actual_quantities: actualQuantities }));
   };
 
@@ -562,14 +599,15 @@ export default function BanquetInventoryModule() {
         }),
       });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Failed to record consumption');
+        const err = asObject(await res.json().catch(() => ({})));
+        throw new Error(toText(err.error) || 'Failed to record consumption');
       }
-      const result = await res.json();
-      const unmatched = result.unmatched_ingredients?.length > 0
-        ? ` (${result.unmatched_ingredients.length} ingredients unmatched)`
+      const result = asObject(await res.json());
+      const unmatchedCount = asArray(result.unmatched_ingredients).length;
+      const unmatched = unmatchedCount > 0
+        ? ` (${unmatchedCount} ingredients unmatched)`
         : '';
-      addNotification(`Consumption recorded: ${result.transactions_created} transactions${unmatched}`, 'success', 'Banquet');
+      addNotification(`Consumption recorded: ${num(result.transactions_created)} transactions${unmatched}`, 'success', 'Banquet');
       setShowConsumptionModal(false);
       setConsumptionForm({ menu_item_id: '', servings_sold: 1, outlet_id: '', actual_quantities: [] });
       fetchData();
@@ -1393,7 +1431,7 @@ export default function BanquetInventoryModule() {
                       .map((tx) => (
                       <tr key={tx.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
                         <td className="px-4 py-3 text-slate-600 dark:text-slate-400">
-                          {tx.transaction_date ? String(tx.transaction_date).slice(0, 10) : '—'}
+                          {toText(tx.transaction_date).slice(0, 10) || '—'}
                         </td>
                         <td className="px-4 py-3">
                           <Badge tone={
@@ -1402,16 +1440,16 @@ export default function BanquetInventoryModule() {
                             : tx.transaction_type === 'expiry' || tx.transaction_type === 'spoilage' ? 'danger'
                             : 'neutral'
                           }>
-                            {tx.transaction_type.replace(/_/g, ' ')}
+                            {toText(tx.transaction_type).replace(/_/g, ' ')}
                           </Badge>
                         </td>
-                        <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{tx.item?.name || '—'}</td>
+                        <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{toText(tx.item?.name) || '—'}</td>
                         <td className="px-4 py-3 text-slate-600 dark:text-slate-400">
-                          {tx.to_outlet?.name || tx.from_outlet?.name || '—'}
+                          {toText(tx.to_outlet?.name) || toText(tx.from_outlet?.name) || '—'}
                         </td>
-                        <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{tx.quantity} {tx.item?.unit_of_measure || ''}</td>
-                        <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{formatAmount(Number(tx.total_cost || 0))}</td>
-                        <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{tx.reason || '—'}</td>
+                        <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{toText(tx.quantity)} {toText(tx.item?.unit_of_measure)}</td>
+                        <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{formatAmount(num(tx.total_cost))}</td>
+                        <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{toText(tx.reason) || '—'}</td>
                       </tr>
                     ))}
                     {allTransactions.filter(t => ['goods_receipt', 'stock_count', 'cycle_count', 'returns', 'expiry', 'spoilage', 'adjustment'].includes(t.transaction_type)).length === 0 && (
@@ -1541,11 +1579,15 @@ export default function BanquetInventoryModule() {
                     className="w-full px-3 py-2 border border-gray-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                   >
                     <option value="">Select menu item...</option>
-                    {menuItems.map(mi => (
-                      <option key={mi.id} value={mi.id}>
-                        {mi.name} {mi.recipe_lines?.length ? `(${mi.recipe_lines.length} ingredients)` : '(no recipe)'}
-                      </option>
-                    ))}
+                    {asArray(menuItems).map((miRaw: any) => {
+                      const mi = asObject(miRaw);
+                      const rlCount = asArray(mi.recipe_lines).length;
+                      return (
+                        <option key={toText(mi.id)} value={toText(mi.id)}>
+                          {toText(mi.name)} {rlCount ? `(${rlCount} ingredients)` : '(no recipe)'}
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
                 <div>

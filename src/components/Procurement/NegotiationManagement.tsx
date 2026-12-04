@@ -33,6 +33,21 @@ import {
   type Negotiation, type NegotiationStatus, type Supplier,
 } from '../../services/procurementService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'negotiations', 'suppliers']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
 const DEPARTMENTS = [
   'Food & Beverage', 'Kitchen', 'Housekeeping', 'Engineering & Maintenance',
   'Spa & Wellness', 'Banquet & Events', 'Transportation & Fleet',
@@ -85,8 +100,8 @@ const NegotiationManagement: React.FC = () => {
         fetchNegotiations({ propertyId: currentPropertyId || undefined }),
         fetchSuppliers({ status: 'Active', propertyId: currentPropertyId || undefined }),
       ]);
-      setNegotiations(negData.negotiations);
-      setSuppliers(supData.suppliers);
+      setNegotiations(asArray(negData?.negotiations ?? negData));
+      setSuppliers(asArray(supData?.suppliers ?? supData));
     } catch (e: any) {
       setError(e?.message || 'Failed to load negotiations');
     } finally {
@@ -126,8 +141,8 @@ const NegotiationManagement: React.FC = () => {
   const changeStatus = async (id: string, status: NegotiationStatus, finalPrice?: number) => {
     setActingOn(id);
     try {
-      const neg = negotiations.find(n => n.id === id);
-      const savings = finalPrice && neg ? (neg.initial_price - finalPrice) : undefined;
+      const neg = asArray(negotiations).find(n => n.id === id);
+      const savings = finalPrice && neg ? ((Number(neg.initial_price) || 0) - finalPrice) : undefined;
       const { negotiation } = await updateNegotiation(id, { status, finalPrice, savingsAmount: savings });
       setNegotiations((prev) => prev.map((n) => (n.id === id ? negotiation : n)));
       addNotification(`Negotiation → ${status}`, 'task', 'Procurement');
@@ -138,9 +153,10 @@ const NegotiationManagement: React.FC = () => {
     }
   };
 
-  const totalSavings = negotiations.reduce((sum, n) => sum + (n.savings_amount || 0), 0);
-  const openCount = negotiations.filter((n) => n.status === 'Open' || n.status === 'In Progress').length;
-  const agreedCount = negotiations.filter((n) => n.status === 'Agreed').length;
+  const negsArr = asArray(negotiations);
+  const totalSavings = negsArr.reduce((sum, n) => sum + (Number(n.savings_amount) || 0), 0);
+  const openCount = negsArr.filter((n) => n.status === 'Open' || n.status === 'In Progress').length;
+  const agreedCount = negsArr.filter((n) => n.status === 'Agreed').length;
 
   return (
     <div className={layout.sectionStack}>
@@ -173,14 +189,14 @@ const NegotiationManagement: React.FC = () => {
         <StatCard title="Open Negotiations" value={openCount} icon={MessageSquare} tone="warning" />
         <StatCard title="Agreed" value={agreedCount} icon={CheckCircle2} tone="success" />
         <StatCard title="Total Savings" value={`${totalSavings.toLocaleString()}`} icon={TrendingDown} tone="success" />
-        <StatCard title="Total" value={negotiations.length} icon={Handshake} tone="neutral" />
+        <StatCard title="Total" value={negsArr.length} icon={Handshake} tone="neutral" />
       </div>
 
       {/* Negotiations List */}
-      <SectionCard title="Negotiations" subtitle={`${negotiations.length} negotiation${negotiations.length !== 1 ? 's' : ''}`} pad="none">
+      <SectionCard title="Negotiations" subtitle={`${negsArr.length} negotiation${negsArr.length !== 1 ? 's' : ''}`} pad="none">
         {loading ? (
           <div className="p-12 text-center"><Loader2 className="w-8 h-8 animate-spin text-indigo-600 mx-auto" /></div>
-        ) : negotiations.length === 0 ? (
+        ) : negsArr.length === 0 ? (
           <div className="p-12 text-center text-gray-500 dark:text-gray-400">
             <MessageSquare className="w-12 h-12 mx-auto mb-3 opacity-50" />
             <p className="text-sm">No negotiations found</p>
@@ -188,10 +204,10 @@ const NegotiationManagement: React.FC = () => {
           </div>
         ) : (
           <div className="divide-y divide-gray-100 dark:divide-slate-700">
-            {negotiations.map((n) => (
+            {negsArr.map((n) => (
               <div key={n.id} className="px-6 py-4 flex items-center justify-between gap-4 hover:bg-gray-50 dark:hover:bg-slate-800/50 transition-colors group">
                 <div className="flex items-center gap-4 min-w-0 flex-1">
-                  <Badge tone={STATUS_TONE[n.status] || 'neutral'}>{n.status}</Badge>
+                  <Badge tone={(STATUS_TONE as Record<string, any>)[n.status] || 'neutral'}>{n.status}</Badge>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{n.negotiation_number}</p>
@@ -199,16 +215,16 @@ const NegotiationManagement: React.FC = () => {
                         <Badge tone={SOURCE_LABELS[n.source_system].tone}>{SOURCE_LABELS[n.source_system].label}</Badge>
                       )}
                     </div>
-                    <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{n.proc_suppliers?.legal_name || n.supplier_id} · {n.negotiation_type}</p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{asObject(n.proc_suppliers)?.legal_name || n.supplier_id} · {n.negotiation_type}</p>
                     <p className="text-xs text-gray-400 dark:text-gray-500 truncate">
-                      Initial: {n.initial_price?.toLocaleString() || '—'} → Target: {n.target_price?.toLocaleString() || '—'}
-                      {n.final_price != null && ` → Final: ${n.final_price.toLocaleString()}`}
+                      Initial: {n.initial_price != null ? (Number(n.initial_price) || 0).toLocaleString() : '—'} → Target: {n.target_price != null ? (Number(n.target_price) || 0).toLocaleString() : '—'}
+                      {n.final_price != null && ` → Final: ${(Number(n.final_price) || 0).toLocaleString()}`}
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  {n.savings_amount != null && n.savings_amount > 0 && (
-                    <p className="text-sm font-bold text-green-600 tabular-nums">Saved: {n.savings_amount.toLocaleString()}</p>
+                  {n.savings_amount != null && (Number(n.savings_amount) || 0) > 0 && (
+                    <p className="text-sm font-bold text-green-600 tabular-nums">Saved: {(Number(n.savings_amount) || 0).toLocaleString()}</p>
                   )}
                   <button onClick={() => setViewing(n)} className="p-1.5 text-gray-400 hover:text-indigo-600 transition" title="View Details">
                     <Eye className="w-4 h-4" />
@@ -242,7 +258,7 @@ const NegotiationManagement: React.FC = () => {
             <label className="block text-xs font-bold text-gray-500 mb-1">Supplier *</label>
             <select className={inputClass} value={form.supplierId} onChange={(e) => setForm({ ...form, supplierId: e.target.value })}>
               <option value="">Select supplier...</option>
-              {suppliers.map((s) => <option key={s.id} value={s.id}>{s.legal_name}</option>)}
+              {asArray(suppliers).map((s) => <option key={s.id} value={s.id}>{s.legal_name}</option>)}
             </select>
           </div>
           <div className="grid grid-cols-2 gap-4">
@@ -297,7 +313,7 @@ const NegotiationManagement: React.FC = () => {
                 </div>
               </div>
               <div><p className="text-xs text-gray-500 uppercase">Status</p><Badge tone={STATUS_TONE[viewing.status] || 'neutral'}>{viewing.status}</Badge></div>
-              <div><p className="text-xs text-gray-500 uppercase">Supplier</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.proc_suppliers?.legal_name || viewing.supplier_id}</p></div>
+              <div><p className="text-xs text-gray-500 uppercase">Supplier</p><p className="text-sm font-medium text-gray-900 dark:text-white">{asObject(viewing.proc_suppliers)?.legal_name || viewing.supplier_id}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Department</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.department}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Type</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.negotiation_type}</p></div>
               <div><p className="text-xs text-gray-500 uppercase">Started</p><p className="text-sm font-medium text-gray-900 dark:text-white">{viewing.started_at ? new Date(viewing.started_at).toLocaleDateString() : '—'}</p></div>
@@ -309,20 +325,20 @@ const NegotiationManagement: React.FC = () => {
               <div className="grid grid-cols-3 gap-4">
                 <div className="text-center">
                   <p className="text-xs text-gray-500">Initial</p>
-                  <p className="text-lg font-bold text-gray-900 dark:text-white tabular-nums">{viewing.initial_price?.toLocaleString() || '—'}</p>
+                  <p className="text-lg font-bold text-gray-900 dark:text-white tabular-nums">{viewing.initial_price != null ? (Number(viewing.initial_price) || 0).toLocaleString() : '—'}</p>
                 </div>
                 <div className="text-center">
                   <p className="text-xs text-gray-500">Target</p>
-                  <p className="text-lg font-bold text-indigo-600 dark:text-indigo-400 tabular-nums">{viewing.target_price?.toLocaleString() || '—'}</p>
+                  <p className="text-lg font-bold text-indigo-600 dark:text-indigo-400 tabular-nums">{viewing.target_price != null ? (Number(viewing.target_price) || 0).toLocaleString() : '—'}</p>
                 </div>
                 <div className="text-center">
                   <p className="text-xs text-gray-500">Final</p>
-                  <p className="text-lg font-bold text-green-600 tabular-nums">{viewing.final_price?.toLocaleString() || '—'}</p>
+                  <p className="text-lg font-bold text-green-600 tabular-nums">{viewing.final_price != null ? (Number(viewing.final_price) || 0).toLocaleString() : '—'}</p>
                 </div>
               </div>
-              {viewing.savings_amount != null && viewing.savings_amount > 0 && (
+              {(Number(viewing.savings_amount) || 0) > 0 && (
                 <div className="mt-3 pt-3 border-t border-gray-200 dark:border-slate-700 text-center">
-                  <p className="text-sm font-bold text-green-600">Total Savings: {viewing.savings_amount.toLocaleString()}</p>
+                  <p className="text-sm font-bold text-green-600">Total Savings: {(Number(viewing.savings_amount) || 0).toLocaleString()}</p>
                 </div>
               )}
             </div>
@@ -332,16 +348,16 @@ const NegotiationManagement: React.FC = () => {
             )}
 
             {/* Negotiation rounds */}
-            {viewing.proc_negotiation_rounds && viewing.proc_negotiation_rounds.length > 0 && (
+            {asArray(viewing.proc_negotiation_rounds).length > 0 && (
               <div>
                 <p className="text-xs text-gray-500 uppercase mb-2">Negotiation Rounds</p>
                 <div className="space-y-2">
-                  {viewing.proc_negotiation_rounds.map((round, i) => (
+                  {asArray(viewing.proc_negotiation_rounds).map((round, i) => (
                     <div key={round.id || i} className="p-3 border border-gray-200 dark:border-slate-700 rounded-xl">
                       <div className="flex justify-between items-start">
                         <div>
                           <p className="text-sm font-medium text-gray-900 dark:text-white">Round {round.round_number || i + 1}</p>
-                          <p className="text-xs text-gray-500 dark:text-gray-400">{round.proposed_price?.toLocaleString() || '—'} → {round.counter_price?.toLocaleString() || '—'}</p>
+                          <p className="text-xs text-gray-500 dark:text-gray-400">{round.proposed_price != null ? (Number(round.proposed_price) || 0).toLocaleString() : '—'} → {round.counter_price != null ? (Number(round.counter_price) || 0).toLocaleString() : '—'}</p>
                         </div>
                         <Badge tone={round.status === 'Accepted' ? 'success' : round.status === 'Rejected' ? 'danger' : 'warning'}>
                           {round.status || 'Pending'}

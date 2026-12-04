@@ -282,12 +282,12 @@ function ConfirmPostModal({
             <div className="flex justify-between text-xs">
               <span className="text-slate-400 font-bold uppercase">Items</span>
               <span className="font-bold text-slate-700 dark:text-slate-200">
-                {room.consumedItems.length} {room.consumedItems.length === 1 ? 'item' : 'items'}
+                {(room.consumedItems?.length ?? 0)} {(room.consumedItems?.length ?? 0) === 1 ? 'item' : 'items'}
               </span>
             </div>
-            {room.consumedItems.length > 0 && (
+            {(room.consumedItems?.length ?? 0) > 0 && (
               <div className="text-[10px] font-mono text-slate-500 border-t border-slate-200 dark:border-slate-700 pt-2">
-                {room.consumedItems.map(c => `${c.qty}× ${c.name}`).join(', ')}
+                {(room.consumedItems || []).map(c => `${c.qty}× ${c.name}`).join(', ')}
               </div>
             )}
           </div>
@@ -741,6 +741,7 @@ export default function MinibarOperationsModule() {
   const [postSubmitting, setPostSubmitting] = useState(false);
   const [catalogEditing, setCatalogEditing] = useState<CatalogItem | null>(null);
   const [catalogSubmitting, setCatalogSubmitting] = useState(false);
+  const [linkableItems, setLinkableItems] = useState<{ id: string; name: string }[]>([]);
 
   const fetchMinibar = useCallback(async () => {
     if (!currentPropertyId) { setLoading(false); return; }
@@ -750,7 +751,34 @@ export default function MinibarOperationsModule() {
       const res = await fetch(`/api/hk-portal/minibar/${currentPropertyId}`, { headers: authHeaders() });
       if (!res.ok) throw new Error(`Failed to load minibar data (${res.status})`);
       const json = (await res.json()) as MinibarData;
-      setData(json);
+      const safeRooms = (Array.isArray(json?.rooms) ? json.rooms : []).map((rm: any) => ({
+        ...rm,
+        roomNumber: rm.roomNumber || rm.number || String(rm.id || ''),
+        roomType: rm.roomType || rm.type || 'Standard',
+        status: rm.status || 'Checked',
+        totalCharge: Number(rm.totalCharge) || 0,
+        consumedItems: Array.isArray(rm.consumedItems) ? rm.consumedItems : [],
+        inventory: Array.isArray(rm.inventory) ? rm.inventory : [],
+        missingItems: Array.isArray(rm.missingItems) ? rm.missingItems : [],
+      }));
+      setData({
+        ...json,
+        rooms: safeRooms,
+        log: Array.isArray(json?.log) ? json.log : [],
+        catalog: Array.isArray(json?.catalog) ? json.catalog : [],
+        summary: json?.summary || {
+          totalRooms: safeRooms.length,
+          checked: 0,
+          pendingRestock: 0,
+          restocked: 0,
+          posted: 0,
+          lowStock: 0,
+          totalCharges: 0,
+          totalItemsConsumed: 0,
+          catalogCount: 0,
+          autoReplenishCount: 0,
+        },
+      });
     } catch (e: any) {
       setError(e?.message || 'Failed to load minibar data');
     } finally {
@@ -760,6 +788,25 @@ export default function MinibarOperationsModule() {
 
   useEffect(() => { fetchMinibar(); }, [fetchMinibar]);
 
+  const fetchLinkableItems = useCallback(async () => {
+    if (!currentPropertyId) return;
+    try {
+      const res = await fetch(`/api/uinv-portal/items?propertyId=${currentPropertyId}`, { headers: authHeaders() });
+      if (!res.ok) {
+        // If endpoint doesn't exist or fails, just use empty array
+        setLinkableItems([]);
+        return;
+      }
+      const json = await res.json();
+      setLinkableItems((json.items || []).map((item: any) => ({ id: item.id, name: item.name })));
+    } catch (e) {
+      // Silently fail - linkable items are optional
+      setLinkableItems([]);
+    }
+  }, [currentPropertyId]);
+
+  useEffect(() => { fetchLinkableItems(); }, [fetchLinkableItems]);
+
   const rooms = data?.rooms || [];
   const log = data?.log || [];
   const summary = data?.summary || { pending: 0, missing: 0, verified: 0, posted: 0, revenue: 0, lowStock: 0 };
@@ -767,15 +814,15 @@ export default function MinibarOperationsModule() {
 
   const filtered = useMemo(
     () => rooms.filter(r => {
-      const matchesStatus = filter === 'All' || r.status === filter;
-      const matchesSearch = r.room.includes(search) || r.id.toLowerCase().includes(search.toLowerCase());
+      const matchesStatus = filter === 'All' || (r.status || '') === filter;
+      const matchesSearch = (r.room?.includes(search) ?? false) || (r.id?.toLowerCase().includes(search.toLowerCase()) ?? false);
       return matchesStatus && matchesSearch;
     }).sort((a, b) => {
       switch (sortBy) {
-        case 'charge': return b.totalCharge - a.totalCharge;
-        case 'status': return STATUS_LIST.indexOf(a.status) - STATUS_LIST.indexOf(b.status);
-        case 'updated': return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
-        default: return a.room.localeCompare(b.room, undefined, { numeric: true });
+        case 'charge': return (b.totalCharge || 0) - (a.totalCharge || 0);
+        case 'status': return STATUS_LIST.indexOf(a.status || 'Pending Refill') - STATUS_LIST.indexOf(b.status || 'Pending Refill');
+        case 'updated': return new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime();
+        default: return (a.room || '').localeCompare(b.room || '', undefined, { numeric: true });
       }
     }),
     [rooms, filter, search, sortBy]
@@ -786,24 +833,25 @@ export default function MinibarOperationsModule() {
     if (!groupByFloor) return null;
     const groups: Record<number, MinibarRoom[]> = {};
     for (const r of filtered) {
-      (groups[r.floor] = groups[r.floor] || []).push(r);
+      const floor = r.floor ?? 0;
+      (groups[floor] = groups[floor] || []).push(r);
     }
     return Object.entries(groups).map(([floor, rs]) => ({ floor: Number(floor), rooms: rs })).sort((a, b) => a.floor - b.floor);
   }, [filtered, groupByFloor]);
 
   // Count rooms ready to post (Stock Verified or Consumption Recorded with items).
   const readyToPost = useMemo(
-    () => rooms.filter(r => VALID_NEXT_ACTIONS[r.status]?.includes('post-charge') && r.totalCharge > 0),
+    () => rooms.filter(r => VALID_NEXT_ACTIONS[r.status || 'Pending Refill']?.includes('post-charge') && (r.totalCharge || 0) > 0),
     [rooms]
   );
 
   // Recompute summary from rooms after local mutations.
   const recomputeSummary = (rs: MinibarRoom[]): MinibarSummary => ({
-    pending: rs.filter(r => r.status === 'Pending Refill').length,
-    missing: rs.filter(r => r.status === 'Missing Items').length,
-    verified: rs.filter(r => r.status === 'Stock Verified').length,
+    pending: rs.filter(r => (r.status || '') === 'Pending Refill').length,
+    missing: rs.filter(r => (r.status || '') === 'Missing Items').length,
+    verified: rs.filter(r => (r.status || '') === 'Stock Verified').length,
     posted: rs.filter(r => r.posted).length,
-    revenue: rs.filter(r => r.posted).reduce((s, r) => s + r.totalCharge, 0),
+    revenue: rs.filter(r => r.posted).reduce((s, r) => s + (r.totalCharge || 0), 0),
     lowStock: rs.reduce((s, r) => s + (r.inventory || []).filter(i => i.qty < i.parLevel).length, 0),
   });
 
@@ -957,10 +1005,10 @@ export default function MinibarOperationsModule() {
       setData(prev => prev ? {
         ...prev,
         rooms: prev.rooms.map(r => r.id === roomId
-          ? { ...r, consumedItems: [...r.consumedItems, result.item], totalCharge: result.totalCharge }
+          ? { ...r, consumedItems: [...(r.consumedItems || []), result.item], totalCharge: result.totalCharge }
           : r),
         summary: recomputeSummary(prev.rooms.map(r => r.id === roomId
-          ? { ...r, consumedItems: [...r.consumedItems, result.item], totalCharge: result.totalCharge }
+          ? { ...r, consumedItems: [...(r.consumedItems || []), result.item], totalCharge: result.totalCharge }
           : r)),
       } : prev);
       addNotification(`Item added: ${form.qty}× ${form.name}`, 'success', 'Housekeeping');
@@ -988,10 +1036,10 @@ export default function MinibarOperationsModule() {
       setData(prev => prev ? {
         ...prev,
         rooms: prev.rooms.map(r => r.id === roomId
-          ? { ...r, consumedItems: r.consumedItems.filter(c => c.id !== itemId), totalCharge: result.totalCharge }
+          ? { ...r, consumedItems: (r.consumedItems || []).filter(c => c.id !== itemId), totalCharge: result.totalCharge }
           : r),
         summary: recomputeSummary(prev.rooms.map(r => r.id === roomId
-          ? { ...r, consumedItems: r.consumedItems.filter(c => c.id !== itemId), totalCharge: result.totalCharge }
+          ? { ...r, consumedItems: (r.consumedItems || []).filter(c => c.id !== itemId), totalCharge: result.totalCharge }
           : r)),
       } : prev);
       addNotification(`Item removed: ${itemName}`, 'info', 'Housekeeping');
@@ -1036,9 +1084,9 @@ export default function MinibarOperationsModule() {
   // ── Room card renderer ──────────────────────────────────────────────
 
   const renderRoomCard = (r: MinibarRoom) => {
-    const tone = STATUS_TONE[r.status];
+    const tone = STATUS_TONE[r.status] || 'neutral';
     const validActions = VALID_NEXT_ACTIONS[r.status] || [];
-    const isPosted = r.status === 'Charge Posted';
+    const isPosted = (r.status || '') === 'Charge Posted';
     const canPost = validActions.includes('post-charge') && r.totalCharge > 0;
     return (
       <div key={r.id} className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-200 dark:border-slate-700 card-shadow smooth-transition overflow-hidden">
@@ -1051,9 +1099,9 @@ export default function MinibarOperationsModule() {
                 <Wine className="w-4 h-4" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-gray-900 dark:text-white">Room {r.room}</h3>
+                <h3 className="text-sm font-bold text-gray-900 dark:text-white">Room {r.room || 'N/A'}</h3>
                 <p className="text-xs text-gray-500 flex items-center gap-1">
-                  {r.id} · Floor {r.floor}
+                  {r.id} · Floor {r.floor ?? 'N/A'}
                   {r.updatedAt && (
                     <span className="text-slate-400 flex items-center gap-0.5">
                       <Clock size={9} /> {timeAgo(r.updatedAt)}
@@ -1078,18 +1126,18 @@ export default function MinibarOperationsModule() {
           </div>
 
           {/* Inventory stock levels */}
-          {r.inventory && r.inventory.length > 0 && (
+          {(r.inventory?.length ?? 0) > 0 && (
             <div className="mb-3">
               <div className="flex items-center justify-between mb-1.5">
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">Stock Levels</p>
                 <span className="text-[10px] text-slate-400">
-                  {r.inventory.filter(i => i.qty < i.parLevel).length} low
+                  {(r.inventory || []).filter(i => i.qty < i.parLevel).length} low
                 </span>
               </div>
               <div className="flex flex-wrap gap-1">
-                {r.inventory.map(i => {
-                  const isLow = i.qty < i.parLevel;
-                  const isOut = i.qty === 0;
+                {(r.inventory || []).map(i => {
+                  const isLow = (i.qty || 0) < (i.parLevel || 0);
+                  const isOut = (i.qty || 0) === 0;
                   return (
                     <span
                       key={i.catalogId}
@@ -1122,10 +1170,10 @@ export default function MinibarOperationsModule() {
           )}
 
           {/* Consumption items */}
-          {r.consumedItems.length > 0 && (
+          {(r.consumedItems?.length ?? 0) > 0 && (
             <div className="mb-3">
               <div className="flex items-center justify-between mb-1.5">
-                <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">Consumption ({r.consumedItems.length})</p>
+                <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">Consumption ({r.consumedItems?.length ?? 0})</p>
                 {!isPosted && (
                   <button
                     onClick={() => setAddItemFor(r)}
@@ -1136,7 +1184,7 @@ export default function MinibarOperationsModule() {
                 )}
               </div>
               <div className="space-y-1">
-                {r.consumedItems.map(c => (
+                {(r.consumedItems || []).map(c => (
                   <div key={c.id} className="flex justify-between text-xs font-mono items-center group">
                     <span className="font-medium text-gray-700 dark:text-gray-200">{c.qty}× {c.name}</span>
                     <span className="flex items-center gap-2">
@@ -1157,7 +1205,7 @@ export default function MinibarOperationsModule() {
             </div>
           )}
 
-          {r.consumedItems.length === 0 && !isPosted && (
+          {(r.consumedItems?.length ?? 0) === 0 && !isPosted && (
             <button
               onClick={() => setAddItemFor(r)}
               className="mb-3 w-full text-xs font-bold text-slate-400 hover:text-[var(--color-accent-operations)] border border-dashed border-slate-200 dark:border-slate-700 rounded-lg py-2 flex items-center justify-center gap-1"
@@ -1167,12 +1215,12 @@ export default function MinibarOperationsModule() {
           )}
 
           {/* Missing items */}
-          {r.missingItems.length > 0 && (
+          {(r.missingItems?.length ?? 0) > 0 && (
             <button
               onClick={() => setMissingFor(r)}
               className="w-full text-left text-xs text-[var(--color-danger)] font-medium bg-[var(--color-danger)]/10 rounded-lg px-2 py-1.5 mb-3 flex items-start gap-1.5 hover:bg-[var(--color-danger)]/15"
             >
-              <XCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" /> Missing: {r.missingItems.join(', ')}
+              <XCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" /> Missing: {(r.missingItems || []).join(', ')}
             </button>
           )}
 
@@ -1216,7 +1264,7 @@ export default function MinibarOperationsModule() {
                 className={button.ghost + ' text-xs flex items-center gap-1'}
               >
                 <AlertTriangle className="w-3 h-3" />
-                {r.missingItems.length > 0 ? 'Edit Missing' : 'Mark Missing'}
+                {(r.missingItems?.length ?? 0) > 0 ? 'Edit Missing' : 'Mark Missing'}
               </button>
             )}
           </div>
@@ -1282,12 +1330,12 @@ export default function MinibarOperationsModule() {
 
       {/* Summary tiles */}
       <div className={layout.kpiGrid}>
-        <StatCard title="Pending Refill" value={summary.pending} icon={RefreshCw} tone="warning" />
-        <StatCard title="Missing Items" value={summary.missing} icon={AlertTriangle} tone="danger" />
-        <StatCard title="Stock Verified" value={summary.verified} icon={ClipboardCheck} tone="info" />
-        <StatCard title="Charges Posted" value={summary.posted} icon={CheckCircle2} tone="success" />
-        <StatCard title="Revenue Posted" value={`$${summary.revenue.toFixed(2)}`} icon={DollarSign} tone="accent" />
-        <StatCard title="Low Stock Items" value={summary.lowStock} icon={Package} tone="warning" />
+        <StatCard title="Pending Refill" value={summary.pending ?? 0} icon={RefreshCw} tone="warning" />
+        <StatCard title="Missing Items" value={summary.missing ?? 0} icon={AlertTriangle} tone="danger" />
+        <StatCard title="Stock Verified" value={summary.verified ?? 0} icon={ClipboardCheck} tone="info" />
+        <StatCard title="Charges Posted" value={summary.posted ?? 0} icon={CheckCircle2} tone="success" />
+        <StatCard title="Revenue Posted" value={`$${(summary.revenue || 0).toFixed(2)}`} icon={DollarSign} tone="accent" />
+        <StatCard title="Low Stock Items" value={summary.lowStock ?? 0} icon={Package} tone="warning" />
       </div>
 
       {/* Sub-tab navigation */}
@@ -1325,7 +1373,7 @@ export default function MinibarOperationsModule() {
                   {readyToPost.length} {readyToPost.length === 1 ? 'room is' : 'rooms are'} ready to post to PMS
                 </p>
                 <p className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">
-                  Total pending revenue: ${readyToPost.reduce((s, r) => s + r.totalCharge, 0).toFixed(2)} · Rooms: {readyToPost.map(r => r.room).join(', ')}
+                  Total pending revenue: ${readyToPost.reduce((s, r) => s + (r.totalCharge || 0), 0).toFixed(2)} · Rooms: {readyToPost.map(r => r.room || 'N/A').join(', ')}
                 </p>
               </div>
               {readyToPost.length === 1 && (
@@ -1355,7 +1403,7 @@ export default function MinibarOperationsModule() {
                   All
                 </button>
                 {STATUS_LIST.map(s => {
-                  const count = rooms.filter(r => r.status === s).length;
+                  const count = rooms.filter(r => (r.status || '') === s).length;
                   if (count === 0) return null;
                   return (
                     <button

@@ -96,6 +96,31 @@ const ALL_FORMATS: ReportFormat[] = ['PDF', 'Excel', 'CSV'];
 
 const API = '/api/eng-portal/reports';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'reports']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any | null =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+
+const normalizeReportData = (v: any): ReportDataResult | null => {
+  if (!v || typeof v !== 'object' || !Array.isArray(v.sections)) return null;
+  return {
+    sections: v.sections.map((s: any) => ({
+      title: s?.title ?? '',
+      columns: Array.isArray(s?.columns) ? s.columns : [],
+      rows: Array.isArray(s?.rows) ? s.rows : [],
+    })),
+    summary: asObject(v.summary) ?? {},
+  };
+};
+
 const DEPT_TAG = 'ENG';
 const taggedId = (id: string) => `${DEPT_TAG}-${id}`;
 
@@ -191,6 +216,8 @@ export default function EngineeringReportsModule() {
   const [scheduleDraft, setScheduleDraft] = useState<Record<string, { frequency: string; format: ReportFormat; status: ReportStatus }>>({});
   const [scheduleSaving, setScheduleSaving] = useState(false);
 
+  const allReportsArr = Array.isArray(allReports) ? allReports : [];
+
   // ── API helpers ───────────────────────────────────────────────────
   // Session cookie is sent automatically with same-origin fetch; no
   // explicit Authorization header needed (matches HKReportsModule pattern).
@@ -225,8 +252,8 @@ export default function EngineeringReportsModule() {
     setLoading(true);
     try {
       const [reports, s] = await Promise.all([apiGet(''), apiGet('/stats')]);
-      setAllReports(reports as Report[]);
-      setStats(s as ReportStats);
+      setAllReports(asArray(reports));
+      setStats(asObject(s));
     } catch (e: any) {
       addNotification(e.message || 'Failed to load Engineering reports', 'warning', 'Maintenance');
     } finally {
@@ -242,13 +269,13 @@ export default function EngineeringReportsModule() {
   // ── Derived data ──────────────────────────────────────────────────
   const reports = useMemo(
     () =>
-      allReports
+      allReportsArr
         .slice()
-        .sort((a, b) => a.id.localeCompare(b.id))
+        .sort((a, b) => (a.id || '').localeCompare(b.id || ''))
         .filter(
           r =>
-            r.name.toLowerCase().includes(search.toLowerCase()) ||
-            r.description.toLowerCase().includes(search.toLowerCase()),
+            (r.name || '').toLowerCase().includes(search.toLowerCase()) ||
+            (r.description || '').toLowerCase().includes(search.toLowerCase()),
         ),
     [allReports, search],
   );
@@ -261,21 +288,23 @@ export default function EngineeringReportsModule() {
     return map;
   }, [reports]);
 
-  const totalReports = stats?.total ?? allReports.length;
-  const ready = stats?.ready ?? allReports.filter(r => r.status === 'Ready').length;
-  const scheduled = stats?.scheduled ?? allReports.filter(r => r.status === 'Scheduled').length;
-  const failed = stats?.failed ?? allReports.filter(r => r.status === 'Failed').length;
+  const totalReports = stats?.total ?? allReportsArr.length;
+  const ready = stats?.ready ?? allReportsArr.filter(r => r.status === 'Ready').length;
+  const scheduled = stats?.scheduled ?? allReportsArr.filter(r => r.status === 'Scheduled').length;
+  const failed = stats?.failed ?? allReportsArr.filter(r => r.status === 'Failed').length;
 
   // ── Actions ───────────────────────────────────────────────────────
   const runReport = async (r: Report) => {
     setRunningId(r.id);
-    setAllReports(prev => prev.map(x => (x.id === r.id ? { ...x, status: 'Generating' } : x)));
+    setAllReports(prev => (Array.isArray(prev) ? prev.map(x => (x.id === r.id ? { ...x, status: 'Generating' } : x)) : prev));
     try {
       const updated: any = await apiPost(`/${encodeURIComponent(r.id)}/run`);
-      const { rowCount, ...reportRow } = updated;
-      setAllReports(prev => prev.map(x => (x.id === r.id ? reportRow : x)));
+      const { rowCount, ...reportRow } = updated || {};
+      if (reportRow && typeof reportRow === 'object') {
+        setAllReports(prev => (Array.isArray(prev) ? prev.map(x => (x.id === r.id ? reportRow : x)) : prev));
+      }
       setStats(prev =>
-        prev
+        prev && typeof prev === 'object'
           ? {
               ...prev,
               ready: prev.ready + (r.status !== 'Ready' ? 1 : 0),
@@ -286,7 +315,7 @@ export default function EngineeringReportsModule() {
       );
       addNotification(`${r.name} refreshed${typeof rowCount === 'number' ? ` (${rowCount} rows)` : ''}`, 'success', 'Maintenance');
     } catch (e: any) {
-      setAllReports(prev => prev.map(x => (x.id === r.id ? { ...x, status: r.status } : x)));
+      setAllReports(prev => (Array.isArray(prev) ? prev.map(x => (x.id === r.id ? { ...x, status: r.status } : x)) : prev));
       addNotification(e.message || `Failed to run ${r.name}`, 'warning', 'Maintenance');
     } finally {
       setRunningId(null);
@@ -303,7 +332,7 @@ export default function EngineeringReportsModule() {
       if (activeRange.to) qs.set('to', activeRange.to);
       const qstr = qs.toString();
       const result: ReportDataResult = await apiGet(`/${encodeURIComponent(r.id)}/data${qstr ? `?${qstr}` : ''}`);
-      setReportData(result);
+      setReportData(normalizeReportData(result));
     } catch (e: any) {
       setReportData(null);
       addNotification(e.message || `Failed to load data for ${r.name}`, 'warning', 'Maintenance');
@@ -380,7 +409,8 @@ export default function EngineeringReportsModule() {
         if (activeRange.to) qs.set('to', activeRange.to);
         const qstr = qs.toString();
         try {
-          data = await apiGet(`/${encodeURIComponent(r.id)}/data${qstr ? `?${qstr}` : ''}`);
+          const dres: any = await apiGet(`/${encodeURIComponent(r.id)}/data${qstr ? `?${qstr}` : ''}`);
+          data = normalizeReportData(dres);
         } catch {
           // Fall back to metadata-only export
         }
@@ -394,7 +424,7 @@ export default function EngineeringReportsModule() {
       } else {
         exportReportToCSV(doc, filename);
       }
-      const rowCount = data ? data.sections.reduce((s, sec) => s + sec.rows.length, 0) : 0;
+      const rowCount = data ? data.sections.reduce((s, sec) => s + (Array.isArray(sec.rows) ? sec.rows.length : 0), 0) : 0;
       addNotification(`${taggedId(r.id)} · ${r.name} downloaded as ${r.format}${rowCount ? ` (${rowCount} rows)` : ''}`, 'success', 'Maintenance');
       runReport(r);
     } catch (e: any) {
@@ -408,7 +438,7 @@ export default function EngineeringReportsModule() {
   // ── Schedule modal ────────────────────────────────────────────────
   const openSchedule = () => {
     const draft: Record<string, { frequency: string; format: ReportFormat; status: ReportStatus }> = {};
-    for (const r of allReports) {
+    for (const r of allReportsArr) {
       draft[r.id] = { frequency: r.frequency, format: r.format, status: r.status };
     }
     setScheduleDraft(draft);
@@ -416,14 +446,14 @@ export default function EngineeringReportsModule() {
   };
 
   const scheduleDirty = useMemo(() => {
-    return allReports.some(r => {
+    return allReportsArr.some(r => {
       const d = scheduleDraft[r.id];
       return d && (d.frequency !== r.frequency || d.format !== r.format || d.status !== r.status);
     });
-  }, [allReports, scheduleDraft]);
+  }, [allReportsArr, scheduleDraft]);
 
   const saveSchedule = async () => {
-    const changed = allReports.filter(r => {
+    const changed = allReportsArr.filter(r => {
       const d = scheduleDraft[r.id];
       return d && (d.frequency !== r.frequency || d.format !== r.format || d.status !== r.status);
     });
@@ -869,7 +899,7 @@ export default function EngineeringReportsModule() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
-              {allReports.map(r => {
+              {allReportsArr.map(r => {
                 const d = scheduleDraft[r.id];
                 if (!d) return null;
                 const changed = d.frequency !== r.frequency || d.format !== r.format || d.status !== r.status;

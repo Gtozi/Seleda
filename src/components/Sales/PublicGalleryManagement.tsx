@@ -23,6 +23,57 @@ interface AutoImage {
 
 const CATEGORIES = ['Property', 'Rooms', 'Dining', 'Spa', 'Events', 'Amenities', 'Pool & Exterior'];
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeGalleryItem = (it: any, index: number): GalleryItem => {
+  const o = asObject(it);
+  return {
+    id: toText(o.id) || `gallery-${index}`,
+    propertyId: toText(o.propertyId ?? o.property_id),
+    propertyName: toText(o.propertyName ?? o.property_name),
+    url: toText(o.url),
+    caption: toText(o.caption),
+    category: toText(o.category) || 'Property',
+    displayOrder: num(o.displayOrder ?? o.display_order),
+    isActive: o.isActive ?? o.is_active ? true : false,
+  };
+};
+
+const normalizeAutoImage = (it: any, index: number): AutoImage => {
+  const o = asObject(it);
+  return {
+    url: toText(o.url),
+    caption: toText(o.caption),
+    category: toText(o.category),
+    source: toText(o.source),
+    propertyId: o.propertyId == null && o.property_id == null ? null : toText(o.propertyId ?? o.property_id),
+    propertyName: toText(o.propertyName ?? o.property_name),
+  };
+};
+
+const normalizeProperty = (p: any, index: number): { id: string; name: string } => {
+  const o = asObject(p);
+  return { id: toText(o.id) || `prop-${index}`, name: toText(o.name ?? o.property_name) };
+};
+
 const PublicGalleryManagement: React.FC = () => {
   const [properties, setProperties] = useState<Array<{ id: string; name: string }>>([]);
   const [items, setItems] = useState<GalleryItem[]>([]);
@@ -46,13 +97,16 @@ const PublicGalleryManagement: React.FC = () => {
     setError('');
     try {
       const res = await fetch('/api/sales/public-gallery', { credentials: 'include' });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Failed to load public gallery');
-      setProperties(data.properties || []);
-      setItems(data.items || []);
-      setAutoImages(data.autoImages || []);
-      if (!propertyId && data.properties?.length) {
-        setPropertyId(data.properties[0].id);
+      const data = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(data.error) || 'Failed to load public gallery');
+      const props = asArray(data.properties).filter((x) => x && typeof x === 'object').map(normalizeProperty);
+      const galleryItems = asArray(data.items).filter((x) => x && typeof x === 'object').map(normalizeGalleryItem);
+      const autoImgs = asArray(data.autoImages).filter((x) => x && typeof x === 'object').map(normalizeAutoImage);
+      setProperties(props);
+      setItems(galleryItems);
+      setAutoImages(autoImgs);
+      if (!propertyId && props.length) {
+        setPropertyId(props[0].id);
       }
     } catch (e: any) {
       setError(e.message || 'Failed to load public gallery');
@@ -95,8 +149,8 @@ const PublicGalleryManagement: React.FC = () => {
           isActive,
         }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Failed to save photo');
+      const data = asObject(await res.json().catch(() => ({})));
+      if (!res.ok) throw new Error(toText(data.error) || 'Failed to save photo');
       await loadGallery();
       resetForm();
     } catch (e: any) {

@@ -27,6 +27,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return response.json();
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 // Types
 export interface RecipeCost {
   recipeId: string;
@@ -127,7 +140,7 @@ export async function calculateRecipeCost(
 export async function bulkCalculateRecipeCosts(
   recipeIds: string[]
 ): Promise<RecipeCost[]> {
-  return apiRequest<RecipeCost[]>('/recipe-costing/bulk-calculate', {
+  return apiArrayRequest<RecipeCost>('/recipe-costing/bulk-calculate', {
     method: 'POST',
     body: JSON.stringify({ recipeIds }),
   });
@@ -142,7 +155,7 @@ export async function fetchRecipeCosts(
   if (category) params.append('category', category);
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<RecipeCost[]>(`/recipe-costing${queryString}`);
+  return apiArrayRequest<RecipeCost>(`/recipe-costing${queryString}`);
 }
 
 export async function updateRecipeCost(
@@ -164,7 +177,7 @@ export async function generateMenuEngineeringAnalysis(
   if (outletId) params.append('outletId', outletId);
   if (period) params.append('period', period);
 
-  return apiRequest<MenuEngineeringAnalysis[]>(
+  return apiArrayRequest<MenuEngineeringAnalysis>(
     `/recipe-costing/menu-engineering?${params.toString()}`
   );
 }
@@ -180,7 +193,7 @@ export async function fetchMenuPerformanceTrends(
   if (endDate) params.append('endDate', endDate);
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<MenuPerformanceTrend[]>(`/recipe-costing/performance-trends${queryString}`);
+  return apiArrayRequest<MenuPerformanceTrend>(`/recipe-costing/performance-trends${queryString}`);
 }
 
 export async function analyzeCostChangeImpact(
@@ -201,7 +214,7 @@ export async function optimizePricing(
   if (menuItemId) params.append('menuItemId', menuItemId);
   if (targetFoodCostPercent) params.append('targetFoodCostPercent', targetFoodCostPercent.toString());
 
-  return apiRequest<PricingOptimization[]>(
+  return apiArrayRequest<PricingOptimization>(
     `/recipe-costing/pricing-optimization?${params.toString()}`
   );
 }

@@ -17,6 +17,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return data as T;
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(endpoint: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(endpoint, options));
+}
+
+
 export interface AccountingPeriod {
   id: string;
   period_name: string;
@@ -48,7 +61,7 @@ export function mapAccountingPeriodFromDb(row: any): AccountingPeriod {
 export async function fetchAccountingPeriods(status?: string): Promise<AccountingPeriod[]> {
   const params = new URLSearchParams();
   if (status) params.set('status', status);
-  const data = await apiRequest<any[]>(`?${params.toString()}`);
+  const data = await apiArrayRequest<any>(`?${params.toString()}`);
   return Array.isArray(data) ? data.map(mapAccountingPeriodFromDb) : [];
 }
 
@@ -105,7 +118,7 @@ export async function fetchChecklistItems(params: { propertyId?: string; periodI
   if (params.category) search.set('category', params.category);
   if (params.completed !== undefined) search.set('completed', String(params.completed));
   const qs = search.toString();
-  const data = await apiRequest<PeriodCloseChecklistItem[]>(`/checklist${qs ? `?${qs}` : ''}`);
+  const data = await apiArrayRequest<PeriodCloseChecklistItem>(`/checklist${qs ? `?${qs}` : ''}`);
   return Array.isArray(data) ? data : [];
 }
 

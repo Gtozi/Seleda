@@ -33,6 +33,26 @@ import {
   type OccupancyForecastOverview,
 } from '../../../services/operationsService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'forecast', 'upcomingGroups']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return isNaN(n) ? 0 : n;
+};
+
 const delta = (n: number, label: string) => (
   <span className={`flex items-center gap-1 text-sm ${n >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
     {n >= 0 ? <ArrowUp size={14} /> : <ArrowDown size={14} />}
@@ -55,7 +75,16 @@ const OccupancyForecastMonitor: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setData(await fetchOccupancyForecast(currentPropertyId, view === '30-day' ? 30 : 7));
+      const raw = asObject(await fetchOccupancyForecast(currentPropertyId, view === '30-day' ? 30 : 7));
+      setData({
+        ...raw,
+        today: raw.today && typeof raw.today === 'object' ? raw.today : null,
+        forecast: asArray(raw.forecast),
+        upcomingGroups: asArray(raw.upcomingGroups),
+        sellableRooms: num(raw.sellableRooms),
+        avgRate: num(raw.avgRate),
+        blockedRooms: num(raw.blockedRooms),
+      } as OccupancyForecastOverview);
     } catch (e: any) {
       setError(e?.message || 'Failed to load forecast');
     } finally {
@@ -67,7 +96,7 @@ const OccupancyForecastMonitor: React.FC = () => {
 
   const today = data?.today;
   const forecast = useMemo(
-    () => (view === 'current' ? (data?.forecast || []).slice(0, 3) : data?.forecast || []),
+    () => (view === 'current' ? asArray(data?.forecast).slice(0, 3) : asArray(data?.forecast)),
     [data, view],
   );
 
@@ -111,43 +140,43 @@ const OccupancyForecastMonitor: React.FC = () => {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           title="Current Occupancy" icon={Users} tone="accent"
-          value={today ? `${today.occupancy}%` : '—'}
-          caption={today ? `${today.bookedRooms} of ${data!.sellableRooms} sellable` : undefined}
+          value={today ? `${num(today.occupancy)}%` : '—'}
+          caption={today ? `${num(today.bookedRooms)} of ${num(data?.sellableRooms)} sellable` : undefined}
         />
         <StatCard
           title="Available Rooms" icon={Bed} tone="success"
-          value={today?.availableRooms ?? '—'}
-          caption={today ? deltaLabel(today.availableDelta, 'vs yesterday') : undefined}
+          value={today ? num(today.availableRooms) : '—'}
+          caption={today ? deltaLabel(num(today.availableDelta), 'vs yesterday') : undefined}
         />
         <StatCard
           title="Today's Arrivals" icon={Calendar} tone="info"
-          value={today?.arrivals ?? '—'}
-          caption={today ? deltaLabel(today.arrivalsDelta, 'vs yesterday') : undefined}
+          value={today ? num(today.arrivals) : '—'}
+          caption={today ? deltaLabel(num(today.arrivalsDelta), 'vs yesterday') : undefined}
         />
         <StatCard
           title="Today's Departures" icon={TrendingUp} tone="warning"
-          value={today?.departures ?? '—'}
-          caption={today ? deltaLabel(today.departuresDelta, 'vs yesterday') : undefined}
+          value={today ? num(today.departures) : '—'}
+          caption={today ? deltaLabel(num(today.departuresDelta), 'vs yesterday') : undefined}
         />
       </div>
 
       {/* Delta strip (compact yesterday comparison) */}
       {today && (
         <div className="flex items-center gap-6 flex-wrap text-sm text-slate-600 dark:text-slate-400">
-          <span className="flex items-center gap-1">Occupancy {delta(today.occupancyDelta, 'pts vs yesterday')}</span>
-          <span className="flex items-center gap-1">Available {delta(today.availableDelta, 'vs yesterday')}</span>
-          <span className="flex items-center gap-1">Est. revenue today: <strong className="text-slate-900 dark:text-white">{formatAmount(today.revenue)}</strong></span>
-          <span className="text-xs text-slate-400">Avg rate {formatAmount(data!.avgRate)} · {data!.blockedRooms} room{data!.blockedRooms === 1 ? '' : 's'} OOO/OOS</span>
+          <span className="flex items-center gap-1">Occupancy {delta(num(today?.occupancyDelta), 'pts vs yesterday')}</span>
+          <span className="flex items-center gap-1">Available {delta(num(today?.availableDelta), 'vs yesterday')}</span>
+          <span className="flex items-center gap-1">Est. revenue today: <strong className="text-slate-900 dark:text-white">{formatAmount(num(today?.revenue))}</strong></span>
+          <span className="text-xs text-slate-400">Avg rate {formatAmount(num(data?.avgRate))} · {num(data?.blockedRooms)} room{num(data?.blockedRooms) === 1 ? '' : 's'} OOO/OOS</span>
         </div>
       )}
 
       {/* Upcoming group blocks */}
-      {(data?.upcomingGroups.length || 0) > 0 && (
+      {asArray(data?.upcomingGroups).length > 0 && (
         <SectionCard title="Upcoming Group Blocks" icon={Building} tone="info" pad="md">
           <div className="flex flex-wrap gap-2">
-            {data!.upcomingGroups.map((g) => (
-              <Badge key={g.id} tone="info" icon={Building}>
-                {g.name} · {g.rooms} rooms · {g.arrival} → {g.departure}
+            {asArray(data?.upcomingGroups).map((g, gi) => (
+              <Badge key={g?.id ?? `grp-${gi}`} tone="info" icon={Building}>
+                {g?.name} · {num(g?.rooms)} rooms · {g?.arrival} → {g?.departure}
               </Badge>
             ))}
           </div>
@@ -167,35 +196,35 @@ const OccupancyForecastMonitor: React.FC = () => {
           </div>
         ) : (
           <div className="divide-y divide-gray-100 dark:divide-slate-800">
-            {forecast.map((d) => (
-              <div key={d.date} className={`flex items-center gap-4 px-4 py-3 ${d.isToday ? 'bg-[var(--color-accent-operations)]/5' : ''}`}>
+            {asArray(forecast).map((d, di) => (
+              <div key={d?.date ?? `fc-${di}`} className={`flex items-center gap-4 px-4 py-3 ${d?.isToday ? 'bg-[var(--color-accent-operations)]/5' : ''}`}>
                 <div className="w-28 shrink-0">
                   <p className="text-sm font-medium text-slate-900 dark:text-white">
-                    {new Date(`${d.date}T00:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
+                    {d?.date ? new Date(`${d.date}T00:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : '—'}
                   </p>
-                  {d.isToday && <Badge tone="accent" className="mt-0.5">Today</Badge>}
+                  {d?.isToday && <Badge tone="accent" className="mt-0.5">Today</Badge>}
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 mb-1 text-sm">
                     <span className="text-slate-600 dark:text-slate-400">Occupancy</span>
-                    <span className="font-bold text-slate-900 dark:text-white">{d.occupancy}%</span>
-                    {d.groupRooms > 0 && <Badge tone="info">+{d.groupRooms} group</Badge>}
+                    <span className="font-bold text-slate-900 dark:text-white">{num(d?.occupancy)}%</span>
+                    {num(d?.groupRooms) > 0 && <Badge tone="info">+{num(d?.groupRooms)} group</Badge>}
                   </div>
                   <div className="w-full bg-slate-200 dark:bg-slate-700 rounded-full h-2">
-                    <div className={`h-2 rounded-full transition-all ${occTone(d.occupancy)}`} style={{ width: `${d.occupancy}%` }} />
+                    <div className={`h-2 rounded-full transition-all ${occTone(num(d?.occupancy))}`} style={{ width: `${num(d?.occupancy)}%` }} />
                   </div>
                 </div>
                 <div className="text-right shrink-0">
                   <p className="text-sm">
-                    <span className="text-emerald-600 dark:text-emerald-400">+{d.arrivals} arr</span>
+                    <span className="text-emerald-600 dark:text-emerald-400">+{num(d?.arrivals)} arr</span>
                     <span className="text-slate-400"> / </span>
-                    <span className="text-rose-600 dark:text-rose-400">−{d.departures} dep</span>
+                    <span className="text-rose-600 dark:text-rose-400">−{num(d?.departures)} dep</span>
                   </p>
-                  <p className="text-xs text-slate-500">{formatAmount(d.revenue)} · {d.bookedRooms} rooms</p>
+                  <p className="text-xs text-slate-500">{formatAmount(num(d?.revenue))} · {num(d?.bookedRooms)} rooms</p>
                 </div>
               </div>
             ))}
-            {forecast.length === 0 && (
+            {asArray(forecast).length === 0 && (
               <p className="text-sm text-slate-500 text-center py-10">No booking data in this window</p>
             )}
           </div>

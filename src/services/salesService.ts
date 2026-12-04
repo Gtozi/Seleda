@@ -28,6 +28,19 @@ async function apiRequest<T = any>(url: string, options?: RequestInit): Promise<
   return res.json();
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 export interface SalesLead {
   id: string;
   lead_number: string | null;
@@ -147,30 +160,30 @@ export interface SalesKPISummary {
 }
 
 // API Functions
-export const fetchLeads = () => apiRequest<SalesLead[]>(withProperty(`${API_BASE}/leads`));
+export const fetchLeads = () => apiArrayRequest<SalesLead>(withProperty(`${API_BASE}/leads`));
 export const createLead = (data: any) => apiRequest(`${API_BASE}/leads`, { method: 'POST', body: JSON.stringify(data) });
 export const updateLead = (id: string, data: any) => apiRequest(`${API_BASE}/leads/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteLead = (id: string) => apiRequest(`${API_BASE}/leads/${id}`, { method: 'DELETE' });
 
-export const fetchProposals = () => apiRequest<Proposal[]>(withProperty(`${API_BASE}/proposals`));
+export const fetchProposals = () => apiArrayRequest<Proposal>(withProperty(`${API_BASE}/proposals`));
 export const createProposal = (data: any) => apiRequest(`${API_BASE}/proposals`, { method: 'POST', body: JSON.stringify(data) });
 export const updateProposal = (id: string, data: any) => apiRequest(`${API_BASE}/proposals/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteProposal = (id: string) => apiRequest(`${API_BASE}/proposals/${id}`, { method: 'DELETE' });
 
-export const fetchContracts = () => apiRequest<Contract[]>(withProperty(`${API_BASE}/contracts`));
+export const fetchContracts = () => apiArrayRequest<Contract>(withProperty(`${API_BASE}/contracts`));
 export const createContract = (data: any) => apiRequest(`${API_BASE}/contracts`, { method: 'POST', body: JSON.stringify(data) });
 export const updateContract = (id: string, data: any) => apiRequest(`${API_BASE}/contracts/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteContract = (id: string) => apiRequest(`${API_BASE}/contracts/${id}`, { method: 'DELETE' });
 export const createGroupBlock = (contractId: string) => apiRequest(`${API_BASE}/contracts/${contractId}/create-group-block`, { method: 'POST' });
 export const createBEO = (contractId: string) => apiRequest(`${API_BASE}/contracts/${contractId}/create-beo`, { method: 'POST' });
 
-export const fetchCorporateAccounts = () => apiRequest<CorporateAccount[]>(withProperty(`${API_BASE}/corporate-accounts`));
+export const fetchCorporateAccounts = () => apiArrayRequest<CorporateAccount>(withProperty(`${API_BASE}/corporate-accounts`));
 export const createCorporateAccount = (data: any) => apiRequest(`${API_BASE}/corporate-accounts`, { method: 'POST', body: JSON.stringify(data) });
 export const updateCorporateAccount = (id: string, data: any) => apiRequest(`${API_BASE}/corporate-accounts/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteCorporateAccount = (id: string) => apiRequest(`${API_BASE}/corporate-accounts/${id}`, { method: 'DELETE' });
 
 export const fetchSalesAnalytics = () => apiRequest<SalesAnalytics>(`${API_BASE}/analytics`);
-export const fetchSalesKPISummary = (propertyId?: string) => apiRequest<SalesKPISummary[]>(withProperty(`${API_BASE}/kpi-summary${propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : ''}`));
+export const fetchSalesKPISummary = (propertyId?: string) => apiArrayRequest<SalesKPISummary>(withProperty(`${API_BASE}/kpi-summary${propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : ''}`));
 
 export interface SalesActivity {
   id: string;
@@ -187,7 +200,7 @@ export interface SalesActivity {
   updated_at: string;
 }
 
-export const fetchSalesActivities = () => apiRequest<SalesActivity[]>(withProperty(`${API_BASE}/activities`));
+export const fetchSalesActivities = () => apiArrayRequest<SalesActivity>(withProperty(`${API_BASE}/activities`));
 export const createSalesActivity = (data: any) => apiRequest(`${API_BASE}/activities`, { method: 'POST', body: JSON.stringify(data) });
 export const updateSalesActivity = (id: string, data: any) => apiRequest(`${API_BASE}/activities/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteSalesActivity = (id: string) => apiRequest(`${API_BASE}/activities/${id}`, { method: 'DELETE' });
@@ -210,7 +223,7 @@ export interface Campaign {
   updated_at: string;
 }
 
-export const fetchCampaigns = () => apiRequest<Campaign[]>(withProperty(`${API_BASE}/campaigns`));
+export const fetchCampaigns = () => apiArrayRequest<Campaign>(withProperty(`${API_BASE}/campaigns`));
 export const createCampaign = (data: any) => apiRequest(`${API_BASE}/campaigns`, { method: 'POST', body: JSON.stringify(data) });
 export const updateCampaign = (id: string, data: any) => apiRequest(`${API_BASE}/campaigns/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteCampaign = (id: string) => apiRequest(`${API_BASE}/campaigns/${id}`, { method: 'DELETE' });
@@ -232,7 +245,7 @@ export interface EmailCampaign {
   updated_at: string;
 }
 
-export const fetchEmailCampaigns = () => apiRequest<EmailCampaign[]>(withProperty(`${API_BASE}/email-campaigns`));
+export const fetchEmailCampaigns = () => apiArrayRequest<EmailCampaign>(withProperty(`${API_BASE}/email-campaigns`));
 export const createEmailCampaign = (data: any) => apiRequest(`${API_BASE}/email-campaigns`, { method: 'POST', body: JSON.stringify(data) });
 export const updateEmailCampaign = (id: string, data: any) => apiRequest(`${API_BASE}/email-campaigns/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const sendEmailCampaign = (id: string, recipientList: string[]) => apiRequest(`${API_BASE}/email-campaigns/${id}/send`, { method: 'POST', body: JSON.stringify({ recipientList }) });
@@ -252,7 +265,7 @@ export interface SMSMessage {
   updated_at: string;
 }
 
-export const fetchSMSMessaging = () => apiRequest<SMSMessage[]>(withProperty(`${API_BASE}/sms-messages`));
+export const fetchSMSMessaging = () => apiArrayRequest<SMSMessage>(withProperty(`${API_BASE}/sms-messages`));
 export const createSMSMessage = (data: any) => apiRequest(`${API_BASE}/sms-messages`, { method: 'POST', body: JSON.stringify(data) });
 export const updateSMSMessage = (id: string, data: any) => apiRequest(`${API_BASE}/sms-messages/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const sendSMSMessage = (id: string, recipientList: string[]) => apiRequest(`${API_BASE}/sms-messages/${id}/send`, { method: 'POST', body: JSON.stringify({ recipientList }) });
@@ -273,7 +286,7 @@ export interface LoyaltyMember {
   updated_at: string;
 }
 
-export const fetchLoyaltyMembers = () => apiRequest<LoyaltyMember[]>(withProperty(`${API_BASE}/loyalty-members`));
+export const fetchLoyaltyMembers = () => apiArrayRequest<LoyaltyMember>(withProperty(`${API_BASE}/loyalty-members`));
 export const createLoyaltyMember = (data: any) => apiRequest(`${API_BASE}/loyalty-members`, { method: 'POST', body: JSON.stringify(data) });
 export const updateLoyaltyMember = (id: string, data: any) => apiRequest(`${API_BASE}/loyalty-members/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteLoyaltyMember = (id: string) => apiRequest(`${API_BASE}/loyalty-members/${id}`, { method: 'DELETE' });
@@ -295,7 +308,7 @@ export interface Promotion {
   updated_at: string;
 }
 
-export const fetchPromotions = () => apiRequest<Promotion[]>(withProperty(`${API_BASE}/promotions`));
+export const fetchPromotions = () => apiArrayRequest<Promotion>(withProperty(`${API_BASE}/promotions`));
 export const createPromotion = (data: any) => apiRequest(`${API_BASE}/promotions`, { method: 'POST', body: JSON.stringify(data) });
 export const updatePromotion = (id: string, data: any) => apiRequest(`${API_BASE}/promotions/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deletePromotion = (id: string) => apiRequest(`${API_BASE}/promotions/${id}`, { method: 'DELETE' });
@@ -315,7 +328,7 @@ export interface GiftVoucher {
   updated_at: string;
 }
 
-export const fetchGiftVouchers = () => apiRequest<GiftVoucher[]>(withProperty(`${API_BASE}/gift-vouchers`));
+export const fetchGiftVouchers = () => apiArrayRequest<GiftVoucher>(withProperty(`${API_BASE}/gift-vouchers`));
 export const createGiftVoucher = (data: any) => apiRequest(`${API_BASE}/gift-vouchers`, { method: 'POST', body: JSON.stringify(data) });
 export const updateGiftVoucher = (id: string, data: any) => apiRequest(`${API_BASE}/gift-vouchers/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteGiftVoucher = (id: string) => apiRequest(`${API_BASE}/gift-vouchers/${id}`, { method: 'DELETE' });
@@ -335,7 +348,7 @@ export interface Review {
   updated_at: string;
 }
 
-export const fetchReviews = (sentiment?: string) => apiRequest<Review[]>(withProperty(`${API_BASE}/reviews${sentiment && sentiment !== 'all' ? `?sentiment=${encodeURIComponent(sentiment)}` : ''}`));
+export const fetchReviews = (sentiment?: string) => apiArrayRequest<Review>(withProperty(`${API_BASE}/reviews${sentiment && sentiment !== 'all' ? `?sentiment=${encodeURIComponent(sentiment)}` : ''}`));
 export const createReview = (data: any) => apiRequest(`${API_BASE}/reviews`, { method: 'POST', body: JSON.stringify(data) });
 export const updateReview = (id: string, data: any) => apiRequest(`${API_BASE}/reviews/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteReview = (id: string) => apiRequest(`${API_BASE}/reviews/${id}`, { method: 'DELETE' });
@@ -354,7 +367,7 @@ export interface GuestFeedback {
   updated_at: string;
 }
 
-export const fetchGuestFeedback = () => apiRequest<GuestFeedback[]>(withProperty(`${API_BASE}/guest-feedback`));
+export const fetchGuestFeedback = () => apiArrayRequest<GuestFeedback>(withProperty(`${API_BASE}/guest-feedback`));
 export const createGuestFeedback = (data: any) => apiRequest(`${API_BASE}/guest-feedback`, { method: 'POST', body: JSON.stringify(data) });
 export const updateGuestFeedback = (id: string, data: any) => apiRequest(`${API_BASE}/guest-feedback/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteGuestFeedback = (id: string) => apiRequest(`${API_BASE}/guest-feedback/${id}`, { method: 'DELETE' });
@@ -372,7 +385,7 @@ export interface SegmentMember {
   updated_at: string;
 }
 
-export const fetchSegmentMembers = (segment?: string) => apiRequest<SegmentMember[]>(withProperty(`${API_BASE}/segment-members${segment && segment !== 'all' ? `?segment=${encodeURIComponent(segment)}` : ''}`));
+export const fetchSegmentMembers = (segment?: string) => apiArrayRequest<SegmentMember>(withProperty(`${API_BASE}/segment-members${segment && segment !== 'all' ? `?segment=${encodeURIComponent(segment)}` : ''}`));
 export const createSegmentMember = (data: any) => apiRequest(`${API_BASE}/segment-members`, { method: 'POST', body: JSON.stringify(data) });
 export const updateSegmentMember = (id: string, data: any) => apiRequest(`${API_BASE}/segment-members/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteSegmentMember = (id: string) => apiRequest(`${API_BASE}/segment-members/${id}`, { method: 'DELETE' });
@@ -390,7 +403,7 @@ export interface Communication {
   updated_at: string;
 }
 
-export const fetchCommunications = () => apiRequest<Communication[]>(withProperty(`${API_BASE}/communications`));
+export const fetchCommunications = () => apiArrayRequest<Communication>(withProperty(`${API_BASE}/communications`));
 export const createCommunication = (data: any) => apiRequest(`${API_BASE}/communications`, { method: 'POST', body: JSON.stringify(data) });
 export const updateCommunication = (id: string, data: any) => apiRequest(`${API_BASE}/communications/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteCommunication = (id: string) => apiRequest(`${API_BASE}/communications/${id}`, { method: 'DELETE' });
@@ -417,14 +430,14 @@ export interface SalesReportStats {
   byCategory: Record<string, number>;
 }
 
-export const fetchSalesReports = (category?: string) => apiRequest<SalesReport[]>(withProperty(`${API_BASE}/reports${category && category !== 'all' ? `?category=${encodeURIComponent(category)}` : ''}`));
+export const fetchSalesReports = (category?: string) => apiArrayRequest<SalesReport>(withProperty(`${API_BASE}/reports${category && category !== 'all' ? `?category=${encodeURIComponent(category)}` : ''}`));
 export const fetchSalesReportStats = () => apiRequest<SalesReportStats>(`${API_BASE}/reports/stats`);
 export const createSalesReport = (data: any) => apiRequest(`${API_BASE}/reports`, { method: 'POST', body: JSON.stringify(data) });
 export const updateSalesReport = (id: string, data: any) => apiRequest(`${API_BASE}/reports/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteSalesReport = (id: string) => apiRequest(`${API_BASE}/reports/${id}`, { method: 'DELETE' });
 export const runSalesReport = (id: string) => apiRequest(`${API_BASE}/reports/${id}/run`, { method: 'POST' });
 export const runAllSalesReports = () => apiRequest<{ refreshed: number }>(`${API_BASE}/reports/run-all`, { method: 'POST' });
-export const previewSalesReport = (id: string) => apiRequest<any[]>(`${API_BASE}/reports/${id}/preview`);
+export const previewSalesReport = (id: string) => apiArrayRequest<any>(`${API_BASE}/reports/${id}/preview`);
 
 export interface SalesDashboardWidget {
   id: string;
@@ -439,8 +452,8 @@ export interface SalesDashboardWidget {
   updated_at: string;
 }
 
-export const fetchSalesDashboard = () => apiRequest<SalesDashboardWidget[]>(`${API_BASE}/dashboard`);
-export const refreshSalesDashboard = () => apiRequest<SalesDashboardWidget[]>(`${API_BASE}/dashboard/refresh`, { method: 'POST' });
+export const fetchSalesDashboard = () => apiArrayRequest<SalesDashboardWidget>(`${API_BASE}/dashboard`);
+export const refreshSalesDashboard = () => apiArrayRequest<SalesDashboardWidget>(`${API_BASE}/dashboard/refresh`, { method: 'POST' });
 
 export interface SalesStaff {
   id: string;
@@ -522,31 +535,31 @@ export interface SalesStaffStaffingReq {
   updated_at: string;
 }
 
-export const fetchSalesStaff = () => apiRequest<SalesStaff[]>(withProperty(`${API_BASE}/staff`));
+export const fetchSalesStaff = () => apiArrayRequest<SalesStaff>(withProperty(`${API_BASE}/staff`));
 export const fetchSalesStaffEmployees = (propertyId: string) => apiRequest<{ id: string; name: string; email: string | null; phone: string | null; position: string | null; department: string | null; status: string }[]>(`${API_BASE}/staff/employees/${propertyId}`);
 export const createSalesStaff = (data: any) => apiRequest(`${API_BASE}/staff`, { method: 'POST', body: JSON.stringify(data) });
 export const updateSalesStaff = (id: string, data: any) => apiRequest(`${API_BASE}/staff/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteSalesStaff = (id: string) => apiRequest(`${API_BASE}/staff/${id}`, { method: 'DELETE' });
 
-export const fetchSalesStaffAttendance = () => apiRequest<SalesStaffAttendance[]>(withProperty(`${API_BASE}/staff/attendance`));
+export const fetchSalesStaffAttendance = () => apiArrayRequest<SalesStaffAttendance>(withProperty(`${API_BASE}/staff/attendance`));
 export const createSalesStaffAttendance = (data: any) => apiRequest(`${API_BASE}/staff/attendance`, { method: 'POST', body: JSON.stringify(data) });
 export const updateSalesStaffAttendance = (id: string, data: any) => apiRequest(`${API_BASE}/staff/attendance/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteSalesStaffAttendance = (id: string) => apiRequest(`${API_BASE}/staff/attendance/${id}`, { method: 'DELETE' });
 
-export const fetchSalesStaffTraining = () => apiRequest<SalesStaffTraining[]>(withProperty(`${API_BASE}/staff/training`));
+export const fetchSalesStaffTraining = () => apiArrayRequest<SalesStaffTraining>(withProperty(`${API_BASE}/staff/training`));
 export const createSalesStaffTraining = (data: any) => apiRequest(`${API_BASE}/staff/training`, { method: 'POST', body: JSON.stringify(data) });
 export const updateSalesStaffTraining = (id: string, data: any) => apiRequest(`${API_BASE}/staff/training/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteSalesStaffTraining = (id: string) => apiRequest(`${API_BASE}/staff/training/${id}`, { method: 'DELETE' });
 
-export const fetchSalesStaffProductivity = () => apiRequest<SalesStaffProductivity[]>(withProperty(`${API_BASE}/staff/productivity`));
+export const fetchSalesStaffProductivity = () => apiArrayRequest<SalesStaffProductivity>(withProperty(`${API_BASE}/staff/productivity`));
 export const createSalesStaffProductivity = (data: any) => apiRequest(`${API_BASE}/staff/productivity`, { method: 'POST', body: JSON.stringify(data) });
 export const updateSalesStaffProductivity = (id: string, data: any) => apiRequest(`${API_BASE}/staff/productivity/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteSalesStaffProductivity = (id: string) => apiRequest(`${API_BASE}/staff/productivity/${id}`, { method: 'DELETE' });
 
-export const fetchSalesStaffShiftReqs = () => apiRequest<SalesStaffShiftReq[]>(withProperty(`${API_BASE}/staff/shift-reqs`));
+export const fetchSalesStaffShiftReqs = () => apiArrayRequest<SalesStaffShiftReq>(withProperty(`${API_BASE}/staff/shift-reqs`));
 export const updateSalesStaffShiftReq = (id: string, data: any) => apiRequest(`${API_BASE}/staff/shift-reqs/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 
-export const fetchSalesStaffStaffingReqs = () => apiRequest<SalesStaffStaffingReq[]>(withProperty(`${API_BASE}/staff/staffing-reqs`));
+export const fetchSalesStaffStaffingReqs = () => apiArrayRequest<SalesStaffStaffingReq>(withProperty(`${API_BASE}/staff/staffing-reqs`));
 export const updateSalesStaffStaffingReq = (id: string, data: any) => apiRequest(`${API_BASE}/staff/staffing-reqs/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 
 export interface SalesSetting {
@@ -561,7 +574,7 @@ export interface SalesSetting {
   updated_at: string;
 }
 
-export const fetchSalesSettings = () => apiRequest<SalesSetting[]>(withProperty(`${API_BASE}/settings`));
+export const fetchSalesSettings = () => apiArrayRequest<SalesSetting>(withProperty(`${API_BASE}/settings`));
 export const saveSalesSetting = (data: any) => apiRequest(`${API_BASE}/settings`, { method: 'POST', body: JSON.stringify(data) });
 export const saveSalesSettingsBulk = (settings: any[]) => apiRequest(`${API_BASE}/settings/bulk`, { method: 'POST', body: JSON.stringify({ settings }) });
 
@@ -639,7 +652,7 @@ export interface TravelAgentRecord {
   updated_at: string;
 }
 
-export const fetchTravelAgents = () => apiRequest<TravelAgentRecord[]>('/api/b2b/operators');
+export const fetchTravelAgents = () => apiArrayRequest<TravelAgentRecord>('/api/b2b/operators');
 export const createTravelAgent = (data: any) => apiRequest('/api/b2b/operators', { method: 'POST', body: JSON.stringify(data) });
 export const updateTravelAgent = (id: string, data: any) => apiRequest(`/api/b2b/operators/${id}`, { method: 'PUT', body: JSON.stringify(data) });
 
@@ -658,7 +671,7 @@ export interface Testimonial {
   updated_at: string;
 }
 
-export const fetchTestimonials = () => apiRequest<Testimonial[]>(`${API_BASE}/testimonials`);
+export const fetchTestimonials = () => apiArrayRequest<Testimonial>(`${API_BASE}/testimonials`);
 export const createTestimonial = (data: Partial<Testimonial> & { source?: string }) => apiRequest<Testimonial>(`${API_BASE}/testimonials`, { method: 'POST', body: JSON.stringify(data) });
 export const updateTestimonial = (id: string, data: Partial<Testimonial>) => apiRequest<Testimonial>(`${API_BASE}/testimonials/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteTestimonial = (id: string) => apiRequest(`${API_BASE}/testimonials/${id}`, { method: 'DELETE' });

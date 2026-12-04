@@ -54,6 +54,26 @@ import {
   type DutyHandover,
 } from '../../../services/operationsService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'shiftLogs', 'guestIssues', 'incidents', 'walkthrough', 'handovers', 'openItems']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return isNaN(n) ? 0 : n;
+};
+
 // ── Static maps ──────────────────────────────────────────────────────────
 
 const SHIFTS: DutyShift[] = ['Morning', 'Afternoon', 'Evening', 'Night'];
@@ -143,13 +163,20 @@ const DutyManagerWorkspace: React.FC = () => {
     if (silent) setRefreshing(true); else setLoading(true);
     try {
       const res = await fetchDutyManager(currentPropertyId || undefined, selectedShift, selectedDate);
+      const d = asObject(res);
+      const statsData = asObject(d.stats);
       setData({
-        shiftLogs: res.shiftLogs,
-        guestIssues: res.guestIssues,
-        incidents: res.incidents,
-        walkthrough: res.walkthrough,
-        handovers: res.handovers,
-        stats: res.stats,
+        shiftLogs: asArray(d.shiftLogs),
+        guestIssues: asArray(d.guestIssues),
+        incidents: asArray(d.incidents),
+        walkthrough: asArray(d.walkthrough),
+        handovers: asArray(d.handovers),
+        stats: {
+          openIssues: num(statsData.openIssues),
+          openIncidents: num(statsData.openIncidents),
+          walkthroughDone: num(statsData.walkthroughDone),
+          walkthroughTotal: num(statsData.walkthroughTotal),
+        },
       });
       setError(null);
     } catch (e: any) {
@@ -163,6 +190,12 @@ const DutyManagerWorkspace: React.FC = () => {
   useEffect(() => { load(); }, [load]);
 
   const stats = data?.stats || { openIssues: 0, openIncidents: 0, walkthroughDone: 0, walkthroughTotal: 0 };
+  const safeStats = {
+    openIssues: num(stats?.openIssues),
+    openIncidents: num(stats?.openIncidents),
+    walkthroughDone: num(stats?.walkthroughDone),
+    walkthroughTotal: num(stats?.walkthroughTotal),
+  };
 
   // ── Actions ────────────────────────────────────────────────────────────
 
@@ -190,10 +223,11 @@ const DutyManagerWorkspace: React.FC = () => {
   };
 
   const setWalkStatus = async (id: string, status: DutyWalkthroughItem['status']) => {
+    if (!id) return;
     // Optimistic update
     setData(prev => prev && ({
       ...prev,
-      walkthrough: prev.walkthrough.map(w => w.id === id ? { ...w, status } : w),
+      walkthrough: asArray(prev.walkthrough).map(w => (w?.id === id ? { ...w, status } : w)),
     }));
     try {
       await updateWalkthroughItem(id, status);
@@ -228,6 +262,7 @@ const DutyManagerWorkspace: React.FC = () => {
   };
 
   const ackHandover = async (id: string) => {
+    if (!id) return;
     setBusy(true);
     try {
       await acknowledgeHandover(id);
@@ -241,12 +276,12 @@ const DutyManagerWorkspace: React.FC = () => {
   };
 
   const tabs: Array<{ id: typeof activeTab; label: string; icon: LucideIcon; count?: number }> = useMemo(() => [
-    { id: 'logbook', label: 'Shift Logbook', icon: Book, count: data?.shiftLogs.length },
-    { id: 'issues', label: 'Guest Issues', icon: Users, count: stats.openIssues },
-    { id: 'incidents', label: 'Incidents', icon: AlertTriangle, count: stats.openIncidents },
-    { id: 'walkthrough', label: 'Walkthrough', icon: ClipboardCheck, count: stats.walkthroughTotal ? stats.walkthroughTotal - stats.walkthroughDone : 0 },
-    { id: 'handover', label: 'Shift Handover', icon: LogOut, count: data?.handovers.filter(h => !h.acknowledgedAt).length },
-  ], [data, stats]);
+    { id: 'logbook', label: 'Shift Logbook', icon: Book, count: asArray(data?.shiftLogs).length },
+    { id: 'issues', label: 'Guest Issues', icon: Users, count: safeStats.openIssues },
+    { id: 'incidents', label: 'Incidents', icon: AlertTriangle, count: safeStats.openIncidents },
+    { id: 'walkthrough', label: 'Walkthrough', icon: ClipboardCheck, count: safeStats.walkthroughTotal ? safeStats.walkthroughTotal - safeStats.walkthroughDone : 0 },
+    { id: 'handover', label: 'Shift Handover', icon: LogOut, count: asArray(data?.handovers).filter(h => !h?.acknowledgedAt).length },
+  ], [data, safeStats]);
 
   // ── Render ────────────────────────────────────────────────────────────
 
@@ -296,10 +331,10 @@ const DutyManagerWorkspace: React.FC = () => {
 
       {/* KPI row */}
       <div className={layout.kpiGrid}>
-        <StatCard title="Open Guest Issues" value={stats.openIssues} icon={Users} tone={stats.openIssues ? 'warning' : 'success'} caption="live from Front Office" />
-        <StatCard title="Open Incidents" value={stats.openIncidents} icon={Flame} tone={stats.openIncidents ? 'danger' : 'success'} caption="live from Security" />
-        <StatCard title="Walkthrough" value={`${stats.walkthroughDone}/${stats.walkthroughTotal}`} icon={ClipboardCheck} tone={stats.walkthroughDone === stats.walkthroughTotal && stats.walkthroughTotal > 0 ? 'success' : 'info'} caption="checklist completed" />
-        <StatCard title="Log Entries" value={data?.shiftLogs.length ?? 0} icon={Book} tone="neutral" caption={`${selectedShift} shift`} />
+        <StatCard title="Open Guest Issues" value={safeStats.openIssues} icon={Users} tone={safeStats.openIssues ? 'warning' : 'success'} caption="live from Front Office" />
+        <StatCard title="Open Incidents" value={safeStats.openIncidents} icon={Flame} tone={safeStats.openIncidents ? 'danger' : 'success'} caption="live from Security" />
+        <StatCard title="Walkthrough" value={`${safeStats.walkthroughDone}/${safeStats.walkthroughTotal}`} icon={ClipboardCheck} tone={safeStats.walkthroughDone === safeStats.walkthroughTotal && safeStats.walkthroughTotal > 0 ? 'success' : 'info'} caption="checklist completed" />
+        <StatCard title="Log Entries" value={asArray(data?.shiftLogs).length} icon={Book} tone="neutral" caption={`${selectedShift} shift`} />
       </div>
 
       {/* Tabs */}
@@ -379,22 +414,22 @@ const DutyManagerWorkspace: React.FC = () => {
             </div>
           )}
 
-          {data && data.shiftLogs.length === 0 ? (
+          {data && asArray(data.shiftLogs).length === 0 ? (
             <div className="text-center py-10">
               <Book size={40} className="text-gray-300 dark:text-slate-600 mx-auto mb-3" />
               <p className="text-sm text-gray-500 dark:text-gray-400">No logbook entries for this shift yet</p>
             </div>
           ) : (
             <div className="space-y-2">
-              {data?.shiftLogs.map(log => (
-                <div key={log.id} className="p-4 bg-gray-50 dark:bg-slate-900/50 rounded-xl">
+              {asArray(data?.shiftLogs).map((log, li) => (
+                <div key={log?.id ?? `log-${li}`} className="p-4 bg-gray-50 dark:bg-slate-900/50 rounded-xl">
                   <div className="flex items-center gap-3 flex-wrap">
-                    <span className="text-sm font-mono text-gray-500">{fmtTime(log.timestamp)}</span>
-                    <Badge tone={PRIORITY_TONE[log.priority]} className="capitalize">{log.priority}</Badge>
-                    <span className="text-xs font-medium text-gray-600 dark:text-gray-400">{log.category}</span>
+                    <span className="text-sm font-mono text-gray-500">{fmtTime(log?.timestamp)}</span>
+                    <Badge tone={PRIORITY_TONE[log?.priority] || 'neutral'} className="capitalize">{log?.priority}</Badge>
+                    <span className="text-xs font-medium text-gray-600 dark:text-gray-400">{log?.category}</span>
                   </div>
-                  <p className="text-gray-900 dark:text-white mt-1 text-sm">{log.description}</p>
-                  <p className="text-xs text-gray-500 mt-1">By {log.author || '—'}</p>
+                  <p className="text-gray-900 dark:text-white mt-1 text-sm">{log?.description}</p>
+                  <p className="text-xs text-gray-500 mt-1">By {log?.author || '—'}</p>
                 </div>
               ))}
             </div>
@@ -405,28 +440,28 @@ const DutyManagerWorkspace: React.FC = () => {
       {/* ── Guest Issues (live guest_requests) ──────────────────────── */}
       {activeTab === 'issues' && (
         <SectionCard title="Guest Issues" subtitle="Live from Front Office guest requests" icon={Users} pad="lg">
-          {data && data.guestIssues.length === 0 ? (
+          {data && asArray(data.guestIssues).length === 0 ? (
             <div className="text-center py-10">
               <CheckCircle2 size={40} className="text-gray-300 dark:text-slate-600 mx-auto mb-3" />
               <p className="text-sm text-gray-500 dark:text-gray-400">No guest requests on record</p>
             </div>
           ) : (
             <div className="space-y-2">
-              {data?.guestIssues.map(issue => (
-                <div key={issue.id} className="p-4 bg-gray-50 dark:bg-slate-900/50 rounded-xl">
+              {asArray(data?.guestIssues).map((issue, ii) => (
+                <div key={issue?.id ?? `issue-${ii}`} className="p-4 bg-gray-50 dark:bg-slate-900/50 rounded-xl">
                   <div className="flex items-center gap-3 flex-wrap">
                     <span className="font-medium text-gray-900 dark:text-white">
-                      {issue.roomNumber ? `Room ${issue.roomNumber}` : '—'}
+                      {issue?.roomNumber ? `Room ${issue.roomNumber}` : '—'}
                     </span>
-                    <span className="text-sm text-gray-600 dark:text-gray-400">{issue.guestName || 'Guest'}</span>
-                    <Badge tone="neutral">{issue.type}</Badge>
-                    <Badge tone={PRIORITY_TONE[issue.priority]} className="capitalize">{issue.priority}</Badge>
-                    <Badge tone={ISSUE_STATUS_TONE[issue.status]} className="capitalize">{issue.status.replace('-', ' ')}</Badge>
+                    <span className="text-sm text-gray-600 dark:text-gray-400">{issue?.guestName || 'Guest'}</span>
+                    <Badge tone="neutral">{issue?.type}</Badge>
+                    <Badge tone={PRIORITY_TONE[issue?.priority] || 'neutral'} className="capitalize">{issue?.priority}</Badge>
+                    <Badge tone={ISSUE_STATUS_TONE[issue?.status] || 'neutral'} className="capitalize">{(issue?.status || '').replace('-', ' ')}</Badge>
                   </div>
-                  <p className="text-sm text-gray-900 dark:text-white mt-1">{issue.issue}</p>
+                  <p className="text-sm text-gray-900 dark:text-white mt-1">{issue?.issue}</p>
                   <div className="flex items-center gap-3 mt-2 text-xs text-gray-500">
-                    <span>Reported: {fmtTime(issue.reportedAt)}</span>
-                    {issue.assignedTo && <span>Assigned to: {issue.assignedTo}</span>}
+                    <span>Reported: {fmtTime(issue?.reportedAt)}</span>
+                    {issue?.assignedTo && <span>Assigned to: {issue.assignedTo}</span>}
                   </div>
                 </div>
               ))}
@@ -438,28 +473,28 @@ const DutyManagerWorkspace: React.FC = () => {
       {/* ── Incidents (live sec_incidents) ──────────────────────────── */}
       {activeTab === 'incidents' && (
         <SectionCard title="Incident Reports" subtitle="Live from Security portal" icon={Flame} pad="lg">
-          {data && data.incidents.length === 0 ? (
+          {data && asArray(data.incidents).length === 0 ? (
             <div className="text-center py-10">
               <CheckCircle2 size={40} className="text-gray-300 dark:text-slate-600 mx-auto mb-3" />
               <p className="text-sm text-gray-500 dark:text-gray-400">No incidents on record</p>
             </div>
           ) : (
             <div className="space-y-2">
-              {data?.incidents.map(incident => (
-                <div key={incident.id} className="p-4 bg-rose-50 dark:bg-rose-950/20 rounded-xl border border-rose-200 dark:border-rose-900/50">
+              {asArray(data?.incidents).map((incident, ii) => (
+                <div key={incident?.id ?? `inc-${ii}`} className="p-4 bg-rose-50 dark:bg-rose-950/20 rounded-xl border border-rose-200 dark:border-rose-900/50">
                   <div className="flex items-center gap-3 flex-wrap">
                     <Flame size={18} className="text-rose-600 dark:text-rose-400 shrink-0" />
-                    <span className="font-medium text-gray-900 dark:text-white">{incident.type}</span>
-                    <Badge tone={SEVERITY_TONE[incident.severity]} className="capitalize">{incident.severity}</Badge>
-                    <Badge tone={INCIDENT_STATUS_TONE[incident.status]} className="capitalize">{incident.status}</Badge>
+                    <span className="font-medium text-gray-900 dark:text-white">{incident?.type}</span>
+                    <Badge tone={SEVERITY_TONE[incident?.severity] || 'neutral'} className="capitalize">{incident?.severity}</Badge>
+                    <Badge tone={INCIDENT_STATUS_TONE[incident?.status] || 'neutral'} className="capitalize">{incident?.status}</Badge>
                   </div>
-                  <p className="text-sm text-gray-900 dark:text-white mt-1">{incident.description}</p>
+                  <p className="text-sm text-gray-900 dark:text-white mt-1">{incident?.description}</p>
                   <div className="flex items-center gap-3 mt-2 text-xs text-gray-500 flex-wrap">
-                    {incident.location && (
+                    {incident?.location && (
                       <span className="flex items-center gap-1"><MapPin size={12} />{incident.location}</span>
                     )}
-                    {incident.reportedBy && <span>Reported by: {incident.reportedBy}</span>}
-                    <span>{fmtTime(incident.reportedAt)}</span>
+                    {incident?.reportedBy && <span>Reported by: {incident.reportedBy}</span>}
+                    <span>{fmtTime(incident?.reportedAt)}</span>
                   </div>
                 </div>
               ))}
@@ -481,23 +516,23 @@ const DutyManagerWorkspace: React.FC = () => {
             </Badge>
           }
         >
-          {data && data.walkthrough.length === 0 ? (
+          {data && asArray(data.walkthrough).length === 0 ? (
             <div className="text-center py-10">
               <ClipboardCheck size={40} className="text-gray-300 dark:text-slate-600 mx-auto mb-3" />
               <p className="text-sm text-gray-500 dark:text-gray-400">No checklist items for this shift</p>
             </div>
           ) : (
             <div className="space-y-2">
-              {data?.walkthrough.map(item => (
-                <div key={item.id} className="p-4 bg-gray-50 dark:bg-slate-900/50 rounded-xl flex items-start justify-between gap-3">
+              {asArray(data?.walkthrough).map((item, wi) => (
+                <div key={item?.id ?? `walk-${wi}`} className="p-4 bg-gray-50 dark:bg-slate-900/50 rounded-xl flex items-start justify-between gap-3">
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-3 flex-wrap">
-                      <span className="text-xs font-bold text-gray-500 uppercase">{item.area}</span>
-                      <span className="font-medium text-gray-900 dark:text-white">{item.item}</span>
-                      <Badge tone={WALK_STATUS_TONE[item.status]} className="capitalize">{item.status}</Badge>
+                      <span className="text-xs font-bold text-gray-500 uppercase">{item?.area}</span>
+                      <span className="font-medium text-gray-900 dark:text-white">{item?.item}</span>
+                      <Badge tone={WALK_STATUS_TONE[item?.status] || 'neutral'} className="capitalize">{item?.status}</Badge>
                     </div>
-                    {item.notes && <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">Note: {item.notes}</p>}
-                    {item.completedAt && (
+                    {item?.notes && <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">Note: {item.notes}</p>}
+                    {item?.completedAt && (
                       <p className="text-xs text-gray-500 mt-1">
                         Completed {fmtTime(item.completedAt)}{item.completedBy ? ` by ${item.completedBy}` : ''}
                       </p>
@@ -505,24 +540,24 @@ const DutyManagerWorkspace: React.FC = () => {
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
                     <button
-                      onClick={() => setWalkStatus(item.id, 'completed')}
-                      disabled={item.status === 'completed'}
+                      onClick={() => setWalkStatus(item?.id, 'completed')}
+                      disabled={item?.status === 'completed'}
                       className="p-1.5 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 rounded transition-colors disabled:opacity-40"
                       title="Mark Complete"
                     >
                       <CheckCircle2 size={16} className="text-emerald-600 dark:text-emerald-400" />
                     </button>
                     <button
-                      onClick={() => setWalkStatus(item.id, 'issue')}
-                      disabled={item.status === 'issue'}
+                      onClick={() => setWalkStatus(item?.id, 'issue')}
+                      disabled={item?.status === 'issue'}
                       className="p-1.5 hover:bg-rose-100 dark:hover:bg-rose-900/30 rounded transition-colors disabled:opacity-40"
                       title="Flag Issue"
                     >
                       <AlertTriangle size={16} className="text-rose-600 dark:text-rose-400" />
                     </button>
                     <button
-                      onClick={() => setWalkStatus(item.id, 'pending')}
-                      disabled={item.status === 'pending'}
+                      onClick={() => setWalkStatus(item?.id, 'pending')}
+                      disabled={item?.status === 'pending'}
                       className="p-1.5 hover:bg-gray-200 dark:hover:bg-slate-700 rounded transition-colors disabled:opacity-40"
                       title="Reset to Pending"
                     >
@@ -581,47 +616,47 @@ const DutyManagerWorkspace: React.FC = () => {
             </div>
           )}
 
-          {data && data.handovers.length === 0 ? (
+          {data && asArray(data.handovers).length === 0 ? (
             <div className="text-center py-10">
               <LogOut size={40} className="text-gray-300 dark:text-slate-600 mx-auto mb-3" />
               <p className="text-sm text-gray-500 dark:text-gray-400">No handovers on record</p>
             </div>
           ) : (
             <div className="space-y-2">
-              {data?.handovers.map(handover => (
-                <div key={handover.id} className="p-4 bg-gray-50 dark:bg-slate-900/50 rounded-xl">
+              {asArray(data?.handovers).map((handover, hi) => (
+                <div key={handover?.id ?? `ho-${hi}`} className="p-4 bg-gray-50 dark:bg-slate-900/50 rounded-xl">
                   <div className="flex items-center gap-3 flex-wrap">
                     <LogOut size={16} className="text-gray-500 shrink-0" />
-                    <span className="font-medium text-gray-900 dark:text-white">{handover.fromManager}</span>
+                    <span className="font-medium text-gray-900 dark:text-white">{handover?.fromManager}</span>
                     <ChevronRight size={16} className="text-gray-400" />
                     <LogIn size={16} className="text-gray-500 shrink-0" />
-                    <span className="font-medium text-gray-900 dark:text-white">{handover.toManager}</span>
-                    {handover.acknowledgedAt
+                    <span className="font-medium text-gray-900 dark:text-white">{handover?.toManager}</span>
+                    {handover?.acknowledgedAt
                       ? <Badge tone="success" icon={CheckCircle2}>acknowledged</Badge>
                       : <Badge tone="warning" icon={Clock}>awaiting ack</Badge>}
                   </div>
                   <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-                    {handover.shiftPeriod} — {handover.shiftDate}
+                    {handover?.shiftPeriod} — {handover?.shiftDate}
                   </p>
-                  {handover.summary && (
+                  {handover?.summary && (
                     <p className="text-sm text-gray-900 dark:text-white mt-2">{handover.summary}</p>
                   )}
-                  {handover.openItems.length > 0 && (
+                  {asArray(handover?.openItems).length > 0 && (
                     <div className="mt-2">
                       <p className="text-xs font-bold text-gray-700 dark:text-gray-300 mb-1 uppercase">Open Items:</p>
                       <ul className="text-xs text-gray-600 dark:text-gray-400 list-disc list-inside space-y-0.5">
-                        {handover.openItems.map((item, i) => <li key={i}>{item}</li>)}
+                        {asArray(handover?.openItems).map((item, i) => <li key={i}>{item}</li>)}
                       </ul>
                     </div>
                   )}
                   <div className="flex items-center gap-3 mt-2 text-xs text-gray-500 flex-wrap">
-                    <span>Created: {fmtTime(handover.createdAt)}</span>
-                    {handover.acknowledgedAt && (
+                    <span>Created: {fmtTime(handover?.createdAt)}</span>
+                    {handover?.acknowledgedAt && (
                       <span>Acknowledged: {fmtTime(handover.acknowledgedAt)}{handover.acknowledgedBy ? ` by ${handover.acknowledgedBy}` : ''}</span>
                     )}
-                    {!handover.acknowledgedAt && (
+                    {!handover?.acknowledgedAt && (
                       <button
-                        onClick={() => ackHandover(handover.id)}
+                        onClick={() => ackHandover(handover?.id)}
                         disabled={busy}
                         className="ml-auto px-3 py-1 text-xs font-medium rounded-lg bg-[var(--color-accent-operations)]/10 text-[var(--color-accent-operations)] hover:bg-[var(--color-accent-operations)]/20 transition-colors disabled:opacity-50"
                       >

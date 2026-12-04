@@ -115,11 +115,11 @@ const PackagesAddons = () => {
     setLoading(true);
     try {
       const [pkgRes, resRes] = await Promise.all([
-        supabase.from('packages').select('*').order('created_at', { ascending: false }),
-        supabase.from('reservations').select('id, guest_name, room_number, check_in_date, total_amount, status, package_id').not('package_id', 'is', null).order('created_at', { ascending: false }).limit(50),
+        (supabase as any).from('packages').select('*').order('created_at', { ascending: false }),
+        (supabase as any).from('reservations').select('id, guest_name, room_number, check_in_date, total_amount, status, package_id').not('package_id', 'is', null).order('created_at', { ascending: false }).limit(50),
       ]);
 
-      const rows = pkgRes.data || [];
+      const rows: any[] = pkgRes.data || [];
       const bookingCounts = new Map<string, number>();
       (resRes.data || []).forEach((r: any) => {
         if (r.package_id) bookingCounts.set(r.package_id, (bookingCounts.get(r.package_id) || 0) + 1);
@@ -246,7 +246,7 @@ const PackagesAddons = () => {
     setSaving(true);
     try {
       const id = `pkg_${Date.now()}`;
-      const { error } = await supabase.from('packages').insert({
+      const { error } = await (supabase as any).from('packages').insert({
         id,
         name: packageForm.name.trim(),
         description: packageForm.description.trim() || null,
@@ -283,7 +283,7 @@ const PackagesAddons = () => {
     setSaving(true);
     try {
       const id = `add_${Date.now()}`;
-      const { error } = await supabase.from('packages').insert({
+      const { error } = await (supabase as any).from('packages').insert({
         id,
         name: addonForm.name.trim(),
         description: addonForm.description.trim() || null,

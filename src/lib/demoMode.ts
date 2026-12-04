@@ -301,6 +301,32 @@ function defaultGetBody(): Record<string, any> {
     venues: store.banquet_venues ?? [],
     outlets: store.fb_outlets ?? [],
     workOrders: store.work_orders ?? [],
+    series: [],
+    bills: [],
+    payments: [],
+    creditNotes: [],
+    collections: [],
+    reports: store.proc_reports ?? [],
+    schedules: store.pm_schedules ?? [],
+    alerts: store.hk_dashboard_alerts ?? [],
+    policies: store.yield_policies ?? [],
+    profiles: store.group_bookings ?? [],
+    templates: [],
+    channels: store.channels ?? [],
+    categories: [],
+    assets: store.fin_fixed_assets ?? [],
+    accounts: store.fin_chart_of_accounts ?? [],
+    budgets: store.proc_budgets ?? [],
+    costCenters: [],
+    shifts: store.cashier_shifts ?? [],
+    recipes: store.recipes ?? [],
+    subRecipes: [],
+    operators: store.b2b_operators ?? [],
+    allotments: [],
+    contracts: store.proc_contracts ?? [],
+    vouchers: [],
+    kpis: {},
+    metrics: {},
     stats: {},
     summary: {},
     dashboard: {},
@@ -309,12 +335,91 @@ function defaultGetBody(): Record<string, any> {
   };
 }
 
+function handleDemoReports(
+  path: string,
+  prefix: string,
+  method: string,
+  table: string,
+  rawBody?: string,
+): { status: number; body: any } | null {
+  if (!path.startsWith(prefix)) return null;
+  const sub = path.slice(prefix.length); // '', '/stats', '/run-all', '/:id', '/:id/run'
+  const rows = rowsFor(table);
+  const now = new Date().toISOString();
+
+  if (method === 'GET') {
+    if (sub === '' || sub === '/') return { status: 200, body: rows };
+    if (sub === '/stats') {
+      const byCategory: Record<string, number> = {};
+      for (const r of rows) byCategory[r.category] = (byCategory[r.category] || 0) + 1;
+      return {
+        status: 200,
+        body: {
+          total: rows.length,
+          ready: rows.filter((r) => r.status === 'Ready').length,
+          scheduled: rows.filter((r) => r.status === 'Scheduled').length,
+          failed: rows.filter((r) => r.status === 'Failed').length,
+          byCategory,
+        },
+      };
+    }
+    const id = decodeURIComponent(sub.replace(/^\//, ''));
+    const found = rows.find((r) => r.id === id);
+    return found ? { status: 200, body: found } : { status: 404, body: { error: 'Report not found' } };
+  }
+
+  if (method === 'POST' && sub === '/run-all') {
+    rows.forEach((r) => { r.status = 'Ready'; r.last_run = now; r.updated_at = now; });
+    return { status: 200, body: { refreshed: rows.length, reports: rows } };
+  }
+
+  if (method === 'POST' && sub.endsWith('/run')) {
+    const id = decodeURIComponent(sub.slice(1, -4));
+    const found = rows.find((r) => r.id === id);
+    if (!found) return { status: 404, body: { error: 'Report not found' } };
+    found.status = 'Ready';
+    found.last_run = now;
+    found.updated_at = now;
+    return { status: 200, body: { ...found } };
+  }
+
+  if (method === 'PATCH') {
+    const id = decodeURIComponent(sub.replace(/^\//, ''));
+    const found = rows.find((r) => r.id === id);
+    if (!found) return { status: 404, body: { error: 'Report not found' } };
+    try {
+      const patch = rawBody ? JSON.parse(rawBody) : {};
+      if (patch.frequency) found.frequency = patch.frequency;
+      if (patch.format) found.format = patch.format;
+      if (patch.status) found.status = patch.status;
+      found.updated_at = now;
+    } catch { /* ignore */ }
+    return { status: 200, body: { ...found } };
+  }
+
+  return null;
+}
+
+const REPORT_ROUTE_MAP: [string, string][] = [
+  ['/api/proc-portal/reports', 'proc_reports'],
+  ['/api/hk-portal/reports', 'hk_reports'],
+  ['/api/eng-portal/reports', 'eng_reports'],
+  ['/api/fb/reports', 'fb_reports'],
+  ['/api/ops-portal/reports', 'ops_reports'],
+];
+
 /**
  * Answer a `/api/*` request locally. Returns {status, body}.
  */
 export function handleDemoApi(pathname: string, method: string, rawBody?: string): { status: number; body: any } {
   const path = pathname.replace(/\/+$/, '') || '/';
   const m = method.toUpperCase();
+
+  // Interactive report registries (GET/POST/PATCH) across all portals
+  for (const [prefix, table] of REPORT_ROUTE_MAP) {
+    const res = handleDemoReports(path, prefix, m, table, rawBody);
+    if (res) return res;
+  }
 
   // Auth endpoints — never mint a real session in demo mode.
   if (path === '/api/auth/login') {
@@ -397,7 +502,8 @@ export function handleDemoApi(pathname: string, method: string, rawBody?: string
     case '/api/audit/log':
       return { status: 200, body: store.audit_logs ?? [] };
     case '/api/guests':
-      return { status: 200, body: { guests: store.guests ?? [] } };
+    case '/api/front-office/guests':
+      return { status: 200, body: { guests: store.guests ?? [], total: (store.guests ?? []).length } };
     case '/api/rooms':
       return { status: 200, body: { rooms: store.rooms ?? [] } };
     case '/api/reservations':
@@ -435,12 +541,81 @@ export function handleDemoApi(pathname: string, method: string, rawBody?: string
       return { status: 200, body: store.fin_journals ?? [] };
     case '/api/finance/chart-of-accounts':
     case '/api/fin-portal/coa':
+    case '/api/fin-portal/chart-of-accounts':
       return { status: 200, body: store.fin_chart_of_accounts ?? [] };
     default:
       break;
   }
 
   // ── Prefix-based Portal Routes ─────────────────────────────────────────
+  if (path.startsWith('/api/accounts-payable')) {
+    if (path.includes('/vendors')) return { status: 200, body: store.proc_vendors ?? [] };
+    if (path.includes('/bills')) return { status: 200, body: store.fin_ap_bills ?? [] };
+    if (path.includes('/payments')) return { status: 200, body: store.folio_payments ?? [] };
+    return { status: 200, body: store.fin_ap_bills ?? [] };
+  }
+  if (path.startsWith('/api/fixed-assets')) {
+    return { status: 200, body: store.fin_fixed_assets ?? [] };
+  }
+  if (path.startsWith('/api/budgeting')) {
+    return { status: 200, body: store.proc_budgets ?? [] };
+  }
+  if (
+    path.startsWith('/api/bank-reconciliation') ||
+    path.startsWith('/api/cost-center') ||
+    path.startsWith('/api/erca-vat') ||
+    path.startsWith('/api/expense-management') ||
+    path.startsWith('/api/period-close') ||
+    path.startsWith('/api/revenue-accounting') ||
+    path.startsWith('/api/treasury')
+  ) {
+    return { status: 200, body: store.fin_journals ?? [] };
+  }
+  if (path.startsWith('/api/trial-balance')) {
+    const coa = store.fin_chart_of_accounts ?? [];
+    const rows = coa.map((a: any) => {
+      const isDebit = a.type === 'Asset' || a.type === 'Expense';
+      return {
+        code: a.code,
+        name: a.name,
+        type: a.type,
+        debit: isDebit ? a.balance : 0,
+        credit: isDebit ? 0 : a.balance,
+      };
+    });
+    const totalDebit = rows.reduce((s: number, r: any) => s + r.debit, 0);
+    const totalCredit = rows.reduce((s: number, r: any) => s + r.credit, 0);
+    return { status: 200, body: { rows, totalDebit, totalCredit, balanced: totalDebit === totalCredit } };
+  }
+  if (path.startsWith('/api/financial-statements')) {
+    return { status: 200, body: { incomeStatement: [], balanceSheet: [], cashFlow: [], equity: [] } };
+  }
+  if (path.startsWith('/api/b2b')) {
+    return { status: 200, body: { operators: store.b2b_operators ?? [], allotments: [], contracts: store.proc_contracts ?? [], vouchers: [], data: store.b2b_operators ?? [] } };
+  }
+  if (path.startsWith('/api/group-profiles')) {
+    return { status: 200, body: { profiles: store.group_bookings ?? [], data: store.group_bookings ?? [] } };
+  }
+  if (path.startsWith('/api/reservation-series')) {
+    return { status: 200, body: { series: [], reservations: store.reservations ?? [] } };
+  }
+  if (path.startsWith('/api/inventory/')) {
+    if (path.includes('/menu-items')) return { status: 200, body: { items: store.menu_items ?? [], data: store.menu_items ?? [] } };
+    return { status: 200, body: { recipes: store.recipes ?? [], subRecipes: [], history: store.uinv_stock_ledger ?? [], data: store.recipes ?? [] } };
+  }
+  if (path.startsWith('/api/kds')) {
+    return { status: 200, body: { instances: [], orders: store.fb_orders ?? [], data: store.fb_orders ?? [] } };
+  }
+  if (path.startsWith('/api/gift-shop')) {
+    return { status: 200, body: { sales: store.gift_shop_sales ?? [], issues: [], items: store.gift_shop_items ?? [], data: store.gift_shop_items ?? [] } };
+  }
+  if (path.startsWith('/api/yield-policies')) {
+    return { status: 200, body: { policies: store.yield_policies ?? [], data: store.yield_policies ?? [] } };
+  }
+  if (path.startsWith('/api/airport-shuttle-requests')) {
+    return { status: 200, body: { requests: store.transport_requests ?? [], data: store.transport_requests ?? [] } };
+  }
+
   if (path.startsWith('/api/admin/control/overview')) {
     return {
       status: 200,
@@ -496,6 +671,43 @@ export function handleDemoApi(pathname: string, method: string, rawBody?: string
     if (path.includes('/amenities')) return { status: 200, body: { items: store.hk_amenity_stock ?? [], data: store.hk_amenity_stock ?? [] } };
     if (path.includes('/maintenance')) return { status: 200, body: { issues: store.housekeeping_maintenance_issues ?? [], data: store.housekeeping_maintenance_issues ?? [] } };
     if (path.includes('/staff')) return { status: 200, body: { staff: store.hk_staff ?? [], data: store.hk_staff ?? [] } };
+    if (path.includes('/inspections')) return { status: 200, body: { inspections: store.room_inspections ?? [], data: store.room_inspections ?? [] } };
+    if (path.includes('/lost-found')) return { status: 200, body: { items: store.hk_lost_found ?? [], data: store.hk_lost_found ?? [] } };
+    if (path.includes('/laundry')) return { status: 200, body: { items: store.hk_laundry ?? [], data: store.hk_laundry ?? [] } };
+    if (path.includes('/minibar')) {
+      const mbRooms = (store.rooms ?? []).map((rm: any) => ({
+        id: rm.id,
+        roomNumber: rm.number || rm.room_number || String(rm.id),
+        roomType: rm.type || rm.room_type || 'Standard',
+        guestName: null,
+        reservationId: null,
+        status: 'Checked',
+        totalCharge: 0,
+        consumedItems: [],
+        inventory: [],
+        lastCheckedAt: null,
+      }));
+      return {
+        status: 200,
+        body: {
+          rooms: mbRooms,
+          log: [],
+          catalog: [],
+          summary: {
+            totalRooms: mbRooms.length,
+            checked: mbRooms.length,
+            pendingRestock: 0,
+            restocked: 0,
+            posted: 0,
+            lowStock: 0,
+            totalCharges: 0,
+            totalItemsConsumed: 0,
+            catalogCount: 0,
+            autoReplenishCount: 0,
+          },
+        },
+      };
+    }
     return { status: 200, body: { ...defaultGetBody(), tasks: store.housekeeping_task_mgmt ?? [] } };
   }
 
@@ -532,7 +744,31 @@ export function handleDemoApi(pathname: string, method: string, rawBody?: string
     if (path.includes('/work-requests')) return { status: 200, body: { requests: store.work_requests ?? [], data: store.work_requests ?? [] } };
     if (path.includes('/pm')) return { status: 200, body: { schedules: store.pm_schedules ?? [], data: store.pm_schedules ?? [] } };
     if (path.includes('/equipment')) return { status: 200, body: { equipment: store.eng_equipment ?? [], data: store.eng_equipment ?? [] } };
-    if (path.includes('/spare-parts')) return { status: 200, body: { parts: store.eng_spare_parts ?? [], data: store.eng_spare_parts ?? [] } };
+    if (path.includes('/spare-parts/requisitions')) return { status: 200, body: { requisitions: [], data: [] } };
+    if (path.includes('/spare-parts/reorder-recommendations') || path.includes('/spare-parts-transactions')) return { status: 200, body: [] };
+    if (path.includes('/spare-parts')) return { status: 200, body: store.eng_spare_parts ?? [] };
+    if (path.includes('/supply-procurement/forecast')) return { status: 200, body: [] };
+    if (path.includes('/supply-procurement/requisitions')) return { status: 200, body: [] };
+    if (path.includes('/supply-procurement/suppliers')) return { status: 200, body: store.proc_vendors ?? [] };
+    if (path.includes('/supply-procurement/stats')) {
+      return {
+        status: 200,
+        body: { totalRequisitions: 0, pendingApprovals: 0, activeSuppliers: (store.proc_vendors ?? []).length, monthlySpend: 0, lowStockAlerts: 0 },
+      };
+    }
+    if (path.includes('/technicians/available-employees')) return { status: 200, body: { employees: store.hr_employees ?? [] } };
+    if (path.includes('/technicians/attendance/summary')) {
+      return {
+        status: 200,
+        body: { propertyId: 'prop-demo-1', summary: [], totals: { staffCount: (store.hr_employees ?? []).length, totalHours: 24, totalOvertime: 0, avgAttendanceRate: 100 } },
+      };
+    }
+    if (path.includes('/technicians/attendance')) {
+      return {
+        status: 200,
+        body: { propertyId: 'prop-demo-1', attendance: store.hr_attendance ?? [], summary: { total: (store.hr_attendance ?? []).length, present: (store.hr_attendance ?? []).length, late: 0, absent: 0, onLeave: 0, totalHours: 24, totalOvertime: 0 } },
+      };
+    }
     return { status: 200, body: { ...defaultGetBody(), workOrders: store.work_orders ?? [] } };
   }
 
@@ -632,7 +868,16 @@ export function handleDemoApi(pathname: string, method: string, rawBody?: string
     }
     if (path.includes('/vendors') || path.includes('/suppliers')) return { status: 200, body: { vendors: store.proc_vendors ?? [], suppliers: store.proc_vendors ?? [], data: store.proc_vendors ?? [] } };
     if (path.includes('/requisitions')) return { status: 200, body: { requisitions: store.proc_requisitions ?? [], data: store.proc_requisitions ?? [] } };
-    if (path.includes('/purchase-orders')) return { status: 200, body: { orders: store.proc_purchase_orders ?? [], data: store.proc_purchase_orders ?? [] } };
+    if (path.includes('/purchase-orders') || path.includes('/orders')) return { status: 200, body: { purchaseOrders: store.proc_purchase_orders ?? [], orders: store.proc_purchase_orders ?? [], data: store.proc_purchase_orders ?? [] } };
+    if (path.includes('/rfqs')) return { status: 200, body: { rfqs: store.proc_rfqs ?? [], data: store.proc_rfqs ?? [] } };
+    if (path.includes('/contracts')) return { status: 200, body: { contracts: store.proc_contracts ?? [], data: store.proc_contracts ?? [] } };
+    if (path.includes('/budgets')) return { status: 200, body: { budgets: store.proc_budgets ?? [], data: store.proc_budgets ?? [] } };
+    if (path.includes('/deliveries') || path.includes('/receiving')) return { status: 200, body: { deliveries: store.proc_deliveries ?? [], data: store.proc_deliveries ?? [] } };
+    if (path.includes('/savings')) {
+      const sav = store.proc_savings ?? [];
+      const totalSavings = sav.reduce((s: number, x: any) => s + (Number(x.amount) || 0), 0);
+      return { status: 200, body: { savings: sav, totalSavings, data: sav } };
+    }
     return { status: 200, body: { ...defaultGetBody(), vendors: store.proc_vendors ?? [] } };
   }
 
@@ -735,8 +980,8 @@ export function handleDemoApi(pathname: string, method: string, rawBody?: string
   if (path.startsWith('/api/banquet-events')) {
     if (path.includes('/events')) return { status: 200, body: store.banquet_events ?? [] };
     if (path.includes('/venues')) return { status: 200, body: store.banquet_venues ?? [] };
-    if (path.includes('/beos')) return { status: 200, body: [] };
-    if (path.includes('/tasks')) return { status: 200, body: [] };
+    if (path.includes('/beos')) return { status: 200, body: store.banquet_beos ?? [] };
+    if (path.includes('/tasks')) return { status: 200, body: store.banquet_tasks ?? [] };
     if (path.includes('/alerts')) {
       const now = new Date().toISOString();
       return {
@@ -824,11 +1069,20 @@ export function handleDemoApi(pathname: string, method: string, rawBody?: string
             { name: 'Sheraton Addis Comp', rate: 195, occupancy: 74, adr: 190, revpar: 140.6 },
             { name: 'Skylight Comp', rate: 168, occupancy: 81, adr: 170, revpar: 137.7 },
           ],
-          forecast: [
-            { day: 'Mon', date: '2026-12-02', forecast: 76, demand: 76, adr: 158, confidence: 95, level: 'High' },
-            { day: 'Tue', date: '2026-12-03', forecast: 80, demand: 80, adr: 162, confidence: 94, level: 'High' },
-            { day: 'Wed', date: '2026-12-04', forecast: 84, demand: 84, adr: 168, confidence: 92, level: 'Peak' },
-          ],
+          forecast: [0, 1, 2].map((offset, idx) => {
+            const d = new Date();
+            d.setDate(d.getDate() + offset);
+            const levels = ['High', 'High', 'Peak'];
+            return {
+              day: d.toLocaleDateString('en-US', { weekday: 'short' }),
+              date: d.toISOString().slice(0, 10),
+              forecast: 76 + idx * 4,
+              demand: 76 + idx * 4,
+              adr: 158 + idx * 5,
+              confidence: 95 - idx,
+              level: levels[idx],
+            };
+          }),
           live: true,
         },
       };

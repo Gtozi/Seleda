@@ -23,6 +23,19 @@ async function apiRequest<T = any>(url: string, options?: RequestInit): Promise<
   return res.json();
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 function qs(filters?: Record<string, string | number | undefined>) {
   if (!filters) return '';
   const params = new URLSearchParams();
@@ -496,14 +509,14 @@ export const fetchDashboard = (propertyId?: string) =>
 
 // Items
 export const fetchItems = (filters?: { propertyId?: string; category?: string; search?: string; active?: string; department?: string }) =>
-  apiRequest<UinvItem[]>(`${API_BASE}/items${qs(filters)}`);
+  apiArrayRequest<UinvItem>(`${API_BASE}/items${qs(filters)}`);
 export const createItem = (data: Partial<UinvItem>) => apiRequest<UinvItem>(`${API_BASE}/items`, { method: 'POST', body: JSON.stringify(data) });
 export const updateItem = (id: string, data: Partial<UinvItem>) => apiRequest<UinvItem>(`${API_BASE}/items/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteItem = (id: string) => apiRequest<{ success: boolean }>(`${API_BASE}/items/${id}`, { method: 'DELETE' });
 
 // Stores
 export const fetchStores = (filters?: { propertyId?: string; active?: string }) =>
-  apiRequest<UinvStore[]>(`${API_BASE}/stores${qs(filters)}`);
+  apiArrayRequest<UinvStore>(`${API_BASE}/stores${qs(filters)}`);
 export const createStore = (data: Partial<UinvStore>) => apiRequest<UinvStore>(`${API_BASE}/stores`, { method: 'POST', body: JSON.stringify(data) });
 export const updateStore = (id: string, data: Partial<UinvStore>) => apiRequest<UinvStore>(`${API_BASE}/stores/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteStore = (id: string) => apiRequest<{ success: boolean }>(`${API_BASE}/stores/${id}`, { method: 'DELETE' });
@@ -512,84 +525,84 @@ export const transferStock = (data: { itemId: string; toStoreId: string; quantit
 
 // Locations
 export const fetchLocations = (filters?: { storeId?: string; active?: string }) =>
-  apiRequest<UinvLocation[]>(`${API_BASE}/locations${qs(filters)}`);
+  apiArrayRequest<UinvLocation>(`${API_BASE}/locations${qs(filters)}`);
 export const createLocation = (data: Partial<UinvLocation>) => apiRequest<UinvLocation>(`${API_BASE}/locations`, { method: 'POST', body: JSON.stringify(data) });
 export const updateLocation = (id: string, data: Partial<UinvLocation>) => apiRequest<UinvLocation>(`${API_BASE}/locations/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteLocation = (id: string) => apiRequest<{ success: boolean }>(`${API_BASE}/locations/${id}`, { method: 'DELETE' });
 
 // Stock
 export const fetchStock = (filters?: { propertyId?: string; storeId?: string; itemId?: string; status?: string; lowStock?: string; department?: string; category?: string }) =>
-  apiRequest<UinvStockBalance[]>(`${API_BASE}/stock${qs(filters)}`);
+  apiArrayRequest<UinvStockBalance>(`${API_BASE}/stock${qs(filters)}`);
 export const updateStock = (id: string, data: Partial<UinvStockBalance>) => apiRequest<UinvStockBalance>(`${API_BASE}/stock/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 
 // Convenience: fetch stock for a specific department (maps to department stores server-side)
 export const fetchStockByDepartment = (department: string, propertyId?: string) =>
-  apiRequest<UinvStockBalance[]>(`${API_BASE}/stock${qs({ department, propertyId })}`);
+  apiArrayRequest<UinvStockBalance>(`${API_BASE}/stock${qs({ department, propertyId })}`);
 
 // Convenience: fetch items for a specific department
 export const fetchItemsByDepartment = (department: string, propertyId?: string) =>
-  apiRequest<UinvItem[]>(`${API_BASE}/items${qs({ department, propertyId })}`);
+  apiArrayRequest<UinvItem>(`${API_BASE}/items${qs({ department, propertyId })}`);
 
 // Batches
 export const fetchBatches = (filters?: { itemId?: string; storeId?: string; expiring?: string }) =>
-  apiRequest<UinvBatch[]>(`${API_BASE}/batches${qs(filters)}`);
+  apiArrayRequest<UinvBatch>(`${API_BASE}/batches${qs(filters)}`);
 
 // Goods Receipts
 export const fetchReceipts = (filters?: { propertyId?: string; status?: string; supplier?: string }) =>
-  apiRequest<UinvGoodsReceipt[]>(`${API_BASE}/receipts${qs(filters)}`);
+  apiArrayRequest<UinvGoodsReceipt>(`${API_BASE}/receipts${qs(filters)}`);
 export const createReceipt = (data: any) => apiRequest<UinvGoodsReceipt>(`${API_BASE}/receipts`, { method: 'POST', body: JSON.stringify(data) });
 export const updateReceipt = (id: string, data: any) => apiRequest<UinvGoodsReceipt>(`${API_BASE}/receipts/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteReceipt = (id: string) => apiRequest<{ success: boolean }>(`${API_BASE}/receipts/${id}`, { method: 'DELETE' });
 
 // Issues
 export const fetchIssues = (filters?: { propertyId?: string; status?: string; department?: string }) =>
-  apiRequest<UinvIssue[]>(`${API_BASE}/issues${qs(filters)}`);
+  apiArrayRequest<UinvIssue>(`${API_BASE}/issues${qs(filters)}`);
 export const createIssue = (data: any) => apiRequest<UinvIssue>(`${API_BASE}/issues`, { method: 'POST', body: JSON.stringify(data) });
 export const updateIssue = (id: string, data: any) => apiRequest<UinvIssue>(`${API_BASE}/issues/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteIssue = (id: string) => apiRequest<{ success: boolean }>(`${API_BASE}/issues/${id}`, { method: 'DELETE' });
 
 // Transfers
 export const fetchTransfers = (filters?: { propertyId?: string; status?: string }) =>
-  apiRequest<UinvTransfer[]>(`${API_BASE}/transfers${qs(filters)}`);
+  apiArrayRequest<UinvTransfer>(`${API_BASE}/transfers${qs(filters)}`);
 export const createTransfer = (data: any) => apiRequest<UinvTransfer>(`${API_BASE}/transfers`, { method: 'POST', body: JSON.stringify(data) });
 export const updateTransfer = (id: string, data: any) => apiRequest<UinvTransfer>(`${API_BASE}/transfers/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteTransfer = (id: string) => apiRequest<{ success: boolean }>(`${API_BASE}/transfers/${id}`, { method: 'DELETE' });
 
 // Adjustments
 export const fetchAdjustments = (filters?: { propertyId?: string; status?: string }) =>
-  apiRequest<UinvAdjustment[]>(`${API_BASE}/adjustments${qs(filters)}`);
+  apiArrayRequest<UinvAdjustment>(`${API_BASE}/adjustments${qs(filters)}`);
 export const createAdjustment = (data: any) => apiRequest<UinvAdjustment>(`${API_BASE}/adjustments`, { method: 'POST', body: JSON.stringify(data) });
 export const createAdjustmentBulk = (data: { store_id: string; reason?: string; adjustment_type?: string; notes?: string; property_id?: string | null; lines: { item_id: string; quantity_delta: number; unit_cost?: number; adjustment_type?: string; reason?: string }[] }) =>
-  apiRequest<UinvAdjustment[]>(`${API_BASE}/adjustments/bulk`, { method: 'POST', body: JSON.stringify(data) });
+  apiArrayRequest<UinvAdjustment>(`${API_BASE}/adjustments/bulk`, { method: 'POST', body: JSON.stringify(data) });
 export const updateAdjustment = (id: string, data: any) => apiRequest<UinvAdjustment>(`${API_BASE}/adjustments/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteAdjustment = (id: string) => apiRequest<{ success: boolean }>(`${API_BASE}/adjustments/${id}`, { method: 'DELETE' });
 
 // Reservations
 export const fetchReservations = (filters?: { propertyId?: string; status?: string; itemId?: string }) =>
-  apiRequest<UinvReservation[]>(`${API_BASE}/reservations${qs(filters)}`);
+  apiArrayRequest<UinvReservation>(`${API_BASE}/reservations${qs(filters)}`);
 export const createReservation = (data: any) => apiRequest<UinvReservation>(`${API_BASE}/reservations`, { method: 'POST', body: JSON.stringify(data) });
 export const updateReservation = (id: string, data: any) => apiRequest<UinvReservation>(`${API_BASE}/reservations/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteReservation = (id: string) => apiRequest<{ success: boolean }>(`${API_BASE}/reservations/${id}`, { method: 'DELETE' });
 
 // Counts
 export const fetchCounts = (filters?: { propertyId?: string; status?: string }) =>
-  apiRequest<UinvCount[]>(`${API_BASE}/counts${qs(filters)}`);
+  apiArrayRequest<UinvCount>(`${API_BASE}/counts${qs(filters)}`);
 export const createCount = (data: any) => apiRequest<UinvCount>(`${API_BASE}/counts`, { method: 'POST', body: JSON.stringify(data) });
 export const updateCount = (id: string, data: any) => apiRequest<UinvCount>(`${API_BASE}/counts/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteCount = (id: string) => apiRequest<{ success: boolean }>(`${API_BASE}/counts/${id}`, { method: 'DELETE' });
 
 // Waste
 export const fetchWaste = (filters?: { propertyId?: string; status?: string }) =>
-  apiRequest<UinvWaste[]>(`${API_BASE}/waste${qs(filters)}`);
+  apiArrayRequest<UinvWaste>(`${API_BASE}/waste${qs(filters)}`);
 export const createWaste = (data: any) => apiRequest<UinvWaste>(`${API_BASE}/waste`, { method: 'POST', body: JSON.stringify(data) });
 export const createWasteBulk = (data: { store_id: string; waste_type?: string; reason?: string; notes?: string; property_id?: string | null; lines: { item_id: string; quantity: number; unit_cost?: number; waste_type?: string; reason?: string }[] }) =>
-  apiRequest<UinvWaste[]>(`${API_BASE}/waste/bulk`, { method: 'POST', body: JSON.stringify(data) });
+  apiArrayRequest<UinvWaste>(`${API_BASE}/waste/bulk`, { method: 'POST', body: JSON.stringify(data) });
 export const updateWaste = (id: string, data: any) => apiRequest<UinvWaste>(`${API_BASE}/waste/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deleteWaste = (id: string) => apiRequest<{ success: boolean }>(`${API_BASE}/waste/${id}`, { method: 'DELETE' });
 
 // Stock Ledger
 export const fetchLedger = (filters?: { propertyId?: string; itemId?: string; storeId?: string; transactionType?: string; startDate?: string; endDate?: string }) =>
-  apiRequest<UinvLedgerEntry[]>(`${API_BASE}/stock-ledger${qs(filters)}`);
+  apiArrayRequest<UinvLedgerEntry>(`${API_BASE}/stock-ledger${qs(filters)}`);
 
 // Valuation
 export const fetchValuation = (filters?: { propertyId?: string; storeId?: string; method?: string; startDate?: string; endDate?: string }) =>
@@ -597,7 +610,7 @@ export const fetchValuation = (filters?: { propertyId?: string; storeId?: string
 
 // Replenishment
 export const fetchReplenishment = (filters?: { propertyId?: string; status?: string }) =>
-  apiRequest<UinvReplenishment[]>(`${API_BASE}/replenishment${qs(filters)}`);
+  apiArrayRequest<UinvReplenishment>(`${API_BASE}/replenishment${qs(filters)}`);
 export const recalculateReplenishment = (propertyId?: string) =>
   apiRequest<{ generated: number; requirements: UinvReplenishment[] }>(`${API_BASE}/replenishment/recalculate`, { method: 'POST', body: JSON.stringify({ propertyId }) });
 export const updateReplenishment = (id: string, data: any) => apiRequest<UinvReplenishment>(`${API_BASE}/replenishment/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
@@ -605,7 +618,7 @@ export const deleteReplenishment = (id: string) => apiRequest<{ success: boolean
 
 // Config
 export const fetchConfig = (filters?: { propertyId?: string; section?: string }) =>
-  apiRequest<UinvConfig[]>(`${API_BASE}/config${qs(filters)}`);
+  apiArrayRequest<UinvConfig>(`${API_BASE}/config${qs(filters)}`);
 export const saveConfig = (data: { propertyId?: string; section: string; config: Record<string, any> }) =>
   apiRequest<UinvConfig>(`${API_BASE}/config`, { method: 'PUT', body: JSON.stringify(data) });
 
@@ -675,7 +688,7 @@ export interface UinvPutAwayTask {
   item?: UinvItem; store?: UinvStore; to_location?: UinvLocation; grn?: UinvGoodsReceipt;
 }
 export const fetchPutAwayTasks = (filters?: { propertyId?: string; status?: string; grnId?: string }) =>
-  apiRequest<UinvPutAwayTask[]>(`${API_BASE}/putaway-tasks${qs(filters)}`);
+  apiArrayRequest<UinvPutAwayTask>(`${API_BASE}/putaway-tasks${qs(filters)}`);
 export const createPutAwayTask = (data: Partial<UinvPutAwayTask>) =>
   apiRequest<UinvPutAwayTask>(`${API_BASE}/putaway-tasks`, { method: 'POST', body: JSON.stringify(data) });
 export const updatePutAwayTask = (id: string, data: Partial<UinvPutAwayTask>) =>
@@ -695,7 +708,7 @@ export interface UinvPickingTask {
   item?: UinvItem; store?: UinvStore; location?: UinvLocation;
 }
 export const fetchPickingTasks = (filters?: { propertyId?: string; status?: string; sourceId?: string }) =>
-  apiRequest<UinvPickingTask[]>(`${API_BASE}/picking-tasks${qs(filters)}`);
+  apiArrayRequest<UinvPickingTask>(`${API_BASE}/picking-tasks${qs(filters)}`);
 export const createPickingTask = (data: Partial<UinvPickingTask>) =>
   apiRequest<UinvPickingTask>(`${API_BASE}/picking-tasks`, { method: 'POST', body: JSON.stringify(data) });
 export const updatePickingTask = (id: string, data: Partial<UinvPickingTask>) =>
@@ -718,7 +731,7 @@ export interface UinvReturn {
   store?: UinvStore; issue?: UinvIssue;
 }
 export const fetchReturns = (filters?: { propertyId?: string; status?: string; issueId?: string }) =>
-  apiRequest<UinvReturn[]>(`${API_BASE}/returns${qs(filters)}`);
+  apiArrayRequest<UinvReturn>(`${API_BASE}/returns${qs(filters)}`);
 export const createReturn = (data: Partial<UinvReturn>) =>
   apiRequest<UinvReturn>(`${API_BASE}/returns`, { method: 'POST', body: JSON.stringify(data) });
 export const updateReturn = (id: string, data: Partial<UinvReturn>) =>
@@ -738,7 +751,7 @@ export interface UinvQuarantine {
   item?: UinvItem; store?: UinvStore;
 }
 export const fetchQuarantine = (filters?: { propertyId?: string; status?: string }) =>
-  apiRequest<UinvQuarantine[]>(`${API_BASE}/quarantine${qs(filters)}`);
+  apiArrayRequest<UinvQuarantine>(`${API_BASE}/quarantine${qs(filters)}`);
 export const createQuarantine = (data: Partial<UinvQuarantine>) =>
   apiRequest<UinvQuarantine>(`${API_BASE}/quarantine`, { method: 'POST', body: JSON.stringify(data) });
 export const updateQuarantine = (id: string, data: Partial<UinvQuarantine>) =>
@@ -757,7 +770,7 @@ export interface UinvSerial {
   item?: UinvItem; store?: UinvStore;
 }
 export const fetchSerials = (filters?: { propertyId?: string; itemId?: string; status?: string }) =>
-  apiRequest<UinvSerial[]>(`${API_BASE}/serials${qs(filters)}`);
+  apiArrayRequest<UinvSerial>(`${API_BASE}/serials${qs(filters)}`);
 export const createSerial = (data: Partial<UinvSerial>) =>
   apiRequest<UinvSerial>(`${API_BASE}/serials`, { method: 'POST', body: JSON.stringify(data) });
 export const updateSerial = (id: string, data: Partial<UinvSerial>) =>
@@ -774,7 +787,7 @@ export interface UinvLot {
   item?: UinvItem; store?: UinvStore;
 }
 export const fetchLots = (filters?: { propertyId?: string; itemId?: string }) =>
-  apiRequest<UinvLot[]>(`${API_BASE}/lots${qs(filters)}`);
+  apiArrayRequest<UinvLot>(`${API_BASE}/lots${qs(filters)}`);
 export const createLot = (data: Partial<UinvLot>) =>
   apiRequest<UinvLot>(`${API_BASE}/lots`, { method: 'POST', body: JSON.stringify(data) });
 export const updateLot = (id: string, data: Partial<UinvLot>) =>
@@ -793,7 +806,7 @@ export interface UinvTemperatureLog {
   notes: string | null; created_at: string; store?: UinvStore;
 }
 export const fetchTemperatureLogs = (filters?: { storeId?: string; status?: string }) =>
-  apiRequest<UinvTemperatureLog[]>(`${API_BASE}/temperature-logs${qs(filters)}`);
+  apiArrayRequest<UinvTemperatureLog>(`${API_BASE}/temperature-logs${qs(filters)}`);
 export const createTemperatureLog = (data: Partial<UinvTemperatureLog>) =>
   apiRequest<UinvTemperatureLog>(`${API_BASE}/temperature-logs`, { method: 'POST', body: JSON.stringify(data) });
 export const deleteTemperatureLog = (id: string) =>
@@ -807,7 +820,7 @@ export interface UinvChemical {
   notes: string | null; created_at: string; updated_at: string; item?: UinvItem;
 }
 export const fetchChemicals = (filters?: { propertyId?: string; itemId?: string }) =>
-  apiRequest<UinvChemical[]>(`${API_BASE}/chemicals${qs(filters)}`);
+  apiArrayRequest<UinvChemical>(`${API_BASE}/chemicals${qs(filters)}`);
 export const createChemical = (data: Partial<UinvChemical>) =>
   apiRequest<UinvChemical>(`${API_BASE}/chemicals`, { method: 'POST', body: JSON.stringify(data) });
 export const updateChemical = (id: string, data: Partial<UinvChemical>) =>
@@ -822,7 +835,7 @@ export interface UinvExpiryAlert {
   alert_bucket: 'Expired' | '7 Days' | '14 Days' | '30 Days' | '60 Days' | '90 Days' | 'OK';
 }
 export const fetchExpiryAlerts = (filters?: { propertyId?: string; bucket?: string }) =>
-  apiRequest<UinvExpiryAlert[]>(`${API_BASE}/expiry-alerts${qs(filters)}`);
+  apiArrayRequest<UinvExpiryAlert>(`${API_BASE}/expiry-alerts${qs(filters)}`);
 
 // ════════════════════════════════════════════════════════════════
 // FIXED ASSETS — CLASSES, REGISTER, COMPONENTS, ASSIGNMENTS, TRANSFERS,
@@ -834,7 +847,7 @@ export interface UinvAssetClass {
   is_active: boolean; created_at: string; updated_at: string;
 }
 export const fetchAssetClasses = (filters?: { propertyId?: string }) =>
-  apiRequest<UinvAssetClass[]>(`${API_BASE}/asset-classes${qs(filters)}`);
+  apiArrayRequest<UinvAssetClass>(`${API_BASE}/asset-classes${qs(filters)}`);
 export const createAssetClass = (data: Partial<UinvAssetClass>) =>
   apiRequest<UinvAssetClass>(`${API_BASE}/asset-classes`, { method: 'POST', body: JSON.stringify(data) });
 export const updateAssetClass = (id: string, data: Partial<UinvAssetClass>) =>
@@ -868,7 +881,7 @@ export interface UinvAsset {
   disposals?: UinvAssetDisposal[]; documents?: UinvAssetDocument[];
 }
 export const fetchAssets = (filters?: { propertyId?: string; status?: string; classId?: string; custodian?: string; department?: string }) =>
-  apiRequest<UinvAsset[]>(`${API_BASE}/assets${qs(filters)}`);
+  apiArrayRequest<UinvAsset>(`${API_BASE}/assets${qs(filters)}`);
 export const fetchAsset = (id: string) =>
   apiRequest<UinvAsset>(`${API_BASE}/assets/${id}`);
 export const createAsset = (data: Partial<UinvAsset>) =>
@@ -884,7 +897,7 @@ export interface UinvAssetComponent {
   parent?: UinvAsset; child?: UinvAsset;
 }
 export const fetchAssetComponents = (filters?: { parentAssetId?: string }) =>
-  apiRequest<UinvAssetComponent[]>(`${API_BASE}/asset-components${qs(filters)}`);
+  apiArrayRequest<UinvAssetComponent>(`${API_BASE}/asset-components${qs(filters)}`);
 export const createAssetComponent = (data: Partial<UinvAssetComponent>) =>
   apiRequest<UinvAssetComponent>(`${API_BASE}/asset-components`, { method: 'POST', body: JSON.stringify(data) });
 export const deleteAssetComponent = (id: string) =>
@@ -901,7 +914,7 @@ export interface UinvAssetAssignment {
   created_at: string; updated_at: string; asset?: UinvAsset;
 }
 export const fetchAssetAssignments = (filters?: { propertyId?: string; assetId?: string; status?: string; employee?: string }) =>
-  apiRequest<UinvAssetAssignment[]>(`${API_BASE}/asset-assignments${qs(filters)}`);
+  apiArrayRequest<UinvAssetAssignment>(`${API_BASE}/asset-assignments${qs(filters)}`);
 export const createAssetAssignment = (data: Partial<UinvAssetAssignment>) =>
   apiRequest<UinvAssetAssignment>(`${API_BASE}/asset-assignments`, { method: 'POST', body: JSON.stringify(data) });
 export const updateAssetAssignment = (id: string, data: Partial<UinvAssetAssignment>) =>
@@ -924,7 +937,7 @@ export interface UinvAssetTransfer {
   asset?: UinvAsset;
 }
 export const fetchAssetTransfers = (filters?: { propertyId?: string; assetId?: string; status?: string }) =>
-  apiRequest<UinvAssetTransfer[]>(`${API_BASE}/asset-transfers${qs(filters)}`);
+  apiArrayRequest<UinvAssetTransfer>(`${API_BASE}/asset-transfers${qs(filters)}`);
 export const createAssetTransfer = (data: Partial<UinvAssetTransfer>) =>
   apiRequest<UinvAssetTransfer>(`${API_BASE}/asset-transfers`, { method: 'POST', body: JSON.stringify(data) });
 export const updateAssetTransfer = (id: string, data: Partial<UinvAssetTransfer>) =>
@@ -941,7 +954,7 @@ export interface UinvVerificationCampaign {
   created_by: string | null; created_at: string; updated_at: string;
 }
 export const fetchVerificationCampaigns = (filters?: { propertyId?: string; status?: string }) =>
-  apiRequest<UinvVerificationCampaign[]>(`${API_BASE}/asset-verification-campaigns${qs(filters)}`);
+  apiArrayRequest<UinvVerificationCampaign>(`${API_BASE}/asset-verification-campaigns${qs(filters)}`);
 export const createVerificationCampaign = (data: Partial<UinvVerificationCampaign>) =>
   apiRequest<UinvVerificationCampaign>(`${API_BASE}/asset-verification-campaigns`, { method: 'POST', body: JSON.stringify(data) });
 export const updateVerificationCampaign = (id: string, data: Partial<UinvVerificationCampaign>) =>
@@ -963,7 +976,7 @@ export interface UinvAssetVerification {
   asset?: UinvAsset; campaign?: UinvVerificationCampaign;
 }
 export const fetchAssetVerifications = (filters?: { campaignId?: string; result?: string; status?: string }) =>
-  apiRequest<UinvAssetVerification[]>(`${API_BASE}/asset-verifications${qs(filters)}`);
+  apiArrayRequest<UinvAssetVerification>(`${API_BASE}/asset-verifications${qs(filters)}`);
 export const updateAssetVerification = (id: string, data: Partial<UinvAssetVerification>) =>
   apiRequest<UinvAssetVerification>(`${API_BASE}/asset-verifications/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
 
@@ -975,7 +988,7 @@ export interface UinvAssetWarranty {
   notes: string | null; created_at: string; updated_at: string; asset?: UinvAsset;
 }
 export const fetchAssetWarranties = (filters?: { propertyId?: string; assetId?: string }) =>
-  apiRequest<UinvAssetWarranty[]>(`${API_BASE}/asset-warranties${qs(filters)}`);
+  apiArrayRequest<UinvAssetWarranty>(`${API_BASE}/asset-warranties${qs(filters)}`);
 export const createAssetWarranty = (data: Partial<UinvAssetWarranty>) =>
   apiRequest<UinvAssetWarranty>(`${API_BASE}/asset-warranties`, { method: 'POST', body: JSON.stringify(data) });
 export const updateAssetWarranty = (id: string, data: Partial<UinvAssetWarranty>) =>
@@ -990,7 +1003,7 @@ export interface UinvAssetInsurance {
   notes: string | null; created_at: string; updated_at: string; asset?: UinvAsset;
 }
 export const fetchAssetInsurance = (filters?: { propertyId?: string; assetId?: string }) =>
-  apiRequest<UinvAssetInsurance[]>(`${API_BASE}/asset-insurance${qs(filters)}`);
+  apiArrayRequest<UinvAssetInsurance>(`${API_BASE}/asset-insurance${qs(filters)}`);
 export const createAssetInsurance = (data: Partial<UinvAssetInsurance>) =>
   apiRequest<UinvAssetInsurance>(`${API_BASE}/asset-insurance`, { method: 'POST', body: JSON.stringify(data) });
 export const updateAssetInsurance = (id: string, data: Partial<UinvAssetInsurance>) =>
@@ -1010,7 +1023,7 @@ export interface UinvAssetDisposal {
   asset?: UinvAsset;
 }
 export const fetchAssetDisposals = (filters?: { propertyId?: string; assetId?: string; status?: string }) =>
-  apiRequest<UinvAssetDisposal[]>(`${API_BASE}/asset-disposals${qs(filters)}`);
+  apiArrayRequest<UinvAssetDisposal>(`${API_BASE}/asset-disposals${qs(filters)}`);
 export const createAssetDisposal = (data: Partial<UinvAssetDisposal>) =>
   apiRequest<UinvAssetDisposal>(`${API_BASE}/asset-disposals`, { method: 'POST', body: JSON.stringify(data) });
 export const updateAssetDisposal = (id: string, data: Partial<UinvAssetDisposal>) =>
@@ -1025,7 +1038,7 @@ export interface UinvAssetDocument {
   uploaded_by: string | null; notes: string | null; created_at: string;
 }
 export const fetchAssetDocuments = (filters?: { assetId?: string }) =>
-  apiRequest<UinvAssetDocument[]>(`${API_BASE}/asset-documents${qs(filters)}`);
+  apiArrayRequest<UinvAssetDocument>(`${API_BASE}/asset-documents${qs(filters)}`);
 export const createAssetDocument = (data: Partial<UinvAssetDocument>) =>
   apiRequest<UinvAssetDocument>(`${API_BASE}/asset-documents`, { method: 'POST', body: JSON.stringify(data) });
 export const deleteAssetDocument = (id: string) =>
@@ -1045,7 +1058,7 @@ export interface UinvTool {
   notes: string | null; created_at: string; updated_at: string;
 }
 export const fetchTools = (filters?: { propertyId?: string; status?: string; custodian?: string }) =>
-  apiRequest<UinvTool[]>(`${API_BASE}/tools${qs(filters)}`);
+  apiArrayRequest<UinvTool>(`${API_BASE}/tools${qs(filters)}`);
 export const createTool = (data: Partial<UinvTool>) =>
   apiRequest<UinvTool>(`${API_BASE}/tools`, { method: 'POST', body: JSON.stringify(data) });
 export const updateTool = (id: string, data: Partial<UinvTool>) =>
@@ -1063,7 +1076,7 @@ export interface UinvToolAssignment {
   created_at: string; updated_at: string; tool?: UinvTool;
 }
 export const fetchToolAssignments = (filters?: { propertyId?: string; toolId?: string; status?: string; employee?: string }) =>
-  apiRequest<UinvToolAssignment[]>(`${API_BASE}/tool-assignments${qs(filters)}`);
+  apiArrayRequest<UinvToolAssignment>(`${API_BASE}/tool-assignments${qs(filters)}`);
 export const createToolAssignment = (data: Partial<UinvToolAssignment>) =>
   apiRequest<UinvToolAssignment>(`${API_BASE}/tool-assignments`, { method: 'POST', body: JSON.stringify(data) });
 export const updateToolAssignment = (id: string, data: Partial<UinvToolAssignment>) =>
@@ -1078,7 +1091,7 @@ export interface UinvToolCalibration {
   certificate_ref: string | null; notes: string | null; created_at: string; tool?: UinvTool;
 }
 export const fetchToolCalibrations = (filters?: { toolId?: string }) =>
-  apiRequest<UinvToolCalibration[]>(`${API_BASE}/tool-calibrations${qs(filters)}`);
+  apiArrayRequest<UinvToolCalibration>(`${API_BASE}/tool-calibrations${qs(filters)}`);
 export const createToolCalibration = (data: Partial<UinvToolCalibration>) =>
   apiRequest<UinvToolCalibration>(`${API_BASE}/tool-calibrations`, { method: 'POST', body: JSON.stringify(data) });
 export const deleteToolCalibration = (id: string) =>
@@ -1098,7 +1111,7 @@ export interface UinvLinenItem {
   notes: string | null; created_at: string; updated_at: string;
 }
 export const fetchLinen = (filters?: { propertyId?: string; category?: string }) =>
-  apiRequest<UinvLinenItem[]>(`${API_BASE}/linen${qs(filters)}`);
+  apiArrayRequest<UinvLinenItem>(`${API_BASE}/linen${qs(filters)}`);
 export const createLinen = (data: Partial<UinvLinenItem>) =>
   apiRequest<UinvLinenItem>(`${API_BASE}/linen`, { method: 'POST', body: JSON.stringify(data) });
 export const updateLinen = (id: string, data: Partial<UinvLinenItem>) =>
@@ -1114,7 +1127,7 @@ export interface UinvLinenMovement {
   movement_date: string; created_at: string; linen?: UinvLinenItem;
 }
 export const fetchLinenMovements = (filters?: { linenId?: string }) =>
-  apiRequest<UinvLinenMovement[]>(`${API_BASE}/linen-movements${qs(filters)}`);
+  apiArrayRequest<UinvLinenMovement>(`${API_BASE}/linen-movements${qs(filters)}`);
 export const createLinenMovement = (data: Partial<UinvLinenMovement>) =>
   apiRequest<UinvLinenMovement>(`${API_BASE}/linen-movements`, { method: 'POST', body: JSON.stringify(data) });
 
@@ -1125,7 +1138,7 @@ export interface UinvUniformItem {
   is_active: boolean; notes: string | null; created_at: string; updated_at: string;
 }
 export const fetchUniforms = (filters?: { propertyId?: string; department?: string }) =>
-  apiRequest<UinvUniformItem[]>(`${API_BASE}/uniforms${qs(filters)}`);
+  apiArrayRequest<UinvUniformItem>(`${API_BASE}/uniforms${qs(filters)}`);
 export const createUniform = (data: Partial<UinvUniformItem>) =>
   apiRequest<UinvUniformItem>(`${API_BASE}/uniforms`, { method: 'POST', body: JSON.stringify(data) });
 export const updateUniform = (id: string, data: Partial<UinvUniformItem>) =>
@@ -1143,7 +1156,7 @@ export interface UinvUniformAssignment {
   uniform?: UinvUniformItem;
 }
 export const fetchUniformAssignments = (filters?: { propertyId?: string; employee?: string; status?: string }) =>
-  apiRequest<UinvUniformAssignment[]>(`${API_BASE}/uniform-assignments${qs(filters)}`);
+  apiArrayRequest<UinvUniformAssignment>(`${API_BASE}/uniform-assignments${qs(filters)}`);
 export const createUniformAssignment = (data: Partial<UinvUniformAssignment>) =>
   apiRequest<UinvUniformAssignment>(`${API_BASE}/uniform-assignments`, { method: 'POST', body: JSON.stringify(data) });
 export const updateUniformAssignment = (id: string, data: Partial<UinvUniformAssignment>) =>
@@ -1159,7 +1172,7 @@ export interface UinvReturnableItem {
   is_active: boolean; notes: string | null; created_at: string; updated_at: string;
 }
 export const fetchReturnables = (filters?: { propertyId?: string; owner?: string }) =>
-  apiRequest<UinvReturnableItem[]>(`${API_BASE}/returnables${qs(filters)}`);
+  apiArrayRequest<UinvReturnableItem>(`${API_BASE}/returnables${qs(filters)}`);
 export const createReturnable = (data: Partial<UinvReturnableItem>) =>
   apiRequest<UinvReturnableItem>(`${API_BASE}/returnables`, { method: 'POST', body: JSON.stringify(data) });
 export const updateReturnable = (id: string, data: Partial<UinvReturnableItem>) =>
@@ -1175,7 +1188,7 @@ export interface UinvReturnableMovement {
   returnable?: UinvReturnableItem;
 }
 export const fetchReturnableMovements = (filters?: { returnableId?: string }) =>
-  apiRequest<UinvReturnableMovement[]>(`${API_BASE}/returnable-movements${qs(filters)}`);
+  apiArrayRequest<UinvReturnableMovement>(`${API_BASE}/returnable-movements${qs(filters)}`);
 export const createReturnableMovement = (data: Partial<UinvReturnableMovement>) =>
   apiRequest<UinvReturnableMovement>(`${API_BASE}/returnable-movements`, { method: 'POST', body: JSON.stringify(data) });
 
@@ -1187,7 +1200,7 @@ export interface UinvLoanableItem {
   is_active: boolean; notes: string | null; created_at: string; updated_at: string;
 }
 export const fetchLoanableItems = (filters?: { propertyId?: string; type?: string }) =>
-  apiRequest<UinvLoanableItem[]>(`${API_BASE}/loanable-items${qs(filters)}`);
+  apiArrayRequest<UinvLoanableItem>(`${API_BASE}/loanable-items${qs(filters)}`);
 export const createLoanableItem = (data: Partial<UinvLoanableItem>) =>
   apiRequest<UinvLoanableItem>(`${API_BASE}/loanable-items`, { method: 'POST', body: JSON.stringify(data) });
 export const updateLoanableItem = (id: string, data: Partial<UinvLoanableItem>) =>
@@ -1205,7 +1218,7 @@ export interface UinvLoanTransaction {
   created_at: string; updated_at: string; loanable?: UinvLoanableItem;
 }
 export const fetchLoanTransactions = (filters?: { propertyId?: string; loanableId?: string; status?: string; borrower?: string }) =>
-  apiRequest<UinvLoanTransaction[]>(`${API_BASE}/loan-transactions${qs(filters)}`);
+  apiArrayRequest<UinvLoanTransaction>(`${API_BASE}/loan-transactions${qs(filters)}`);
 export const createLoanTransaction = (data: Partial<UinvLoanTransaction>) =>
   apiRequest<UinvLoanTransaction>(`${API_BASE}/loan-transactions`, { method: 'POST', body: JSON.stringify(data) });
 export const updateLoanTransaction = (id: string, data: Partial<UinvLoanTransaction>) =>
@@ -1226,7 +1239,7 @@ export interface UinvInventoryPeriod {
   created_by: string | null; created_at: string; updated_at: string;
 }
 export const fetchInventoryPeriods = (filters?: { propertyId?: string; status?: string }) =>
-  apiRequest<UinvInventoryPeriod[]>(`${API_BASE}/inventory-periods${qs(filters)}`);
+  apiArrayRequest<UinvInventoryPeriod>(`${API_BASE}/inventory-periods${qs(filters)}`);
 export const createInventoryPeriod = (data: Partial<UinvInventoryPeriod>) =>
   apiRequest<UinvInventoryPeriod>(`${API_BASE}/inventory-periods`, { method: 'POST', body: JSON.stringify(data) });
 export const updateInventoryPeriod = (id: string, data: Partial<UinvInventoryPeriod>) =>
@@ -1245,7 +1258,7 @@ export interface UinvAuditLog {
   related_document: string | null; timestamp: string; created_at: string;
 }
 export const fetchAuditLogs = (filters?: { propertyId?: string; entityType?: string; entityId?: string; userId?: string; startDate?: string; endDate?: string }) =>
-  apiRequest<UinvAuditLog[]>(`${API_BASE}/audit-logs${qs(filters)}`);
+  apiArrayRequest<UinvAuditLog>(`${API_BASE}/audit-logs${qs(filters)}`);
 
 export interface UinvApprovalRequest {
   id: string; property_id: string | null; request_number: string;
@@ -1259,7 +1272,7 @@ export interface UinvApprovalRequest {
   created_at: string; updated_at: string;
 }
 export const fetchApprovalRequests = (filters?: { propertyId?: string; status?: string; approvalType?: string }) =>
-  apiRequest<UinvApprovalRequest[]>(`${API_BASE}/approval-requests${qs(filters)}`);
+  apiArrayRequest<UinvApprovalRequest>(`${API_BASE}/approval-requests${qs(filters)}`);
 export const createApprovalRequest = (data: Partial<UinvApprovalRequest>) =>
   apiRequest<UinvApprovalRequest>(`${API_BASE}/approval-requests`, { method: 'POST', body: JSON.stringify(data) });
 export const updateApprovalRequest = (id: string, data: Partial<UinvApprovalRequest>) =>
@@ -1282,7 +1295,7 @@ export interface UinvCriticalSpare {
   created_at: string; updated_at: string; item?: UinvItem;
 }
 export const fetchCriticalSpares = (filters?: { propertyId?: string; criticality?: string }) =>
-  apiRequest<UinvCriticalSpare[]>(`${API_BASE}/critical-spares${qs(filters)}`);
+  apiArrayRequest<UinvCriticalSpare>(`${API_BASE}/critical-spares${qs(filters)}`);
 export const createCriticalSpare = (data: Partial<UinvCriticalSpare>) =>
   apiRequest<UinvCriticalSpare>(`${API_BASE}/critical-spares`, { method: 'POST', body: JSON.stringify(data) });
 export const updateCriticalSpare = (id: string, data: Partial<UinvCriticalSpare>) =>
@@ -1296,7 +1309,7 @@ export interface UinvEquipmentCompatibility {
   created_at: string; item?: UinvItem; asset?: UinvAsset;
 }
 export const fetchEquipmentCompatibility = (filters?: { propertyId?: string; itemId?: string; assetId?: string }) =>
-  apiRequest<UinvEquipmentCompatibility[]>(`${API_BASE}/equipment-compatibility${qs(filters)}`);
+  apiArrayRequest<UinvEquipmentCompatibility>(`${API_BASE}/equipment-compatibility${qs(filters)}`);
 export const createEquipmentCompatibility = (data: Partial<UinvEquipmentCompatibility>) =>
   apiRequest<UinvEquipmentCompatibility>(`${API_BASE}/equipment-compatibility`, { method: 'POST', body: JSON.stringify(data) });
 export const deleteEquipmentCompatibility = (id: string) =>
@@ -1315,7 +1328,7 @@ export interface UinvGuestCustody {
   created_at: string; updated_at: string;
 }
 export const fetchGuestCustody = (filters?: { propertyId?: string; status?: string; ownerType?: string }) =>
-  apiRequest<UinvGuestCustody[]>(`${API_BASE}/guest-custody${qs(filters)}`);
+  apiArrayRequest<UinvGuestCustody>(`${API_BASE}/guest-custody${qs(filters)}`);
 export const createGuestCustody = (data: Partial<UinvGuestCustody>) =>
   apiRequest<UinvGuestCustody>(`${API_BASE}/guest-custody`, { method: 'POST', body: JSON.stringify(data) });
 export const updateGuestCustody = (id: string, data: Partial<UinvGuestCustody>) =>
@@ -1339,7 +1352,7 @@ export interface UinvStoreSession {
   created_at: string; updated_at: string; store?: UinvStore;
 }
 export const fetchStoreSessions = (filters?: { propertyId?: string; storeId?: string; sessionType?: string }) =>
-  apiRequest<UinvStoreSession[]>(`${API_BASE}/store-sessions${qs(filters)}`);
+  apiArrayRequest<UinvStoreSession>(`${API_BASE}/store-sessions${qs(filters)}`);
 export const createStoreSession = (data: Partial<UinvStoreSession>) =>
   apiRequest<UinvStoreSession>(`${API_BASE}/store-sessions`, { method: 'POST', body: JSON.stringify(data) });
 export const updateStoreSession = (id: string, data: Partial<UinvStoreSession>) =>
@@ -1354,7 +1367,7 @@ export interface UinvSearchResult {
   reference: string | null;
 }
 export const globalResourceSearch = (query: string, propertyId?: string) =>
-  apiRequest<UinvSearchResult[]>(`${API_BASE}/global-search?q=${encodeURIComponent(query)}${propertyId ? `&propertyId=${propertyId}` : ''}`);
+  apiArrayRequest<UinvSearchResult>(`${API_BASE}/global-search?q=${encodeURIComponent(query)}${propertyId ? `&propertyId=${propertyId}` : ''}`);
 
 // ════════════════════════════════════════════════════════════════
 // CROSS-PORTAL INTEGRATION API
@@ -1388,11 +1401,11 @@ export const postDepartmentConsumption = (data: {
 }) => apiRequest<ConsumptionResult>(`${API_BASE}/department-consumption`, { method: 'POST', body: JSON.stringify(data) });
 
 export const fetchDepartmentConsumption = (department: string, filters?: { propertyId?: string; startDate?: string; endDate?: string; limit?: number }) =>
-  apiRequest<any[]>(`${API_BASE}/department-consumption/${encodeURIComponent(department)}${qs(filters)}`);
+  apiArrayRequest<any>(`${API_BASE}/department-consumption/${encodeURIComponent(department)}${qs(filters)}`);
 
 /** Fetch cross-department consumption history (all department stores). */
 export const fetchConsumption = (filters?: { propertyId?: string; startDate?: string; endDate?: string; department?: string; storeId?: string; limit?: number }) =>
-  apiRequest<any[]>(`${API_BASE}/consumption${qs(filters)}`);
+  apiArrayRequest<any>(`${API_BASE}/consumption${qs(filters)}`);
 
 // ── Centralized Supply & Procurement ────────────────────────────────────
 // Consolidates department-siloed supply/procurement (Engineering, HK, F&B)
@@ -1469,10 +1482,10 @@ export const fetchSupplyProcurementStats = (propertyId?: string) =>
   apiRequest<SupplyProcurementStats>(`${API_BASE}/supply-procurement/stats${qs({ propertyId })}`);
 
 export const fetchSupplyDemand = (filters?: { propertyId?: string; department?: string }) =>
-  apiRequest<SupplyDemandRow[]>(`${API_BASE}/supply-procurement/demand${qs(filters)}`);
+  apiArrayRequest<SupplyDemandRow>(`${API_BASE}/supply-procurement/demand${qs(filters)}`);
 
 export const fetchSupplyRequisitions = (filters?: { status?: string; propertyId?: string; department?: string }) =>
-  apiRequest<SupplyRequisition[]>(`${API_BASE}/supply-procurement/requisitions${qs(filters)}`);
+  apiArrayRequest<SupplyRequisition>(`${API_BASE}/supply-procurement/requisitions${qs(filters)}`);
 
 export const createSupplyRequisition = (data: {
   department: string;
@@ -1496,7 +1509,7 @@ export const receiveSupplyRequisition = (id: string, data: { department: string;
   );
 
 export const fetchSupplySuppliers = () =>
-  apiRequest<SupplySupplier[]>(`${API_BASE}/supply-procurement/suppliers`);
+  apiArrayRequest<SupplySupplier>(`${API_BASE}/supply-procurement/suppliers`);
 
 // Finance Bridge (spec §60)
 export const syncAssetsToFinance = (propertyId?: string) =>
@@ -1505,7 +1518,7 @@ export const syncAssetsToFinance = (propertyId?: string) =>
   );
 
 export const fetchFinanceAssetRegister = (filters?: { propertyId?: string; status?: string; department?: string }) =>
-  apiRequest<any[]>(`${API_BASE}/finance/asset-register${qs(filters)}`);
+  apiArrayRequest<any>(`${API_BASE}/finance/asset-register${qs(filters)}`);
 
 // Security Alerts (spec §67)
 export interface SecurityAlert {
@@ -1520,7 +1533,7 @@ export interface SecurityAlert {
   reference: string | null;
 }
 export const fetchSecurityAlerts = (filters?: { propertyId?: string; severity?: string; status?: string }) =>
-  apiRequest<SecurityAlert[]>(`${API_BASE}/security/alerts${qs(filters)}`);
+  apiArrayRequest<SecurityAlert>(`${API_BASE}/security/alerts${qs(filters)}`);
 
 // Procurement PO Linkage (spec §8)
 export const fetchProcurementPOs = (filters?: { propertyId?: string; status?: string }) =>
@@ -1601,7 +1614,7 @@ export const triggerAutoReplenish = (propertyId?: string) =>
 
 /** List auto-replenishment rules. */
 export const fetchReplenishmentRules = (filters?: { propertyId?: string; storeId?: string; active?: string }) =>
-  apiRequest<ReplenishmentRule[]>(`${API_BASE}/replenishment/rules${qs(filters)}`);
+  apiArrayRequest<ReplenishmentRule>(`${API_BASE}/replenishment/rules${qs(filters)}`);
 
 /** Create an auto-replenishment rule. */
 export const createReplenishmentRule = (data: {
@@ -1693,11 +1706,11 @@ export const calculateDynamicPar = (lookbackDays?: number, propertyId?: string) 
 
 /** Fetch cached consumption statistics. */
 export const fetchConsumptionStats = (filters?: { propertyId?: string; storeId?: string; itemId?: string; lookbackDays?: string }) =>
-  apiRequest<ConsumptionStat[]>(`${API_BASE}/replenishment/consumption-stats${qs(filters)}`);
+  apiArrayRequest<ConsumptionStat>(`${API_BASE}/replenishment/consumption-stats${qs(filters)}`);
 
 /** Fetch dynamic par configuration. */
 export const fetchDynamicParConfig = (filters?: { storeId?: string; itemId?: string }) =>
-  apiRequest<DynamicParConfig[]>(`${API_BASE}/replenishment/dynamic-par-config${qs(filters)}`);
+  apiArrayRequest<DynamicParConfig>(`${API_BASE}/replenishment/dynamic-par-config${qs(filters)}`);
 
 /** Create or update dynamic par configuration. */
 export const saveDynamicParConfig = (data: {
@@ -1732,7 +1745,7 @@ export const deleteDynamicParConfig = (id: string) =>
 
 /** Fetch consumption stats for a department's stores. */
 export const fetchDepartmentConsumptionStats = (department: string, filters?: { propertyId?: string; lookbackDays?: string }) =>
-  apiRequest<ConsumptionStat[]>(`${API_BASE}/replenishment/department-consumption-stats${qs({ department, ...filters })}`);
+  apiArrayRequest<ConsumptionStat>(`${API_BASE}/replenishment/department-consumption-stats${qs({ department, ...filters })}`);
 
 /** Recalculate dynamic par levels and return only the department's results. */
 export const calculateDepartmentDynamicPar = (department: string, lookbackDays?: number, propertyId?: string) =>
@@ -1743,7 +1756,7 @@ export const calculateDepartmentDynamicPar = (department: string, lookbackDays?:
 
 /** Fetch dynamic par config for a department's stores. */
 export const fetchDepartmentDynamicParConfig = (department: string) =>
-  apiRequest<DynamicParConfig[]>(`${API_BASE}/replenishment/department-dynamic-par-config${qs({ department })}`);
+  apiArrayRequest<DynamicParConfig>(`${API_BASE}/replenishment/department-dynamic-par-config${qs({ department })}`);
 
 // ════════════════════════════════════════════════════════════════
 // Migration 376 — Central Store Dynamic Par
@@ -1805,7 +1818,7 @@ export interface CentralStoreConfig extends DynamicParConfig {
 
 /** Fetch cached central store dynamic par stats. */
 export const fetchCentralStoreStats = (filters?: { propertyId?: string; lookbackDays?: string; itemId?: string }) =>
-  apiRequest<CentralStoreStat[]>(`${API_BASE}/replenishment/central-store-stats${qs(filters)}`);
+  apiArrayRequest<CentralStoreStat>(`${API_BASE}/replenishment/central-store-stats${qs(filters)}`);
 
 /** Recalculate central store dynamic par from aggregated department demand. */
 export const calculateCentralDynamicPar = (lookbackDays?: number, propertyId?: string) =>
@@ -1816,7 +1829,7 @@ export const calculateCentralDynamicPar = (lookbackDays?: number, propertyId?: s
 
 /** Fetch central store dynamic par config (MAIN-scoped + global default). */
 export const fetchCentralStoreConfig = (filters?: { itemId?: string }) =>
-  apiRequest<CentralStoreConfig[]>(`${API_BASE}/replenishment/central-store-config${qs(filters)}`);
+  apiArrayRequest<CentralStoreConfig>(`${API_BASE}/replenishment/central-store-config${qs(filters)}`);
 
 /** Create or update a central store dynamic par config row. */
 export const saveCentralStoreConfig = (data: {
@@ -1872,7 +1885,7 @@ export interface ReplenishmentPull {
 }
 
 export const fetchReplenishmentPulls = (filters?: { propertyId?: string; deptStoreId?: string; status?: string }) =>
-  apiRequest<ReplenishmentPull[]>(`${API_BASE}/replenishment-pulls${qs(filters)}`);
+  apiArrayRequest<ReplenishmentPull>(`${API_BASE}/replenishment-pulls${qs(filters)}`);
 
 export const generateReplenishmentPulls = (deptStoreId: string, propertyId?: string) =>
   apiRequest<any>(`${API_BASE}/replenishment-pulls/generate`, {
@@ -1916,7 +1929,7 @@ export interface ManualParOverride {
 }
 
 export const fetchManualParOverrides = (filters?: { propertyId?: string; storeId?: string; itemId?: string; activeOnly?: string }) =>
-  apiRequest<ManualParOverride[]>(`${API_BASE}/manual-par-overrides${qs(filters)}`);
+  apiArrayRequest<ManualParOverride>(`${API_BASE}/manual-par-overrides${qs(filters)}`);
 
 export const createManualParOverride = (data: {
   store_id: string;
@@ -2041,7 +2054,7 @@ export interface JournalPostingLogEntry {
 }
 
 export const fetchJournalPostingLog = (filters?: { sourceEntity?: string; postingType?: string }) =>
-  apiRequest<JournalPostingLogEntry[]>(`${API_BASE}/journal-posting-log${qs(filters)}`);
+  apiArrayRequest<JournalPostingLogEntry>(`${API_BASE}/journal-posting-log${qs(filters)}`);
 
 export const postInventoryJournal = (data: {
   source_entity: string;
@@ -2098,7 +2111,7 @@ export interface DeptBorrow {
 }
 
 export const fetchDeptBorrows = (filters?: { propertyId?: string; borrowingStoreId?: string; lendingStoreId?: string; status?: string }) =>
-  apiRequest<DeptBorrow[]>(`${API_BASE}/dept-borrows${qs(filters)}`);
+  apiArrayRequest<DeptBorrow>(`${API_BASE}/dept-borrows${qs(filters)}`);
 
 export const createDeptBorrow = (data: {
   borrowing_store_id: string;
@@ -2152,7 +2165,7 @@ export interface UinvWarrantyClaim {
   asset?: UinvAsset; warranty?: UinvAssetWarranty;
 }
 export const fetchWarrantyClaims = (filters?: { propertyId?: string; status?: string; assetId?: string }) =>
-  apiRequest<UinvWarrantyClaim[]>(`${API_BASE}/warranty-claims${qs(filters)}`);
+  apiArrayRequest<UinvWarrantyClaim>(`${API_BASE}/warranty-claims${qs(filters)}`);
 export const createWarrantyClaim = (data: Partial<UinvWarrantyClaim>) =>
   apiRequest<UinvWarrantyClaim>(`${API_BASE}/warranty-claims`, { method: 'POST', body: JSON.stringify(data) });
 export const updateWarrantyClaim = (id: string, data: Partial<UinvWarrantyClaim>) =>
@@ -2169,7 +2182,7 @@ export interface UinvInsuranceClaim {
   asset?: UinvAsset; insurance?: UinvAssetInsurance;
 }
 export const fetchInsuranceClaims = (filters?: { propertyId?: string; status?: string; assetId?: string }) =>
-  apiRequest<UinvInsuranceClaim[]>(`${API_BASE}/insurance-claims${qs(filters)}`);
+  apiArrayRequest<UinvInsuranceClaim>(`${API_BASE}/insurance-claims${qs(filters)}`);
 export const createInsuranceClaim = (data: Partial<UinvInsuranceClaim>) =>
   apiRequest<UinvInsuranceClaim>(`${API_BASE}/insurance-claims`, { method: 'POST', body: JSON.stringify(data) });
 export const updateInsuranceClaim = (id: string, data: Partial<UinvInsuranceClaim>) =>
@@ -2192,7 +2205,7 @@ export interface UinvVarianceInvestigation {
   item?: UinvItem; store?: UinvStore; count?: any;
 }
 export const fetchVarianceInvestigations = (filters?: { propertyId?: string; status?: string; countId?: string; itemId?: string }) =>
-  apiRequest<UinvVarianceInvestigation[]>(`${API_BASE}/variance-investigations${qs(filters)}`);
+  apiArrayRequest<UinvVarianceInvestigation>(`${API_BASE}/variance-investigations${qs(filters)}`);
 export const createVarianceInvestigation = (data: Partial<UinvVarianceInvestigation>) =>
   apiRequest<UinvVarianceInvestigation>(`${API_BASE}/variance-investigations`, { method: 'POST', body: JSON.stringify(data) });
 export const createVarianceInvestigationsFromCount = (countId: string) =>

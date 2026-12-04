@@ -216,8 +216,21 @@ export interface AuditTrailFE {
 
 // ── Journals ───────────────────────────────────────────────────────────────
 
-export const fetchJournals = (params: { status?: string; propertyId?: string } = {}) =>
-  apiRequest<JournalEntryFE[]>(`${API_BASE}/journals${qs(params)}`);
+async function apiArrayRequest<T>(url: string, options?: RequestInit, key?: string): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options), key);
+}
+
+function toArray<T>(res: any, key?: string): T[] {
+  if (Array.isArray(res)) return res;
+  if (key && Array.isArray(res?.[key])) return res[key];
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+export const fetchJournals = async (params: { status?: string; propertyId?: string } = {}) =>
+  toArray<JournalEntryFE>(await apiRequest<any>(`${API_BASE}/journals${qs(params)}`), 'journals');
 
 export const createJournal = (payload: {
   date: string;
@@ -248,8 +261,8 @@ export const deleteJournal = (id: string) =>
 
 // ── Chart of Accounts ──────────────────────────────────────────────────────
 
-export const fetchChartOfAccounts = (params: { propertyId?: string; category?: string } = {}) =>
-  apiRequest<ChartOfAccountFE[]>(`${API_BASE}/chart-of-accounts${qs(params)}`);
+export const fetchChartOfAccounts = async (params: { propertyId?: string; category?: string } = {}) =>
+  toArray<ChartOfAccountFE>(await apiRequest<any>(`${API_BASE}/chart-of-accounts${qs(params)}`), 'accounts');
 
 export const createChartOfAccount = (body: {
   code: string; name: string; category: string; subcategory?: string;
@@ -281,7 +294,7 @@ export const fetchTrialBalance = () =>
 // ── Recurring templates ────────────────────────────────────────────────────
 
 export const fetchRecurringTemplates = (params: { propertyId?: string } = {}) =>
-  apiRequest<RecurringTemplateFE[]>(`${API_BASE}/recurring${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/recurring${qs(params)}`);
 
 export const createRecurringTemplate = (payload: {
   name: string;
@@ -313,7 +326,7 @@ export const runRecurringTemplate = (id: string) =>
 // ── Invoices ───────────────────────────────────────────────────────────────
 
 export const fetchInvoices = (params: { propertyId?: string; type?: string; glStatus?: string } = {}) =>
-  apiRequest<InvoiceFE[]>(`${API_BASE}/invoices${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/invoices${qs(params)}`);
 
 export const createInvoice = (payload: Partial<InvoiceFE> & { propertyId?: string }) =>
   apiRequest<InvoiceFE>(`${API_BASE}/invoices`, {
@@ -353,7 +366,7 @@ export const deleteInvoice = (id: string) =>
 // ── Accounting periods ─────────────────────────────────────────────────────
 
 export const fetchPeriods = (params: { propertyId?: string } = {}) =>
-  apiRequest<AccountingPeriodFE[]>(`${API_BASE}/periods${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/periods${qs(params)}`);
 
 export const updatePeriod = (id: string, status: 'Open' | 'Closing' | 'Closed') =>
   apiRequest<AccountingPeriodFE>(`${API_BASE}/periods/${id}`, {
@@ -364,7 +377,7 @@ export const updatePeriod = (id: string, status: 'Open' | 'Closing' | 'Closed') 
 // ── Reversing entries ──────────────────────────────────────────────────────
 
 export const fetchReversingEntries = (params: { propertyId?: string; status?: string } = {}) =>
-  apiRequest<ReversingEntryFE[]>(`${API_BASE}/reversing${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/reversing${qs(params)}`);
 
 export const createReversingEntry = (payload: {
   originalJournal: string;
@@ -389,7 +402,7 @@ export const deleteReversingEntry = (id: string) =>
 // ── Adjusting entries ──────────────────────────────────────────────────────
 
 export const fetchAdjustingEntries = (params: { propertyId?: string; status?: string; adjustmentType?: string } = {}) =>
-  apiRequest<AdjustingEntryFE[]>(`${API_BASE}/adjusting${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/adjusting${qs(params)}`);
 
 export const createAdjustingEntry = (payload: {
   description: string;
@@ -414,7 +427,7 @@ export const deleteAdjustingEntry = (id: string) =>
 // ── Closing entries ────────────────────────────────────────────────────────
 
 export const fetchClosingEntries = (params: { propertyId?: string; status?: string } = {}) =>
-  apiRequest<ClosingEntryFE[]>(`${API_BASE}/closing${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/closing${qs(params)}`);
 
 export const createClosingEntry = (payload: {
   period: string;
@@ -440,7 +453,7 @@ export const deleteClosingEntry = (id: string) =>
 // ── Audit trail ────────────────────────────────────────────────────────────
 
 export const fetchAuditTrail = (params: { propertyId?: string; action?: string } = {}) =>
-  apiRequest<AuditTrailFE[]>(`${API_BASE}/audit-trail${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/audit-trail${qs(params)}`);
 
 // ══════════════════════════════════════════════════════════════════════════
 // Inventory Accounting — backs the /erp/finance/inventory tab
@@ -540,7 +553,7 @@ export interface StockRevaluationFE {
 // ── Inventory Valuation ───────────────────────────────────────────────────
 
 export const fetchInventoryValuation = (params: { propertyId?: string; category?: string } = {}) =>
-  apiRequest<InventoryValuationFE[]>(`${API_BASE}/inventory-valuation${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/inventory-valuation${qs(params)}`);
 
 export const createInventoryValuation = (payload: {
   itemCode?: string; itemName: string; category?: string;
@@ -563,7 +576,7 @@ export const deleteInventoryValuation = (id: string) =>
 // ── COGS Entries ──────────────────────────────────────────────────────────
 
 export const fetchCogsEntries = (params: { propertyId?: string; department?: string; period?: string } = {}) =>
-  apiRequest<CogsEntryFE[]>(`${API_BASE}/cogs${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/cogs${qs(params)}`);
 
 export const createCogsEntry = (payload: {
   entryDate?: string; department: string; itemCategory: string;
@@ -579,7 +592,7 @@ export const deleteCogsEntry = (id: string) =>
 // ── Inventory Adjustments ─────────────────────────────────────────────────
 
 export const fetchInventoryAdjustments = (params: { propertyId?: string; status?: string; adjustmentType?: string } = {}) =>
-  apiRequest<InventoryAdjustmentFE[]>(`${API_BASE}/inventory-adjustments${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/inventory-adjustments${qs(params)}`);
 
 export const createInventoryAdjustment = (payload: {
   adjustmentDate?: string; itemName: string; category?: string;
@@ -601,7 +614,7 @@ export const deleteInventoryAdjustment = (id: string) =>
 // ── Stock Write-offs ──────────────────────────────────────────────────────
 
 export const fetchStockWriteoffs = (params: { propertyId?: string; status?: string; writeoffType?: string } = {}) =>
-  apiRequest<StockWriteoffFE[]>(`${API_BASE}/stock-writeoffs${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/stock-writeoffs${qs(params)}`);
 
 export const createStockWriteoff = (payload: {
   writeoffDate?: string; itemName: string; category?: string;
@@ -622,7 +635,7 @@ export const deleteStockWriteoff = (id: string) =>
 // ── Stock Revaluations ────────────────────────────────────────────────────
 
 export const fetchStockRevaluations = (params: { propertyId?: string; status?: string } = {}) =>
-  apiRequest<StockRevaluationFE[]>(`${API_BASE}/stock-revaluations${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/stock-revaluations${qs(params)}`);
 
 export const createStockRevaluation = (payload: {
   revaluationDate?: string; itemName: string; category?: string;
@@ -701,7 +714,7 @@ export interface IntercompanyEliminationFE {
 // ── Intercompany Invoices ─────────────────────────────────────────────────
 
 export const fetchIntercompanyInvoices = (params: { propertyId?: string; status?: string } = {}) =>
-  apiRequest<IntercompanyInvoiceFE[]>(`${API_BASE}/intercompany-invoices${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/intercompany-invoices${qs(params)}`);
 
 export const createIntercompanyInvoice = (payload: {
   invoiceDate?: string; fromEntity: string; toEntity: string;
@@ -723,7 +736,7 @@ export const deleteIntercompanyInvoice = (id: string) =>
 // ── Intercompany Balances ─────────────────────────────────────────────────
 
 export const fetchIntercompanyBalances = (params: { propertyId?: string; balanceType?: string } = {}) =>
-  apiRequest<IntercompanyBalanceFE[]>(`${API_BASE}/intercompany-balances${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/intercompany-balances${qs(params)}`);
 
 export const createIntercompanyBalance = (payload: {
   entity: string; balanceType: string; amount?: number; currency?: string;
@@ -746,7 +759,7 @@ export const deleteIntercompanyBalance = (id: string) =>
 // ── Intercompany Eliminations ─────────────────────────────────────────────
 
 export const fetchIntercompanyEliminations = (params: { propertyId?: string; status?: string; period?: string } = {}) =>
-  apiRequest<IntercompanyEliminationFE[]>(`${API_BASE}/intercompany-eliminations${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/intercompany-eliminations${qs(params)}`);
 
 export const createIntercompanyElimination = (payload: {
   period: string; account?: string; entity1: string; entity2: string;
@@ -837,7 +850,7 @@ export interface TaxAuditFE {
 // ── Tax Returns (VAT, WHT, TOT, PAYE, Sales Tax, Local) ───────────────────
 
 export const fetchTaxReturns = (params: { propertyId?: string; taxType?: string; status?: string } = {}) =>
-  apiRequest<TaxReturnFE[]>(`${API_BASE}/tax-returns${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/tax-returns${qs(params)}`);
 
 export const createTaxReturn = (payload: {
   taxType: string; period: string; dueDate?: string;
@@ -861,7 +874,7 @@ export const deleteTaxReturn = (id: string) =>
 // ── Tax Pension ────────────────────────────────────────────────────────────
 
 export const fetchTaxPension = (params: { propertyId?: string; status?: string } = {}) =>
-  apiRequest<TaxPensionFE[]>(`${API_BASE}/tax-pension${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/tax-pension${qs(params)}`);
 
 export const createTaxPension = (payload: {
   period: string; employeeAmount?: number; employerAmount?: number;
@@ -883,7 +896,7 @@ export const deleteTaxPension = (id: string) =>
 // ── Tax Customs ────────────────────────────────────────────────────────────
 
 export const fetchTaxCustoms = (params: { propertyId?: string; status?: string } = {}) =>
-  apiRequest<TaxCustomsFE[]>(`${API_BASE}/tax-customs${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/tax-customs${qs(params)}`);
 
 export const createTaxCustoms = (payload: {
   itemDescription: string; cifValue?: number; dutyRate?: string;
@@ -905,7 +918,7 @@ export const deleteTaxCustoms = (id: string) =>
 // ── Tax Audits ─────────────────────────────────────────────────────────────
 
 export const fetchTaxAudits = (params: { propertyId?: string; status?: string; riskLevel?: string } = {}) =>
-  apiRequest<TaxAuditFE[]>(`${API_BASE}/tax-audits${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/tax-audits${qs(params)}`);
 
 export const createTaxAudit = (payload: {
   category: string; description?: string; riskLevel?: string;
@@ -984,7 +997,7 @@ export interface ConsolidationEliminationFE {
 // ── Consolidation Entities ─────────────────────────────────────────────────
 
 export const fetchConsolidationEntities = (params: { propertyId?: string; status?: string; type?: string } = {}) =>
-  apiRequest<ConsolidationEntityFE[]>(`${API_BASE}/consolidation-entities${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/consolidation-entities${qs(params)}`);
 
 export const createConsolidationEntity = (payload: {
   entityCode?: string; entityName: string; entityType?: string;
@@ -1011,7 +1024,7 @@ export const deleteConsolidationEntity = (id: string) =>
 // ── FX Rates ───────────────────────────────────────────────────────────────
 
 export const fetchConsolidationFxRates = (params: { propertyId?: string; period?: string } = {}) =>
-  apiRequest<ConsolidationFxRateFE[]>(`${API_BASE}/consolidation-fx-rates${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/consolidation-fx-rates${qs(params)}`);
 
 export const createConsolidationFxRate = (payload: {
   fromCurrency: string; toCurrency: string; rate: number;
@@ -1033,7 +1046,7 @@ export const deleteConsolidationFxRate = (id: string) =>
 // ── Eliminations ───────────────────────────────────────────────────────────
 
 export const fetchConsolidationEliminations = (params: { propertyId?: string; status?: string; period?: string } = {}) =>
-  apiRequest<ConsolidationEliminationFE[]>(`${API_BASE}/consolidation-eliminations${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/consolidation-eliminations${qs(params)}`);
 
 export const createConsolidationElimination = (payload: {
   eliminationNumber?: string; period?: string; description: string;
@@ -1145,12 +1158,12 @@ export interface SodRuleFE {
 // ── Audit Logs (read-only) ─────────────────────────────────────────────────
 
 export const fetchAuditLogs = (params: { propertyId?: string; module?: string; action?: string; limit?: number } = {}) =>
-  apiRequest<AuditLogFE[]>(`${API_BASE}/audit-logs${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/audit-logs${qs(params)}`);
 
 // ── Compliance Issues ──────────────────────────────────────────────────────
 
 export const fetchComplianceIssues = (params: { propertyId?: string; status?: string; severity?: string; type?: string } = {}) =>
-  apiRequest<ComplianceIssueFE[]>(`${API_BASE}/compliance-issues${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/compliance-issues${qs(params)}`);
 
 export const createComplianceIssue = (payload: {
   issueNumber?: string; type?: string; severity?: string; title: string;
@@ -1172,7 +1185,7 @@ export const deleteComplianceIssue = (id: string) =>
 // ── Journal Approvals ──────────────────────────────────────────────────────
 
 export const fetchJournalApprovals = (params: { propertyId?: string; status?: string } = {}) =>
-  apiRequest<JournalApprovalFE[]>(`${API_BASE}/journal-approvals${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/journal-approvals${qs(params)}`);
 
 export const createJournalApproval = (payload: {
   journalNumber: string; description?: string; amount?: number;
@@ -1194,7 +1207,7 @@ export const deleteJournalApproval = (id: string) =>
 // ── External Audits ────────────────────────────────────────────────────────
 
 export const fetchExternalAudits = (params: { propertyId?: string; status?: string } = {}) =>
-  apiRequest<ExternalAuditFE[]>(`${API_BASE}/external-audits${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/external-audits${qs(params)}`);
 
 export const createExternalAudit = (payload: {
   auditNumber?: string; firm: string; auditType?: string;
@@ -1218,7 +1231,7 @@ export const deleteExternalAudit = (id: string) =>
 // ── Segregation of Duties Rules ────────────────────────────────────────────
 
 export const fetchSodRules = (params: { propertyId?: string; status?: string } = {}) =>
-  apiRequest<SodRuleFE[]>(`${API_BASE}/sod-rules${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/sod-rules${qs(params)}`);
 
 export const createSodRule = (payload: {
   ruleName: string; ruleCode?: string; description?: string;
@@ -1267,7 +1280,7 @@ export interface DocumentFE {
 // ── Documents ──────────────────────────────────────────────────────────────
 
 export const fetchDocuments = (params: { propertyId?: string; status?: string; type?: string; category?: string } = {}) =>
-  apiRequest<DocumentFE[]>(`${API_BASE}/documents${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/documents${qs(params)}`);
 
 export const createDocument = (payload: {
   documentNumber?: string; name: string; type?: string; category?: string;
@@ -1370,7 +1383,7 @@ export interface DelegationRuleFE {
 // ── Approval Requests ──────────────────────────────────────────────────────
 
 export const fetchApprovalRequests = (params: { propertyId?: string; status?: string; type?: string } = {}) =>
-  apiRequest<ApprovalRequestFE[]>(`${API_BASE}/approval-requests${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/approval-requests${qs(params)}`);
 
 export const createApprovalRequest = (payload: {
   requestNumber?: string; type?: string; title: string; description?: string;
@@ -1394,7 +1407,7 @@ export const deleteApprovalRequest = (id: string) =>
 // ── Approval Levels ────────────────────────────────────────────────────────
 
 export const fetchApprovalLevels = (params: { propertyId?: string; status?: string } = {}) =>
-  apiRequest<ApprovalLevelFE[]>(`${API_BASE}/approval-levels${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/approval-levels${qs(params)}`);
 
 export const createApprovalLevel = (payload: {
   name: string; level?: number; requiresUnanimous?: boolean;
@@ -1417,7 +1430,7 @@ export const deleteApprovalLevel = (id: string) =>
 // ── Delegation Rules ───────────────────────────────────────────────────────
 
 export const fetchDelegationRules = (params: { propertyId?: string; status?: string } = {}) =>
-  apiRequest<DelegationRuleFE[]>(`${API_BASE}/delegation-rules${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/delegation-rules${qs(params)}`);
 
 export const createDelegationRule = (payload: {
   ruleName: string; delegator: string; delegatee: string;
@@ -1525,7 +1538,7 @@ export interface BiAgingFE {
 // ── BI Metrics ─────────────────────────────────────────────────────────────
 
 export const fetchBiMetrics = (params: { propertyId?: string; category?: string } = {}) =>
-  apiRequest<BiMetricFE[]>(`${API_BASE}/bi-metrics${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/bi-metrics${qs(params)}`);
 
 export const createBiMetric = (payload: {
   name: string; displayName?: string; value?: number; previousValue?: number;
@@ -1543,7 +1556,7 @@ export const deleteBiMetric = (id: string) =>
 // ── BI Trends ──────────────────────────────────────────────────────────────
 
 export const fetchBiTrends = (params: { propertyId?: string } = {}) =>
-  apiRequest<BiTrendFE[]>(`${API_BASE}/bi-trends${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/bi-trends${qs(params)}`);
 
 export const createBiTrend = (payload: {
   period: string; revenue?: number; expenses?: number; profit?: number;
@@ -1560,7 +1573,7 @@ export const deleteBiTrend = (id: string) =>
 // ── BI Ratios ──────────────────────────────────────────────────────────────
 
 export const fetchBiRatios = (params: { propertyId?: string; category?: string; status?: string } = {}) =>
-  apiRequest<BiRatioFE[]>(`${API_BASE}/bi-ratios${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/bi-ratios${qs(params)}`);
 
 export const createBiRatio = (payload: {
   name: string; displayName?: string; value?: number; benchmark?: number;
@@ -1578,7 +1591,7 @@ export const deleteBiRatio = (id: string) =>
 // ── BI Forecasts ───────────────────────────────────────────────────────────
 
 export const fetchBiForecasts = (params: { propertyId?: string; period?: string } = {}) =>
-  apiRequest<BiForecastFE[]>(`${API_BASE}/bi-forecasts${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/bi-forecasts${qs(params)}`);
 
 export const createBiForecast = (payload: {
   metric: string; forecast?: number; actual?: number; variance?: number;
@@ -1596,7 +1609,7 @@ export const deleteBiForecast = (id: string) =>
 // ── BI Cost Analysis ───────────────────────────────────────────────────────
 
 export const fetchBiCostAnalysis = (params: { propertyId?: string; period?: string } = {}) =>
-  apiRequest<BiCostAnalysisFE[]>(`${API_BASE}/bi-cost-analysis${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/bi-cost-analysis${qs(params)}`);
 
 export const createBiCostAnalysis = (payload: {
   category: string; budget?: number; actual?: number; variance?: number;
@@ -1614,7 +1627,7 @@ export const deleteBiCostAnalysis = (id: string) =>
 // ── BI Aging ───────────────────────────────────────────────────────────────
 
 export const fetchBiAging = (params: { propertyId?: string; type?: string; period?: string } = {}) =>
-  apiRequest<BiAgingFE[]>(`${API_BASE}/bi-aging${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/bi-aging${qs(params)}`);
 
 export const createBiAging = (payload: {
   type: string; bucket: string; amount?: number; period?: string; propertyId?: string;
@@ -1680,7 +1693,7 @@ export interface FinReportStats {
 
 export const fetchReports = (params: {
   propertyId?: string; category?: string; status?: string; search?: string;
-} = {}) => apiRequest<FinReportFE[]>(`${API_BASE}/reports${qs(params)}`);
+} = {}) => apiArrayRequest<any>(`${API_BASE}/reports${qs(params)}`);
 
 export const fetchReportStats = (params: { propertyId?: string } = {}) =>
   apiRequest<FinReportStats>(`${API_BASE}/reports/stats${qs(params)}`);
@@ -1706,7 +1719,7 @@ export const deleteReport = (id: string) =>
 
 export const fetchReportRuns = (params: {
   propertyId?: string; reportId?: string; reportKey?: string; status?: string;
-} = {}) => apiRequest<FinReportRunFE[]>(`${API_BASE}/report-runs${qs(params)}`);
+} = {}) => apiArrayRequest<any>(`${API_BASE}/report-runs${qs(params)}`);
 
 export const createReportRun = (payload: {
   reportId?: string; reportKey?: string; reportTitle?: string;
@@ -1873,7 +1886,7 @@ export interface FinApprovalLevelFE {
 // ── Fiscal Years ───────────────────────────────────────────────────────────
 
 export const fetchFiscalYears = (params: { propertyId?: string } = {}) =>
-  apiRequest<FinFiscalYearFE[]>(`${API_BASE}/config/fiscal-years${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/config/fiscal-years${qs(params)}`);
 
 export const createFiscalYear = (payload: {
   name: string; startDate: string; endDate: string;
@@ -1892,7 +1905,7 @@ export const deleteFiscalYear = (id: string) =>
 // ── Fiscal Periods ─────────────────────────────────────────────────────────
 
 export const fetchFiscalPeriods = (params: { propertyId?: string } = {}) =>
-  apiRequest<FinFiscalPeriodFE[]>(`${API_BASE}/config/fiscal-periods${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/config/fiscal-periods${qs(params)}`);
 
 export const updateFiscalPeriod = (id: string, patch: { status?: string; isLocked?: boolean }) =>
   apiRequest<FinFiscalPeriodFE>(`${API_BASE}/config/fiscal-periods/${id}`, { method: 'PATCH', body: JSON.stringify(patch) });
@@ -1900,7 +1913,7 @@ export const updateFiscalPeriod = (id: string, patch: { status?: string; isLocke
 // ── Currencies ─────────────────────────────────────────────────────────────
 
 export const fetchCurrencies = (params: { propertyId?: string } = {}) =>
-  apiRequest<FinCurrencyFE[]>(`${API_BASE}/config/currencies${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/config/currencies${qs(params)}`);
 
 export const createCurrency = (payload: {
   code: string; name: string; symbol: string;
@@ -1919,7 +1932,7 @@ export const deleteCurrency = (id: string) =>
 // ── Tax Codes ──────────────────────────────────────────────────────────────
 
 export const fetchTaxCodesConfig = (params: { propertyId?: string } = {}) =>
-  apiRequest<FinTaxCodeFE[]>(`${API_BASE}/config/tax-codes${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/config/tax-codes${qs(params)}`);
 
 export const createTaxCodeConfig = (payload: {
   code: string; name: string; taxType: string; rate: number;
@@ -1939,7 +1952,7 @@ export const deleteTaxCodeConfig = (id: string) =>
 // ── Tax Jurisdictions ──────────────────────────────────────────────────────
 
 export const fetchTaxJurisdictions = (params: { propertyId?: string } = {}) =>
-  apiRequest<FinTaxJurisdictionFE[]>(`${API_BASE}/config/tax-jurisdictions${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/config/tax-jurisdictions${qs(params)}`);
 
 export const createTaxJurisdiction = (payload: {
   jurisdiction: string; jurisdictionType?: 'National' | 'Regional' | 'Local';
@@ -1960,7 +1973,7 @@ export const deleteTaxJurisdiction = (id: string) =>
 // ── Posting Rules ──────────────────────────────────────────────────────────
 
 export const fetchPostingRulesConfig = (params: { propertyId?: string } = {}) =>
-  apiRequest<FinPostingRuleFE[]>(`${API_BASE}/config/posting-rules${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/config/posting-rules${qs(params)}`);
 
 export const createPostingRuleConfig = (payload: {
   name: string; description?: string; sourceModule: string; transactionType: string;
@@ -1980,7 +1993,7 @@ export const deletePostingRuleConfig = (id: string) =>
 // ── Journal Types ──────────────────────────────────────────────────────────
 
 export const fetchJournalTypes = (params: { propertyId?: string } = {}) =>
-  apiRequest<FinJournalTypeFE[]>(`${API_BASE}/config/journal-types${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/config/journal-types${qs(params)}`);
 
 export const createJournalType = (payload: {
   code: string; name: string; description?: string; color?: string;
@@ -1998,7 +2011,7 @@ export const deleteJournalType = (id: string) =>
 // ── Posting Profiles ───────────────────────────────────────────────────────
 
 export const fetchPostingProfiles = (params: { propertyId?: string } = {}) =>
-  apiRequest<FinPostingProfileFE[]>(`${API_BASE}/config/posting-profiles${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/config/posting-profiles${qs(params)}`);
 
 export const createPostingProfile = (payload: {
   name: string; module: string;
@@ -2020,7 +2033,7 @@ export const deletePostingProfile = (id: string) =>
 // ── Approval Levels ────────────────────────────────────────────────────────
 
 export const fetchApprovalLevelsConfig = (params: { propertyId?: string } = {}) =>
-  apiRequest<FinApprovalLevelFE[]>(`${API_BASE}/config/approval-levels${qs(params)}`);
+  apiArrayRequest<any>(`${API_BASE}/config/approval-levels${qs(params)}`);
 
 export const createApprovalLevelConfig = (payload: {
   name: string; level: number; requiresUnanimous?: boolean;

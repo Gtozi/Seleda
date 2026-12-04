@@ -27,6 +27,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return response.json();
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 // Types
 export interface LaborCostAnalysis {
   id: string;
@@ -107,7 +120,7 @@ export async function fetchLaborCostAnalysis(
   if (endDate) params.append('endDate', endDate);
 
   const queryString = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<LaborCostAnalysis[]>(`/labor-cost-analysis${queryString}`);
+  return apiArrayRequest<LaborCostAnalysis>(`/labor-cost-analysis${queryString}`);
 }
 
 export async function fetchLaborCostAnalysisById(id: string): Promise<LaborCostAnalysis> {
@@ -155,7 +168,7 @@ export async function getLaborCostTrends(
   outletId: string,
   periods: number = 12
 ): Promise<LaborCostTrend[]> {
-  return apiRequest<LaborCostTrend[]>(`/labor-cost-analysis/trends/${outletId}?periods=${periods}`);
+  return apiArrayRequest<LaborCostTrend>(`/labor-cost-analysis/trends/${outletId}?periods=${periods}`);
 }
 
 // Labor cost optimization

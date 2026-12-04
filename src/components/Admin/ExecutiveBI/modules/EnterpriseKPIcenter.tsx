@@ -36,10 +36,20 @@ import { drillTargetFor } from '../../../../config/execDrilldown';
 import { ExecPeriodSelector, windowLabel } from '../ExecPeriodSelector';
 import { fetchKpiCenter, type EnterpriseKpi, type ExecWindow } from '../../../../services/executiveService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'kpis']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
 /** Tiny inline SVG sparkline for the metric_history daily series. */
 const KpiSparkline = ({ history, up }: { history: { date: string; value: number }[]; up: boolean | null }) => {
-  if (history.length < 2) return null;
-  const values = history.map(h => h.value);
+  if (!Array.isArray(history) || history.length < 2) return null;
+  const values = history.map(h => Number(h?.value) || 0);
   const min = Math.min(...values);
   const max = Math.max(...values);
   const span = max - min || 1;
@@ -87,7 +97,7 @@ const EnterpriseKPIcenter = () => {
     setError(null);
     try {
       const res = await fetchKpiCenter(currentPropertyId, days);
-      setKpis(res.kpis);
+      setKpis(asArray(res?.kpis ?? res));
       setGeneratedAt(res.generatedAt);
     } catch (e: any) {
       setError(e?.message || 'Failed to load KPIs');
@@ -102,32 +112,35 @@ const EnterpriseKPIcenter = () => {
   }, [currentPropertyId, days]);
 
   const formatValue = (value: number, unit: string): string => {
+    const n = typeof value === 'number' && isFinite(value) ? value : 0;
     switch (unit) {
       case 'currency':
-        return formatAmount(value);
+        return formatAmount(n);
       case '%':
-        return `${value.toLocaleString()}%`;
+        return `${n.toLocaleString()}%`;
       case '/5':
-        return `${value.toFixed(1)}/5`;
+        return `${n.toFixed(1)}/5`;
       case 'count':
-        return Math.round(value).toLocaleString();
+        return Math.round(n).toLocaleString();
       default:
-        return `${value.toLocaleString()}${unit ? ` ${unit}` : ''}`;
+        return `${n.toLocaleString()}${unit ? ` ${unit}` : ''}`;
     }
   };
 
+  const kpisArr = Array.isArray(kpis) ? kpis : [];
+
   const categories = useMemo(
-    () => [...new Set(kpis.map(k => k.category))],
-    [kpis],
+    () => [...new Set(kpisArr.map(k => k.category || 'Uncategorized'))],
+    [kpisArr],
   );
 
-  const filteredKPIs = kpis.filter(kpi => {
-    const matchesCategory = selectedCategory === 'all' || kpi.category === selectedCategory;
+  const filteredKPIs = kpisArr.filter(kpi => {
+    const matchesCategory = selectedCategory === 'all' || (kpi.category || 'Uncategorized') === selectedCategory;
     const q = searchTerm.toLowerCase();
     const matchesSearch =
-      kpi.name.toLowerCase().includes(q) ||
-      kpi.owner.toLowerCase().includes(q) ||
-      kpi.source.toLowerCase().includes(q);
+      (kpi.name || '').toLowerCase().includes(q) ||
+      (kpi.owner || '').toLowerCase().includes(q) ||
+      (kpi.source || '').toLowerCase().includes(q);
     return matchesCategory && matchesSearch;
   });
 
@@ -159,17 +172,19 @@ const EnterpriseKPIcenter = () => {
 
   /** Progress bar fill — for lower-is-better KPIs we show target headroom instead. */
   const progressWidth = (kpi: EnterpriseKpi) => {
-    if (kpi.target === 0) return kpi.currentValue > 0 ? 100 : 0;
-    if (kpi.lowerIsBetter) return Math.min((kpi.target / Math.max(kpi.currentValue, 0.0001)) * 100, 100);
-    return Math.min((kpi.currentValue / kpi.target) * 100, 100);
+    const current = Number(kpi.currentValue) || 0;
+    const target = Number(kpi.target) || 0;
+    if (target === 0) return current > 0 ? 100 : 0;
+    if (kpi.lowerIsBetter) return Math.min((target / Math.max(current, 0.0001)) * 100, 100);
+    return Math.min((current / target) * 100, 100);
   };
 
   /** Whether the period-over-period movement is a good thing. */
   const trendIsGood = (kpi: EnterpriseKpi) =>
-    kpi.trend === null ? null : kpi.lowerIsBetter ? kpi.trend <= 0 : kpi.trend >= 0;
+    kpi.trend === null || kpi.trend === undefined ? null : kpi.lowerIsBetter ? kpi.trend <= 0 : kpi.trend >= 0;
 
   const categoryStats = categories.reduce((acc, category) => {
-    const categoryKPIs = kpis.filter(kpi => kpi.category === category);
+    const categoryKPIs = kpisArr.filter(kpi => (kpi.category || 'Uncategorized') === category);
     acc[category] = {
       total: categoryKPIs.length,
       onTrack: categoryKPIs.filter(k => k.status === 'on-track').length,
@@ -181,7 +196,7 @@ const EnterpriseKPIcenter = () => {
 
   const exportCsv = () => {
     const header = 'KPI,Category,Source,Current,Previous,Target,Threshold,Unit,Trend %,Status,Owner,Last Updated';
-    const rows = kpis.map(k =>
+    const rows = kpisArr.map(k =>
       [
         `"${k.name}"`, `"${k.category}"`, `"${k.source}"`, k.currentValue,
         k.previousValue ?? '', k.target, k.threshold, `"${k.unit}"`,
@@ -348,7 +363,7 @@ const EnterpriseKPIcenter = () => {
                     </div>
                     <div className={`flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium shrink-0 ${getStatusColor(kpi.status)}`}>
                       {getStatusIcon(kpi.status)}
-                      <span className="capitalize">{kpi.status.replace('-', ' ')}</span>
+                      <span className="capitalize">{(kpi.status || '').replace('-', ' ')}</span>
                     </div>
                   </div>
 
@@ -372,7 +387,7 @@ const EnterpriseKPIcenter = () => {
                       </div>
                     </div>
 
-                    {kpi.history && kpi.history.length > 1 && (
+                    {Array.isArray(kpi.history) && kpi.history.length > 1 && (
                       <div className="flex items-center justify-between gap-2">
                         <KpiSparkline history={kpi.history} up={trendIsGood(kpi)} />
                         <span className="text-[10px] text-gray-400 dark:text-gray-500 whitespace-nowrap">
@@ -396,7 +411,7 @@ const EnterpriseKPIcenter = () => {
 
                     <div className="flex items-center justify-between text-xs">
                       <div className="flex items-center gap-1">
-                        {kpi.trend === null ? (
+                        {kpi.trend === null || kpi.trend === undefined ? (
                           <>
                             <Minus className="w-3 h-3 text-gray-400" />
                             <span className="text-gray-500 dark:text-gray-400">snapshot</span>
@@ -490,7 +505,7 @@ const EnterpriseKPIcenter = () => {
                 <div className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
                   <span className="text-gray-700 dark:text-gray-300">Status</span>
                   <span className={`px-3 py-1 rounded-full text-sm font-medium ${getStatusColor(selectedKPI.status)}`}>
-                    {selectedKPI.status.replace('-', ' ')}
+                    {(selectedKPI.status || '').replace('-', ' ')}
                   </span>
                 </div>
                 <div className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">

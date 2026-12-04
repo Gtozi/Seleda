@@ -17,6 +17,19 @@ async function apiRequest<T = any>(url: string, options?: RequestInit): Promise<
   return res.json();
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 // Types
 export interface Asset {
   id: string;
@@ -171,7 +184,7 @@ export const fetchAssets = (filters?: { propertyId?: string; category?: string; 
   if (filters?.category) params.set('category', filters.category);
   if (filters?.status) params.set('status', filters.status);
   const qs = params.toString();
-  return apiRequest<Asset[]>(`${API_BASE}/assets${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<Asset>(`${API_BASE}/assets${qs ? `?${qs}` : ''}`);
 };
 export const createAsset = (data: any) => apiRequest(`${API_BASE}/assets`, { method: 'POST', body: JSON.stringify(data) });
 export const updateAsset = (id: string, data: any) => apiRequest(`${API_BASE}/assets/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
@@ -181,7 +194,7 @@ export const fetchPMSchedules = (filters?: { propertyId?: string }) => {
   const params = new URLSearchParams();
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   const qs = params.toString();
-  return apiRequest<PMSchedule[]>(`${API_BASE}/pm-schedules${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<PMSchedule>(`${API_BASE}/pm-schedules${qs ? `?${qs}` : ''}`);
 };
 export const createPMSchedule = (data: any) => apiRequest(`${API_BASE}/pm-schedules`, { method: 'POST', body: JSON.stringify(data) });
 export const updatePMSchedule = (id: string, data: any) => apiRequest(`${API_BASE}/pm-schedules/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
@@ -194,7 +207,7 @@ export const fetchWorkOrders = (filters?: { propertyId?: string; status?: string
   if (filters?.status) params.set('status', filters.status);
   if (filters?.assignedTo) params.set('assignedTo', filters.assignedTo);
   const qs = params.toString();
-  return apiRequest<WorkOrder[]>(`${API_BASE}/work-orders${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<WorkOrder>(`${API_BASE}/work-orders${qs ? `?${qs}` : ''}`);
 };
 export const createWorkOrder = (data: any) => apiRequest<{ success: boolean; workOrder: WorkOrder }>(`${API_BASE}/work-orders`, { method: 'POST', body: JSON.stringify(data) });
 export const updateWorkOrder = (id: string, data: any) => apiRequest<{ success: boolean; workOrder: WorkOrder }>(`${API_BASE}/work-orders/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
@@ -205,7 +218,7 @@ export const fetchSpareParts = (filters?: { propertyId?: string; category?: stri
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   if (filters?.category) params.set('category', filters.category);
   const qs = params.toString();
-  return apiRequest<SparePart[]>(`${API_BASE}/spare-parts${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SparePart>(`${API_BASE}/spare-parts${qs ? `?${qs}` : ''}`);
 };
 export const createSparePart = (data: any) => apiRequest<SparePart>(`${API_BASE}/spare-parts`, { method: 'POST', body: JSON.stringify(data) });
 export const updateSparePart = (id: string, data: any) => apiRequest<{ success: boolean; sparePart: SparePart }>(`${API_BASE}/spare-parts/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
@@ -217,7 +230,7 @@ export const fetchSparePartTransactions = (filters?: { propertyId?: string; part
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   if (filters?.partId) params.set('partId', filters.partId);
   const qs = params.toString();
-  return apiRequest<SparePartTransaction[]>(`${API_BASE}/spare-parts-transactions${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<SparePartTransaction>(`${API_BASE}/spare-parts-transactions${qs ? `?${qs}` : ''}`);
 };
 export const createSparePartTransaction = (data: any) => apiRequest<SparePartTransaction>(`${API_BASE}/spare-parts-transactions`, { method: 'POST', body: JSON.stringify(data) });
 export const deleteSparePartTransaction = (id: string) => apiRequest<{ success: boolean }>(`${API_BASE}/spare-parts-transactions/${id}`, { method: 'DELETE' });
@@ -239,7 +252,7 @@ export const fetchReorderRecommendations = (filters?: { propertyId?: string }) =
   const params = new URLSearchParams();
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   const qs = params.toString();
-  return apiRequest<ReorderRecommendation[]>(`${API_BASE}/spare-parts/reorder-recommendations${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<ReorderRecommendation>(`${API_BASE}/spare-parts/reorder-recommendations${qs ? `?${qs}` : ''}`);
 };
 
 // ── Spare Parts Requisitions (HK-inspired) ───────────────────────────────
@@ -356,7 +369,7 @@ export const fetchTools = (filters?: { propertyId?: string; status?: ToolStatus 
   if (filters?.status) params.set('status', filters.status);
   if (filters?.category) params.set('category', filters.category);
   const qs = params.toString();
-  return apiRequest<Tool[]>(`${API_BASE}/tools${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<Tool>(`${API_BASE}/tools${qs ? `?${qs}` : ''}`);
 };
 
 export const createTool = (data: any) => apiRequest<Tool>(`${API_BASE}/tools`, { method: 'POST', body: JSON.stringify(data) });
@@ -376,7 +389,7 @@ export const fetchToolCheckouts = (filters?: { propertyId?: string; toolId?: str
   if (filters?.status) params.set('status', filters.status);
   if (filters?.technician) params.set('technician', filters.technician);
   const qs = params.toString();
-  return apiRequest<ToolCheckout[]>(`${API_BASE}/tool-checkouts${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<ToolCheckout>(`${API_BASE}/tool-checkouts${qs ? `?${qs}` : ''}`);
 };
 
 export const deleteToolCheckout = (id: string) => apiRequest<{ success: boolean }>(`${API_BASE}/tool-checkouts/${id}`, { method: 'DELETE' });
@@ -453,7 +466,7 @@ export const fetchEngForecast = (filters?: { propertyId?: string }) => {
   const qs = new URLSearchParams();
   if (filters?.propertyId) qs.set('propertyId', filters.propertyId);
   const q = qs.toString();
-  return apiRequest<EngForecastDemand[]>(`${API_BASE}/supply-procurement/forecast${q ? `?${q}` : ''}`);
+  return apiArrayRequest<EngForecastDemand>(`${API_BASE}/supply-procurement/forecast${q ? `?${q}` : ''}`);
 };
 
 export const fetchEngRequisitions = (filters?: { propertyId?: string; status?: string }) => {
@@ -461,7 +474,7 @@ export const fetchEngRequisitions = (filters?: { propertyId?: string; status?: s
   if (filters?.propertyId) qs.set('propertyId', filters.propertyId);
   if (filters?.status) qs.set('status', filters.status);
   const q = qs.toString();
-  return apiRequest<EngPurchaseRequisition[]>(`${API_BASE}/supply-procurement/requisitions${q ? `?${q}` : ''}`);
+  return apiArrayRequest<EngPurchaseRequisition>(`${API_BASE}/supply-procurement/requisitions${q ? `?${q}` : ''}`);
 };
 
 export const createEngRequisition = (data: {
@@ -489,7 +502,7 @@ export const receiveEngPo = (id: string, lines?: Array<{ lineId: string; receive
   );
 
 export const fetchEngSuppliers = () =>
-  apiRequest<EngSupplierRequirement[]>(`${API_BASE}/supply-procurement/suppliers`);
+  apiArrayRequest<EngSupplierRequirement>(`${API_BASE}/supply-procurement/suppliers`);
 
 export const fetchEngProcurementStats = (filters?: { propertyId?: string }) => {
   const qs = new URLSearchParams();
@@ -536,7 +549,7 @@ export const fetchBuildingTasks = (filters?: { propertyId?: string; status?: str
   if (filters?.area) params.set('area', filters.area);
   if (filters?.priority) params.set('priority', filters.priority);
   const qs = params.toString();
-  return apiRequest<BuildingTask[]>(`${API_BASE}/building-maintenance${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<BuildingTask>(`${API_BASE}/building-maintenance${qs ? `?${qs}` : ''}`);
 };
 export const createBuildingTask = (data: any) => apiRequest<BuildingTask>(`${API_BASE}/building-maintenance`, { method: 'POST', body: JSON.stringify(data) });
 export const updateBuildingTask = (id: string, data: any) => apiRequest<{ success: boolean; task: BuildingTask }>(`${API_BASE}/building-maintenance/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
@@ -602,7 +615,7 @@ export const fetchEnergyMetrics = (filters?: { propertyId?: string; limit?: numb
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   if (filters?.limit) params.set('limit', String(filters.limit));
   const qs = params.toString();
-  return apiRequest<EnergyMetric[]>(`${API_BASE}/energy-metrics${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<EnergyMetric>(`${API_BASE}/energy-metrics${qs ? `?${qs}` : ''}`);
 };
 export const createEnergyMetric = (data: any) => apiRequest<EnergyMetric>(`${API_BASE}/energy-metrics`, { method: 'POST', body: JSON.stringify(data) });
 export const updateEnergyMetric = (id: string, data: any) => apiRequest<{ success: boolean; metric: EnergyMetric }>(`${API_BASE}/energy-metrics/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
@@ -614,7 +627,7 @@ export const fetchEnergyEfficiency = (filters?: { propertyId?: string; status?: 
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   if (filters?.status) params.set('status', filters.status);
   const qs = params.toString();
-  return apiRequest<EquipmentEfficiency[]>(`${API_BASE}/energy-efficiency${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<EquipmentEfficiency>(`${API_BASE}/energy-efficiency${qs ? `?${qs}` : ''}`);
 };
 export const createEnergyEfficiency = (data: any) => apiRequest<EquipmentEfficiency>(`${API_BASE}/energy-efficiency`, { method: 'POST', body: JSON.stringify(data) });
 export const updateEnergyEfficiency = (id: string, data: any) => apiRequest<{ success: boolean; efficiency: EquipmentEfficiency }>(`${API_BASE}/energy-efficiency/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
@@ -626,7 +639,7 @@ export const fetchEnergyProjects = (filters?: { propertyId?: string; status?: st
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   if (filters?.status) params.set('status', filters.status);
   const qs = params.toString();
-  return apiRequest<EnergyProject[]>(`${API_BASE}/energy-projects${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<EnergyProject>(`${API_BASE}/energy-projects${qs ? `?${qs}` : ''}`);
 };
 export const createEnergyProject = (data: any) => apiRequest<EnergyProject>(`${API_BASE}/energy-projects`, { method: 'POST', body: JSON.stringify(data) });
 export const updateEnergyProject = (id: string, data: any) => apiRequest<{ success: boolean; project: EnergyProject }>(`${API_BASE}/energy-projects/${id}`, { method: 'PATCH', body: JSON.stringify(data) });
@@ -679,7 +692,7 @@ export const fetchWorkRequests = (filters?: WorkRequestFilters) => {
   if (filters?.priority && filters.priority !== 'All') params.set('priority', filters.priority);
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   const qs = params.toString();
-  return apiRequest<WorkRequest[]>(`${API_BASE}/work-requests${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<WorkRequest>(`${API_BASE}/work-requests${qs ? `?${qs}` : ''}`);
 };
 
 export const createWorkRequest = (data: {
@@ -775,7 +788,7 @@ export const fetchCorrectiveTasks = (filters?: CorrectiveTaskFilters) => {
   if (filters?.priority && filters.priority !== 'All') params.set('priority', filters.priority);
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   const qs = params.toString();
-  return apiRequest<CorrectiveTask[]>(`${API_BASE}/corrective-maintenance${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<CorrectiveTask>(`${API_BASE}/corrective-maintenance${qs ? `?${qs}` : ''}`);
 };
 
 export const createCorrectiveTask = (data: {
@@ -875,7 +888,7 @@ export const fetchInspections = (filters?: InspectionFilters) => {
   if (filters?.priority && filters.priority !== 'All') params.set('priority', filters.priority);
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   const qs = params.toString();
-  return apiRequest<Inspection[]>(`${API_BASE}/inspections${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<Inspection>(`${API_BASE}/inspections${qs ? `?${qs}` : ''}`);
 };
 
 export const createInspection = (data: {
@@ -974,7 +987,7 @@ export const fetchCalibrations = (filters?: CalibrationFilters) => {
   if (filters?.priority && filters.priority !== 'All') params.set('priority', filters.priority);
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   const qs = params.toString();
-  return apiRequest<Calibration[]>(`${API_BASE}/calibrations${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<Calibration>(`${API_BASE}/calibrations${qs ? `?${qs}` : ''}`);
 };
 
 export const createCalibration = (data: {
@@ -1090,7 +1103,7 @@ export const fetchProjects = (filters?: ProjectFilters) => {
   if (filters?.priority && filters.priority !== 'All') params.set('priority', filters.priority);
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   const qs = params.toString();
-  return apiRequest<Project[]>(`${API_BASE}/projects${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<Project>(`${API_BASE}/projects${qs ? `?${qs}` : ''}`);
 };
 
 export const fetchProject = (id: string) =>
@@ -1234,7 +1247,7 @@ export const fetchCommunicationMessages = (filters?: CommunicationMessageFilters
   if (filters?.category && filters.category !== 'All') params.set('category', filters.category);
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   const qs = params.toString();
-  return apiRequest<CommunicationMessage[]>(`${API_BASE}/communication/messages${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<CommunicationMessage>(`${API_BASE}/communication/messages${qs ? `?${qs}` : ''}`);
 };
 
 export const fetchCommunicationMessage = (id: string) =>
@@ -1280,7 +1293,7 @@ export const fetchCommunicationNotifications = (filters?: CommunicationNotificat
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   if (typeof filters?.read === 'boolean') params.set('read', String(filters.read));
   const qs = params.toString();
-  return apiRequest<CommunicationNotification[]>(`${API_BASE}/communication/notifications${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<CommunicationNotification>(`${API_BASE}/communication/notifications${qs ? `?${qs}` : ''}`);
 };
 
 export const createCommunicationNotification = (data: {
@@ -1394,7 +1407,7 @@ export const fetchRoomIssues = (filters?: RoomIssueFilters) => {
   if (filters?.roomNumber) params.set('roomNumber', filters.roomNumber);
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   const qs = params.toString();
-  return apiRequest<RoomIssue[]>(`${API_BASE}/room-issues${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<RoomIssue>(`${API_BASE}/room-issues${qs ? `?${qs}` : ''}`);
 };
 
 export const createRoomIssue = (data: {
@@ -1442,7 +1455,7 @@ export const fetchEngRooms = (filters?: { propertyId?: string }) => {
   const params = new URLSearchParams();
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   const qs = params.toString();
-  return apiRequest<EngRoom[]>(`${API_BASE}/rooms${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<EngRoom>(`${API_BASE}/rooms${qs ? `?${qs}` : ''}`);
 };
 
 export const updateEngRoomStatus = (roomNumberOrId: string, status: string) =>
@@ -1536,7 +1549,7 @@ export const fetchUtilityReadings = (filters?: { utilityType?: string; propertyI
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   if (filters?.days) params.set('days', String(filters.days));
   const qs = params.toString();
-  return apiRequest<UtilityReading[]>(`${API_BASE}/utility-readings${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<UtilityReading>(`${API_BASE}/utility-readings${qs ? `?${qs}` : ''}`);
 };
 
 export const createUtilityReading = (data: {
@@ -1554,7 +1567,7 @@ export const fetchGenerators = (filters?: { propertyId?: string }) => {
   const params = new URLSearchParams();
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   const qs = params.toString();
-  return apiRequest<Generator[]>(`${API_BASE}/generators${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<Generator>(`${API_BASE}/generators${qs ? `?${qs}` : ''}`);
 };
 
 export const createGenerator = (data: {
@@ -1586,7 +1599,7 @@ export const fetchGeneratorEvents = (filters?: { generatorId?: string; propertyI
   if (filters?.generatorId) params.set('generatorId', filters.generatorId);
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   const qs = params.toString();
-  return apiRequest<GeneratorEvent[]>(`${API_BASE}/generator-events${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<GeneratorEvent>(`${API_BASE}/generator-events${qs ? `?${qs}` : ''}`);
 };
 
 export const createGeneratorEvent = (data: {
@@ -1605,7 +1618,7 @@ export const fetchUtilityAlerts = (filters?: { status?: string; propertyId?: str
   if (filters?.status) params.set('status', filters.status);
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   const qs = params.toString();
-  return apiRequest<UtilityAlert[]>(`${API_BASE}/utility-alerts${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<UtilityAlert>(`${API_BASE}/utility-alerts${qs ? `?${qs}` : ''}`);
 };
 
 export const createUtilityAlert = (data: {
@@ -1729,7 +1742,7 @@ export const fetchTechnicians = (filters?: { propertyId?: string; role?: string;
   if (filters?.shift) params.set('shift', filters.shift);
   if (filters?.status) params.set('status', filters.status);
   const qs = params.toString();
-  return apiRequest<Technician[]>(`${API_BASE}/technicians${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<Technician>(`${API_BASE}/technicians${qs ? `?${qs}` : ''}`);
 };
 
 // HR integration — list unlinked Engineering employees for the Link dropdown.
@@ -1772,7 +1785,7 @@ export const fetchTechShifts = (filters?: { propertyId?: string }) => {
   const params = new URLSearchParams();
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   const qs = params.toString();
-  return apiRequest<TechShiftReq[]>(`${API_BASE}/technicians/shifts${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<TechShiftReq>(`${API_BASE}/technicians/shifts${qs ? `?${qs}` : ''}`);
 };
 
 export const createTechShift = (data: {
@@ -1798,7 +1811,7 @@ export const fetchTechStaffing = (filters?: { propertyId?: string }) => {
   const params = new URLSearchParams();
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   const qs = params.toString();
-  return apiRequest<TechStaffingReq[]>(`${API_BASE}/technicians/staffing${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<TechStaffingReq>(`${API_BASE}/technicians/staffing${qs ? `?${qs}` : ''}`);
 };
 
 export const createTechStaffing = (data: {
@@ -1825,7 +1838,7 @@ export const fetchTechTraining = (filters?: { propertyId?: string; technicianId?
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   if (filters?.technicianId) params.set('technicianId', filters.technicianId);
   const qs = params.toString();
-  return apiRequest<TechTraining[]>(`${API_BASE}/technicians/training${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<TechTraining>(`${API_BASE}/technicians/training${qs ? `?${qs}` : ''}`);
 };
 
 export const createTechTraining = (data: {
@@ -1851,7 +1864,7 @@ export const fetchTechProductivity = (filters?: { propertyId?: string; technicia
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   if (filters?.technicianId) params.set('technicianId', filters.technicianId);
   const qs = params.toString();
-  return apiRequest<TechProductivity[]>(`${API_BASE}/technicians/productivity${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<TechProductivity>(`${API_BASE}/technicians/productivity${qs ? `?${qs}` : ''}`);
 };
 
 export const createTechProductivity = (data: {
@@ -2026,7 +2039,7 @@ export const fetchComplianceItems = (filters?: ComplianceFilters) => {
   if (filters?.priority && filters.priority !== 'All') params.set('priority', filters.priority);
   if (filters?.propertyId) params.set('propertyId', filters.propertyId);
   const qs = params.toString();
-  return apiRequest<ComplianceItem[]>(`${API_BASE}/compliance${qs ? `?${qs}` : ''}`);
+  return apiArrayRequest<ComplianceItem>(`${API_BASE}/compliance${qs ? `?${qs}` : ''}`);
 };
 
 export const createComplianceItem = (data: {

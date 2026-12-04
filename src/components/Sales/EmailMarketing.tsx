@@ -27,6 +27,37 @@ const EMPTY_FORM = {
   body: '',
 };
 
+const asObject = (v: any): Record<string, any> =>
+  v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+
+const toText = (v: any): string => (v == null ? '' : typeof v === 'object' ? '' : String(v));
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const normalizeEmailCampaign = (e: any, index: number): EmailCampaign => {
+  const o = asObject(e);
+  return {
+    ...o,
+    id: toText(o.id) || `email-${index}`,
+    subject: toText(o.subject),
+    template: toText(o.template) || null,
+    recipients: num(o.recipients),
+    open_rate: num(o.open_rate),
+    click_rate: num(o.click_rate),
+    bounce_rate: num(o.bounce_rate),
+    unsubscribe_rate: num(o.unsubscribe_rate),
+    status: toText(o.status) || 'Draft',
+    sent_date: toText(o.sent_date) || null,
+    body: toText(o.body) || null,
+    created_by: toText(o.created_by) || null,
+    created_at: toText(o.created_at),
+    updated_at: toText(o.updated_at),
+  } as EmailCampaign;
+};
+
 const EmailMarketing: React.FC = () => {
   const { addNotification } = useERP();
 
@@ -41,7 +72,8 @@ const EmailMarketing: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      setEmails(await fetchEmailCampaigns());
+      const res = await fetchEmailCampaigns();
+      setEmails((Array.isArray(res) ? res : []).filter((x) => x && typeof x === 'object').map(normalizeEmailCampaign));
     } catch (err: any) {
       setError(err.message || 'Failed to load email campaigns');
       addNotification('Failed to load email campaigns', 'error', 'Sales');
@@ -77,8 +109,9 @@ const EmailMarketing: React.FC = () => {
   const handleSend = async (campaign: EmailCampaign) => {
     try {
       const recipientList: string[] = [];
-      const result = await sendEmailCampaign(campaign.id, recipientList);
-      addNotification(`Email campaign dispatched via ${result.dispatch?.provider || 'default'} (${result.dispatch?.delivered || 0} delivered)`, 'success', 'Sales');
+      const result = asObject(await sendEmailCampaign(campaign.id, recipientList));
+      const dispatch = asObject(result.dispatch);
+      addNotification(`Email campaign dispatched via ${toText(dispatch.provider) || 'default'} (${num(dispatch.delivered)} delivered)`, 'success', 'Sales');
       loadData();
     } catch (err: any) {
       setError(err.message || 'Failed to send email campaign');

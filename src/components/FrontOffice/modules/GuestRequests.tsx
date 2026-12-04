@@ -197,7 +197,18 @@ const GuestRequests = () => {
       const response = await fetch('/api/front-office/guest-requests/stats');
       if (!response.ok) throw new Error('Failed to fetch stats');
       const data = await response.json();
-      setStats(data);
+      // Ensure data has all required fields before setting
+      setStats({
+        pending: data.pending ?? 0,
+        inProgress: data.inProgress ?? 0,
+        completedToday: data.completedToday ?? 0,
+        avgResponseTime: data.avgResponseTime ?? '0 min',
+        totalToday: data.totalToday ?? 0,
+        avgResolutionTime: data.avgResolutionTime ?? '0 min',
+        satisfactionRate: data.satisfactionRate ?? '0/5',
+        topCategory: data.topCategory ?? 'None',
+        topCategoryPercent: data.topCategoryPercent ?? '0%',
+      });
     } catch (err) {
       console.error('Error fetching stats:', err);
     }
@@ -374,10 +385,10 @@ const GuestRequests = () => {
 
       {/* Stats */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard label="Pending" value={stats.pending.toString()} icon={Clock} variant="alert" />
-        <StatCard label="In Progress" value={stats.inProgress.toString()} icon={TrendingUp} variant="primary" />
-        <StatCard label="Completed Today" value={stats.completedToday.toString()} icon={CheckCircle2} variant="rooms" />
-        <StatCard label="Avg Response" value={stats.avgResponseTime} icon={Bell} variant="primary" />
+        <StatCard label="Pending" value={(stats.pending ?? 0).toString()} icon={Clock} variant="alert" />
+        <StatCard label="In Progress" value={(stats.inProgress ?? 0).toString()} icon={TrendingUp} variant="primary" />
+        <StatCard label="Completed Today" value={(stats.completedToday ?? 0).toString()} icon={CheckCircle2} variant="rooms" />
+        <StatCard label="Avg Response" value={stats.avgResponseTime ?? '0 min'} icon={Bell} variant="primary" />
       </div>
 
       {/* Tabs */}
@@ -739,32 +750,32 @@ const GuestRequests = () => {
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               <div className="p-4 bg-slate-50 rounded-lg">
                 <p className="text-xs text-slate-500 uppercase tracking-wider">Total Today</p>
-                <p className="text-2xl font-bold text-slate-900 mt-1">{stats.totalToday}</p>
+                <p className="text-2xl font-bold text-slate-900 mt-1">{stats.totalToday ?? 0}</p>
                 <p className="text-sm text-slate-500">Requests processed</p>
               </div>
               <div className="p-4 bg-slate-50 rounded-lg">
                 <p className="text-xs text-slate-500 uppercase tracking-wider">Avg Response Time</p>
-                <p className="text-2xl font-bold text-slate-900 mt-1">{stats.avgResponseTime}</p>
+                <p className="text-2xl font-bold text-slate-900 mt-1">{stats.avgResponseTime ?? '0 min'}</p>
                 <p className="text-sm text-slate-500">From request to assignment</p>
               </div>
               <div className="p-4 bg-slate-50 rounded-lg">
                 <p className="text-xs text-slate-500 uppercase tracking-wider">Avg Resolution Time</p>
-                <p className="text-2xl font-bold text-slate-900 mt-1">{stats.avgResolutionTime}</p>
+                <p className="text-2xl font-bold text-slate-900 mt-1">{stats.avgResolutionTime ?? '0 min'}</p>
                 <p className="text-sm text-slate-500">From assignment to completion</p>
               </div>
               <div className="p-4 bg-slate-50 rounded-lg">
                 <p className="text-xs text-slate-500 uppercase tracking-wider">Satisfaction Rate</p>
-                <p className="text-2xl font-bold text-slate-900 mt-1">{stats.satisfactionRate}</p>
+                <p className="text-2xl font-bold text-slate-900 mt-1">{stats.satisfactionRate ?? '0/5'}</p>
                 <p className="text-sm text-slate-500">Average guest rating</p>
               </div>
               <div className="p-4 bg-slate-50 rounded-lg">
                 <p className="text-xs text-slate-500 uppercase tracking-wider">Top Category</p>
-                <p className="text-2xl font-bold text-slate-900 mt-1">{stats.topCategory}</p>
-                <p className="text-sm text-slate-500">{stats.topCategoryPercent} of requests</p>
+                <p className="text-2xl font-bold text-slate-900 mt-1">{stats.topCategory ?? 'None'}</p>
+                <p className="text-sm text-slate-500">{stats.topCategoryPercent ?? '0%'} of requests</p>
               </div>
               <div className="p-4 bg-slate-50 rounded-lg">
                 <p className="text-xs text-slate-500 uppercase tracking-wider">Pending</p>
-                <p className="text-2xl font-bold text-slate-900 mt-1">{stats.pending}</p>
+                <p className="text-2xl font-bold text-slate-900 mt-1">{stats.pending ?? 0}</p>
                 <p className="text-sm text-slate-500">Awaiting assignment</p>
               </div>
             </div>

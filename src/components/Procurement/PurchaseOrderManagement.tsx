@@ -35,6 +35,21 @@ import {
   fetchSuppliers, type PurchaseOrder, type POStatus, type Supplier,
 } from '../../services/procurementService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'purchaseOrders', 'suppliers', 'orders']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return {};
+};
+
 const DEPARTMENTS = [
   'Food & Beverage', 'Kitchen', 'Housekeeping', 'Engineering & Maintenance',
   'Spa & Wellness', 'Banquet & Events', 'Transportation & Fleet',
@@ -96,7 +111,7 @@ const SOURCE_LABELS: Record<string, { label: string; tone: 'info' | 'accent' | '
   food_beverage: { label: 'F&B', tone: 'accent' },
 };
 
-const fmtMoney = (n: number) => `$${(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+const fmtMoney = (n: number) => `$${(Number(n) || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 
 const inputClass = 'w-full px-3 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-operations)]';
 
@@ -144,8 +159,8 @@ const PurchaseOrderManagement: React.FC = () => {
         fetchPurchaseOrders({ propertyId: currentPropertyId || undefined, status: statusFilter === 'All' ? undefined : statusFilter }),
         fetchSuppliers({ status: 'Active', propertyId: currentPropertyId || undefined }),
       ]);
-      setPos(posData.purchaseOrders);
-      setSuppliers(suppliersData.suppliers);
+      setPos(asArray(posData?.purchaseOrders ?? posData));
+      setSuppliers(asArray(suppliersData?.suppliers ?? suppliersData));
     } catch (e: any) {
       setError(e?.message || 'Failed to load purchase orders');
     } finally {
@@ -156,17 +171,17 @@ const PurchaseOrderManagement: React.FC = () => {
   useEffect(() => { load(); }, [load]);
 
   const filtered = useMemo(() => {
-    return pos.filter((p) => {
-      const q = search.trim().toLowerCase();
-      return !q || p.po_number.toLowerCase().includes(q) || p.department.toLowerCase().includes(q) || (p.notes?.toLowerCase().includes(q));
+    return asArray(pos).filter((p) => {
+      const q = (search || '').trim().toLowerCase();
+      return !q || String(p.po_number || '').toLowerCase().includes(q) || String(p.department || '').toLowerCase().includes(q) || String(p.notes || '').toLowerCase().includes(q);
     });
   }, [pos, search]);
 
   const counts = {
-    draft: pos.filter((p) => p.status === 'Draft').length,
-    pending: pos.filter((p) => p.status === 'Pending Approval').length,
-    open: pos.filter((p) => p.status === 'Approved' || p.status === 'Sent to Supplier' || p.status === 'Supplier Acknowledged').length,
-    received: pos.filter((p) => p.status === 'Partially Received' || p.status === 'Fully Received').length,
+    draft: asArray(pos).filter((p) => p.status === 'Draft').length,
+    pending: asArray(pos).filter((p) => p.status === 'Pending Approval').length,
+    open: asArray(pos).filter((p) => p.status === 'Approved' || p.status === 'Sent to Supplier' || p.status === 'Supplier Acknowledged').length,
+    received: asArray(pos).filter((p) => p.status === 'Partially Received' || p.status === 'Fully Received').length,
   };
 
   const submitCreate = async () => {
@@ -246,7 +261,7 @@ const PurchaseOrderManagement: React.FC = () => {
     setForm({ ...form, lines: newLines });
   };
 
-  const formTotal = form.lines.reduce((s, l) => s + (l.quantity * l.unitPrice - l.discount + l.tax), 0);
+  const formTotal = asArray(form.lines).reduce((s, l) => s + ((Number(l.quantity) || 0) * (Number(l.unitPrice) || 0) - (Number(l.discount) || 0) + (Number(l.tax) || 0)), 0);
 
   return (
     <div className={layout.sectionStack}>
@@ -329,7 +344,7 @@ const PurchaseOrderManagement: React.FC = () => {
             {filtered.map((po) => (
               <div key={po.id} className="px-6 py-4 flex items-center justify-between gap-4 hover:bg-gray-50 dark:hover:bg-slate-800/50 transition-colors group">
                 <div className="flex items-center gap-4 min-w-0 flex-1">
-                  <Badge tone={STATUS_TONE[po.status]}>{po.status}</Badge>
+                  <Badge tone={(STATUS_TONE as Record<string, StatusTone>)[po.status] || 'neutral'}>{po.status}</Badge>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <p className="text-sm font-medium text-gray-900 dark:text-white truncate">{po.po_number}</p>
@@ -337,7 +352,7 @@ const PurchaseOrderManagement: React.FC = () => {
                         <Badge tone={SOURCE_LABELS[po.source_system].tone}>{SOURCE_LABELS[po.source_system].label}</Badge>
                       )}
                     </div>
-                    <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{po.department} · {po.proc_suppliers?.legal_name || po.supplier_id}</p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{po.department} · {asObject(po.proc_suppliers)?.legal_name || po.supplier_id}</p>
                     <p className="text-xs text-gray-400 dark:text-gray-500 truncate">Required: {po.required_delivery_date}</p>
                   </div>
                 </div>
@@ -353,9 +368,9 @@ const PurchaseOrderManagement: React.FC = () => {
 
                 {menuOpen === po.id && (
                   <div className="absolute right-4 mt-2 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl shadow-lg z-10 min-w-[200px]">
-                    {NEXT_ACTIONS[po.status]?.map((status) => (
+                    {(NEXT_ACTIONS as Record<string, POStatus[]>)[po.status]?.map((status: POStatus) => (
                       <button key={status} onClick={() => changeStatus(po.id, status)} disabled={actingOn === po.id} className="w-full text-left px-4 py-2 text-sm hover:bg-gray-50 dark:hover:bg-slate-700 first:rounded-t-xl last:rounded-b-xl disabled:opacity-50">
-                        {ACTION_LABELS[status] || status}
+                        {(ACTION_LABELS as Record<string, string>)[status] || status}
                       </button>
                     ))}
                     {!['Closed', 'Cancelled', 'Rejected', 'Expired'].includes(po.status) && (
@@ -380,7 +395,7 @@ const PurchaseOrderManagement: React.FC = () => {
               <label className="block text-xs font-bold text-gray-500 mb-1">Supplier *</label>
               <select className={inputClass} value={form.supplierId} onChange={(e) => setForm({ ...form, supplierId: e.target.value })}>
                 <option value="">Select supplier...</option>
-                {suppliers.map((s) => <option key={s.id} value={s.id}>{s.legal_name}</option>)}
+                {asArray(suppliers).map((s) => <option key={s.id} value={s.id}>{s.legal_name}</option>)}
               </select>
             </div>
             <div>
@@ -447,7 +462,7 @@ const PurchaseOrderManagement: React.FC = () => {
                   <input className={inputClass} placeholder="Specification" value={line.specification} onChange={(e) => updateLine(idx, 'specification', e.target.value)} />
                 </div>
                 {line.quantity > 0 && line.unitPrice > 0 && (
-                  <p className="text-xs text-right text-gray-500">Line total: <span className="font-bold">{fmtMoney(line.quantity * line.unitPrice - line.discount + line.tax)}</span></p>
+                  <p className="text-xs text-right text-gray-500">Line total: <span className="font-bold">{fmtMoney(((Number(line.quantity) || 0) * (Number(line.unitPrice) || 0)) - (Number(line.discount) || 0) + (Number(line.tax) || 0))}</span></p>
                 )}
               </div>
             ))}
@@ -460,7 +475,7 @@ const PurchaseOrderManagement: React.FC = () => {
       {viewingId && (
         <ModalSystem isOpen={!!viewingId} onClose={() => setViewingId(null)} title="PO Details" size="xl" showFooter={false}>
           {(() => {
-            const po = pos.find((p) => p.id === viewingId);
+            const po = asArray(pos).find((p) => p.id === viewingId);
             if (!po) return null;
             return (
               <div>
@@ -482,8 +497,8 @@ const PurchaseOrderManagement: React.FC = () => {
                           )}
                         </div>
                       </div>
-                      <div><p className="text-xs text-gray-500 uppercase">Status</p><Badge tone={STATUS_TONE[po.status]}>{po.status}</Badge></div>
-                      <div><p className="text-xs text-gray-500 uppercase">Supplier</p><p className="text-sm font-medium text-gray-900 dark:text-white">{po.proc_suppliers?.legal_name || po.supplier_id}</p></div>
+                      <div><p className="text-xs text-gray-500 uppercase">Status</p><Badge tone={(STATUS_TONE as Record<string, StatusTone>)[po.status] || 'neutral'}>{po.status}</Badge></div>
+                      <div><p className="text-xs text-gray-500 uppercase">Supplier</p><p className="text-sm font-medium text-gray-900 dark:text-white">{asObject(po.proc_suppliers)?.legal_name || po.supplier_id}</p></div>
                       <div><p className="text-xs text-gray-500 uppercase">Buyer</p><p className="text-sm font-medium text-gray-900 dark:text-white">{po.buyer}</p></div>
                       <div><p className="text-xs text-gray-500 uppercase">Department</p><p className="text-sm font-medium text-gray-900 dark:text-white">{po.department}</p></div>
                       <div><p className="text-xs text-gray-500 uppercase">Cost Center</p><p className="text-sm font-medium text-gray-900 dark:text-white">{po.cost_center || '—'}</p></div>
@@ -496,9 +511,9 @@ const PurchaseOrderManagement: React.FC = () => {
                     </div>
                     {po.notes && <div><p className="text-xs text-gray-500 uppercase mb-1">Notes</p><p className="text-sm text-gray-700 dark:text-gray-300">{po.notes}</p></div>}
                     <div className="flex flex-wrap gap-2 pt-4 border-t border-gray-200 dark:border-slate-700">
-                      {NEXT_ACTIONS[po.status]?.map((status) => (
+                      {(NEXT_ACTIONS as Record<string, POStatus[]>)[po.status]?.map((status: POStatus) => (
                         <button key={status} onClick={() => changeStatus(po.id, status)} disabled={actingOn === po.id} className="text-xs bg-indigo-600 text-white px-3 py-1.5 rounded-lg hover:bg-indigo-700 disabled:opacity-50">
-                          {ACTION_LABELS[status] || status}
+                          {(ACTION_LABELS as Record<string, string>)[status] || status}
                         </button>
                       ))}
                       {!['Closed', 'Cancelled', 'Rejected', 'Expired'].includes(po.status) && (
@@ -512,7 +527,7 @@ const PurchaseOrderManagement: React.FC = () => {
 
                 {viewingTab === 'lines' && (
                   <div>
-                    {po.proc_po_lines && po.proc_po_lines.length > 0 ? (
+                    {asArray(po.proc_po_lines).length > 0 ? (
                       <div className="border border-gray-200 dark:border-slate-700 rounded-xl overflow-hidden">
                         <table className="w-full text-sm">
                           <thead className="bg-gray-50 dark:bg-slate-800">
@@ -527,7 +542,7 @@ const PurchaseOrderManagement: React.FC = () => {
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-gray-100 dark:divide-slate-700">
-                            {po.proc_po_lines.map((line, i) => (
+                            {asArray(po.proc_po_lines).map((line, i) => (
                               <tr key={line.id || i}>
                                 <td className="px-3 py-2 text-gray-500">{line.line_number || i + 1}</td>
                                 <td className="px-3 py-2">
@@ -551,9 +566,9 @@ const PurchaseOrderManagement: React.FC = () => {
 
                 {viewingTab === 'amendments' && (
                   <div>
-                    {po.proc_po_amendments && po.proc_po_amendments.length > 0 ? (
+                    {asArray(po.proc_po_amendments).length > 0 ? (
                       <div className="space-y-2">
-                        {po.proc_po_amendments.map((amend, i) => (
+                        {asArray(po.proc_po_amendments).map((amend, i) => (
                           <div key={amend.id || i} className="p-3 border border-gray-200 dark:border-slate-700 rounded-xl">
                             <div className="flex justify-between items-start">
                               <div>

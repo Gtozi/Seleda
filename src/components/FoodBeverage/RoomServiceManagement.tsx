@@ -172,19 +172,24 @@ export default function RoomServiceManagement() {
         fetch('/api/fb/menu-items', { headers: getAuthHeaders() }),
         fetch('/api/fb/outlets', { headers: getAuthHeaders() }),
       ]);
-      if (menuRes.ok) setRSMenuItems(await menuRes.json());
-      if (ordersRes.ok) setRSOrders(await ordersRes.json());
-      if (deliveryRes.ok) setRSDeliveries(await deliveryRes.json());
-      if (prefRes.ok) setGuestPreferences(await prefRes.json());
-      if (minibarRes.ok) setMinibarInventory(await minibarRes.json());
-      if (miRes.ok) {
-        const miData = await miRes.json();
-        setMenuItemOptions((miData.data || miData || []).map((mi: any) => ({ id: mi.id, name: mi.name })));
-      }
-      if (outRes.ok) {
-        const outData = await outRes.json();
-        setOutletOptions((outData.data || outData || []).map((o: any) => ({ id: o.id, name: o.name })));
-      }
+      const toArray = async (res: Response) => {
+        if (!res.ok) return [];
+        const data = await res.json().catch(() => null);
+        if (Array.isArray(data)) return data;
+        if (data && Array.isArray(data.data)) return data.data;
+        return [];
+      };
+      const [menuData, ordersData, deliveryData, prefData, minibarData, miData, outData] = await Promise.all([
+        toArray(menuRes), toArray(ordersRes), toArray(deliveryRes), toArray(prefRes),
+        toArray(minibarRes), toArray(miRes), toArray(outRes),
+      ]);
+      setRSMenuItems(menuData);
+      setRSOrders(ordersData);
+      setRSDeliveries(deliveryData);
+      setGuestPreferences(prefData);
+      setMinibarInventory(minibarData);
+      setMenuItemOptions(miData.map((mi: any) => ({ id: mi?.id, name: mi?.name })));
+      setOutletOptions(outData.map((o: any) => ({ id: o?.id, name: o?.name })));
     } catch (err) {
       console.error('Failed to fetch room service data:', err);
       addNotification('Failed to load room service data', 'warning', 'F&B');
@@ -197,15 +202,20 @@ export default function RoomServiceManagement() {
     fetchData();
   }, []);
 
-  const stats = useMemo(() => ({
-    activeOrders: rsOrders.filter(o => o.status === 'Pending' || o.status === 'In Progress').length,
-    deliveredToday: rsOrders.filter(o => o.status === 'Delivered').length,
-    lowStockItems: minibarInventory.filter(m => m.current_stock <= 1).length,
-    totalMenuItems: rsMenuItems.filter(m => m.is_active).length,
-  }), [rsOrders, minibarInventory, rsMenuItems]);
+  const stats = useMemo(() => {
+    const safeOrders = Array.isArray(rsOrders) ? rsOrders : [];
+    const safeMinibar = Array.isArray(minibarInventory) ? minibarInventory : [];
+    const safeMenu = Array.isArray(rsMenuItems) ? rsMenuItems : [];
+    return {
+      activeOrders: safeOrders.filter(o => o.status === 'Pending' || o.status === 'In Progress').length,
+      deliveredToday: safeOrders.filter(o => o.status === 'Delivered').length,
+      lowStockItems: safeMinibar.filter(m => (m.current_stock ?? 0) <= 1).length,
+      totalMenuItems: safeMenu.filter(m => m.is_active).length,
+    };
+  }, [rsOrders, minibarInventory, rsMenuItems]);
 
-  const filteredOrders = rsOrders.filter(o => o.room_number.includes(search) || (o.guest_name && o.guest_name.toLowerCase().includes(search.toLowerCase())));
-  const filteredPreferences = guestPreferences.filter(p => p.room_number && p.room_number.includes(search));
+  const filteredOrders = (Array.isArray(rsOrders) ? rsOrders : []).filter(o => (o.room_number || '').includes(search) || (o.guest_name && o.guest_name.toLowerCase().includes(search.toLowerCase())));
+  const filteredPreferences = (Array.isArray(guestPreferences) ? guestPreferences : []).filter(p => p.room_number && p.room_number.includes(search));
 
   // ── Modal helpers ──────────────────────────────────────────────────────
   const openCreate = (kind: ModalKind) => {
@@ -270,7 +280,7 @@ export default function RoomServiceManagement() {
         is_available_24h: item.is_available_24h,
         available_from: item.available_from || '',
         available_until: item.available_until || '',
-        availability_days: item.availability_days || [],
+        availability_days: Array.isArray(item.availability_days) ? item.availability_days : [],
         is_active: item.is_active,
       });
     } else if (kind === 'order') {
@@ -294,11 +304,11 @@ export default function RoomServiceManagement() {
     } else if (kind === 'preference') {
       setFormData({
         room_number: item.room_number || '',
-        dietary_restrictions: item.dietary_restrictions || [],
+        dietary_restrictions: Array.isArray(item.dietary_restrictions) ? item.dietary_restrictions : [],
         preferred_temperature: item.preferred_temperature || '',
         special_requests: item.special_requests || '',
-        favorite_items: item.favorite_items || [],
-        disliked_items: item.disliked_items || [],
+        favorite_items: Array.isArray(item.favorite_items) ? item.favorite_items : [],
+        disliked_items: Array.isArray(item.disliked_items) ? item.disliked_items : [],
         notes: item.notes || '',
       });
     } else if (kind === 'minibar') {
@@ -408,7 +418,7 @@ export default function RoomServiceManagement() {
   const setField = (key: string, value: any) => setFormData(prev => ({ ...prev, [key]: value }));
   const toggleArrayValue = (key: string, value: string) =>
     setFormData(prev => {
-      const arr: string[] = prev[key] || [];
+      const arr: string[] = Array.isArray(prev[key]) ? prev[key] : [];
       return { ...prev, [key]: arr.includes(value) ? arr.filter(v => v !== value) : [...arr, value] };
     });
 
@@ -882,7 +892,7 @@ export default function RoomServiceManagement() {
                           <div className="shrink-0 p-2 rounded-lg bg-[var(--color-accent-fb)]/10 text-[var(--color-accent-fb)]">
                             <Truck className="w-4 h-4" />
                           </div>
-                          <div className="font-mono text-xs text-gray-900 dark:text-white">{d.room_service_order_id.substring(0, 8)}</div>
+                          <div className="font-mono text-xs text-gray-900 dark:text-white">{(d.room_service_order_id || '').substring(0, 8)}</div>
                         </div>
                       </td>
                       <td className="px-4 py-3 text-slate-600 dark:text-slate-400">{d.assigned_to || '—'}</td>
@@ -983,7 +993,7 @@ export default function RoomServiceManagement() {
                         </div>
                       </td>
                       <td className="px-4 py-3 text-slate-600 dark:text-slate-400">
-                        {p.dietary_restrictions?.length
+                        {Array.isArray(p.dietary_restrictions) && p.dietary_restrictions.length
                           ? <div className="flex flex-wrap gap-1">{p.dietary_restrictions.map(d => <Badge key={d} tone="info">{d}</Badge>)}</div>
                           : '—'}
                       </td>

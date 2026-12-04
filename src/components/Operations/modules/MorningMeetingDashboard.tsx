@@ -60,6 +60,26 @@ import {
   type AgendaItemPriority,
 } from '../../../services/operationsService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'agendaItems']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
+const asObject = (v: any): any => {
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  return null;
+};
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return isNaN(n) ? 0 : n;
+};
+
 // ── Static maps ──────────────────────────────────────────────────────────
 
 const CATEGORY_ICON: Record<string, LucideIcon> = {
@@ -130,7 +150,8 @@ const MorningMeetingDashboard: React.FC = () => {
     setLoading(true);
     try {
       const data = await fetchMorningMeeting(currentPropertyId || undefined, selectedDate);
-      setMeeting(data);
+      const raw = asObject(data) || {};
+      setMeeting({ ...raw, agendaItems: asArray(raw.agendaItems) } as MorningMeeting);
       setError(null);
     } catch (e: any) {
       setError(e?.message || 'Failed to load morning meeting');
@@ -141,19 +162,20 @@ const MorningMeetingDashboard: React.FC = () => {
 
   useEffect(() => { load(); }, [load]);
 
-  const items = useMemo(() => meeting?.agendaItems || [], [meeting]);
-  const completedCount = useMemo(() => items.filter(i => i.status === 'completed').length, [items]);
+  const items = useMemo(() => asArray(meeting?.agendaItems), [meeting]);
+  const completedCount = useMemo(() => items.filter(i => i?.status === 'completed').length, [items]);
   const totalMinutes = useMemo(
-    () => items.reduce((s, i) => s + (i.status === 'completed' ? 0 : (i.estimatedTime || 0)), 0),
+    () => items.reduce((s, i) => s + (i?.status === 'completed' ? 0 : num(i?.estimatedTime)), 0),
     [items],
   );
 
   // ── Agenda item actions — optimistic update + server persist ─────────
 
   const patchItem = async (itemId: string, patch: Parameters<typeof updateAgendaItem>[1]) => {
+    if (!itemId) return;
     const previous = items;
     setMeeting(prev => prev
-      ? { ...prev, agendaItems: prev.agendaItems.map(i => (i.id === itemId ? { ...i, ...patch } : i)) }
+      ? { ...prev, agendaItems: asArray(prev.agendaItems).map(i => (i?.id === itemId ? { ...i, ...patch } : i)) }
       : prev);
     try {
       await updateAgendaItem(itemId, patch);
@@ -164,12 +186,13 @@ const MorningMeetingDashboard: React.FC = () => {
   };
 
   const toggleComplete = (item: MorningMeetingAgendaItem) =>
-    patchItem(item.id, { status: item.status === 'completed' ? 'pending' : 'completed' });
+    patchItem(item?.id, { status: item?.status === 'completed' ? 'pending' : 'completed' });
 
   const removeItem = async (itemId: string) => {
+    if (!itemId) return;
     const previous = items;
     setMeeting(prev => prev
-      ? { ...prev, agendaItems: prev.agendaItems.filter(i => i.id !== itemId) }
+      ? { ...prev, agendaItems: asArray(prev.agendaItems).filter(i => i?.id !== itemId) }
       : prev);
     try {
       await deleteAgendaItem(itemId);
@@ -195,7 +218,7 @@ const MorningMeetingDashboard: React.FC = () => {
         ? {
             ...prev,
             agendaItems: [
-              ...prev.agendaItems,
+              ...asArray(prev.agendaItems),
               {
                 id,
                 category: newItem.category,
@@ -237,8 +260,8 @@ const MorningMeetingDashboard: React.FC = () => {
     );
   }
 
-  const perf = meeting?.previousDayPerformance;
-  const occ = meeting?.todaysOccupancy;
+  const perf = asObject(meeting?.previousDayPerformance);
+  const occ = asObject(meeting?.todaysOccupancy);
 
   return (
     <div className={layout.sectionStack}>
@@ -282,28 +305,28 @@ const MorningMeetingDashboard: React.FC = () => {
           <div className={layout.kpiGrid}>
             <StatCard
               title="Yesterday Occupancy"
-              value={`${perf.occupancy}%`}
+              value={`${num(perf?.occupancy)}%`}
               icon={BedDouble}
               tone="info"
-              caption={`ADR ${formatAmount(perf.adr)}`}
+              caption={`ADR ${formatAmount(num(perf?.adr))}`}
             />
             <StatCard
               title="Yesterday Revenue"
-              value={formatAmount(perf.revenue)}
+              value={formatAmount(num(perf?.revenue))}
               icon={DollarSign}
               tone="success"
-              caption={perf.satisfaction !== null ? `${perf.satisfaction}/5 guest satisfaction (30d)` : 'no recent guest feedback'}
+              caption={perf?.satisfaction != null ? `${num(perf.satisfaction)}/5 guest satisfaction (30d)` : 'no recent guest feedback'}
             />
             <StatCard
               title="Today Expected"
-              value={`${occ.expected}%`}
+              value={`${num(occ?.expected)}%`}
               icon={TrendingUp}
               tone="accent"
-              caption={`${occ.arrivals} arrivals · ${occ.departures} departures`}
+              caption={`${num(occ?.arrivals)} arrivals · ${num(occ?.departures)} departures`}
             />
             <StatCard
               title="VIP Arrivals"
-              value={occ.vipArrivals}
+              value={num(occ?.vipArrivals)}
               icon={Star}
               tone="warning"
               caption="special attention required"
@@ -327,14 +350,14 @@ const MorningMeetingDashboard: React.FC = () => {
             }
           >
             <div className="space-y-2">
-              {items.map(item => {
-                const Icon = CATEGORY_ICON[item.category] || Briefcase;
-                const isExpanded = expandedItems.has(item.id);
-                const done = item.status === 'completed';
+              {asArray(items).map((item, ii) => {
+                const Icon = CATEGORY_ICON[item?.category] || Briefcase;
+                const isExpanded = expandedItems.has(item?.id);
+                const done = item?.status === 'completed';
 
                 return (
                   <div
-                    key={item.id}
+                    key={item?.id ?? `agenda-${ii}`}
                     className={`rounded-xl border transition-all ${
                       done
                         ? 'bg-gray-50 dark:bg-slate-900/50 border-gray-200 dark:border-slate-700 opacity-60'
@@ -360,60 +383,60 @@ const MorningMeetingDashboard: React.FC = () => {
                             <div className="flex items-center gap-2">
                               <Icon size={15} className="text-gray-400" />
                               <span className="text-xs font-mono uppercase text-gray-500 font-bold">
-                                {item.category}
+                                {item?.category}
                               </span>
-                              {item.source === 'manual' && <Badge tone="info">custom</Badge>}
+                              {item?.source === 'manual' && <Badge tone="info">custom</Badge>}
                             </div>
                             <div className="flex items-center gap-2">
-                              <Badge tone={PRIORITY_TONE[item.priority]} className="capitalize">
-                                {item.priority}
+                              <Badge tone={PRIORITY_TONE[item?.priority] || 'neutral'} className="capitalize">
+                                {item?.priority}
                               </Badge>
-                              {item.status === 'in-progress' && (
+                              {item?.status === 'in-progress' && (
                                 <Badge tone="info">in progress</Badge>
                               )}
-                              {item.estimatedTime != null && (
+                              {item?.estimatedTime != null && (
                                 <span className="text-xs text-gray-500 dark:text-gray-400 flex items-center gap-1">
                                   <Clock size={12} />
-                                  {item.estimatedTime}m
+                                  {num(item.estimatedTime)}m
                                 </span>
                               )}
                             </div>
                           </div>
 
                           <h4 className={`font-semibold mt-1 ${done ? 'line-through text-gray-500 dark:text-gray-500' : 'text-gray-900 dark:text-white'}`}>
-                            {item.title}
+                            {item?.title}
                           </h4>
 
                           {isExpanded && (
                             <div className="mt-2 space-y-2">
-                              {item.description && (
+                              {item?.description && (
                                 <p className="text-sm text-gray-600 dark:text-gray-400">{item.description}</p>
                               )}
-                              {item.assignedTo && (
+                              {item?.assignedTo && (
                                 <p className="text-xs text-gray-500">Assigned to: {item.assignedTo}</p>
                               )}
                               {isEditing ? (
                                 <textarea
-                                  defaultValue={item.notes || ''}
+                                  defaultValue={item?.notes || ''}
                                   placeholder="Add meeting notes…"
                                   onBlur={e => {
-                                    if (e.target.value !== (item.notes || '')) {
-                                      patchItem(item.id, { notes: e.target.value });
+                                    if (e.target.value !== (item?.notes || '')) {
+                                      patchItem(item?.id, { notes: e.target.value });
                                     }
                                   }}
                                   rows={2}
                                   className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg text-xs focus:ring-1 focus:ring-[var(--color-accent-operations)] outline-none"
                                 />
                               ) : (
-                                item.notes && (
+                                item?.notes && (
                                   <div className="p-2 bg-gray-50 dark:bg-slate-900/50 rounded text-xs text-gray-600 dark:text-gray-400">
                                     <strong>Notes:</strong> {item.notes}
                                   </div>
                                 )
                               )}
-                              {!done && item.status !== 'in-progress' && (
+                              {!done && item?.status !== 'in-progress' && (
                                 <button
-                                  onClick={() => patchItem(item.id, { status: 'in-progress' })}
+                                  onClick={() => patchItem(item?.id, { status: 'in-progress' })}
                                   className="text-xs text-[var(--color-accent-operations)] hover:underline"
                                 >
                                   Mark in progress
@@ -425,14 +448,14 @@ const MorningMeetingDashboard: React.FC = () => {
 
                         <div className="flex items-center gap-1 shrink-0">
                           <button
-                            onClick={() => toggleExpand(item.id)}
+                            onClick={() => toggleExpand(item?.id)}
                             className="p-1 hover:bg-gray-100 dark:hover:bg-slate-700 rounded transition-colors text-gray-500"
                           >
                             {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
                           </button>
                           {isEditing && (
                             <button
-                              onClick={() => removeItem(item.id)}
+                              onClick={() => removeItem(item?.id)}
                               className="p-1 hover:bg-[var(--color-danger)]/10 rounded transition-colors text-[var(--color-danger)]"
                               title="Delete item"
                             >

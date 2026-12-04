@@ -69,6 +69,19 @@ async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T
   return data as T;
 }
 
+function toArray<T>(res: any): T[] {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.items)) return res.items;
+  if (Array.isArray(res?.rows)) return res.rows;
+  return [];
+}
+
+async function apiArrayRequest<T>(url: string, options?: RequestInit): Promise<T[]> {
+  return toArray<T>(await apiRequest<any>(url, options));
+}
+
+
 export async function fetchOutletTransfers(
   outletId?: string,
   status?: string,
@@ -81,7 +94,7 @@ export async function fetchOutletTransfers(
   }
   if (status) params.set('status', status);
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<OutletTransfer[]>(`/${qs}`);
+  return apiArrayRequest<OutletTransfer>(`/${qs}`);
 }
 
 export async function createOutletTransfer(data: {
@@ -132,5 +145,5 @@ export async function fetchUnifiedTransferHistory(outletId?: string, limit?: num
   if (outletId) params.set('outlet_id', outletId);
   if (limit) params.set('limit', limit.toString());
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiRequest<UnifiedTransferHistory[]>(`/history${qs}`);
+  return apiArrayRequest<UnifiedTransferHistory>(`/history${qs}`);
 }

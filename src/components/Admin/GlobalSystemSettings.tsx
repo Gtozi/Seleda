@@ -8,7 +8,7 @@
 
 import React, { useState } from 'react';
 import {
-  Globe, Clock, Mail, Save, CheckCircle2, Settings, FileText, PenLine, X, ShieldAlert, AlertTriangle, Building2, Upload
+  Globe, Clock, Mail, Save, CheckCircle2, Settings, FileText, PenLine, X, ShieldAlert, AlertTriangle, Building2, Upload, Moon
 } from 'lucide-react';
 import { useERP } from '../../context/ERPContext';
 import type { GlobalHotelSettings } from '../../types/erp';

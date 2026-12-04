@@ -32,6 +32,16 @@ import {
   EngCategory,
 } from '../../../../services/executiveService';
 
+const asArray = (v: any): any[] => {
+  if (Array.isArray(v)) return v;
+  if (v && typeof v === 'object') {
+    for (const k of ['data', 'items', 'records', 'rows', 'results', 'metrics', 'woStatusBoard', 'energyBreakdown', 'assetCategories']) {
+      if (Array.isArray(v[k])) return v[k];
+    }
+  }
+  return [];
+};
+
 const ENG_CATEGORIES: { id: EngCategory | 'all'; label: string; icon: any }[] = [
   { id: 'all', label: 'All Analytics', icon: BarChart3 },
   { id: 'assets', label: 'Assets', icon: Building2 },
@@ -75,10 +85,10 @@ const EngineeringIntelligence = () => {
     try {
       const res = await fetchEngIntelligence(currentPropertyId, days);
       setData({
-        metrics: res.metrics,
-        woStatusBoard: res.woStatusBoard,
-        energyBreakdown: res.energyBreakdown,
-        assetCategories: res.assetCategories,
+        metrics: asArray(res?.metrics ?? res),
+        woStatusBoard: asArray(res?.woStatusBoard),
+        energyBreakdown: asArray(res?.energyBreakdown),
+        assetCategories: asArray(res?.assetCategories),
       });
       setGeneratedAt(res.generatedAt);
     } catch (e: any) {
@@ -94,20 +104,26 @@ const EngineeringIntelligence = () => {
   }, [currentPropertyId, days]);
 
   const formatValue = (value: number, unit: string): string => {
+    const n = typeof value === 'number' && isFinite(value) ? value : 0;
     switch (unit) {
-      case 'currency': return formatAmount(value);
-      case '%': return `${value.toLocaleString()}%`;
-      case 'hrs': return `${value.toFixed(1)} hrs`;
-      case 'years': return `${value.toFixed(1)} yrs`;
-      case 'tons': return `${value.toLocaleString()} t`;
-      case 'count': return Math.round(value).toLocaleString();
-      default: return `${value.toLocaleString()} ${unit}`.trim();
+      case 'currency': return formatAmount(n);
+      case '%': return `${n.toLocaleString()}%`;
+      case 'hrs': return `${n.toFixed(1)} hrs`;
+      case 'years': return `${n.toFixed(1)} yrs`;
+      case 'tons': return `${n.toLocaleString()} t`;
+      case 'count': return Math.round(n).toLocaleString();
+      default: return `${n.toLocaleString()} ${unit || ''}`.trim();
     }
   };
 
+  const metricsArr = Array.isArray(data?.metrics) ? data.metrics : [];
+  const woStatusBoardArr = Array.isArray(data?.woStatusBoard) ? data.woStatusBoard : [];
+  const energyBreakdownArr = Array.isArray(data?.energyBreakdown) ? data.energyBreakdown : [];
+  const assetCategoriesArr = Array.isArray(data?.assetCategories) ? data.assetCategories : [];
+
   const exportCsv = () => {
     const header = 'Metric,Category,Current,Previous,Target,Unit,Trend %,Status';
-    const rows = data.metrics.map(m =>
+    const rows = metricsArr.map(m =>
       [m.name, m.category, m.value, m.previousValue ?? '', m.target, m.unit, m.trend ?? '', m.status]
         .map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
     const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv' });
@@ -120,16 +136,16 @@ const EngineeringIntelligence = () => {
   };
 
   const filteredMetrics = selectedCategory === 'all'
-    ? data.metrics
-    : data.metrics.filter(m => m.category === selectedCategory);
+    ? metricsArr
+    : metricsArr.filter(m => m.category === selectedCategory);
 
   const categoriesWithData = useMemo(
-    () => new Set(data.metrics.map(m => m.category)),
-    [data.metrics],
+    () => new Set(metricsArr.map(m => m.category || '')),
+    [metricsArr],
   );
 
-  const maxAssetCat = Math.max(1, ...data.assetCategories.map(c => c.count));
-  const maxEnergy = Math.max(1, ...data.energyBreakdown.map(e => e.usage));
+  const maxAssetCat = Math.max(1, ...assetCategoriesArr.map(c => Number(c.count) || 0));
+  const maxEnergy = Math.max(1, ...energyBreakdownArr.map(e => Number(e.usage) || 0));
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -141,7 +157,7 @@ const EngineeringIntelligence = () => {
   };
 
   const trendColor = (trend: number | null, lowerIsBetter: boolean) => {
-    if (trend === null) return 'text-gray-500 dark:text-gray-400';
+    if (trend === null || trend === undefined) return 'text-gray-500 dark:text-gray-400';
     const good = lowerIsBetter ? trend <= 0 : trend >= 0;
     return good ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400';
   };
@@ -186,7 +202,7 @@ const EngineeringIntelligence = () => {
           </button>
           <button
             onClick={exportCsv}
-            disabled={data.metrics.length === 0}
+            disabled={metricsArr.length === 0}
             className="flex items-center gap-2 px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50"
           >
             <Download className="w-4 h-4" />
@@ -196,7 +212,7 @@ const EngineeringIntelligence = () => {
       </div>
 
       {/* Loading / Error */}
-      {loading && data.metrics.length === 0 && (
+      {loading && metricsArr.length === 0 && (
         <div className="flex items-center justify-center py-20">
           <RefreshCw className="w-6 h-6 animate-spin text-indigo-500" />
           <span className="ml-3 text-gray-500 dark:text-gray-400">Loading engineering metrics…</span>
@@ -213,7 +229,7 @@ const EngineeringIntelligence = () => {
         </div>
       )}
 
-      {data.metrics.length > 0 && (
+      {metricsArr.length > 0 && (
         <>
           {/* Categories */}
           <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4">
@@ -253,7 +269,7 @@ const EngineeringIntelligence = () => {
                   </div>
                   {metric.target !== 0 && (
                     <div className={`flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(metric.status)}`}>
-                      <span className="capitalize">{metric.status.replace('-', ' ')}</span>
+                      <span className="capitalize">{(metric.status || '').replace('-', ' ')}</span>
                     </div>
                   )}
                 </div>
@@ -280,21 +296,21 @@ const EngineeringIntelligence = () => {
                         className={`h-2 rounded-full transition-all ${
                           metric.status === 'on-track' ? 'bg-emerald-500' : metric.status === 'at-risk' ? 'bg-amber-500' : 'bg-rose-500'
                         }`}
-                        style={{ width: `${Math.min(Math.abs(metric.value / metric.target) * 100, 100)}%` }}
+                        style={{ width: `${Math.min(Math.abs((Number(metric.value) || 0) / (Number(metric.target) || 1)) * 100, 100)}%` }}
                       />
                     </div>
                   )}
 
                   <div className={`flex items-center gap-1 text-xs ${trendColor(metric.trend, metric.lowerIsBetter)}`}>
-                    {metric.trend === null ? (
+                    {metric.trend === null || metric.trend === undefined ? (
                       <>
                         <Minus className="w-3 h-3" />
                         <span>No prior baseline</span>
                       </>
                     ) : (
                       <>
-                        {metric.trend >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
-                        <span>{metric.trend >= 0 ? '+' : ''}{metric.trend}% vs previous period</span>
+                        {(Number(metric.trend) || 0) >= 0 ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
+                        <span>{(Number(metric.trend) || 0) >= 0 ? '+' : ''}{Number(metric.trend) || 0}% vs previous period</span>
                       </>
                     )}
                   </div>
@@ -315,17 +331,17 @@ const EngineeringIntelligence = () => {
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
                 Work Order Status
               </h3>
-              {data.woStatusBoard.length === 0 ? (
+              {woStatusBoardArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No work orders recorded.
                 </p>
               ) : (
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                  {data.woStatusBoard.map(order => (
-                    <div key={order.status} className="p-4 bg-gray-50 dark:bg-gray-700 rounded-lg text-center">
+                  {woStatusBoardArr.map(order => (
+                    <div key={order.status || 'status'} className="p-4 bg-gray-50 dark:bg-gray-700 rounded-lg text-center">
                       <div className={`w-3 h-3 rounded-full ${WO_STATUS_COLORS[order.status] || 'bg-gray-500'} mx-auto mb-2`} />
                       <p className="text-sm font-medium text-gray-900 dark:text-white">{order.status}</p>
-                      <p className="text-2xl font-bold text-gray-900 dark:text-white mt-1">{order.count}</p>
+                      <p className="text-2xl font-bold text-gray-900 dark:text-white mt-1">{Number(order.count) || 0}</p>
                       <p className="text-xs text-gray-500 dark:text-gray-400">orders</p>
                     </div>
                   ))}
@@ -339,28 +355,32 @@ const EngineeringIntelligence = () => {
                 <Building2 className="w-5 h-5 text-indigo-600" />
                 Asset Categories
               </h3>
-              {data.assetCategories.length === 0 ? (
+              {assetCategoriesArr.length === 0 ? (
                 <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                   No assets registered yet.
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {data.assetCategories.map(c => (
-                    <div key={c.category} className="space-y-1">
+                  {assetCategoriesArr.map(c => {
+                    const cCount = Number(c.count) || 0;
+                    const cNbv = Number(c.nbv) || 0;
+                    return (
+                    <div key={c.category || 'cat'} className="space-y-1">
                       <div className="flex items-center justify-between">
                         <span className="text-sm font-medium text-gray-900 dark:text-white">{c.category}</span>
                         <span className="text-xs text-gray-500 dark:text-gray-400">
-                          {c.count} assets · {formatAmount(c.nbv)} NBV
+                          {cCount} assets · {formatAmount(cNbv)} NBV
                         </span>
                       </div>
                       <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
                         <div
                           className="h-2 rounded-full bg-indigo-500"
-                          style={{ width: `${(c.count / maxAssetCat) * 100}%` }}
+                          style={{ width: `${(cCount / maxAssetCat) * 100}%` }}
                         />
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -372,13 +392,16 @@ const EngineeringIntelligence = () => {
               <Zap className="w-5 h-5 text-amber-500" />
               Energy &amp; Utility Consumption
             </h3>
-            {data.energyBreakdown.every(e => e.usage === 0) ? (
+            {energyBreakdownArr.every(e => (Number(e.usage) || 0) === 0) ? (
               <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-6">
                 No energy meter readings recorded in this period.
               </p>
             ) : (
               <div className="space-y-4">
-                {data.energyBreakdown.filter(e => e.usage > 0 || e.prevUsage > 0).map((energy, i) => {
+                {energyBreakdownArr.filter(e => (Number(e.usage) || 0) > 0 || (Number(e.prevUsage) || 0) > 0).map((energy, i) => {
+                  const eUsage = Number(energy.usage) || 0;
+                  const ePrev = Number(energy.prevUsage) || 0;
+                  const delta = ePrev ? Math.round(((eUsage - ePrev) / ePrev) * 100) : null;
                   const trend = usageTrend(energy.usage, energy.prevUsage);
                   return (
                     <div key={energy.type} className="space-y-1">
