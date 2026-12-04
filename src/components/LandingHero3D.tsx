@@ -243,7 +243,7 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({ config }) => {
               {config.heroPrimaryCta} <ArrowRight size={15} />
             </a>
             <Link
-              to="/login?demo=1"
+              to="/demo"
               className="px-6 py-3 bg-white/[0.06] hover:bg-white/[0.11] text-white border border-white/15 font-medium text-sm rounded-lg transition inline-flex items-center gap-2 backdrop-blur-sm"
             >
               <Sparkles size={15} className="text-amber-400" />
@@ -455,7 +455,7 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({ config }) => {
                   <CheckCircle2 size={12} className="text-emerald-400" />
                   <span>{activeScene.tag} · Move cursor to tilt in 3D</span>
                 </span>
-                <Link to="/login?demo=1" className="font-semibold text-amber-300 hover:text-amber-200 transition">
+                <Link to="/demo" className="font-semibold text-amber-300 hover:text-amber-200 transition">
                   Open Full Workspace →
                 </Link>
               </div>

@@ -164,6 +164,21 @@ function LoginRoute({ onLoginSuccess, onDemoLogin }: { onLoginSuccess: (user: Us
   return <LoginPage onLoginSuccess={onLoginSuccess} onDemoLogin={onDemoLogin} />;
 }
 
+function DemoRoute({ onDemoLogin }: { onDemoLogin: () => void }) {
+  const triggeredRef = useRef(false);
+  useEffect(() => {
+    if (!triggeredRef.current) {
+      triggeredRef.current = true;
+      onDemoLogin();
+    }
+  }, [onDemoLogin]);
+  return (
+    <div className="flex-1 flex items-center justify-center bg-slate-950 text-slate-300 text-sm">
+      Starting interactive demo...
+    </div>
+  );
+}
+
 /** The booking engine now lives inside the public portal; keep old /booking links working. */
 function BookingRedirect() {
   const { search } = useLocation();
@@ -251,7 +266,7 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
   // Routes that render without the ERP chrome (side nav + hover header).
   // Trailing-slash tolerant so `/login/` doesn't leak the nav.
   // Also chromeless on admin subdomain regardless of path.
-  const isChromelessRoute = isAdminSubdomain || ['/login', '/pos', '/booking', '/public-portal', '/guest', '/guest-portal', '/kds', '/admin', '/kds-management']
+  const isChromelessRoute = isAdminSubdomain || ['/login', '/demo', '/pos', '/booking', '/public-portal', '/guest', '/guest-portal', '/kds', '/admin', '/kds-management']
     .some(p => location.pathname === p || location.pathname.startsWith(`${p}/`));
   // Hide chrome until the session check resolves — otherwise an unauthenticated
   // user landing on /erp sees the nav flash during "Verifying secure session..."
@@ -312,7 +327,7 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
     if (sessionVerifiedRef.current) return;
     const path = location.pathname;
     const skipVerify = path === '/'
-      || ['/login', '/admin/login', '/public-portal', '/booking', '/guest', '/guest-portal', '/pos/login']
+      || ['/login', '/demo', '/admin/login', '/public-portal', '/booking', '/guest', '/guest-portal', '/pos/login']
         .some(p => path === p || path.startsWith(`${p}/`))
       || Boolean((location.state as { sessionUnauthenticated?: boolean } | null)?.sessionUnauthenticated);
 
@@ -529,7 +544,7 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
     demoUserSetRef.current = false;
     sessionVerifiedRef.current = false;
     setCurrentUser(null);
-    navigate('/login');
+    navigate(isApexHost() ? '/' : '/login');
   };
 
   const handleLogout = async () => {
@@ -1224,10 +1239,13 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
         {/* RENDER CHOSEN COMPONENT PORTALS */}
         <Suspense fallback={<div className="flex-1 flex items-center justify-center min-h-[40vh] text-sm text-stone-400">Loading…</div>}>
         <Routes>
+          <Route path="/demo" element={<DemoRoute onDemoLogin={handleDemoLogin} />} />
           <Route 
             path="/login" 
             element={
-              !sessionChecked ? (
+              isApexHost() ? (
+                <Navigate to="/" replace />
+              ) : !sessionChecked ? (
                 <div className="flex-1 flex items-center justify-center bg-slate-950 text-slate-300 text-sm">Verifying secure session...</div>
               ) : (
                 <LoginRoute onLoginSuccess={handleLoginSuccess} onDemoLogin={handleDemoLogin} />
@@ -1414,7 +1432,7 @@ export default function App() {
   }, [location.pathname, erpBrandName, publicSettings.erpFavicon, publicSettings.erpLogo, publicSettings.publicFavicon, publicSettings.hotelLogo]);
 
   // The apex/www host serves the public SELEDA ERP landing/pricing/subscribe page
-  // and the client-side interactive demo at /login?demo=1 (no tenant sign-in).
+  // and the client-side interactive demo at /demo (no login page on apex host).
   const apexHost = isApexHost();
   const isStandaloneAdminRoute = location.pathname === '/admin' || location.pathname.startsWith('/admin/');
   const isPublicRoute = ['/public-portal', '/booking', '/guest', '/guest-portal', '/pos/login']
@@ -1423,7 +1441,13 @@ export default function App() {
   // Interactive demo runs entirely client-side, so it is allowed to render
   // the full ERP shell even on the apex marketing domain.
   const demoActive = isDemoMode();
-  const isApexLanding = apexHost && !demoActive && location.pathname !== '/login' && location.pathname !== '/login/';
+  const isDemoRoute = location.pathname === '/demo' || location.pathname === '/demo/';
+  const isApexLanding = apexHost && !demoActive && !isDemoRoute;
+
+  if (apexHost && !demoActive && (location.pathname === '/login' || location.pathname === '/login/')) {
+    const isDemoQuery = new URLSearchParams(location.search).get('demo') === '1';
+    return <Navigate to={isDemoQuery ? '/demo' : '/'} replace />;
+  }
 
   return (
     <ErrorBoundary onError={(error, errorInfo) => console.error('App Error:', error, errorInfo)}>

@@ -268,7 +268,7 @@ export default function LandingPage() {
 
           <div className="flex items-center gap-3">
             <Link
-              to="/login?demo=1"
+              to="/demo"
               className="hidden sm:inline-flex text-sm font-medium text-slate-300 hover:text-amber-300 transition"
             >
               Try Demo
@@ -308,7 +308,7 @@ export default function LandingPage() {
               </a>
             ))}
             <Link
-              to="/login?demo=1"
+              to="/demo"
               onClick={() => setMobileMenuOpen(false)}
               className="block py-2 text-sm font-medium text-amber-300"
             >
@@ -385,7 +385,7 @@ export default function LandingPage() {
                 )}
               </div>
               <Link
-                to="/login?demo=1"
+                to="/demo"
                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-300 hover:text-amber-200 shrink-0 transition"
               >
                 Try in Live Demo <ArrowRight size={14} />
