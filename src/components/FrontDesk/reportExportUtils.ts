@@ -131,19 +131,30 @@ export function exportReportToCSV(doc: ReportDocument, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
+const escapeHtml = (v: any): string =>
+  sanitize(v)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 /** Opens a printable window with the rendered report and triggers print. */
 export function printReport(doc: ReportDocument): void {
   doc = normalizeReportDoc(doc);
-  filename = String(filename ?? 'report');
   const win = window.open('', '_blank', 'width=900,height=700');
   if (!win) return;
   const sections = doc.sections.map(s => `
-    <h2>${s.title}</h2>
+    <h2>${escapeHtml(s.title)}</h2>
     <table>
-      <thead><tr>${s.columns.map(c => `<th>${c}</th>`).join('')}</tr></thead>
-      <tbody>${s.rows.map(r => `<tr>${s.columns.map(c => `<td>${sanitize(r[c])}</td>`).join('')}</tr>`).join('')}</tbody>
+      <thead><tr>${s.columns.map(c => `<th>${escapeHtml(c)}</th>`).join('')}</tr></thead>
+      <tbody>${
+        s.rows.length > 0
+          ? s.rows.map(r => `<tr>${s.columns.map(c => `<td>${escapeHtml(r[c])}</td>`).join('')}</tr>`).join('')
+          : `<tr><td colspan="${Math.max(s.columns.length, 1)}" style="text-align:center;color:#64748b;">No data for this period.</td></tr>`
+      }</tbody>
     </table>`).join('');
-  win.document.write(`<!doctype html><html><head><title>${doc.title}</title><style>
+  win.document.write(`<!doctype html><html><head><title>${escapeHtml(doc.title)}</title><style>
     body { font-family: ui-sans-serif, system-ui, sans-serif; margin: 32px; color: #0f172a; }
     h1 { font-size: 20px; margin-bottom: 4px; }
     .gen { font-size: 12px; color: #64748b; margin-bottom: 24px; }
@@ -153,8 +164,8 @@ export function printReport(doc: ReportDocument): void {
     th { background: #eef2ff; }
     @media print { body { margin: 0; } }
   </style></head><body>
-    <h1>${doc.title}</h1>
-    <div class="gen">Generated: ${doc.generatedAt}</div>
+    <h1>${escapeHtml(doc.title)}</h1>
+    <div class="gen">Generated: ${escapeHtml(doc.generatedAt)}</div>
     ${sections}
   </body></html>`);
   win.document.close();

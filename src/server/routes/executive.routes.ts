@@ -6972,10 +6972,37 @@ const REPORT_QUERY_MAP: [RegExp, string][] = [
   [/reservation|folio|arrival|departure|guest|no.?show|cancel/i, 'reservation-status-mix'],
   [/revenue|income|p&l|profit|financ|cash|expense|adr|revpar|trevpar|ledger|receivab/i, 'revenue-by-department'],
 ];
+const SOURCE_QUERY_FALLBACK: Record<string, string> = {
+  finance: 'revenue-by-department',
+  fb: 'outlet-performance',
+  'f&b': 'outlet-performance',
+  housekeeping: 'hk-task-mix',
+  engineering: 'work-orders-by-status',
+  operations: 'revenue-by-department',
+  opsdef: 'revenue-by-department',
+  opsfindef: 'revenue-by-department',
+  'ops definitions': 'revenue-by-department',
+  'ops financial': 'revenue-by-department',
+  revenuemgmt: 'occupancy-trend',
+  'revenue mgmt': 'occupancy-trend',
+  sales: 'campaign-funnel',
+  security: 'incidents-by-type',
+  hr: 'staff-productivity',
+  concierge: 'reservation-status-mix',
+  spa: 'reservation-status-mix',
+  transportation: 'reservation-status-mix',
+  banquets: 'outlet-performance',
+  banquetscatalog: 'outlet-performance',
+  'banquets catalog': 'outlet-performance',
+  procurement: 'spend-by-vendor',
+  inventory: 'inventory-by-store',
+};
+
 const queryForReport = (name: string, category: string, source: string): string | null => {
   const v = `${name} ${category} ${source}`;
   for (const [re, q] of REPORT_QUERY_MAP) if (re.test(v)) return q;
-  return null;
+  const srcKey = source.toLowerCase().trim();
+  return SOURCE_QUERY_FALLBACK[srcKey] || 'revenue-by-department';
 };
 
 router.get('/reports-center', authenticate, execView, execCache('reports-center'), async (req: Request, res: Response) => {

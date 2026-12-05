@@ -158,6 +158,9 @@ export default function ReportsCenter() {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [runningAll, setRunningAll] = useState(false);
   const [viewReport, setViewReport] = useState<ExecReport | null>(null);
+  const [viewData, setViewData] = useState<ExecReportRunResult['query']>(null);
+  const [viewLoading, setViewLoading] = useState(false);
+  const [viewError, setViewError] = useState<string | null>(null);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleDraft, setScheduleDraft] = useState<Record<string, { frequency: string; format: string; status: string; recipients: string; sendDay: string }>>({});
   const [scheduleSaving, setScheduleSaving] = useState(false);
@@ -252,6 +255,21 @@ export default function ReportsCenter() {
     return null;
   };
 
+  const openView = async (r: ExecReport) => {
+    setViewReport(r);
+    setViewData(null);
+    setViewError(null);
+    setViewLoading(true);
+    try {
+      const query = await fetchReportData(r);
+      setViewData(query);
+    } catch (e: any) {
+      setViewError(e?.message || 'Failed to load report content');
+    } finally {
+      setViewLoading(false);
+    }
+  };
+
   const runAll = async () => {
     setRunningAll(true);
     try {
@@ -289,13 +307,21 @@ export default function ReportsCenter() {
 
   const buildReportDoc = (r: ExecReport, query: ExecReportRunResult['query']): ReportDocument => {
     const sections: ReportSection[] = [];
-    if (query && query.rows.length > 0) {
-      const merged = mergeComparison(query);
-      sections.push({
-        title: `${r.name} — ${activeLabel} (${query.rowCount} rows, live${query.comparison?.previousRows ? ', vs prev period' : ''})`,
-        columns: merged.columns,
-        rows: merged.rows,
-      });
+    if (query) {
+      if (query.rows.length > 0) {
+        const merged = mergeComparison(query);
+        sections.push({
+          title: `${r.name} — ${activeLabel} (${query.rowCount} rows, live${query.comparison?.previousRows ? ', vs prev period' : ''})`,
+          columns: merged.columns,
+          rows: merged.rows,
+        });
+      } else {
+        sections.push({
+          title: `${r.name} — ${activeLabel}`,
+          columns: query.columns.length > 0 ? query.columns : ['Notice'],
+          rows: query.columns.length > 0 ? [] : [{ Notice: 'No data available for this period.' }],
+        });
+      }
     }
     if (query?.comparison?.benchmarks?.length) {
       sections.push({
@@ -307,22 +333,13 @@ export default function ReportsCenter() {
         })),
       });
     }
-    sections.push({
-      title: 'Report Info',
-      columns: ['Field', 'Value'],
-      rows: [
-        { Field: 'Report ID', Value: taggedId(r) },
-        { Field: 'Portal', Value: r.source },
-        { Field: 'Category', Value: CATEGORY_LABELS[r.category] },
-        { Field: 'Description', Value: r.description },
-        { Field: 'Status', Value: r.status },
-        { Field: 'Format', Value: r.format },
-        { Field: 'Frequency', Value: r.frequency },
-        { Field: 'Last Run', Value: formatLastRun(r.lastRun) },
-        { Field: 'Period', Value: activeLabel },
-        ...(query ? [{ Field: 'Live Query', Value: `${query.id} · ${query.rowCount} rows · ${query.tookMs}ms` }] : []),
-      ],
-    });
+    if (sections.length === 0) {
+      sections.push({
+        title: `${r.name} — ${activeLabel}`,
+        columns: ['Notice'],
+        rows: [{ Notice: 'No report data available for this period.' }],
+      });
+    }
     return { title: `${DEPT_TAG} ${r.name}`, generatedAt: new Date().toISOString(), sections };
   };
 
@@ -332,7 +349,7 @@ export default function ReportsCenter() {
     try {
       const query = await fetchReportData(r);
       const doc = buildReportDoc(r, query);
-      const filename = `${taggedId(r)}.${fmt === 'Excel' ? 'csv' : fmt.toLowerCase()}`;
+      const filename = `${taggedId(r)}.${fmt === 'Excel' ? 'xlsx' : fmt.toLowerCase()}`;
       if (fmt === 'PDF') exportReportToPDF(doc, filename);
       else if (fmt === 'Excel') exportReportToExcel(doc, filename);
       else exportReportToCSV(doc, filename);
@@ -564,7 +581,7 @@ export default function ReportsCenter() {
                           <td className="px-6 py-3"><Badge tone={STATUS_TONE[r.status] || 'info'}>{r.status}</Badge></td>
                           <td className="px-6 py-3 text-right">
                             <div className="inline-flex gap-2">
-                              <button onClick={() => setViewReport(r)} className={button.ghost}>
+                              <button onClick={() => openView(r)} className={button.ghost}>
                                 <Eye size={14} /> View
                               </button>
                               {canRun(r) && (
@@ -655,9 +672,9 @@ export default function ReportsCenter() {
             </div>
             <div className="flex gap-2">
               {viewReport && canRun(viewReport) && (
-                <button onClick={() => runReport(viewReport)} disabled={!!runningId}
+                <button onClick={() => openView(viewReport)} disabled={!!runningId || viewLoading}
                   className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2">
-                  {runningId ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+                  {(runningId || viewLoading) ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
                   Run Now
                 </button>
               )}
@@ -678,20 +695,93 @@ export default function ReportsCenter() {
       >
         {viewReport && (
           <div className="space-y-4 text-sm">
-            <p className="text-slate-600 dark:text-slate-400">{viewReport.description}</p>
-            <div className="grid grid-cols-2 gap-4">
-              <div><p className="text-xs text-slate-500 uppercase">Portal</p><p className="font-medium text-gray-900 dark:text-white">{viewReport.source}</p></div>
-              <div><p className="text-xs text-slate-500 uppercase">Category</p><p className="font-medium text-gray-900 dark:text-white">{CATEGORY_LABELS[viewReport.category]}</p></div>
-              <div><p className="text-xs text-slate-500 uppercase">Status</p><Badge tone={STATUS_TONE[viewReport.status]}>{viewReport.status}</Badge></div>
-              <div><p className="text-xs text-slate-500 uppercase">Format</p><Badge tone={FORMAT_TONE[viewReport.format]}>{viewReport.format}</Badge></div>
-              <div><p className="text-xs text-slate-500 uppercase">Frequency</p><p className="font-medium text-gray-900 dark:text-white capitalize">{viewReport.frequency.replace(/_/g, ' ')}</p></div>
-              <div><p className="text-xs text-slate-500 uppercase">Period</p><p className="font-medium text-gray-900 dark:text-white">{activeLabel}</p></div>
-              <div><p className="text-xs text-slate-500 uppercase">Live Data</p>
-                {viewReport.queryId
-                  ? <Badge tone="success">live query · {viewReport.queryId}</Badge>
-                  : <p className="font-medium text-gray-900 dark:text-white">metadata only</p>}
-              </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-slate-600 dark:text-slate-400">{viewReport.description}</p>
+              <span className="text-xs text-slate-500 font-mono">{activeLabel}</span>
             </div>
+
+            {viewLoading ? (
+              <div className="py-10 text-center text-slate-500">
+                <Loader2 size={18} className="animate-spin inline-block mr-2" />
+                Loading report content…
+              </div>
+            ) : viewError ? (
+              <div className="rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-900/20 p-4 text-rose-700 dark:text-rose-300 text-xs">
+                {viewError}
+              </div>
+            ) : viewData ? (() => {
+              const merged = mergeComparison(viewData);
+              return (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between text-xs text-slate-500">
+                    <span>{viewData.rowCount} row{viewData.rowCount === 1 ? '' : 's'} · {viewData.tookMs}ms</span>
+                    {viewData.comparison?.previousRows && <span>Includes prior-period comparison</span>}
+                  </div>
+                  {merged.rows.length === 0 ? (
+                    <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-6 text-center text-xs text-slate-500">
+                      No records found for {activeLabel}.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto max-h-[380px] overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700">
+                      <table className="w-full text-xs">
+                        <thead className="sticky top-0 bg-slate-50 dark:bg-slate-800 text-left text-slate-500 uppercase">
+                          <tr>
+                            {merged.columns.map(c => (
+                              <th key={c} className="px-3 py-2 font-medium whitespace-nowrap">{c}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                          {merged.rows.slice(0, 100).map((row, ri) => (
+                            <tr key={ri} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                              {merged.columns.map(c => (
+                                <td key={c} className="px-3 py-2 text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                                  {row[c] == null ? '—' : typeof row[c] === 'number' ? row[c].toLocaleString() : String(row[c])}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      {merged.rows.length > 100 && (
+                        <p className="text-[11px] text-slate-400 px-3 py-2">Showing 100 of {merged.rows.length} rows. Download for full data.</p>
+                      )}
+                    </div>
+                  )}
+                  {viewData.comparison?.benchmarks?.length ? (
+                    <div className="rounded-lg border border-slate-200 dark:border-slate-700 overflow-x-auto">
+                      <div className="px-3 py-2 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                        Benchmarks — KPI Targets
+                      </div>
+                      <table className="w-full text-xs">
+                        <thead className="text-left text-slate-400">
+                          <tr>
+                            <th className="px-3 py-1.5 font-medium">Metric</th>
+                            <th className="px-3 py-1.5 font-medium">Department</th>
+                            <th className="px-3 py-1.5 font-medium">Target</th>
+                            <th className="px-3 py-1.5 font-medium">Unit</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                          {viewData.comparison.benchmarks.map((b, bi) => (
+                            <tr key={bi}>
+                              <td className="px-3 py-1.5 text-slate-700 dark:text-slate-200">{b.metric}</td>
+                              <td className="px-3 py-1.5 text-slate-500">{b.department}</td>
+                              <td className="px-3 py-1.5 text-slate-700 dark:text-slate-200">{b.target ?? '—'}</td>
+                              <td className="px-3 py-1.5 text-slate-500">{b.unit}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })() : (
+              <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-6 text-center text-xs text-slate-500">
+                No report data available for this period.
+              </div>
+            )}
           </div>
         )}
       </ModalSystem>

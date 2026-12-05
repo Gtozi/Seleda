@@ -388,27 +388,11 @@ export default function SpaWellnessReportsModule() {
 
   // ── Download: generate a real file (PDF / Excel / CSV) ────────────
   const buildReportDoc = (r: Report): ReportDocument => {
-    const sections: ReportSection[] = [
-      {
-        title: `${r.name} — ${CATEGORY_LABELS[r.category]} — ${activeLabel}`,
-        columns: ['Field', 'Value'],
-        rows: [
-          { Field: 'Report ID', Value: taggedId(r.id) },
-          { Field: 'Category', Value: CATEGORY_LABELS[r.category] },
-          { Field: 'Description', Value: r.description },
-          { Field: 'Status', Value: r.status },
-          { Field: 'Format', Value: r.format },
-          { Field: 'Frequency', Value: r.frequency },
-          { Field: 'Last Run', Value: formatLastRun(r.last_run) },
-          { Field: 'Period', Value: r.last_result?.period || activeLabel },
-        ],
-      },
-    ];
-
+    const sections: ReportSection[] = [];
     const result = r.last_result;
     if (result?.summary && Object.keys(result.summary).length) {
       sections.push({
-        title: 'Summary',
+        title: `Summary — ${result.period || activeLabel}`,
         columns: ['Metric', 'Value'],
         rows: Object.entries(result.summary).map(([k, v]) => ({
           Metric: k.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase()),
@@ -421,7 +405,7 @@ export default function SpaWellnessReportsModule() {
       if (rowList.length) {
         const cols = Array.from(new Set(rowList.slice(0, 50).flatMap(row => Object.keys(row || {})))).slice(0, 8);
         sections.push({
-          title: `Data (${rowList.length} rows)`,
+          title: `${r.name} (${rowList.length} rows)`,
           columns: cols,
           rows: rowList.slice(0, 200).map(row =>
             Object.fromEntries(cols.map(c => {
@@ -431,6 +415,13 @@ export default function SpaWellnessReportsModule() {
           ),
         });
       }
+    }
+    if (sections.length === 0) {
+      sections.push({
+        title: `${r.name} — ${activeLabel}`,
+        columns: ['Notice'],
+        rows: [{ Notice: 'No report data available for this period.' }],
+      });
     }
     return {
       title: `${DEPT_TAG} ${r.name}`,
@@ -446,7 +437,7 @@ export default function SpaWellnessReportsModule() {
       let full = r;
       try { full = { ...r, ...normalizeReport({ id: r.id, ...asObject(await apiGet(`/${encodeURIComponent(r.id)}`)) }, 0) }; } catch {}
       const doc = buildReportDoc(full);
-      const filename = `${DEPT_TAG}-${r.id}.${r.format === 'Excel' ? 'csv' : r.format.toLowerCase()}`;
+      const filename = `${DEPT_TAG}-${r.id}.${r.format === 'Excel' ? 'xlsx' : r.format.toLowerCase()}`;
       if (r.format === 'PDF') {
         exportReportToPDF(doc, filename);
       } else if (r.format === 'Excel') {
@@ -794,70 +785,67 @@ export default function SpaWellnessReportsModule() {
               </div>
             )}
 
-            <div className="border-t border-slate-100 dark:border-slate-800 pt-4">
-              <h4 className="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-3 flex items-center gap-2">
-                <Eye size={16} /> Report Details
-              </h4>
-              <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-4">
-                <table className="w-full text-sm">
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
-                    <tr>
-                      <td className="py-2 text-slate-500 font-medium">Report ID</td>
-                      <td className="py-2 text-slate-700 dark:text-slate-200 font-mono">{taggedId(viewReport.id)}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 text-slate-500 font-medium">Category</td>
-                      <td className="py-2 text-slate-700 dark:text-slate-200">{CATEGORY_LABELS[viewReport.category]}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 text-slate-500 font-medium">Status</td>
-                      <td className="py-2"><Badge tone={STATUS_TONE[viewReport.status]}>{viewReport.status}</Badge></td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 text-slate-500 font-medium">Format</td>
-                      <td className="py-2"><Badge tone={FORMAT_TONE[viewReport.format]}>{viewReport.format}</Badge></td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 text-slate-500 font-medium">Frequency</td>
-                      <td className="py-2 text-slate-700 dark:text-slate-200">{viewReport.frequency}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 text-slate-500 font-medium">Last Run</td>
-                      <td className="py-2 text-slate-700 dark:text-slate-200">{formatDateTime(viewReport.last_run)}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 text-slate-500 font-medium">Period</td>
-                      <td className="py-2 text-slate-700 dark:text-slate-200">{activeLabel}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
             {/* Latest generated output */}
-            {viewReport.last_result?.summary && (
-              <div className="border-t border-slate-100 dark:border-slate-800 pt-4">
-                <h4 className="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-3">
-                  Latest Result {viewReport.last_result.generated_at ? `· ${formatDateTime(viewReport.last_result.generated_at)}` : ''}
+            {(viewReport.last_result?.summary || viewReport.last_result?.rows) ? (
+              <div className="border-t border-slate-100 dark:border-slate-800 pt-4 space-y-4">
+                <h4 className="text-sm font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-2">
+                  <Eye size={16} /> Report Content {viewReport.last_result.generated_at ? `· ${formatDateTime(viewReport.last_result.generated_at)}` : ''}
                 </h4>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {Object.entries(viewReport.last_result.summary).map(([k, v]) => (
-                    <div key={k} className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
-                      <div className="text-xs text-slate-500 mb-1 capitalize">{k.replace(/([A-Z])/g, ' $1')}</div>
-                      <div className="text-sm font-semibold text-slate-800 dark:text-slate-100 break-words">
-                        {typeof v === 'object' ? JSON.stringify(v) : String(v)}
+                {viewReport.last_result.summary && (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {Object.entries(viewReport.last_result.summary).map(([k, v]) => (
+                      <div key={k} className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
+                        <div className="text-xs text-slate-500 mb-1 capitalize">{k.replace(/([A-Z])/g, ' $1')}</div>
+                        <div className="text-sm font-semibold text-slate-800 dark:text-slate-100 break-words">
+                          {typeof v === 'object' ? JSON.stringify(v) : String(v)}
+                        </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
-                {!!viewReport.last_result.rows && (
-                  <div className="text-xs text-slate-400 mt-2">
-                    {Array.isArray(viewReport.last_result.rows)
-                      ? `${viewReport.last_result.rows.length} data rows — export for full detail`
-                      : 'Grouped data — export for full detail'}
+                    ))}
                   </div>
                 )}
+                {!!viewReport.last_result.rows && (() => {
+                  const rowList = Array.isArray(viewReport.last_result!.rows)
+                    ? viewReport.last_result!.rows
+                    : Object.entries(viewReport.last_result!.rows as Record<string, any>).map(([k, v]) => ({ group: k, items: v }));
+                  if (rowList.length === 0) {
+                    return <p className="text-xs text-slate-400">No rows for this period.</p>;
+                  }
+                  const cols = Array.from(new Set(rowList.slice(0, 50).flatMap(row => Object.keys(row || {})))).slice(0, 8);
+                  return (
+                    <div className="overflow-x-auto max-h-80 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700">
+                      <table className="w-full text-xs">
+                        <thead className="sticky top-0 bg-slate-50 dark:bg-slate-800 text-left text-slate-500 uppercase">
+                          <tr>
+                            {cols.map(c => <th key={c} className="px-3 py-2 font-medium whitespace-nowrap">{c}</th>)}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                          {rowList.slice(0, 50).map((row: any, ri: number) => (
+                            <tr key={ri}>
+                              {cols.map(c => {
+                                const v = row?.[c];
+                                return (
+                                  <td key={c} className="px-3 py-1.5 text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                                    {v == null ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v)}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      {rowList.length > 50 && (
+                        <p className="text-[11px] text-slate-400 px-3 py-2">Showing 50 of {rowList.length} rows — export for full detail.</p>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
+            ) : (
+              <div className="border-t border-slate-100 dark:border-slate-800 pt-4 text-xs text-slate-400">
+                No report data captured yet — click Run Now to generate content.
+              </div>
+            )}
             )}
           </div>
         )}

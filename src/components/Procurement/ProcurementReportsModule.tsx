@@ -328,29 +328,26 @@ export default function ProcurementReportsModule() {
     }
   };
 
-  const buildReportDoc = (r: Report): ReportDocument => {
-    const metaSection: ReportSection = {
-      title: `${r.name} — ${CATEGORY_LABELS[r.category]} — ${activeLabel}`,
-      columns: ['Field', 'Value'],
-      rows: [
-        { Field: 'Report ID', Value: `${DEPT_TAG}-${r.id}` },
-        { Field: 'Category', Value: CATEGORY_LABELS[r.category] },
-        { Field: 'Description', Value: r.description },
-        { Field: 'Status', Value: r.status },
-        { Field: 'Format', Value: r.format },
-        { Field: 'Frequency', Value: r.frequency },
-        { Field: 'Last Run', Value: formatLastRun(r.last_run) },
-        { Field: 'Period', Value: activeLabel },
-      ],
-    };
-    const sections: ReportSection[] = [metaSection];
-    if (Array.isArray(r.summary) && r.summary.length > 0) {
-      sections.push({
-        title: 'Live Metrics Snapshot',
-        columns: ['Metric', 'Value'],
-        rows: r.summary.map(m => ({ Metric: m.label, Value: m.value })),
-      });
+  const openView = async (r: Report) => {
+    setViewReport(r);
+    if (!Array.isArray(r.summary) || r.summary.length === 0) {
+      const latest = await runReport(r);
+      if (latest) setViewReport(prev => (prev?.id === r.id ? latest : prev));
     }
+  };
+
+  const buildReportDoc = (r: Report): ReportDocument => {
+    const sections: ReportSection[] = Array.isArray(r.summary) && r.summary.length > 0
+      ? [{
+          title: `${r.name} — ${activeLabel}`,
+          columns: ['Metric', 'Value'],
+          rows: r.summary.map(m => ({ Metric: m.label, Value: m.value })),
+        }]
+      : [{
+          title: `${r.name} — ${activeLabel}`,
+          columns: ['Notice'],
+          rows: [{ Notice: 'No report data available for this period.' }],
+        }];
     return {
       title: `${DEPT_TAG} ${r.name}`,
       generatedAt: new Date().toISOString(),
@@ -614,7 +611,7 @@ export default function ProcurementReportsModule() {
                                 {isRunning ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
                                 {isRunning ? 'Running' : 'Run'}
                               </button>
-                              <button onClick={() => setViewReport(r)} className={button.ghost}>
+                              <button onClick={() => openView(r)} className={button.ghost}>
                                 <Eye size={14} /> View
                               </button>
                               <button

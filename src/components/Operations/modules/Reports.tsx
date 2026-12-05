@@ -214,18 +214,28 @@ const Reports: React.FC = () => {
   const scheduled = stats?.scheduled ?? allReports.filter(r => r.status === 'Scheduled').length;
   const failed = stats?.failed ?? allReports.filter(r => r.status === 'Failed').length;
 
-  const runReport = async (r: OpsReport) => {
+  const runReport = async (r: OpsReport): Promise<OpsReport | null> => {
     setRunningId(r.id);
     setAllReports(prev => prev.map(x => (x.id === r.id ? { ...x, status: 'Generating' } : x)));
     try {
       const updated = await runOpsReport(r.id, currentPropertyId || undefined);
       setAllReports(prev => prev.map(x => (x.id === r.id ? updated : x)));
+      setViewReport(prev => (prev?.id === r.id ? updated : prev));
       addNotification(`${r.name} refreshed with live data`, 'success', 'Executive');
+      return updated;
     } catch (e: any) {
       setAllReports(prev => prev.map(x => (x.id === r.id ? { ...x, status: r.status } : x)));
       addNotification(e?.message || `Failed to run ${r.name}`, 'warning', 'Executive');
+      return null;
     } finally {
       setRunningId(null);
+    }
+  };
+
+  const openView = async (r: OpsReport) => {
+    setViewReport(r);
+    if (!Array.isArray(r.summary) || r.summary.length === 0) {
+      await runReport(r);
     }
   };
 
@@ -242,28 +252,19 @@ const Reports: React.FC = () => {
     }
   };
 
-  // ── Download: real file (PDF / Excel / CSV) including live summary ──
+  // ── Download: real file (PDF / Excel / CSV) with report content ──
   const buildReportDoc = (r: OpsReport): ReportDocument => {
-    const metaRows = [
-      { Field: 'Report ID', Value: r.id },
-      { Field: 'Category', Value: CATEGORY_LABELS[r.category] },
-      { Field: 'Description', Value: r.description },
-      { Field: 'Status', Value: r.status },
-      { Field: 'Format', Value: r.format },
-      { Field: 'Frequency', Value: r.frequency },
-      { Field: 'Last Run', Value: formatLastRun(r.last_run) },
-      { Field: 'Period', Value: activeLabel },
-    ];
-    const sections: ReportSection[] = [
-      { title: `${r.name} — ${CATEGORY_LABELS[r.category]} — ${activeLabel}`, columns: ['Field', 'Value'], rows: metaRows },
-    ];
-    if (Array.isArray(r.summary) && r.summary.length) {
-      sections.push({
-        title: 'Live Metrics (at last run)',
-        columns: ['Metric', 'Value'],
-        rows: r.summary.map(m => ({ Metric: m.label, Value: m.value })),
-      });
-    }
+    const sections: ReportSection[] = Array.isArray(r.summary) && r.summary.length > 0
+      ? [{
+          title: `${r.name} — ${activeLabel}`,
+          columns: ['Metric', 'Value'],
+          rows: r.summary.map(m => ({ Metric: m.label, Value: m.value })),
+        }]
+      : [{
+          title: `${r.name} — ${activeLabel}`,
+          columns: ['Notice'],
+          rows: [{ Notice: 'No report data available for this period.' }],
+        }];
     return { title: `OPS ${r.name}`, generatedAt: new Date().toISOString(), sections };
   };
 
@@ -271,7 +272,8 @@ const Reports: React.FC = () => {
     const fmt = format || r.format;
     setDownloadingId(r.id);
     try {
-      const doc = buildReportDoc(r);
+      const latest = (Array.isArray(r.summary) && r.summary.length > 0) ? r : ((await runReport(r)) || r);
+      const doc = buildReportDoc(latest);
       const filename = `OPS-${r.id}.${fmt === 'Excel' ? 'xlsx' : fmt.toLowerCase()}`;
       if (fmt === 'PDF') exportReportToPDF(doc, filename);
       else if (fmt === 'Excel') exportReportToExcel(doc, filename);
@@ -284,8 +286,16 @@ const Reports: React.FC = () => {
     }
   };
 
-  const printReportNow = (r: OpsReport) => {
-    printReport(buildReportDoc(r));
+  const printReportNow = async (r: OpsReport) => {
+    setDownloadingId(r.id);
+    try {
+      const latest = (Array.isArray(r.summary) && r.summary.length > 0) ? r : ((await runReport(r)) || r);
+      printReport(buildReportDoc(latest));
+    } catch (e: any) {
+      addNotification(e?.message || `Failed to print ${r.name}`, 'warning', 'Executive');
+    } finally {
+      setDownloadingId(null);
+    }
   };
 
   // ── Schedule modal ────────────────────────────────────────────────
@@ -493,7 +503,7 @@ const Reports: React.FC = () => {
                                 {isRunning ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
                                 {isRunning ? 'Running' : 'Run'}
                               </button>
-                              <button onClick={() => setViewReport(r)} className={button.ghost}>
+                              <button onClick={() => openView(r)} className={button.ghost}>
                                 <Eye size={14} /> View
                               </button>
                               <button
