@@ -132,6 +132,7 @@ router.post('/tenants', authenticate, requireSuperAdmin, async (req, res) => {
       details: { name, code },
     });
 
+    invalidateTenantCache(normalizedCode);
     res.status(201).json({ tenant });
   } catch (error) {
     console.error('Error creating tenant:', error);
@@ -1115,16 +1116,69 @@ const TENANT_DATA_TABLES = [
 
 const NO_TENANT_COL_TABLES = new Set(['banquet_events']);
 
-// Export all data for a tenant (table-by-table JSON dump)
+async function fetchPublicTableColumns(tables: string[]): Promise<Record<string, string[]>> {
+  const result: Record<string, string[]> = {};
+  const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').replace(/\/+$/, '');
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+
+  if (supabaseUrl && serviceRoleKey) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 5000);
+      const resp = await fetch(`${supabaseUrl}/rest/v1/`, {
+        signal: ctrl.signal,
+        headers: {
+          apikey: serviceRoleKey,
+          Authorization: `Bearer ${serviceRoleKey}`,
+          Accept: 'application/openapi+json',
+        },
+      });
+      clearTimeout(timer);
+      if (resp.ok) {
+        const spec: any = await resp.json();
+        const defs = spec?.definitions || {};
+        for (const table of tables) {
+          const props = defs[table]?.properties;
+          if (props && typeof props === 'object') {
+            result[table] = Object.keys(props);
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[admin/export] OpenAPI schema lookup failed, falling back to row sampling:', err);
+    }
+  }
+
+  if (supabaseAdmin) {
+    for (const table of tables) {
+      if (result[table]?.length) continue;
+      const { data, error } = await supabaseAdmin.from(table).select('*').limit(1);
+      if (!error && Array.isArray(data) && data.length > 0) {
+        result[table] = Object.keys(data[0]);
+      } else if (!error) {
+        result[table] = NO_TENANT_COL_TABLES.has(table) ? ['id'] : ['id', 'tenant_id'];
+      }
+    }
+  }
+
+  return result;
+}
+
+// Export all data for a tenant (table-by-table JSON dump, optionally with column schemas)
 router.get('/tenants/:tenantId/export', authenticate, requireSuperAdmin, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) {
     return res.status(503).json({ error: 'Database not configured' });
   }
   const { tenantId } = req.params;
+  const includeSchema = req.query.includeSchema === '1' || req.query.includeSchema === 'true';
 
   try {
     const exportData: Record<string, any[]> = {};
     for (const table of TENANT_DATA_TABLES) {
+      if (NO_TENANT_COL_TABLES.has(table)) {
+        exportData[table] = [];
+        continue;
+      }
       const { data, error } = await supabaseAdmin
         .from(table)
         .select('*')
@@ -1132,9 +1186,19 @@ router.get('/tenants/:tenantId/export', authenticate, requireSuperAdmin, async (
       if (!error && data) exportData[table] = data;
     }
 
+    const payload: Record<string, any> = {
+      tenantId,
+      exportedAt: new Date().toISOString(),
+      tables: exportData,
+    };
+
+    if (includeSchema) {
+      payload.tableColumns = await fetchPublicTableColumns(TENANT_DATA_TABLES);
+    }
+
     res.setHeader('Content-Type', 'application/json');
     res.setHeader('Content-Disposition', `attachment; filename=tenant-${tenantId}-${Date.now()}.json`);
-    res.json({ tenantId, exportedAt: new Date().toISOString(), tables: exportData });
+    res.json(payload);
   } catch (error) {
     console.error('Export failed:', error);
     res.status(500).json({ error: 'Export failed' });

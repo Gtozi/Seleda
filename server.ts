@@ -17,6 +17,7 @@ import {
 } from './src/server/services/sessionService';
 import { setSessionContext } from './src/server/authHelpers';
 import { tenantSubdomainMiddleware, isAdminSubdomain, getTenantCodeFromSubdomain } from './src/server/middleware/subdomain';
+import { requireActiveTenantSubdomain } from './src/server/middleware/tenant';
 import { globalErrorHandler } from './src/server/middleware/errorHandler';
 
 if (typeof globalThis.DOMException === 'undefined') {
@@ -98,6 +99,9 @@ async function startServer() {
 
   // Global JSON error handler for API & body-parser errors (before SPA fallback)
   app.use(globalErrorHandler);
+
+  // Reject deleted or unknown tenant subdomains before serving the SPA shell
+  app.use(requireActiveTenantSubdomain);
 
   // Vite SPA middleware — registered AFTER all API routes so POST/PUT/DELETE
   // requests to /api/* are matched before Vite intercepts them.

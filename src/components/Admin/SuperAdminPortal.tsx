@@ -259,6 +259,85 @@ const tenantUrl = (code: string) =>
     ? `${window.location.origin}/?subdomain=${encodeURIComponent(code)}`
     : `https://${code}.${BASE_DOMAIN}`;
 
+const TENANT_SHEET_ALIASES: Record<string, string> = {
+  housekeeping_communication_messages: 'hk_comm_messages',
+};
+
+async function exportTenantExcelWorkbook(
+  tenant: { id: string; name: string; code: string },
+  apiBase: string
+): Promise<void> {
+  const response = await fetch(`${apiBase}/api/admin/tenants/${tenant.id}/export?includeSchema=1`, {
+    credentials: 'include',
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(toText(asObject(err).error) || 'Export failed');
+  }
+
+  const payload = await response.json().catch(() => ({}));
+  const tables = asObject(asObject(payload).tables) as Record<string, Record<string, any>[]>;
+  const tableColumns = asObject(asObject(payload).tableColumns) as Record<string, string[]>;
+  const XLSX = await import('xlsx');
+  const wb = XLSX.utils.book_new();
+
+  const instructionsRows = [
+    { Step: '1', Topic: 'Overview', Details: `Full workbook for tenant "${tenant.name}" (${tenant.code}) — Tenant ID: ${tenant.id}. Each tab corresponds to a database table.` },
+    { Step: '2', Topic: 'Tenant ID Prefilled', Details: 'All tenant-scoped tables include the tenant_id column prefilled with this tenant ID. Empty tables include one starter row with tenant_id prefilled.' },
+    { Step: '3', Topic: 'Re-importing', Details: 'Fill in rows on the tables you want to populate, then upload this .xlsx file using Data Management → Import Data in SuperAdmin. Untouched template rows are skipped automatically.' },
+    { Step: '4', Topic: 'JSON Columns', Details: 'Cells containing JSON objects or arrays must remain valid JSON text.' },
+  ];
+  const instSheet = XLSX.utils.json_to_sheet(instructionsRows);
+  instSheet['!cols'] = [{ wch: 8 }, { wch: 22 }, { wch: 95 }];
+  XLSX.utils.book_append_sheet(wb, instSheet, 'Instructions');
+
+  const allTableNames = Object.keys(tableColumns).length > 0
+    ? Object.keys(tableColumns)
+    : Object.keys(tables);
+
+  for (const tableName of allTableNames) {
+    const rows = Array.isArray(tables[tableName]) ? tables[tableName] : [];
+    const schemaCols = asArray(tableColumns[tableName]).map(toText).filter(Boolean);
+
+    let formatted: Record<string, any>[];
+    let headers: string[];
+
+    if (rows.length > 0) {
+      formatted = rows.map((r) => {
+        const raw = asObject(r);
+        const obj: Record<string, any> = {};
+        const keys = schemaCols.length > 0 ? schemaCols : Object.keys(raw);
+        for (const k of keys) {
+          const v = raw[k];
+          if (k === 'tenant_id' && (v === null || v === undefined || v === '')) {
+            obj[k] = tenant.id;
+          } else {
+            obj[k] = v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : v;
+          }
+        }
+        return obj;
+      });
+      headers = Object.keys(formatted[0] || {});
+    } else if (schemaCols.length > 0) {
+      const templateRow: Record<string, any> = {};
+      for (const col of schemaCols) {
+        templateRow[col] = col === 'tenant_id' ? tenant.id : '';
+      }
+      formatted = [templateRow];
+      headers = schemaCols;
+    } else {
+      continue;
+    }
+
+    const ws = XLSX.utils.json_to_sheet(formatted, { header: headers });
+    ws['!cols'] = headers.map((h) => ({ wch: Math.min(42, Math.max(14, h.length + 4)) }));
+    const sheetName = (TENANT_SHEET_ALIASES[tableName] || tableName).slice(0, 31);
+    XLSX.utils.book_append_sheet(wb, ws, sheetName);
+  }
+
+  XLSX.writeFile(wb, `tenant-${tenant.code}-${Date.now()}.xlsx`);
+}
+
 export const SuperAdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onLogout }) => {
   const navigate = useNavigate();
   const [tenants, setTenants] = useState<Tenant[]>([]);
@@ -756,6 +835,8 @@ const CreateTenantModal: React.FC<{ onClose: () => void; onSuccess: () => void }
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [createdTenant, setCreatedTenant] = useState<Tenant | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -771,7 +852,9 @@ const CreateTenantModal: React.FC<{ onClose: () => void; onSuccess: () => void }
       });
 
       if (response.ok) {
-        onClose();
+        const data = await response.json().catch(() => ({}));
+        const tenant = normalizeTenant(asObject(data).tenant);
+        setCreatedTenant(tenant);
         onSuccess();
       } else {
         const data = await response.json().catch(() => ({}));
@@ -784,6 +867,70 @@ const CreateTenantModal: React.FC<{ onClose: () => void; onSuccess: () => void }
       setLoading(false);
     }
   };
+
+  const handleExportCreated = async () => {
+    if (!createdTenant) return;
+    setExporting(true);
+    setError('');
+    try {
+      await exportTenantExcelWorkbook(createdTenant, getApiBaseUrl());
+    } catch (err: any) {
+      setError(err?.message || 'Failed to export Excel workbook');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  if (createdTenant) {
+    return (
+      <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+        <div className="bg-white dark:bg-slate-800 rounded-lg shadow-xl max-w-md w-full">
+          <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+            <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Tenant Created</h3>
+            <button onClick={onClose} className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-300">
+              <X size={20} />
+            </button>
+          </div>
+          <div className="p-6 space-y-4">
+            <div className="p-4 rounded-lg bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 space-y-1.5 text-sm">
+              <p className="font-semibold text-emerald-800 dark:text-emerald-300">{createdTenant.name}</p>
+              <p className="text-emerald-700 dark:text-emerald-400 font-mono text-xs">
+                Tenant ID: {createdTenant.id}
+              </p>
+              <p className="text-emerald-700 dark:text-emerald-400 text-xs">
+                Portal: https://{createdTenant.code}.{BASE_DOMAIN}
+              </p>
+            </div>
+
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              Export the full Excel workbook containing all database tables with <code className="font-mono">tenant_id</code> prefilled for bulk data setup.
+            </p>
+
+            {error && <p className="text-sm text-rose-600 dark:text-rose-400">{error}</p>}
+
+            <div className="flex flex-col gap-2 pt-2">
+              <button
+                type="button"
+                onClick={handleExportCreated}
+                disabled={exporting}
+                className="w-full px-4 py-2.5 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 transition-colors disabled:opacity-50 flex items-center justify-center gap-2 font-medium text-sm"
+              >
+                {exporting ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
+                {exporting ? 'Generating Excel...' : 'Export Full Excel (.xlsx)'}
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-300 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors text-sm"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
@@ -2820,55 +2967,22 @@ const TenantDataModal: React.FC<{ tenant: Tenant; onClose: () => void; onRefresh
   const handleExport = async (format: 'json' | 'xlsx' = 'json') => {
     setExporting(true);
     try {
+      if (format === 'xlsx') {
+        await exportTenantExcelWorkbook(tenant, apiBase);
+        return;
+      }
       const response = await fetch(`${apiBase}/api/admin/tenants/${tenant.id}/export`, { credentials: 'include' });
       if (!response.ok) {
         alert('Export failed');
         return;
       }
-      if (format === 'json') {
-        const blob = await response.blob();
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `tenant-${tenant.code}-${Date.now()}.json`;
-        a.click();
-        URL.revokeObjectURL(url);
-      } else {
-        const payload = await response.json().catch(() => ({}));
-        const tables = asObject(asObject(payload).tables) as Record<string, Record<string, any>[]>;
-        const XLSX = await import('xlsx');
-        const wb = XLSX.utils.book_new();
-        const sheetAliases: Record<string, string> = {
-          housekeeping_communication_messages: 'hk_comm_messages',
-        };
-        const instructionsRows = [
-          { Step: '1', Topic: 'Overview', Details: `Exported from tenant "${tenant.name}" (${tenant.code}). Each tab corresponds to a database table.` },
-          { Step: '2', Topic: 'Re-importing', Details: 'Edit rows or add new ones, then upload this .xlsx file using Import Data in SuperAdmin.' },
-          { Step: '3', Topic: 'JSON Columns', Details: 'Cells containing JSON objects or arrays must remain valid JSON text.' },
-        ];
-        const instSheet = XLSX.utils.json_to_sheet(instructionsRows);
-        instSheet['!cols'] = [{ wch: 8 }, { wch: 20 }, { wch: 90 }];
-        XLSX.utils.book_append_sheet(wb, instSheet, 'Instructions');
-
-        for (const [tableName, rows] of Object.entries(tables)) {
-          if (!Array.isArray(rows) || rows.length === 0) continue;
-          const formatted = rows.map((r) => {
-            const obj: Record<string, any> = {};
-            for (const [k, v] of Object.entries(asObject(r))) {
-              if (k === 'tenant_id') continue;
-              obj[k] = v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : v;
-            }
-            return obj;
-          });
-          const ws = XLSX.utils.json_to_sheet(formatted);
-          const headers = Object.keys(formatted[0] || {});
-          ws['!cols'] = headers.map((h) => ({ wch: Math.min(42, Math.max(14, h.length + 4)) }));
-          const sheetName = (sheetAliases[tableName] || tableName).slice(0, 31);
-          XLSX.utils.book_append_sheet(wb, ws, sheetName);
-        }
-
-        XLSX.writeFile(wb, `tenant-${tenant.code}-${Date.now()}.xlsx`);
-      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `tenant-${tenant.code}-${Date.now()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
     } catch (error) {
       console.error('Export failed:', error);
       alert('Export failed');
@@ -2929,10 +3043,13 @@ const TenantDataModal: React.FC<{ tenant: Tenant; onClose: () => void; onRefresh
           if (sheetName === 'Instructions' || sheetName === 'README') continue;
           const tableName = sheetAliases[sheetName] || sheetName;
           const rawRows = XLSX.utils.sheet_to_json<Record<string, any>>(wb.Sheets[sheetName], { defval: null });
-          if (rawRows.length > 0) {
-            tables[tableName] = rawRows.map((row) =>
-              Object.fromEntries(Object.entries(row).map(([k, v]) => [k, parseCell(v)]))
+          const parsedRows = rawRows
+            .map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, parseCell(v)])))
+            .filter((row) =>
+              Object.entries(row).some(([k, v]) => k !== 'tenant_id' && v !== null && v !== '')
             );
+          if (parsedRows.length > 0) {
+            tables[tableName] = parsedRows;
           }
         }
         data = { tables };

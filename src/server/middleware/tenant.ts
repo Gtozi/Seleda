@@ -54,8 +54,9 @@ export function invalidateTenantCache(code?: string): void {
   else tenantCache.clear();
 }
 
-async function lookupTenantByCode(code: string): Promise<RequestTenant | null> {
-  const cached = tenantCache.get(code);
+export async function lookupTenantByCode(code: string): Promise<RequestTenant | null> {
+  const normalized = code.trim().toLowerCase();
+  const cached = tenantCache.get(normalized);
   if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
     return cached.tenant;
   }
@@ -67,15 +68,93 @@ async function lookupTenantByCode(code: string): Promise<RequestTenant | null> {
     .select('id, name, code, status, settings')
     // ilike for case-insensitive match (legacy rows had uppercase codes);
     // escape LIKE wildcards since hostname labels could contain '_'.
-    .ilike('code', code.replace(/[%_\\]/g, '\\$&'))
+    .ilike('code', normalized.replace(/[%_\\]/g, '\\$&'))
     .maybeSingle();
 
   const tenant = (!error && data)
     ? { id: data.id, name: data.name, code: data.code, status: data.status, settings: data.settings || {} }
     : null;
 
-  tenantCache.set(code, { tenant, fetchedAt: Date.now() });
+  tenantCache.set(normalized, { tenant, fetchedAt: Date.now() });
   return tenant;
+}
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function renderSubdomainNotFoundHtml(tenantCode: string, isLocalHost: boolean): string {
+  const hostLabel = escapeHtml(`${tenantCode}.${BASE_DOMAIN}`);
+  const homeUrl = isLocalHost ? '/' : `https://${escapeHtml(BASE_DOMAIN)}`;
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Subdomain Not Found</title>
+  <style>
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #e2e8f0; display: flex; align-items: center; justify-content: center; min-height: 100vh; }
+    .card { max-width: 420px; padding: 2rem; text-align: center; background: #1e293b; border: 1px solid #334155; border-radius: 0.75rem; }
+    h1 { margin: 0 0 0.5rem; font-size: 1.25rem; color: #f8fafc; }
+    p { margin: 0 0 1.5rem; font-size: 0.875rem; color: #94a3b8; line-height: 1.5; }
+    code { color: #cbd5e1; background: #0f172a; padding: 0.125rem 0.375rem; border-radius: 0.25rem; }
+    a { display: inline-block; padding: 0.5rem 1rem; background: #4f46e5; color: #fff; text-decoration: none; border-radius: 0.5rem; font-size: 0.875rem; font-weight: 500; }
+    a:hover { background: #4338ca; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Subdomain Not Found</h1>
+    <p><code>${hostLabel}</code> does not exist or has been removed.</p>
+    <a href="${homeUrl}">Go to ${escapeHtml(BASE_DOMAIN)}</a>
+  </div>
+</body>
+</html>`;
+}
+
+/**
+ * Guard SPA/page requests on tenant subdomains so deleted or unknown tenant
+ * subdomains return 404 instead of serving the application shell.
+ */
+export async function requireActiveTenantSubdomain(req: Request, res: Response, next: NextFunction) {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return next();
+
+  const tenantCode = getTenantCodeFromSubdomain(req);
+  if (!tenantCode) return next();
+
+  const p = req.path || '/';
+  if (
+    p.startsWith('/api/') ||
+    p.startsWith('/@') ||
+    p.startsWith('/src/') ||
+    p.startsWith('/node_modules/') ||
+    p.startsWith('/assets/') ||
+    /\.(?!html$)[a-z0-9]{1,8}$/i.test(p)
+  ) {
+    return next();
+  }
+
+  try {
+    const tenant = await lookupTenantByCode(tenantCode);
+    if (!tenant || tenant.status !== 'Active') {
+      const host = String(req.hostname || req.headers.host || '').split(':')[0].toLowerCase();
+      const isLocal = host === 'localhost' || host === '127.0.0.1' || host.endsWith('.localhost');
+      if (req.accepts('html')) {
+        return res.status(404).type('html').send(renderSubdomainNotFoundHtml(tenantCode, isLocal));
+      }
+      return res.status(404).json({ error: 'Unknown or inactive tenant' });
+    }
+    req.tenant = tenant;
+    return next();
+  } catch (error) {
+    console.error('[tenant] subdomain page check failed:', error);
+    return res.status(503).json({ error: 'Tenant resolution failed' });
+  }
 }
 
 /**
