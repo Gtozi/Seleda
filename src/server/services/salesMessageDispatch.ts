@@ -182,12 +182,16 @@ async function dispatchViaSmtp(
       console.warn('[EmailDispatch:smtp] SMTP settings incomplete, falling back to log');
       return { provider: 'log', messageId: null, delivered: recipients.length, failed: 0, error: 'SMTP host, username, and password are required' };
     }
-    const nodemailer = await import('nodemailer');
+    const mod: any = await import('nodemailer');
+    const nodemailer = mod?.default?.createTransport ? mod.default : mod;
     const transporter = nodemailer.createTransport({
       host,
       port,
       secure: Boolean(config.smtpSecure) || port === 465,
       auth: { user, pass },
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 15_000,
     });
     const fromEmail = config.fromEmail || user;
     const fromHeader = config.fromName ? `${config.fromName} <${fromEmail}>` : fromEmail;
