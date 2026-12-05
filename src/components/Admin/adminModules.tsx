@@ -29,7 +29,6 @@ import AdminReports from './modules/AdminReports';
 import UserManagementSecurity from './UserManagementSecurity';
 import GlobalSystemSettings from './GlobalSystemSettings';
 import MasterData from './MasterData';
-import APIManagement from './APIManagement';
 import EmailManagementTab from './EmailManagementTab';
 import { TemplatesModule, PaymentGatewayModule } from './modules/ControlModules';
 import {
@@ -38,6 +37,7 @@ import {
   RulesWorkflowsHub,
   PosDevicesHub,
   SystemOperationsHub,
+  IntegrationHub,
 } from './modules/AdminHubs';
 
 export interface AdminModuleConfig {
@@ -132,7 +132,7 @@ export const CORE_ADMIN_MODULES: AdminModuleConfig[] = [
     id: 'integration_hub',
     label: 'API Gateway',
     icon: Key,
-    component: APIManagement,
+    component: IntegrationHub,
     toggleKey: 'admin_integration_hub',
   },
   {

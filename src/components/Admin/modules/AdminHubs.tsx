@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Building2, Network, Layers, ToggleRight, ShieldCheck, GitBranch,
   Scale, ListChecks, CheckSquare, Cpu, Monitor,
-  Activity, Calendar, Database, Shield, KeyRound,
+  Activity, Calendar, Database, Shield, KeyRound, Key, Webhook,
 } from 'lucide-react';
 import { AdminSubTabBar } from '../shared/AdminSubTabBar';
 import { PageHeader } from '../../FrontOffice/ui';
@@ -16,6 +16,8 @@ import SystemHealthDashboard from '../SystemHealthDashboard';
 import SchedulerManager from '../SchedulerManager';
 import DataManagementBackups from '../DataManagementBackups';
 import ComplianceCenter from '../ComplianceCenter';
+import APIManagement from '../APIManagement';
+import WebhookManager from '../../Platform/WebhookManager';
 import { WorkflowInstancesModule } from './CentralRulesUI';
 import {
   DepartmentsModule,
@@ -250,6 +252,29 @@ export const SystemOperationsHub: React.FC<{ activeModule?: string }> = ({ activ
       {tab === 'backups' && <DataManagementBackups embedded />}
       {tab === 'compliance' && <ComplianceCenter embedded />}
       {tab === 'licensing' && <LicensingModule embedded />}
+    </div>
+  );
+};
+
+export const IntegrationHub: React.FC<{ activeModule?: string }> = ({ activeModule }) => {
+  const [tab, setTab] = useSyncedTab<'keys' | 'webhooks'>(activeModule, m => (m === 'webhooks' ? 'webhooks' : 'keys'));
+  return (
+    <div className={`${layout.sectionStack} animate-fade-in`}>
+      <PageHeader
+        title="API Gateway & Webhooks"
+        subtitle="Issue scoped API keys and manage outbound webhook subscriptions"
+        icon={Key}
+      />
+      <AdminSubTabBar
+        tabs={[
+          { id: 'keys', label: 'API Keys', icon: <Key size={14} /> },
+          { id: 'webhooks', label: 'Webhooks', icon: <Webhook size={14} /> },
+        ]}
+        activeTab={tab}
+        onChange={setTab}
+      />
+      {tab === 'keys' && <APIManagement embedded />}
+      {tab === 'webhooks' && <WebhookManager embedded />}
     </div>
   );
 };
