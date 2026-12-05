@@ -3478,7 +3478,7 @@ router.post('/email-config/test', authenticate, requireSuperAdmin, async (req, r
     });
 
     if (result.failed > 0 || result.error) {
-      return res.status(502).json({
+      return res.status(422).json({
         success: false,
         provider: result.provider,
         error: result.error || `Failed to send test email via ${result.provider}`,
@@ -3605,7 +3605,7 @@ router.post('/tenant-email-config/test', authenticate, requirePermission('settin
     });
 
     if (result.failed > 0 || result.error) {
-      return res.status(502).json({
+      return res.status(422).json({
         success: false,
         provider: result.provider,
         error: result.error || `Failed to send test email via ${result.provider}`,
