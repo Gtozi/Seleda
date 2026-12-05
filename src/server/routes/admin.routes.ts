@@ -27,6 +27,13 @@ import { mergeLandingConfig } from '../../config/landingConfig';
 import { processBackupJob, startBackupWorker } from '../services/backupService';
 import { validatePassword } from '../../lib/passwordPolicy';
 import { dispatchEmail, dispatchSMS } from '../services/salesMessageDispatch';
+import {
+  getEffectiveEmailConfig,
+  maskEmailConfig,
+  saveEmailConfig,
+  getTenantEmailConfigForAdmin,
+  saveTenantEmailConfig,
+} from '../services/emailConfigService';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import cron from 'node-cron';
@@ -2849,6 +2856,7 @@ async function approveResetRequest(
         `Temporary password — ${tenantName || 'ERP'}`,
         `<p>${message}</p><p style="color:#64748b;font-size:12px">If you did not request this, contact your administrator.</p>`,
         [user.email],
+        request.tenant_id || req.tenant?.id || null,
       );
     } else {
       delivery.email = { provider: 'none', delivered: 0, failed: 0, reason: 'user has no email' };
@@ -3367,6 +3375,252 @@ router.post('/website/leads/:id/provision', authenticate, requireSuperAdmin, byp
   } catch (error) {
     console.error('Error provisioning tenant from lead:', error);
     res.status(500).json({ error: 'Failed to provision tenant' });
+  }
+});
+
+// ── Platform Email Management (Super Admin) ─────────────────────────
+
+router.get('/email-config', authenticate, requireSuperAdmin, async (_req, res) => {
+  try {
+    const { config, source } = await getEffectiveEmailConfig();
+    res.json({ config: maskEmailConfig(config, source) });
+  } catch (error) {
+    console.error('Error fetching email config:', error);
+    res.status(500).json({ error: 'Failed to load email configuration' });
+  }
+});
+
+router.patch('/email-config', authenticate, requireSuperAdmin, async (req, res) => {
+  const body = req.body || {};
+  const validProviders = ['log', 'smtp', 'resend', 'sendgrid'];
+  if (body.provider !== undefined && !validProviders.includes(String(body.provider).toLowerCase())) {
+    return res.status(400).json({ error: 'Invalid email provider. Choose log, smtp, resend, or sendgrid.' });
+  }
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  for (const field of ['fromEmail', 'replyTo', 'supportEmail'] as const) {
+    if (body[field] && !emailRegex.test(String(body[field]).trim())) {
+      return res.status(400).json({ error: `Invalid email address in ${field}` });
+    }
+  }
+  if (body.smtpPort !== undefined) {
+    const port = Number(body.smtpPort);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      return res.status(400).json({ error: 'SMTP port must be between 1 and 65535' });
+    }
+  }
+
+  try {
+    const { config, persistedToDb } = await saveEmailConfig(
+      {
+        provider: body.provider ? (String(body.provider).toLowerCase() as any) : undefined,
+        fromName: body.fromName,
+        fromEmail: body.fromEmail,
+        replyTo: body.replyTo,
+        supportEmail: body.supportEmail,
+        smtpHost: body.smtpHost,
+        smtpPort: body.smtpPort !== undefined ? Number(body.smtpPort) : undefined,
+        smtpSecure: body.smtpSecure,
+        smtpUser: body.smtpUser,
+        smtpPass: body.smtpPass,
+        resendApiKey: body.resendApiKey,
+        sendgridApiKey: body.sendgridApiKey,
+      },
+      req.user?.id,
+    );
+
+    await writeAuditEvent({
+      req,
+      user: req.user!,
+      action: 'email_config.updated',
+      entityType: 'GlobalSettings',
+      module: 'admin',
+      details: { provider: config.provider, persistedToDb },
+    });
+
+    res.json({
+      success: true,
+      config,
+      persistedToDb,
+      warning: persistedToDb
+        ? undefined
+        : 'Saved in memory for this server session. Run migration 656_platform_email_config.sql to persist across restarts.',
+    });
+  } catch (error) {
+    console.error('Error saving email config:', error);
+    res.status(500).json({ error: 'Failed to save email configuration' });
+  }
+});
+
+router.post('/email-config/test', authenticate, requireSuperAdmin, async (req, res) => {
+  const recipient = String(req.body?.to || req.user?.email || '').trim();
+  if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+    return res.status(400).json({ error: 'A valid recipient email address is required' });
+  }
+
+  try {
+    const result = await dispatchEmail(
+      'SELEDA ERP — Email Configuration Test',
+      `<div style="font-family:sans-serif;padding:16px">
+        <h2>SELEDA ERP Email Test</h2>
+        <p>This test message confirms that your platform email provider is configured and working.</p>
+        <p style="color:#64748b;font-size:12px">Sent at ${new Date().toISOString()}</p>
+      </div>`,
+      [recipient],
+    );
+
+    await writeAuditEvent({
+      req,
+      user: req.user!,
+      action: 'email_config.tested',
+      entityType: 'GlobalSettings',
+      module: 'admin',
+      details: { recipient, provider: result.provider, delivered: result.delivered, failed: result.failed },
+    });
+
+    if (result.failed > 0 || result.error) {
+      return res.status(502).json({
+        success: false,
+        provider: result.provider,
+        error: result.error || `Failed to send test email via ${result.provider}`,
+      });
+    }
+
+    res.json({
+      success: true,
+      provider: result.provider,
+      messageId: result.messageId,
+      recipient,
+    });
+  } catch (error: any) {
+    console.error('Error testing email config:', error);
+    res.status(500).json({ error: error?.message || 'Failed to send test email' });
+  }
+});
+
+// ── Tenant / Subdomain Admin Email Management ────────────────────────
+
+router.get('/tenant-email-config', authenticate, requirePermission('settings:manage'), async (req, res) => {
+  const tenantId = req.tenant?.id || req.user?.activeTenantId;
+  if (!tenantId) {
+    return res.status(400).json({ error: 'Tenant context is required to manage subdomain email settings' });
+  }
+  try {
+    const config = await getTenantEmailConfigForAdmin(tenantId);
+    res.json({ config });
+  } catch (error) {
+    console.error('Error fetching tenant email config:', error);
+    res.status(500).json({ error: 'Failed to load subdomain email configuration' });
+  }
+});
+
+router.patch('/tenant-email-config', authenticate, requirePermission('settings:manage'), async (req, res) => {
+  const tenantId = req.tenant?.id || req.user?.activeTenantId;
+  if (!tenantId) {
+    return res.status(400).json({ error: 'Tenant context is required to update subdomain email settings' });
+  }
+
+  const body = req.body || {};
+  const validProviders = ['log', 'smtp', 'resend', 'sendgrid'];
+  if (body.provider !== undefined && !validProviders.includes(String(body.provider).toLowerCase())) {
+    return res.status(400).json({ error: 'Invalid email provider. Choose log, smtp, resend, or sendgrid.' });
+  }
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  for (const field of ['fromEmail', 'replyTo', 'supportEmail'] as const) {
+    if (body[field] && !emailRegex.test(String(body[field]).trim())) {
+      return res.status(400).json({ error: `Invalid email address in ${field}` });
+    }
+  }
+  if (body.smtpPort !== undefined) {
+    const port = Number(body.smtpPort);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      return res.status(400).json({ error: 'SMTP port must be between 1 and 65535' });
+    }
+  }
+
+  try {
+    const config = await saveTenantEmailConfig(tenantId, {
+      usePlatformDefault: body.usePlatformDefault,
+      provider: body.provider ? (String(body.provider).toLowerCase() as any) : undefined,
+      fromName: body.fromName,
+      fromEmail: body.fromEmail,
+      replyTo: body.replyTo,
+      supportEmail: body.supportEmail,
+      smtpHost: body.smtpHost,
+      smtpPort: body.smtpPort !== undefined ? Number(body.smtpPort) : undefined,
+      smtpSecure: body.smtpSecure,
+      smtpUser: body.smtpUser,
+      smtpPass: body.smtpPass,
+      resendApiKey: body.resendApiKey,
+      sendgridApiKey: body.sendgridApiKey,
+    });
+
+    await writeAuditEvent({
+      req,
+      user: req.user!,
+      action: 'tenant.email_config_updated',
+      entityType: 'Tenant',
+      entityId: tenantId,
+      module: 'admin',
+      details: { usePlatformDefault: config.usePlatformDefault, provider: config.provider },
+    });
+
+    res.json({ success: true, config });
+  } catch (error: any) {
+    console.error('Error saving tenant email config:', error);
+    res.status(500).json({ error: error?.message || 'Failed to save subdomain email configuration' });
+  }
+});
+
+router.post('/tenant-email-config/test', authenticate, requirePermission('settings:manage'), async (req, res) => {
+  const tenantId = req.tenant?.id || req.user?.activeTenantId;
+  if (!tenantId) {
+    return res.status(400).json({ error: 'Tenant context is required to test subdomain email settings' });
+  }
+
+  const recipient = String(req.body?.to || req.user?.email || '').trim();
+  if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+    return res.status(400).json({ error: 'A valid recipient email address is required' });
+  }
+
+  try {
+    const result = await dispatchEmail(
+      'SELEDA ERP — Subdomain Email Configuration Test',
+      `<div style="font-family:sans-serif;padding:16px">
+        <h2>Email Configuration Test</h2>
+        <p>This test message confirms that your property email configuration is working.</p>
+        <p style="color:#64748b;font-size:12px">Sent at ${new Date().toISOString()}</p>
+      </div>`,
+      [recipient],
+      tenantId,
+    );
+
+    await writeAuditEvent({
+      req,
+      user: req.user!,
+      action: 'tenant.email_config_tested',
+      entityType: 'Tenant',
+      entityId: tenantId,
+      module: 'admin',
+      details: { recipient, provider: result.provider, delivered: result.delivered, failed: result.failed },
+    });
+
+    if (result.failed > 0 || result.error) {
+      return res.status(502).json({
+        success: false,
+        provider: result.provider,
+        error: result.error || `Failed to send test email via ${result.provider}`,
+      });
+    }
+
+    res.json({
+      success: true,
+      provider: result.provider,
+      messageId: result.messageId,
+      recipient,
+    });
+  } catch (error: any) {
+    console.error('Error testing tenant email config:', error);
+    res.status(500).json({ error: error?.message || 'Failed to send test email' });
   }
 });
 

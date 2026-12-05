@@ -11,6 +11,7 @@ import { nextSpaId, timeToMin } from '../services/spaService';
 import { rateLimit } from '../middleware/rateLimit';
 import { getTaxRates, evaluateBusinessRules } from '../services/adminConfigService';
 import { startWorkflows } from '../services/workflowEngine';
+import { sendBookingConfirmationEmail, sendEmailResponse } from '../services/bookingEmailService';
 
 const router = Router();
 
@@ -141,6 +142,17 @@ const createWebsiteLead = async (l: { leadName: string; company?: string; contac
     notes: l.notes || null,
   });
   if (error) { console.error('Website lead insert failed:', error.message); return { ok: false }; }
+  if (l.contactEmail) {
+    void sendEmailResponse({
+      to: l.contactEmail,
+      recipientName: l.contactPerson || l.leadName,
+      subject: `We received your inquiry — ${l.leadName}`,
+      heading: 'Inquiry Received',
+      message: 'Thank you for reaching out. Our team has received your inquiry and will respond shortly.',
+      referenceId: id,
+      tenantId: l.tenantId || null,
+    });
+  }
   return { ok: true, id };
 };
 
@@ -803,6 +815,18 @@ router.post('/spa-booking-requests', publicInquiryLimiter, async (req, res) => {
     .single();
 
   if (error) return res.status(500).json({ error: error.message });
+  if (email) {
+    void sendEmailResponse({
+      to: email,
+      recipientName: String(guest_name),
+      hotelName: req.tenant?.name || undefined,
+      subject: `Spa Appointment Request Received — ${treatment.name}`,
+      heading: 'Spa Request Received',
+      message: `We have received your spa appointment request for ${treatment.name} on ${preferred_date} at ${preferred_time}. Our spa desk will confirm availability shortly.`,
+      referenceId: data.id,
+      tenantId: getRequestTenantId(req),
+    });
+  }
   return res.status(201).json({ booking: data });
 });
 
@@ -951,6 +975,18 @@ router.post('/transportation/book', publicInquiryLimiter, async (req, res) => {
   }).select('id, request_number, type, scheduled_time, status, amount').single();
 
   if (error) return res.status(500).json({ error: error.message });
+  if (email) {
+    void sendEmailResponse({
+      to: email,
+      recipientName: String(guestName),
+      hotelName: req.tenant?.name || undefined,
+      subject: `Transportation Request Received — ${service.name}`,
+      heading: 'Transportation Request Received',
+      message: `We have received your ${service.name} request for ${date} at ${time} from ${pickupLocation}.`,
+      referenceId: data.request_number || data.id,
+      tenantId: getRequestTenantId(req),
+    });
+  }
   return res.status(201).json({ booking: data });
 });
 
@@ -1624,6 +1660,23 @@ router.post('/bookings', publicBookingLimiter, async (req, res) => {
       }
     }
 
+    if (!result.idempotent && guestEmail) {
+      const hotelDisplayName = req.tenant?.name || (settings as any)?.custom_hotel_name || (settings as any)?.erp_name || 'SELEDA Hotel';
+      const roomSummary = enrichedItems.map((it: any) => `${it.qty}x ${it.roomTypeName}`).join(', ');
+      void sendBookingConfirmationEmail({
+        to: guestEmail,
+        guestName: effectiveGuestName,
+        hotelName: hotelDisplayName,
+        reservationIds,
+        checkIn,
+        checkOut,
+        totalAmount,
+        status: effectiveBookingStatus,
+        roomSummary,
+        tenantId: getRequestTenantId(req),
+      });
+    }
+
     return res.json({
       success: true,
       reservationIds,
@@ -1753,6 +1806,22 @@ async function confirmPublicReservationsPayment(
     outcome: 'success',
     details: { reservationIds, paymentMethod, roomAssignments }
   });
+
+  const firstRes = reservations[0];
+  if (firstRes?.guest_email) {
+    void sendBookingConfirmationEmail({
+      to: firstRes.guest_email,
+      guestName: firstRes.guest_name || 'Guest',
+      hotelName: req.tenant?.name || undefined,
+      reservationIds,
+      checkIn: firstRes.check_in_date || '',
+      checkOut: firstRes.check_out_date || '',
+      totalAmount: reservations.reduce((sum: number, r: any) => sum + (Number(r.total_amount) || 0), 0),
+      status: 'Confirmed',
+      paymentStatus: 'Paid',
+      tenantId: getRequestTenantId(req),
+    });
+  }
 
   return roomAssignments;
 }

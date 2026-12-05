@@ -8,6 +8,7 @@
 
 import { User } from '../types/erp';
 import { getApiBaseUrl, getSubdomainInfo } from './subdomain';
+import { parseApiError, extractErrorMessage } from './apiError';
 
 export interface AuthTokens {
   accessToken: string;
@@ -42,14 +43,15 @@ export const login = async (
       body: JSON.stringify({ email, password }),
     });
 
-    const data = await response.json();
-
     if (!response.ok) {
+      const parsed = await parseApiError(response, 'Authentication failed');
       return {
         success: false,
-        error: data.error || 'Authentication failed',
+        error: parsed.message,
       };
     }
+
+    const data = await response.json();
 
     // Tokens are stored in httpOnly cookies by the server
     // We only store non-sensitive user data in memory
@@ -63,7 +65,7 @@ export const login = async (
     console.error('Login error:', error);
     return {
       success: false,
-      error: 'Network error. Please try again.',
+      error: extractErrorMessage(error, 'Unable to reach the authentication server. Please try again.'),
     };
   }
 };
@@ -145,14 +147,15 @@ export const verifyMFA = async (code: string): Promise<AuthResponse> => {
       body: JSON.stringify({ code }),
     });
 
-    const data = await response.json();
-
     if (!response.ok) {
+      const parsed = await parseApiError(response, 'MFA verification failed');
       return {
         success: false,
-        error: data.error || 'MFA verification failed',
+        error: parsed.message,
       };
     }
+
+    const data = await response.json();
 
     return {
       success: true,
@@ -162,7 +165,7 @@ export const verifyMFA = async (code: string): Promise<AuthResponse> => {
     console.error('MFA verification error:', error);
     return {
       success: false,
-      error: 'Network error. Please try again.',
+      error: extractErrorMessage(error, 'Unable to reach the server. Please try again.'),
     };
   }
 };
@@ -185,12 +188,11 @@ export const changePassword = async (
       body: JSON.stringify({ currentPassword, newPassword }),
     });
 
-    const data = await response.json();
-
     if (!response.ok) {
+      const parsed = await parseApiError(response, 'Password change failed');
       return {
         success: false,
-        error: data.error || 'Password change failed',
+        error: parsed.message,
       };
     }
 
@@ -199,7 +201,7 @@ export const changePassword = async (
     console.error('Password change error:', error);
     return {
       success: false,
-      error: 'Network error. Please try again.',
+      error: extractErrorMessage(error, 'Unable to reach the server. Please try again.'),
     };
   }
 };
@@ -220,8 +222,8 @@ export const switchTenant = async (tenantId: string): Promise<boolean> => {
     });
 
     if (!response.ok) {
-      const data = await response.json();
-      throw new Error(data.error || 'Failed to switch tenant');
+      const parsed = await parseApiError(response, 'Failed to switch tenant');
+      throw new Error(parsed.message);
     }
 
     return true;
@@ -247,12 +249,11 @@ export const requestPasswordReset = async (
       body: JSON.stringify({ email }),
     });
 
-    const data = await response.json();
-
     if (!response.ok) {
+      const parsed = await parseApiError(response, 'Reset request failed');
       return {
         success: false,
-        error: data.error || 'Reset request failed',
+        error: parsed.message,
       };
     }
 
@@ -261,7 +262,7 @@ export const requestPasswordReset = async (
     console.error('Password reset request error:', error);
     return {
       success: false,
-      error: 'Network error. Please try again.',
+      error: extractErrorMessage(error, 'Unable to reach the server. Please try again.'),
     };
   }
 };
@@ -280,14 +281,18 @@ export const forgotPassword = async (
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ identifier }),
     });
-    const data = await response.json();
     if (!response.ok) {
-      return { success: false, error: data.error || 'Request failed' };
+      const parsed = await parseApiError(response, 'Request failed');
+      return { success: false, error: parsed.message };
     }
+    const data = await response.json();
     return { success: true, message: data.message };
   } catch (error) {
     console.error('Forgot password error:', error);
-    return { success: false, error: 'Network error. Please try again.' };
+    return {
+      success: false,
+      error: extractErrorMessage(error, 'Unable to reach the server. Please try again.'),
+    };
   }
 };
 
@@ -308,12 +313,11 @@ export const resetPassword = async (
       body: JSON.stringify({ token, newPassword }),
     });
 
-    const data = await response.json();
-
     if (!response.ok) {
+      const parsed = await parseApiError(response, 'Password reset failed');
       return {
         success: false,
-        error: data.error || 'Password reset failed',
+        error: parsed.message,
       };
     }
 
@@ -322,7 +326,7 @@ export const resetPassword = async (
     console.error('Password reset error:', error);
     return {
       success: false,
-      error: 'Network error. Please try again.',
+      error: extractErrorMessage(error, 'Unable to reach the server. Please try again.'),
     };
   }
 };

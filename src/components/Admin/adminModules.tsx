@@ -20,6 +20,7 @@ import {
   Key,
   Activity,
   FileBarChart,
+  Send,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -29,6 +30,7 @@ import UserManagementSecurity from './UserManagementSecurity';
 import GlobalSystemSettings from './GlobalSystemSettings';
 import MasterData from './MasterData';
 import APIManagement from './APIManagement';
+import EmailManagementTab from './EmailManagementTab';
 import { TemplatesModule, PaymentGatewayModule } from './modules/ControlModules';
 import {
   TenantPropertyHub,
@@ -97,6 +99,13 @@ export const CORE_ADMIN_MODULES: AdminModuleConfig[] = [
     icon: Mail,
     component: TemplatesModule,
     toggleKey: 'admin_templates',
+  },
+  {
+    id: 'email_management',
+    label: 'Email Management',
+    icon: Send,
+    component: () => <EmailManagementTab mode="tenant" />,
+    toggleKey: 'admin_email_management',
   },
   {
     id: 'pos_management',

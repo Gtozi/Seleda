@@ -8,6 +8,7 @@ import { getRequestUser } from '../services/sessionService';
 import { setAuditContext } from '../authHelpers';
 import { mapFolioFromDb, mapFolioLineFromDb, mapFolioPaymentFromDb } from '../../services/dataMapper';
 import { getTaxRates } from '../services/adminConfigService';
+import { sendBookingConfirmationEmail } from '../services/bookingEmailService';
 import { roomApiSchema, guestApiSchema, reservationApiSchema, roomTypeApiSchema, ratePlanApiSchema, seasonApiSchema, packageApiSchema, yieldPolicyApiSchema, airportShuttleApiSchema } from '../../schemas/backendSchemas';
 
 const router = Router();
@@ -209,6 +210,21 @@ router.post('/reservations', authenticate, requirePermission('reservation:create
       module: 'reservations',
       details: { ...reservationData, rooms }
     });
+
+    if (reservationData.guest_email) {
+      void sendBookingConfirmationEmail({
+        to: reservationData.guest_email,
+        guestName: reservationData.guest_name || 'Guest',
+        hotelName: req.tenant?.name || undefined,
+        reservationIds: [reservationId],
+        checkIn: reservationData.check_in_date,
+        checkOut: reservationData.check_out_date,
+        totalAmount: Number(reservationData.total_amount) || 0,
+        status: reservationData.status,
+        roomSummary: reservationData.room_type,
+        tenantId: req.tenant?.id || req.user?.activeTenantId || null,
+      });
+    }
 
     res.json({ success: true, reservationId });
   } catch (error) {

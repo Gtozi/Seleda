@@ -17,6 +17,7 @@ import {
 } from './src/server/services/sessionService';
 import { setSessionContext } from './src/server/authHelpers';
 import { tenantSubdomainMiddleware, isAdminSubdomain, getTenantCodeFromSubdomain } from './src/server/middleware/subdomain';
+import { globalErrorHandler } from './src/server/middleware/errorHandler';
 
 if (typeof globalThis.DOMException === 'undefined') {
   // @ts-ignore
@@ -94,6 +95,9 @@ async function startServer() {
   // Inline handlers have been extracted into route files in
   // src/server/routes/. See ROUTE_DRIVEN_MIGRATION_PLAN.md.
   app.use('/api', apiRouter);
+
+  // Global JSON error handler for API & body-parser errors (before SPA fallback)
+  app.use(globalErrorHandler);
 
   // Vite SPA middleware — registered AFTER all API routes so POST/PUT/DELETE
   // requests to /api/* are matched before Vite intercepts them.

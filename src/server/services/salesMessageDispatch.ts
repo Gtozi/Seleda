@@ -9,11 +9,14 @@
  * SMS providers supported: twilio, africastalking
  */
 
+import { getEffectiveEmailConfig, type PlatformEmailConfig } from './emailConfigService';
+
 export interface EmailDispatchResult {
   provider: string;
   messageId: string | null;
   delivered: number;
   failed: number;
+  error?: string;
 }
 
 export interface SMSDispatchResult {
@@ -35,8 +38,10 @@ export async function dispatchEmail(
   subject: string,
   body: string,
   recipients: string[],
+  tenantId?: string | null,
 ): Promise<EmailDispatchResult> {
-  const provider = process.env.EMAIL_PROVIDER || 'log';
+  const { config } = await getEffectiveEmailConfig(tenantId);
+  const provider = config.provider || 'log';
 
   if (recipients.length === 0) {
     return { provider, messageId: null, delivered: 0, failed: 0 };
@@ -44,11 +49,11 @@ export async function dispatchEmail(
 
   switch (provider) {
     case 'resend':
-      return dispatchViaResend(subject, body, recipients);
+      return dispatchViaResend(subject, body, recipients, config);
     case 'sendgrid':
-      return dispatchViaSendGrid(subject, body, recipients);
+      return dispatchViaSendGrid(subject, body, recipients, config);
     case 'smtp':
-      return dispatchViaSmtp(subject, body, recipients);
+      return dispatchViaSmtp(subject, body, recipients, config);
     default:
       // Log-only fallback for development
       console.log(`[EmailDispatch:log] subject="${subject}" recipients=${recipients.length}`);
@@ -86,78 +91,117 @@ export async function dispatchSMS(
 
 // ── Email provider implementations ──────────────────────────
 
-async function dispatchViaResend(subject: string, body: string, recipients: string[]): Promise<EmailDispatchResult> {
-  const apiKey = process.env.RESEND_API_KEY;
+async function dispatchViaResend(
+  subject: string,
+  body: string,
+  recipients: string[],
+  config: PlatformEmailConfig,
+): Promise<EmailDispatchResult> {
+  const apiKey = config.resendApiKey;
   if (!apiKey) {
-    console.warn('[EmailDispatch:resend] RESEND_API_KEY not set, falling back to log');
-    return { provider: 'log', messageId: null, delivered: recipients.length, failed: 0 };
+    console.warn('[EmailDispatch:resend] Resend API key not configured, falling back to log');
+    return { provider: 'log', messageId: null, delivered: recipients.length, failed: 0, error: 'Resend API key is not configured' };
   }
+  const fromEmail = config.fromEmail || 'noreply@seledabet.com';
+  const fromHeader = config.fromName ? `${config.fromName} <${fromEmail}>` : fromEmail;
   try {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        from: process.env.EMAIL_FROM || 'noreply@hotel.com',
+        from: fromHeader,
         to: recipients,
+        ...(config.replyTo ? { reply_to: config.replyTo } : {}),
         subject,
         html: body,
       }),
     });
-    const data = await res.json();
-    return { provider: 'resend', messageId: data.id || null, delivered: res.ok ? recipients.length : 0, failed: res.ok ? 0 : recipients.length };
-  } catch (err) {
+    const data = await res.json().catch(() => ({}));
+    return {
+      provider: 'resend',
+      messageId: data.id || null,
+      delivered: res.ok ? recipients.length : 0,
+      failed: res.ok ? 0 : recipients.length,
+      ...(res.ok ? {} : { error: data.message || data.error || `Resend returned HTTP ${res.status}` }),
+    };
+  } catch (err: any) {
     console.error('[EmailDispatch:resend] error:', err);
-    return { provider: 'resend', messageId: null, delivered: 0, failed: recipients.length };
+    return { provider: 'resend', messageId: null, delivered: 0, failed: recipients.length, error: err?.message || 'Resend request failed' };
   }
 }
 
-async function dispatchViaSendGrid(subject: string, body: string, recipients: string[]): Promise<EmailDispatchResult> {
-  const apiKey = process.env.SENDGRID_API_KEY;
+async function dispatchViaSendGrid(
+  subject: string,
+  body: string,
+  recipients: string[],
+  config: PlatformEmailConfig,
+): Promise<EmailDispatchResult> {
+  const apiKey = config.sendgridApiKey;
   if (!apiKey) {
-    console.warn('[EmailDispatch:sendgrid] SENDGRID_API_KEY not set, falling back to log');
-    return { provider: 'log', messageId: null, delivered: recipients.length, failed: 0 };
+    console.warn('[EmailDispatch:sendgrid] SendGrid API key not configured, falling back to log');
+    return { provider: 'log', messageId: null, delivered: recipients.length, failed: 0, error: 'SendGrid API key is not configured' };
   }
+  const fromEmail = config.fromEmail || 'noreply@seledabet.com';
   try {
     const res = await fetch('https://api.sendgrid.com/v3/mail/send', {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         personalizations: [{ to: recipients.map(r => ({ email: r })) }],
-        from: { email: process.env.EMAIL_FROM || 'noreply@hotel.com' },
+        from: { email: fromEmail, ...(config.fromName ? { name: config.fromName } : {}) },
+        ...(config.replyTo ? { reply_to: { email: config.replyTo } } : {}),
         subject,
         content: [{ type: 'text/html', value: body }],
       }),
     });
-    return { provider: 'sendgrid', messageId: res.headers.get('x-message-id'), delivered: res.ok ? recipients.length : 0, failed: res.ok ? 0 : recipients.length };
-  } catch (err) {
+    return {
+      provider: 'sendgrid',
+      messageId: res.headers.get('x-message-id'),
+      delivered: res.ok ? recipients.length : 0,
+      failed: res.ok ? 0 : recipients.length,
+      ...(res.ok ? {} : { error: `SendGrid returned HTTP ${res.status}` }),
+    };
+  } catch (err: any) {
     console.error('[EmailDispatch:sendgrid] error:', err);
-    return { provider: 'sendgrid', messageId: null, delivered: 0, failed: recipients.length };
+    return { provider: 'sendgrid', messageId: null, delivered: 0, failed: recipients.length, error: err?.message || 'SendGrid request failed' };
   }
 }
 
-async function dispatchViaSmtp(subject: string, body: string, recipients: string[]): Promise<EmailDispatchResult> {
-  // Dynamic import to avoid requiring nodemailer when not configured
+async function dispatchViaSmtp(
+  subject: string,
+  body: string,
+  recipients: string[],
+  config: PlatformEmailConfig,
+): Promise<EmailDispatchResult> {
   try {
-    const host = process.env.SMTP_HOST;
-    const port = parseInt(process.env.SMTP_PORT || '587');
-    const user = process.env.SMTP_USER;
-    const pass = process.env.SMTP_PASS;
+    const host = config.smtpHost;
+    const port = config.smtpPort || 587;
+    const user = config.smtpUser;
+    const pass = config.smtpPass;
     if (!host || !user || !pass) {
-      console.warn('[EmailDispatch:smtp] SMTP env vars not set, falling back to log');
-      return { provider: 'log', messageId: null, delivered: recipients.length, failed: 0 };
+      console.warn('[EmailDispatch:smtp] SMTP settings incomplete, falling back to log');
+      return { provider: 'log', messageId: null, delivered: recipients.length, failed: 0, error: 'SMTP host, username, and password are required' };
     }
     const nodemailer = await import('nodemailer');
-    const transporter = nodemailer.createTransport({ host, port, auth: { user, pass } });
+    const transporter = nodemailer.createTransport({
+      host,
+      port,
+      secure: Boolean(config.smtpSecure) || port === 465,
+      auth: { user, pass },
+    });
+    const fromEmail = config.fromEmail || user;
+    const fromHeader = config.fromName ? `${config.fromName} <${fromEmail}>` : fromEmail;
     const info = await transporter.sendMail({
-      from: process.env.EMAIL_FROM || user,
+      from: fromHeader,
+      ...(config.replyTo ? { replyTo: config.replyTo } : {}),
       to: recipients.join(','),
       subject,
       html: body,
     });
     return { provider: 'smtp', messageId: info.messageId, delivered: recipients.length, failed: 0 };
-  } catch (err) {
+  } catch (err: any) {
     console.error('[EmailDispatch:smtp] error:', err);
-    return { provider: 'smtp', messageId: null, delivered: 0, failed: recipients.length };
+    return { provider: 'smtp', messageId: null, delivered: 0, failed: recipients.length, error: err?.message || 'SMTP delivery failed' };
   }
 }
 

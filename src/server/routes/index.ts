@@ -13,10 +13,12 @@
  * the same effective paths. Only the module location changed.
  */
 
+import crypto from 'crypto';
 import { Router } from 'express';
 import { resolveTenant } from '../middleware/tenant';
 import { requireModuleEnabled } from '../middleware/moduleGuard';
 import { authenticate, requireDepartment } from '../middleware/auth';
+import { apiNotFoundHandler } from '../middleware/errorHandler';
 import { installTenantScopeFilter } from '../services/tenantScope';
 
 // Auto-scope every service-role query to the request's tenant (ALS context
@@ -364,13 +366,34 @@ apiRouter.use('/hr', hrRoutes);
 apiRouter.use('/sales', salesRoutes);
 apiRouter.use('/banquet-events', banquetEventsRoutes);
 
-// Client-side error logging
+// Client-side error & bug report logging
 apiRouter.post('/errors/log', (req, res) => {
-  const { message, stack, componentStack, url } = req.body || {};
-  console.warn(`[CLIENT_ERROR] ${message} at ${url || 'unknown'}`);
+  const {
+    errorId,
+    message,
+    stack,
+    componentStack,
+    url,
+    userDescription,
+    scope,
+    userAgent,
+  } = req.body || {};
+
+  const refId =
+    (typeof errorId === 'string' && errorId.trim()) ||
+    `ERR-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+
+  const kind = userDescription ? 'BUG_REPORT' : 'CLIENT_ERROR';
+  console.warn(`[${kind} ${refId}] ${message || 'Unknown error'} at ${url || 'unknown'}${scope ? ` (${scope})` : ''}`);
+  if (userDescription) console.info(`[${kind} ${refId}] User notes: ${userDescription}`);
+  if (userAgent) console.debug(`[${kind} ${refId}] UA: ${userAgent}`);
   if (stack) console.debug(stack);
   if (componentStack) console.debug(componentStack);
-  res.json({ success: true });
+
+  res.json({ success: true, errorId: refId });
 });
+
+// Return JSON 404 for unknown /api/* routes instead of falling through to SPA HTML
+apiRouter.use(apiNotFoundHandler);
 
 export default apiRouter;

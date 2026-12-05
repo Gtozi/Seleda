@@ -5,7 +5,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Building2, Users, Settings, BarChart3, Shield, LogOut, ChevronRight, ChevronDown, Plus, Edit, Trash2, X, Save, Loader2, Download, Upload, Database, UserMinus, UserPlus, Unlock, Globe, RotateCcw, KeyRound } from 'lucide-react';
+import { Building2, Users, Settings, BarChart3, Shield, LogOut, ChevronRight, ChevronDown, Plus, Edit, Trash2, X, Save, Loader2, Download, Upload, Database, UserMinus, UserPlus, Unlock, Globe, RotateCcw, KeyRound, Mail } from 'lucide-react';
 import { User } from '../../types/erp';
 import { BASE_DOMAIN, getApiBaseUrl } from '../../lib/subdomain';
 import { DEPARTMENTS } from '../../config/departments';
@@ -14,6 +14,7 @@ import { CORE_ADMIN_MODULES } from './adminModules';
 import { PUBLIC_PORTAL_MODULES, GUEST_PORTAL_MODULES } from '../../config/portalModules';
 import PasswordResetRequests from './PasswordResetRequests';
 import { WebsiteManagementTab } from './WebsiteManagementTab';
+import { EmailManagementTab } from './EmailManagementTab';
 import WebhookManager from '../Platform/WebhookManager';
 import CrossPropertyReservation from '../Platform/CrossPropertyReservation';
 import { asArray, asObject, toText, nullableText, bool, num, enumOr, fmtDate, fmtDateTime } from './shared/apiSafety';
@@ -267,7 +268,7 @@ export const SuperAdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onLo
   const [health, setHealth] = useState<PlatformHealth | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'overview' | 'tenants' | 'users' | 'portal' | 'website' | 'webhooks' | 'cross_property' | 'settings' | 'password_resets'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'tenants' | 'users' | 'portal' | 'website' | 'email' | 'webhooks' | 'cross_property' | 'settings' | 'password_resets'>('overview');
 
   // Redirect non-super-admins
   useEffect(() => {
@@ -363,6 +364,7 @@ export const SuperAdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onLo
             { id: 'users', label: 'Users', icon: Users },
             { id: 'portal', label: 'Portal Management', icon: Shield },
             { id: 'website', label: 'Website (www)', icon: Globe },
+            { id: 'email', label: 'Email Management', icon: Mail },
             { id: 'webhooks', label: 'Webhooks', icon: Database },
             { id: 'cross_property', label: 'Cross-Property', icon: Building2 },
             { id: 'settings', label: 'Settings', icon: Settings },
@@ -396,6 +398,7 @@ export const SuperAdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onLo
         {activeTab === 'users' && <UsersTab tenants={tenants} onUsersChanged={fetchTenants} />}
         {activeTab === 'portal' && <PortalManagementTab tenants={tenants} />}
         {activeTab === 'website' && <WebsiteManagementTab onTenantsChanged={fetchTenants} />}
+        {activeTab === 'email' && <EmailManagementTab defaultTestEmail={currentUser?.email || ''} />}
         {activeTab === 'webhooks' && <WebhookManager />}
         {activeTab === 'cross_property' && <CrossPropertyReservation />}
         {activeTab === 'settings' && <SettingsTab />}

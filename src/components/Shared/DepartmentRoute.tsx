@@ -22,6 +22,7 @@
 import React from 'react';
 import { useParams, useNavigate, Navigate } from 'react-router-dom';
 import { Lock } from 'lucide-react';
+import { ErrorBoundary } from '../ErrorBoundary';
 import {
   DEPARTMENT_BY_SEGMENT,
   type DepartmentConfig,
@@ -203,9 +204,11 @@ function renderPortal(
   }
 
   return (
-    <React.Suspense fallback={<div className="flex-1 flex items-center justify-center p-12 text-sm text-slate-400">Loading…</div>}>
-      <Portal {...props} />
-    </React.Suspense>
+    <ErrorBoundary key={`${dept.key}:${tabId}`} scope="section" title={`${dept.label} encountered an error`}>
+      <React.Suspense fallback={<div className="flex-1 flex items-center justify-center p-12 text-sm text-slate-400">Loading…</div>}>
+        <Portal {...props} />
+      </React.Suspense>
+    </ErrorBoundary>
   );
 }
 
