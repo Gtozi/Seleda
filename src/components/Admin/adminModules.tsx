@@ -47,6 +47,8 @@ export interface AdminModuleConfig {
   component: React.FC<any>;
   /** moduleToggle key in GlobalHotelSettings.moduleToggles (e.g. 'admin_user_security') */
   toggleKey: string;
+  /** Optional section header for grouping tabs in the side nav. */
+  section?: string;
 }
 
 /** Consolidated System Administration modules (13 top-level tabs). */
@@ -64,6 +66,7 @@ export const CORE_ADMIN_MODULES: AdminModuleConfig[] = [
     icon: Building2,
     component: TenantPropertyHub,
     toggleKey: 'admin_tenant_property',
+    section: 'Organization & Access',
   },
   {
     id: 'user_security',
@@ -71,6 +74,7 @@ export const CORE_ADMIN_MODULES: AdminModuleConfig[] = [
     icon: Shield,
     component: UserManagementSecurity,
     toggleKey: 'admin_user_security',
+    section: 'Organization & Access',
   },
   {
     id: 'portal_management',
@@ -78,6 +82,7 @@ export const CORE_ADMIN_MODULES: AdminModuleConfig[] = [
     icon: Layers,
     component: PortalFeatureHub,
     toggleKey: 'admin_portal_management',
+    section: 'Organization & Access',
   },
   {
     id: 'master_data',
@@ -85,6 +90,7 @@ export const CORE_ADMIN_MODULES: AdminModuleConfig[] = [
     icon: Database,
     component: MasterData,
     toggleKey: 'admin_master_data',
+    section: 'Data & Workflows',
   },
   {
     id: 'workflow_center',
@@ -92,6 +98,7 @@ export const CORE_ADMIN_MODULES: AdminModuleConfig[] = [
     icon: GitBranch,
     component: RulesWorkflowsHub,
     toggleKey: 'admin_workflow_center',
+    section: 'Data & Workflows',
   },
   {
     id: 'templates',
@@ -99,6 +106,7 @@ export const CORE_ADMIN_MODULES: AdminModuleConfig[] = [
     icon: Mail,
     component: TemplatesModule,
     toggleKey: 'admin_templates',
+    section: 'Data & Workflows',
   },
   {
     id: 'email_management',
@@ -106,6 +114,7 @@ export const CORE_ADMIN_MODULES: AdminModuleConfig[] = [
     icon: Send,
     component: () => <EmailManagementTab mode="tenant" />,
     toggleKey: 'admin_email_management',
+    section: 'Data & Workflows',
   },
   {
     id: 'pos_management',
@@ -113,6 +122,7 @@ export const CORE_ADMIN_MODULES: AdminModuleConfig[] = [
     icon: Cpu,
     component: PosDevicesHub,
     toggleKey: 'admin_pos_management',
+    section: 'Infrastructure',
   },
   {
     id: 'rate_tax',
@@ -120,6 +130,7 @@ export const CORE_ADMIN_MODULES: AdminModuleConfig[] = [
     icon: CreditCard,
     component: PaymentGatewayModule,
     toggleKey: 'admin_rate_tax',
+    section: 'Infrastructure',
   },
   {
     id: 'system_settings',
@@ -127,6 +138,7 @@ export const CORE_ADMIN_MODULES: AdminModuleConfig[] = [
     icon: Settings,
     component: GlobalSystemSettings,
     toggleKey: 'admin_system_settings',
+    section: 'Infrastructure',
   },
   {
     id: 'integration_hub',
@@ -134,6 +146,7 @@ export const CORE_ADMIN_MODULES: AdminModuleConfig[] = [
     icon: Key,
     component: IntegrationHub,
     toggleKey: 'admin_integration_hub',
+    section: 'Infrastructure',
   },
   {
     id: 'monitoring_health',
@@ -141,6 +154,7 @@ export const CORE_ADMIN_MODULES: AdminModuleConfig[] = [
     icon: Activity,
     component: SystemOperationsHub,
     toggleKey: 'admin_monitoring_health',
+    section: 'Operations',
   },
   {
     id: 'reports',
@@ -148,6 +162,7 @@ export const CORE_ADMIN_MODULES: AdminModuleConfig[] = [
     icon: FileBarChart,
     component: AdminReports,
     toggleKey: 'admin_reports',
+    section: 'Operations',
   },
 ];
 
