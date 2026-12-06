@@ -846,7 +846,6 @@ export default function SpaWellnessReportsModule() {
                 No report data captured yet — click Run Now to generate content.
               </div>
             )}
-            )}
           </div>
         )}
       </ModalSystem>
