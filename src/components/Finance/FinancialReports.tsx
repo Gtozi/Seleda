@@ -1066,7 +1066,11 @@ const FinancialReports = () => {
     return {
       title: `${DEPT_TAG} ${r.title}`,
       generatedAt: new Date().toISOString(),
-      sections: contentSection ? [contentSection, metaSection] : [metaSection],
+      sections: contentSection ? [contentSection] : [{
+        title: `${r.title} — ${activeLabel}`,
+        columns: ['Notice'],
+        rows: [{ Notice: 'No report data available for this period.' }],
+      }],
     };
   };
 
@@ -1074,7 +1078,7 @@ const FinancialReports = () => {
     setDownloadingId(r.id);
     try {
       const doc = buildReportDoc(r);
-      const ext = r.format === 'Excel' ? 'csv' : r.format.toLowerCase();
+      const ext = r.format === 'Excel' ? 'xlsx' : r.format.toLowerCase();
       const filename = `${DEPT_TAG}-${r.report_key}.${ext}`;
       if (r.format === 'PDF') {
         exportReportToPDF(doc, filename);

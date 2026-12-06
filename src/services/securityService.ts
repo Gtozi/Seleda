@@ -2350,6 +2350,13 @@ export function fetchSecReport(id: string) {
   return apiRequest<SecReport>(`${API_BASE}/reports/${encodeURIComponent(id)}`);
 }
 
+export function fetchSecReportData(id: string, propertyId?: string | null) {
+  const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
+  return apiRequest<{ sections: { title: string; columns: string[]; rows: Record<string, any>[] }[]; summary: Record<string, any> }>(
+    `${API_BASE}/reports/${encodeURIComponent(id)}/data${qs}`,
+  );
+}
+
 export function runSecReport(id: string) {
   return apiRequest<SecReport>(`${API_BASE}/reports/${encodeURIComponent(id)}/run`, { method: 'POST' });
 }

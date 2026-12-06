@@ -3586,6 +3586,133 @@ router.get('/reports/stats', authenticate, async (req, res) => {
   });
 });
 
+// GET /api/sec-portal/reports/:id/data — live report data sections
+router.get('/reports/:id/data', authenticate, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
+  const propertyId = (req.query.propertyId as string) || undefined;
+  const { data: report, error } = await supabaseAdmin
+    .from('sec_reports').select(SEC_REPORT_SELECT).eq('id', req.params.id).maybeSingle();
+  if (error) return res.status(500).json({ error: error.message });
+  if (!report) return res.status(404).json({ error: 'Report not found' });
+
+  const name = String(report.name || '');
+  const cat = String(report.category || '');
+  try {
+    if (cat === 'staff' || /staff|patrol|training|attendance|shift/i.test(name)) {
+      const [{ data: staff }, { data: patrols }, { data: training }] = await Promise.all([
+        scoped(supabaseAdmin.from('sec_staff').select('id, name, role, shift, status, is_active').order('name'), propertyId),
+        scoped(supabaseAdmin.from('sec_patrols').select('id, route, officer, status, progress, created_at').order('created_at', { ascending: false }).limit(100), propertyId),
+        scoped(supabaseAdmin.from('sec_training').select('course, provider, status, expires_at, sec_staff(name)').order('expires_at', { ascending: true }).limit(100), propertyId),
+      ]);
+      return res.json({
+        sections: [
+          {
+            title: 'Security Staff',
+            columns: ['Name', 'Role', 'Shift', 'Status'],
+            rows: (staff || []).map((s: any) => ({
+              Name: s.name || '—', Role: s.role || '—', Shift: s.shift || '—',
+              Status: s.status || (s.is_active ? 'Active' : 'Inactive'),
+            })),
+          },
+          {
+            title: 'Patrol Logs',
+            columns: ['Route', 'Officer', 'Status', 'Progress %', 'Date'],
+            rows: (patrols || []).map((p: any) => ({
+              Route: p.route || '—', Officer: p.officer || '—', Status: p.status || '—',
+              'Progress %': p.progress ?? 0, Date: p.created_at ? String(p.created_at).slice(0, 10) : '—',
+            })),
+          },
+          ...(training && training.length > 0 ? [{
+            title: 'Training & Certifications',
+            columns: ['Staff', 'Course', 'Provider', 'Status', 'Expires'],
+            rows: training.map((t: any) => ({
+              Staff: t.sec_staff?.name || '—', Course: t.course || '—', Provider: t.provider || '—',
+              Status: t.status || '—', Expires: t.expires_at || '—',
+            })),
+          }] : []),
+        ],
+        summary: { staff: (staff || []).length, patrols: (patrols || []).length },
+      });
+    }
+
+    if (cat === 'compliance' || /compliance|audit|fire|risk|safety/i.test(name)) {
+      const [{ data: comp }, { data: fire }, { data: risks }] = await Promise.all([
+        scoped(supabaseAdmin.from('sec_compliance_items').select('title, category, authority, status, expiry_date').order('expiry_date', { ascending: true }), propertyId),
+        scoped(supabaseAdmin.from('sec_fire_equipment').select('name, equipment_type, location, status, next_due').order('name'), propertyId),
+        scoped(supabaseAdmin.from('sec_risks').select('title, category, risk_level, risk_score, status').order('risk_score', { ascending: false }), propertyId),
+      ]);
+      return res.json({
+        sections: [
+          {
+            title: 'Compliance Items',
+            columns: ['Title', 'Category', 'Authority', 'Status', 'Expiry'],
+            rows: (comp || []).map((c: any) => ({
+              Title: c.title || '—', Category: c.category || '—', Authority: c.authority || '—',
+              Status: c.status || '—', Expiry: c.expiry_date || '—',
+            })),
+          },
+          {
+            title: 'Fire & Life Safety Equipment',
+            columns: ['Equipment', 'Type', 'Location', 'Status', 'Next Due'],
+            rows: (fire || []).map((f: any) => ({
+              Equipment: f.name || '—', Type: f.equipment_type || '—', Location: f.location || '—',
+              Status: f.status || '—', 'Next Due': f.next_due || '—',
+            })),
+          },
+          {
+            title: 'Risk Register',
+            columns: ['Title', 'Category', 'Level', 'Score', 'Status'],
+            rows: (risks || []).map((r: any) => ({
+              Title: r.title || '—', Category: r.category || '—', Level: r.risk_level || '—',
+              Score: r.risk_score ?? 0, Status: r.status || '—',
+            })),
+          },
+        ],
+        summary: { complianceItems: (comp || []).length, fireEquipment: (fire || []).length, risks: (risks || []).length },
+      });
+    }
+
+    // Operational / Executive: Incidents, Visitors, Access, Keys
+    const [{ data: incidents }, { data: visitors }, { data: keys }] = await Promise.all([
+      scoped(supabaseAdmin.from('sec_incidents').select('id, title, category, priority, status, location, reported_at').order('reported_at', { ascending: false }).limit(100), propertyId),
+      scoped(supabaseAdmin.from('sec_visitors').select('name, company, purpose, host, status, check_in_time').order('check_in_time', { ascending: false }).limit(100), propertyId),
+      scoped(supabaseAdmin.from('sec_keys').select('key_number, key_type, location, assigned_to, status').order('key_number'), propertyId),
+    ]);
+    return res.json({
+      sections: [
+        {
+          title: 'Security Incidents',
+          columns: ['ID', 'Title', 'Category', 'Priority', 'Status', 'Location', 'Reported'],
+          rows: (incidents || []).map((i: any) => ({
+            ID: i.id, Title: i.title || '—', Category: i.category || '—', Priority: i.priority || '—',
+            Status: i.status || '—', Location: i.location || '—',
+            Reported: i.reported_at ? String(i.reported_at).slice(0, 10) : '—',
+          })),
+        },
+        {
+          title: 'Visitor Log',
+          columns: ['Visitor', 'Company', 'Purpose', 'Host', 'Status'],
+          rows: (visitors || []).map((v: any) => ({
+            Visitor: v.name || '—', Company: v.company || '—', Purpose: v.purpose || '—',
+            Host: v.host || '—', Status: v.status || '—',
+          })),
+        },
+        {
+          title: 'Key Control',
+          columns: ['Key #', 'Type', 'Location', 'Assigned To', 'Status'],
+          rows: (keys || []).map((k: any) => ({
+            'Key #': k.key_number || '—', Type: k.key_type || '—', Location: k.location || '—',
+            'Assigned To': k.assigned_to || '—', Status: k.status || '—',
+          })),
+        },
+      ],
+      summary: { incidents: (incidents || []).length, visitors: (visitors || []).length, keys: (keys || []).length },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to generate security report data' });
+  }
+});
+
 // GET /api/sec-portal/reports/:id — fetch a single report
 router.get('/reports/:id', authenticate, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);

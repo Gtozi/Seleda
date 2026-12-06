@@ -27,6 +27,8 @@ import {
   Loader2,
   RefreshCw,
   Save,
+  Play,
+  Printer,
 } from 'lucide-react';
 import { useERP } from '../../context/ERPContext';
 import StatCard from '../FrontOffice/StatCard';
@@ -37,12 +39,14 @@ import {
   exportReportToPDF,
   exportReportToExcel,
   exportReportToCSV,
+  printReport,
   type ReportDocument,
   type ReportSection,
 } from '../FrontDesk/reportExportUtils';
 import {
   fetchSecReports,
   fetchSecReportStats,
+  fetchSecReportData,
   runSecReport,
   runAllSecReports,
   updateSecReport,
@@ -213,6 +217,8 @@ export default function SecurityReports() {
   const [runningAll, setRunningAll] = useState(false);
 
   const [viewReport, setViewReport] = useState<SecReport | null>(null);
+  const [reportData, setReportData] = useState<{ sections: ReportSection[]; summary: Record<string, any> } | null>(null);
+  const [dataLoading, setDataLoading] = useState(false);
 
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleDraft, setScheduleDraft] = useState<Record<string, { frequency: string; format: SecReportFormat; status: SecReportStatus }>>({});
@@ -304,34 +310,60 @@ export default function SecurityReports() {
     }
   };
 
-  // ── Download: generate a real file (PDF / Excel / CSV) ────────────
-  const buildReportDoc = (r: SecReport): ReportDocument => {
-    const section: ReportSection = {
-      title: `${r.name} — ${CATEGORY_LABELS[r.category] || 'Reports'} — ${activeLabel}`,
-      columns: ['Field', 'Value'],
-      rows: [
-        { Field: 'Report ID', Value: taggedId(r.id) },
-        { Field: 'Category', Value: CATEGORY_LABELS[r.category] || r.category },
-        { Field: 'Description', Value: r.description },
-        { Field: 'Status', Value: r.status },
-        { Field: 'Format', Value: r.format },
-        { Field: 'Frequency', Value: r.frequency },
-        { Field: 'Last Run', Value: formatLastRun(r.last_run) },
-        { Field: 'Period', Value: activeLabel },
-      ],
-    };
+  const loadReportData = async (r: SecReport): Promise<{ sections: ReportSection[]; summary: Record<string, any> } | null> => {
+    try {
+      const res = await fetchSecReportData(r.id, currentPropertyId);
+      if (res && Array.isArray(res.sections)) {
+        return {
+          sections: res.sections.map((s: any) => ({
+            title: toText(s?.title),
+            columns: Array.isArray(s?.columns) ? s.columns : [],
+            rows: Array.isArray(s?.rows) ? s.rows : [],
+          })),
+          summary: asObject(res.summary),
+        };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
+  const openView = async (r: SecReport) => {
+    setViewReport(r);
+    setReportData(null);
+    setDataLoading(true);
+    const data = await loadReportData(r);
+    setReportData(data);
+    setDataLoading(false);
+  };
+
+  // ── Download / Print: generate a real file (PDF / Excel / CSV) ────
+  const buildReportDoc = (r: SecReport, data: { sections: ReportSection[]; summary: Record<string, any> } | null): ReportDocument => {
+    if (data && data.sections.length > 0) {
+      return {
+        title: `${DEPT_TAG} ${r.name}`,
+        generatedAt: new Date().toISOString(),
+        sections: data.sections,
+      };
+    }
     return {
       title: `${DEPT_TAG} ${r.name}`,
       generatedAt: new Date().toISOString(),
-      sections: [section],
+      sections: [{
+        title: `${r.name} — ${activeLabel}`,
+        columns: ['Notice'],
+        rows: [{ Notice: 'No report data available for this period.' }],
+      }],
     };
   };
 
   const downloadReport = async (r: SecReport) => {
     setDownloadingId(r.id);
     try {
-      const doc = buildReportDoc(r);
-      const filename = `${DEPT_TAG}-${r.id}.${r.format === 'Excel' ? 'csv' : r.format.toLowerCase()}`;
+      const data = (reportData && viewReport?.id === r.id) ? reportData : await loadReportData(r);
+      const doc = buildReportDoc(r, data);
+      const filename = `${DEPT_TAG}-${r.id}.${r.format === 'Excel' ? 'xlsx' : r.format.toLowerCase()}`;
       if (r.format === 'PDF') {
         exportReportToPDF(doc, filename);
       } else if (r.format === 'Excel') {
@@ -347,6 +379,18 @@ export default function SecurityReports() {
       setDownloadingId(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  };
+
+  const printReportNow = async (r: SecReport) => {
+    setDownloadingId(r.id);
+    try {
+      const data = (reportData && viewReport?.id === r.id) ? reportData : await loadReportData(r);
+      printReport(buildReportDoc(r, data));
+    } catch (e: any) {
+      addNotification(e.message || `Failed to print ${r.name}`, 'warning', 'Security');
+    } finally {
+      setDownloadingId(null);
+    }
   };
 
   // ── Schedule modal ────────────────────────────────────────────────
@@ -564,7 +608,16 @@ export default function SecurityReports() {
                           <td className="px-6 py-3 text-right">
                             <div className="inline-flex gap-2">
                               <button
-                                onClick={() => setViewReport(r)}
+                                onClick={() => runReport(r)}
+                                disabled={isRunning || downloadingId === r.id}
+                                className={button.ghost}
+                                title="Run report"
+                              >
+                                {isRunning ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
+                                {isRunning ? 'Running' : 'Run'}
+                              </button>
+                              <button
+                                onClick={() => openView(r)}
                                 className={button.ghost}
                               >
                                 <Eye size={14} /> View
@@ -577,6 +630,14 @@ export default function SecurityReports() {
                               >
                                 {downloadingId === r.id ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
                                 {downloadingId === r.id ? 'Downloading' : 'Download'}
+                              </button>
+                              <button
+                                onClick={() => printReportNow(r)}
+                                disabled={isRunning || downloadingId === r.id}
+                                className={button.ghost}
+                                title="Print report"
+                              >
+                                <Printer size={14} /> Print
                               </button>
                             </div>
                           </td>
@@ -618,12 +679,20 @@ export default function SecurityReports() {
             </div>
             <div className="flex gap-2">
               <button
-                onClick={() => viewReport && runReport(viewReport)}
-                disabled={!!runningId}
+                onClick={() => viewReport && runReport(viewReport).then(() => viewReport && openView(viewReport))}
+                disabled={!!runningId || dataLoading}
                 className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2"
               >
                 {runningId ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
                 Run Now
+              </button>
+              <button
+                onClick={() => viewReport && printReportNow(viewReport)}
+                disabled={!!downloadingId || dataLoading}
+                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2"
+              >
+                <Printer size={14} />
+                Print
               </button>
               <button
                 onClick={() => viewReport && downloadReport(viewReport)}
@@ -681,42 +750,53 @@ export default function SecurityReports() {
 
             <div className="border-t border-slate-100 dark:border-slate-800 pt-4">
               <h4 className="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-3 flex items-center gap-2">
-                <Eye size={16} /> Report Details
+                <Eye size={16} /> Report Content
               </h4>
-              <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-4">
-                <table className="w-full text-sm">
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
-                    <tr>
-                      <td className="py-2 text-slate-500 font-medium">Report ID</td>
-                      <td className="py-2 text-slate-700 dark:text-slate-200 font-mono">{taggedId(viewReport.id)}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 text-slate-500 font-medium">Category</td>
-                      <td className="py-2 text-slate-700 dark:text-slate-200">{CATEGORY_LABELS[viewReport.category] || 'Reports'}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 text-slate-500 font-medium">Status</td>
-                      <td className="py-2"><Badge tone={STATUS_TONE[viewReport.status] || 'neutral'}>{toText(viewReport.status)}</Badge></td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 text-slate-500 font-medium">Format</td>
-                      <td className="py-2"><Badge tone={FORMAT_TONE[viewReport.format] || 'info'}>{toText(viewReport.format)}</Badge></td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 text-slate-500 font-medium">Frequency</td>
-                      <td className="py-2 text-slate-700 dark:text-slate-200">{toText(viewReport.frequency)}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 text-slate-500 font-medium">Last Run</td>
-                      <td className="py-2 text-slate-700 dark:text-slate-200">{formatDateTime(viewReport.last_run)}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 text-slate-500 font-medium">Period</td>
-                      <td className="py-2 text-slate-700 dark:text-slate-200">{activeLabel}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
+              {dataLoading ? (
+                <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-6 text-center text-slate-500">
+                  <Loader2 size={18} className="animate-spin inline-block mr-2" />
+                  Loading report content…
+                </div>
+              ) : reportData && reportData.sections.length > 0 ? (
+                <div className="space-y-4 max-h-[400px] overflow-y-auto">
+                  {reportData.sections.map((sec, i) => (
+                    <div key={i} className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
+                      <h5 className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-2 uppercase tracking-wider">{sec.title}</h5>
+                      {sec.rows.length === 0 ? (
+                        <p className="text-xs text-slate-400 py-2">No data for this period.</p>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs">
+                            <thead className="text-left text-slate-400">
+                              <tr>
+                                {sec.columns.map(c => (
+                                  <th key={c} className="px-2 py-1 font-medium whitespace-nowrap">{c}</th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                              {sec.rows.slice(0, 50).map((row, ri) => (
+                                <tr key={ri} className="hover:bg-slate-100 dark:hover:bg-slate-700/30">
+                                  {sec.columns.map(c => (
+                                    <td key={c} className="px-2 py-1 text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                                      {String(row[c] ?? '—')}
+                                    </td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                          {sec.rows.length > 50 && (
+                            <p className="text-[10px] text-slate-400 mt-1">Showing 50 of {sec.rows.length} rows. Download for full data.</p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-400 py-4 text-center">No report data available for this period.</p>
+              )}
             </div>
           </div>
         )}

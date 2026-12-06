@@ -401,18 +401,9 @@ export default function ConciergeReportsModule() {
       sections.push(...data.sections);
     } else {
       sections.push({
-        title: `${r.name} — ${CATEGORY_LABELS[r.category]} — ${activeLabel}`,
-        columns: ['Field', 'Value'],
-        rows: [
-          { Field: 'Report ID', Value: taggedId(r.id) },
-          { Field: 'Category', Value: CATEGORY_LABELS[r.category] },
-          { Field: 'Description', Value: r.description },
-          { Field: 'Status', Value: r.status },
-          { Field: 'Format', Value: r.format },
-          { Field: 'Frequency', Value: r.frequency },
-          { Field: 'Last Run', Value: formatLastRun(r.last_run) },
-          { Field: 'Period', Value: activeLabel },
-        ],
+        title: `${r.name} — ${activeLabel}`,
+        columns: ['Notice'],
+        rows: [{ Notice: 'No report data available for this period.' }],
       });
     }
     return {
@@ -427,7 +418,7 @@ export default function ConciergeReportsModule() {
     try {
       const data = await fetchReportData(r);
       const doc = buildReportDoc(r, data);
-      const filename = `${DEPT_TAG}-${r.id}.${r.format === 'Excel' ? 'csv' : r.format.toLowerCase()}`;
+      const filename = `${DEPT_TAG}-${r.id}.${r.format === 'Excel' ? 'xlsx' : r.format.toLowerCase()}`;
       if (r.format === 'PDF') {
         exportReportToPDF(doc, filename);
       } else if (r.format === 'Excel') {

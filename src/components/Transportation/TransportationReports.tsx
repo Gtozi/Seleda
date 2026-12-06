@@ -24,12 +24,22 @@ import {
   Loader2,
   RefreshCw,
   Save,
+  Play,
+  Printer,
 } from 'lucide-react';
 import { useERP } from '../../context/ERPContext';
 import StatCard from '../FrontOffice/StatCard';
 import { PageHeader, SectionCard, Badge } from '../FrontOffice/ui';
 import { button, layout } from '../FrontOffice/brandTheme';
 import { ModalSystem } from '../Shared/ModalSystem';
+import {
+  exportReportToPDF,
+  exportReportToExcel,
+  exportReportToCSV,
+  printReport,
+  type ReportDocument,
+  type ReportSection,
+} from '../FrontDesk/reportExportUtils';
 
 const asArray = (v: any): any[] => {
   if (Array.isArray(v)) return v;
@@ -226,6 +236,8 @@ export default function TransportationReports() {
   const [runningAll, setRunningAll] = useState(false);
 
   const [viewReport, setViewReport] = useState<Report | null>(null);
+  const [reportData, setReportData] = useState<{ sections: ReportSection[]; summary: Record<string, any> } | null>(null);
+  const [dataLoading, setDataLoading] = useState(false);
 
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleDraft, setScheduleDraft] = useState<Record<string, { frequency: string; format: ReportFormat; status: ReportStatus }>>({});
@@ -347,27 +359,67 @@ export default function TransportationReports() {
   };
 
   // ── Download: fetch the real generated CSV from the server ────────
+  const fetchReportData = async (r: Report): Promise<{ sections: ReportSection[]; summary: Record<string, any> } | null> => {
+    try {
+      const res: any = await apiGet(`/report/${encodeURIComponent(r.id)}/data`);
+      if (res && Array.isArray(res.sections)) {
+        return {
+          sections: res.sections.map((s: any) => ({
+            title: toText(s?.title),
+            columns: Array.isArray(s?.columns) ? s.columns : [],
+            rows: Array.isArray(s?.rows) ? s.rows : [],
+          })),
+          summary: asObject(res.summary),
+        };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
+  const openView = async (r: Report) => {
+    setViewReport(r);
+    setReportData(null);
+    setDataLoading(true);
+    const data = await fetchReportData(r);
+    setReportData(data);
+    setDataLoading(false);
+  };
+
+  const buildReportDoc = (r: Report, data: { sections: ReportSection[]; summary: Record<string, any> } | null): ReportDocument => {
+    if (data && data.sections.length > 0) {
+      return {
+        title: `${DEPT_TAG} ${r.name}`,
+        generatedAt: new Date().toISOString(),
+        sections: data.sections,
+      };
+    }
+    return {
+      title: `${DEPT_TAG} ${r.name}`,
+      generatedAt: new Date().toISOString(),
+      sections: [{
+        title: `${r.name} — ${activeLabel}`,
+        columns: ['Notice'],
+        rows: [{ Notice: 'No report data available for this period.' }],
+      }],
+    };
+  };
+
   const downloadReport = async (r: Report) => {
     setDownloadingId(r.id);
     try {
-      // Server generates the real report content as CSV.
-      const res = await fetch(`/api/transport/reports/report/${encodeURIComponent(r.id)}/download`, {
-        headers: authHeaders(),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Download failed (${res.status})`);
+      const data = (reportData && viewReport?.id === r.id) ? reportData : await fetchReportData(r);
+      const doc = buildReportDoc(r, data);
+      const filename = `${DEPT_TAG}-${String(r.id).replace(/[^a-z0-9_-]/gi, '')}.${r.format === 'Excel' ? 'xlsx' : r.format.toLowerCase()}`;
+      if (r.format === 'PDF') {
+        exportReportToPDF(doc, filename);
+      } else if (r.format === 'Excel') {
+        exportReportToExcel(doc, filename);
+      } else {
+        exportReportToCSV(doc, filename);
       }
-      const csv = await res.text();
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = `${DEPT_TAG}-${String(r.id).replace(/[^a-z0-9_-]/gi, '')}.csv`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(a.href);
-      addNotification(`${taggedId(r.id)} · ${r.name} downloaded`, 'success', 'Transportation');
+      addNotification(`${taggedId(r.id)} · ${r.name} downloaded as ${r.format}`, 'success', 'Transportation');
       runReport(r);
     } catch (e: any) {
       addNotification(e.message || `Failed to download ${r.name}`, 'warning', 'Transportation');
@@ -375,6 +427,18 @@ export default function TransportationReports() {
       setDownloadingId(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  };
+
+  const printReportNow = async (r: Report) => {
+    setDownloadingId(r.id);
+    try {
+      const data = (reportData && viewReport?.id === r.id) ? reportData : await fetchReportData(r);
+      printReport(buildReportDoc(r, data));
+    } catch (e: any) {
+      addNotification(e.message || `Failed to print ${r.name}`, 'warning', 'Transportation');
+    } finally {
+      setDownloadingId(null);
+    }
   };
 
   // ── Schedule modal ────────────────────────────────────────────────
@@ -601,7 +665,16 @@ export default function TransportationReports() {
                           <td className="px-6 py-3 text-right">
                             <div className="inline-flex gap-2">
                               <button
-                                onClick={() => setViewReport(r)}
+                                onClick={() => runReport(r)}
+                                disabled={isRunning || downloadingId === r.id}
+                                className={button.ghost}
+                                title="Run report"
+                              >
+                                {isRunning ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
+                                {isRunning ? 'Running' : 'Run'}
+                              </button>
+                              <button
+                                onClick={() => openView(r)}
                                 className={button.ghost}
                               >
                                 <Eye size={14} /> View
@@ -614,6 +687,14 @@ export default function TransportationReports() {
                               >
                                 {downloadingId === r.id ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
                                 {downloadingId === r.id ? 'Downloading' : 'Download'}
+                              </button>
+                              <button
+                                onClick={() => printReportNow(r)}
+                                disabled={isRunning || downloadingId === r.id}
+                                className={button.ghost}
+                                title="Print report"
+                              >
+                                <Printer size={14} /> Print
                               </button>
                             </div>
                           </td>
@@ -655,12 +736,20 @@ export default function TransportationReports() {
             </div>
             <div className="flex gap-2">
               <button
-                onClick={() => viewReport && runReport(viewReport)}
-                disabled={!!runningId}
+                onClick={() => viewReport && runReport(viewReport).then(() => viewReport && openView(viewReport))}
+                disabled={!!runningId || dataLoading}
                 className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2"
               >
                 {runningId ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
                 Run Now
+              </button>
+              <button
+                onClick={() => viewReport && printReportNow(viewReport)}
+                disabled={!!downloadingId || dataLoading}
+                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2"
+              >
+                <Printer size={14} />
+                Print
               </button>
               <button
                 onClick={() => viewReport && downloadReport(viewReport)}
@@ -718,50 +807,53 @@ export default function TransportationReports() {
 
             <div className="border-t border-slate-100 dark:border-slate-800 pt-4">
               <h4 className="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-3 flex items-center gap-2">
-                <Eye size={16} /> Report Details
+                <Eye size={16} /> Report Content
               </h4>
-              <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-4">
-                <table className="w-full text-sm">
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
-                    <tr>
-                      <td className="py-2 text-slate-500 font-medium">Report ID</td>
-                      <td className="py-2 text-slate-700 dark:text-slate-200 font-mono">{taggedId(viewReport.id)}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 text-slate-500 font-medium">Category</td>
-                      <td className="py-2 text-slate-700 dark:text-slate-200">{CATEGORY_LABELS[viewReport.category]}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 text-slate-500 font-medium">Status</td>
-                      <td className="py-2"><Badge tone={STATUS_TONE[viewReport.status]}>{viewReport.status}</Badge></td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 text-slate-500 font-medium">Format</td>
-                      <td className="py-2"><Badge tone={FORMAT_TONE[viewReport.format]}>{viewReport.format}</Badge></td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 text-slate-500 font-medium">Frequency</td>
-                      <td className="py-2 text-slate-700 dark:text-slate-200">{viewReport.frequency}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 text-slate-500 font-medium">Generated By</td>
-                      <td className="py-2 text-slate-700 dark:text-slate-200">{viewReport.generated_by}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 text-slate-500 font-medium">Size</td>
-                      <td className="py-2 text-slate-700 dark:text-slate-200">{viewReport.size || '—'}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 text-slate-500 font-medium">Last Run</td>
-                      <td className="py-2 text-slate-700 dark:text-slate-200">{formatDateTime(viewReport.last_run)}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 text-slate-500 font-medium">Period</td>
-                      <td className="py-2 text-slate-700 dark:text-slate-200">{activeLabel}</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
+              {dataLoading ? (
+                <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-6 text-center text-slate-500">
+                  <Loader2 size={18} className="animate-spin inline-block mr-2" />
+                  Loading report content…
+                </div>
+              ) : reportData && reportData.sections.length > 0 ? (
+                <div className="space-y-4 max-h-[400px] overflow-y-auto">
+                  {reportData.sections.map((sec, i) => (
+                    <div key={i} className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
+                      <h5 className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-2 uppercase tracking-wider">{sec.title}</h5>
+                      {sec.rows.length === 0 ? (
+                        <p className="text-xs text-slate-400 py-2">No data for this period.</p>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs">
+                            <thead className="text-left text-slate-400">
+                              <tr>
+                                {sec.columns.map(c => (
+                                  <th key={c} className="px-2 py-1 font-medium whitespace-nowrap">{c}</th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                              {sec.rows.slice(0, 50).map((row, ri) => (
+                                <tr key={ri} className="hover:bg-slate-100 dark:hover:bg-slate-700/30">
+                                  {sec.columns.map(c => (
+                                    <td key={c} className="px-2 py-1 text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                                      {String(row[c] ?? '—')}
+                                    </td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                          {sec.rows.length > 50 && (
+                            <p className="text-[10px] text-slate-400 mt-1">Showing 50 of {sec.rows.length} rows. Download for full data.</p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-400 py-4 text-center">No report data available for this period.</p>
+              )}
             </div>
           </div>
         )}

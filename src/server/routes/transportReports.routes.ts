@@ -349,6 +349,49 @@ router.get('/report/:id', authenticate, async (req, res) => {
   return res.json(data);
 });
 
+function parseCsvToSection(title: string, csv: string) {
+  const lines = csv.split(/\r?\n/).filter(l => l.length > 0);
+  const parseLine = (line: string): string[] => {
+    const out: string[] = [];
+    let cur = '';
+    let inQ = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (inQ) {
+        if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+        else if (ch === '"') inQ = false;
+        else cur += ch;
+      } else {
+        if (ch === '"') inQ = true;
+        else if (ch === ',') { out.push(cur); cur = ''; }
+        else cur += ch;
+      }
+    }
+    out.push(cur);
+    return out;
+  };
+  if (lines.length === 0) return { title, columns: ['Notice'], rows: [{ Notice: 'No data available.' }] };
+  const columns = parseLine(lines[0]);
+  const rows = lines.slice(1).map(l => {
+    const vals = parseLine(l);
+    return Object.fromEntries(columns.map((c, idx) => [c, vals[idx] ?? '']));
+  });
+  return { title, columns, rows };
+}
+
+// ── Fetch structured report data (for View / PDF / Excel / Print) ────────────
+router.get('/report/:id/data', authenticate, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
+  const { data, error } = await scopeRowWrite(
+    supabaseAdmin.from('transport_reports').select('*').eq('id', req.params.id), req
+  ).maybeSingle();
+  if (error) return res.status(500).json({ error: error.message });
+  if (!data) return res.status(404).json({ error: 'Report not found' });
+  const csv = await generateReportCsv(data.property_id, data);
+  const section = parseCsvToSection(data.name || 'Report', csv);
+  return res.json({ sections: [section], summary: { rows: section.rows.length } });
+});
+
 // ── Download generated report content (CSV) ──────────────────────────────────
 router.get('/report/:id/download', authenticate, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);

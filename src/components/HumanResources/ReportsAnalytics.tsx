@@ -33,12 +33,22 @@ import {
   AlertTriangle,
   CheckCircle2,
   Eye,
+  Play,
+  Printer,
 } from 'lucide-react';
 import { useERP } from '../../context/ERPContext';
 import StatCard from '../FrontOffice/StatCard';
 import { PageHeader, SectionCard, Badge } from '../FrontOffice/ui';
 import { ModalSystem } from '../Shared/ModalSystem';
 import { button, layout } from '../FrontOffice/brandTheme';
+import {
+  exportReportToPDF,
+  exportReportToExcel,
+  exportReportToCSV,
+  printReport,
+  type ReportDocument,
+  type ReportSection,
+} from '../FrontDesk/reportExportUtils';
 
 type ReportCategory = 'hr' | 'attendance' | 'payroll' | 'performance' | 'executive';
 type Period = 'Today' | 'WTD' | 'MTD' | 'YTD' | 'Custom';
@@ -220,6 +230,10 @@ const ReportsAnalytics = () => {
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [runningId, setRunningId] = useState<string | null>(null);
+  const [viewReport, setViewReport] = useState<HRReportWithStatus | null>(null);
+  const [reportData, setReportData] = useState<{ sections: ReportSection[]; summary: Record<string, any> } | null>(null);
+  const [dataLoading, setDataLoading] = useState(false);
 
   const [form, setForm] = useState({
     reportId: '', name: '', description: '', category: '', lastGenerated: '', generatedBy: '', format: 'PDF' as ReportFormat | '', fileUrl: '', isScheduled: false,
@@ -307,17 +321,113 @@ const ReportsAnalytics = () => {
     } catch (e: any) { addNotification(e?.message || 'Failed', 'danger', 'HR'); } finally { setSaving(false); }
   };
 
+  const fetchReportData = async (r: HRReportWithStatus): Promise<{ sections: ReportSection[]; summary: Record<string, any> } | null> => {
+    try {
+      const res = await fetch(`/api/hr-portal/analytics/data/${encodeURIComponent(r.id)}`, { headers: authHeaders() });
+      if (!res.ok) return null;
+      const json: any = await res.json();
+      if (json && Array.isArray(json.sections)) {
+        return {
+          sections: json.sections.map((s: any) => ({
+            title: String(s?.title ?? ''),
+            columns: Array.isArray(s?.columns) ? s.columns : [],
+            rows: Array.isArray(s?.rows) ? s.rows : [],
+          })),
+          summary: json.summary && typeof json.summary === 'object' ? json.summary : {},
+        };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
+  const runReport = async (r: HRReportWithStatus) => {
+    setRunningId(r.id);
+    try {
+      const res = await fetch(`/api/hr-portal/analytics/${encodeURIComponent(r.id)}/run`, {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || `Failed (${res.status})`);
+      }
+      const updated = await res.json();
+      setAllReports(prev => prev.map(x => (x.id === r.id ? { ...x, ...updated, status: resolveStatus(updated) } : x)));
+      setViewReport(prev => (prev?.id === r.id ? { ...prev, ...updated, status: resolveStatus(updated) } : prev));
+      addNotification(`${r.name} refreshed`, 'success', 'HR');
+    } catch (e: any) {
+      addNotification(e?.message || `Failed to run ${r.name}`, 'warning', 'HR');
+    } finally {
+      setRunningId(null);
+    }
+  };
+
+  const openView = async (r: HRReportWithStatus) => {
+    setViewReport(r);
+    setReportData(null);
+    setDataLoading(true);
+    const data = await fetchReportData(r);
+    setReportData(data);
+    setDataLoading(false);
+  };
+
+  const buildReportDoc = (r: HRReportWithStatus, data: { sections: ReportSection[]; summary: Record<string, any> } | null): ReportDocument => {
+    if (data && data.sections.length > 0) {
+      return {
+        title: `HR ${r.name}`,
+        generatedAt: new Date().toISOString(),
+        sections: data.sections,
+      };
+    }
+    return {
+      title: `HR ${r.name}`,
+      generatedAt: new Date().toISOString(),
+      sections: [{
+        title: `${r.name} — ${activeLabel}`,
+        columns: ['Notice'],
+        rows: [{ Notice: 'No report data available for this period.' }],
+      }],
+    };
+  };
+
   const handleDownload = async (r: HRReportWithStatus) => {
     setDownloadingId(r.id);
     try {
-      if (r.file_url) {
+      const data = (reportData && viewReport?.id === r.id) ? reportData : await fetchReportData(r);
+      const fmt = (r.format || 'PDF').toLowerCase();
+      if ((!data || data.sections.length === 0) && r.file_url) {
         const a = document.createElement('a');
-        a.href = r.file_url; a.target = '_blank'; a.download = `${r.report_id}.${(r.format || 'PDF').toLowerCase()}`; a.click();
+        a.href = r.file_url; a.target = '_blank'; a.download = `${r.report_id}.${fmt}`; a.click();
         addNotification(`${r.report_id} · ${r.name} downloaded`, 'success', 'HR');
-      } else {
-        addNotification('No file URL attached to report', 'warning', 'HR');
+        return;
       }
-    } catch (e: any) { addNotification(e?.message || 'Download failed', 'danger', 'HR'); } finally { setDownloadingId(null); }
+      const doc = buildReportDoc(r, data);
+      const ext = fmt.includes('excel') ? 'xlsx' : fmt.includes('csv') ? 'csv' : 'pdf';
+      const filename = `HR-${r.report_id}.${ext}`;
+      if (ext === 'pdf') exportReportToPDF(doc, filename);
+      else if (ext === 'xlsx') exportReportToExcel(doc, filename);
+      else exportReportToCSV(doc, filename);
+      addNotification(`${r.report_id} · ${r.name} downloaded as ${r.format || 'PDF'}`, 'success', 'HR');
+      runReport(r);
+    } catch (e: any) {
+      addNotification(e?.message || 'Download failed', 'danger', 'HR');
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
+  const printReportNow = async (r: HRReportWithStatus) => {
+    setDownloadingId(r.id);
+    try {
+      const data = (reportData && viewReport?.id === r.id) ? reportData : await fetchReportData(r);
+      printReport(buildReportDoc(r, data));
+    } catch (e: any) {
+      addNotification(e?.message || `Failed to print ${r.name}`, 'warning', 'HR');
+    } finally {
+      setDownloadingId(null);
+    }
   };
 
   const CategoryIcon = (cat: ReportCategory) => {
@@ -481,11 +591,21 @@ const ReportsAnalytics = () => {
                           </td>
                           <td className="px-6 py-3 text-right">
                             <div className="inline-flex gap-2">
-                              <button onClick={() => openEdit(r)} className={button.ghost}><Pencil size={14} /> Edit</button>
+                              <button onClick={() => runReport(r)} disabled={runningId === r.id || isDownloading} className={button.ghost} title="Run report">
+                                {runningId === r.id ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
+                                {runningId === r.id ? 'Running' : 'Run'}
+                              </button>
+                              <button onClick={() => openView(r)} className={button.ghost} title="View report">
+                                <Eye size={14} /> View
+                              </button>
                               <button onClick={() => handleDownload(r)} disabled={isDownloading} className={button.ghost}>
                                 {isDownloading ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
                                 {isDownloading ? 'Downloading' : 'Download'}
                               </button>
+                              <button onClick={() => printReportNow(r)} disabled={isDownloading} className={button.ghost} title="Print report">
+                                <Printer size={14} /> Print
+                              </button>
+                              <button onClick={() => openEdit(r)} className={button.ghost}><Pencil size={14} /> Edit</button>
                               <button onClick={() => handleDelete(r.id)} className={button.ghost} title="Delete"><Trash2 size={14} className="text-rose-400" /></button>
                             </div>
                           </td>
@@ -499,6 +619,106 @@ const ReportsAnalytics = () => {
           );
         })
       )}
+
+      {/* View Modal */}
+      <ModalSystem
+        isOpen={!!viewReport}
+        onClose={() => setViewReport(null)}
+        title={viewReport?.name || 'Report'}
+        subtitle={viewReport ? `HR-${viewReport.report_id} · ${CATEGORY_LABELS[viewReport.report_type]}` : ''}
+        variant="info"
+        size="lg"
+        showFooter={true}
+        cancelLabel="Close"
+        footer={
+          <div className="flex items-center justify-between gap-3">
+            <div className="text-xs text-slate-500">
+              {viewReport && `Last generated: ${formatLastRun(viewReport.last_generated)}`}
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={() => viewReport && runReport(viewReport).then(() => viewReport && openView(viewReport))}
+                disabled={!!runningId || dataLoading}
+                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2"
+              >
+                {runningId ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+                Run Now
+              </button>
+              <button
+                onClick={() => viewReport && printReportNow(viewReport)}
+                disabled={!!downloadingId || dataLoading}
+                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2"
+              >
+                <Printer size={14} />
+                Print
+              </button>
+              <button
+                onClick={() => viewReport && handleDownload(viewReport)}
+                disabled={!!downloadingId}
+                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs uppercase tracking-widest transition disabled:opacity-50 flex items-center gap-2"
+              >
+                {downloadingId ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+                Download {viewReport?.format || 'PDF'}
+              </button>
+              <button
+                onClick={() => setViewReport(null)}
+                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        }
+      >
+        {viewReport && (
+          <div className="space-y-4">
+            <p className="text-sm text-slate-600 dark:text-slate-400">{viewReport.description || '—'}</p>
+            {dataLoading ? (
+              <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-6 text-center text-slate-500">
+                <Loader2 size={18} className="animate-spin inline-block mr-2" />
+                Loading report content…
+              </div>
+            ) : reportData && reportData.sections.length > 0 ? (
+              <div className="space-y-4 max-h-[400px] overflow-y-auto">
+                {reportData.sections.map((sec, i) => (
+                  <div key={i} className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
+                    <h5 className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-2 uppercase tracking-wider">{sec.title}</h5>
+                    {sec.rows.length === 0 ? (
+                      <p className="text-xs text-slate-400 py-2">No data for this period.</p>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs">
+                          <thead className="text-left text-slate-400">
+                            <tr>
+                              {sec.columns.map(c => <th key={c} className="px-2 py-1 font-medium whitespace-nowrap">{c}</th>)}
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                            {sec.rows.slice(0, 50).map((row, ri) => (
+                              <tr key={ri} className="hover:bg-slate-100 dark:hover:bg-slate-700/30">
+                                {sec.columns.map(c => (
+                                  <td key={c} className="px-2 py-1 text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                                    {String(row[c] ?? '—')}
+                                  </td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                        {sec.rows.length > 50 && (
+                          <p className="text-[10px] text-slate-400 mt-1">Showing 50 of {sec.rows.length} rows. Download for full data.</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400 py-4 text-center">No report data available for this period.</p>
+            )}
+          </div>
+        )}
+      </ModalSystem>
 
       {/* Modal */}
       <ModalSystem

@@ -8791,6 +8791,134 @@ router.get('/reports/stats', authenticate, async (_req, res) => {
   return res.json({ total, ready, scheduled, failed, byCategory });
 });
 
+// GET /api/hk-portal/reports/:id/data — live report data sections
+router.get('/reports/:id/data', authenticate, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
+  const propertyId = (req.query.propertyId as string) || null;
+  const { data: report, error } = await supabaseAdmin
+    .from('hk_reports').select(HK_REPORT_SELECT).eq('id', req.params.id).maybeSingle();
+  if (error) return res.status(500).json({ error: error.message });
+  if (!report) return res.status(404).json({ error: 'Report not found' });
+
+  const scoped = (q: any) => (propertyId ? q.eq('property_id', propertyId) : q);
+  const name = String(report.name || '');
+  const cat = String(report.category || '');
+
+  try {
+    if (cat === 'staff' || /staff|productivity|attendant|shift/i.test(name)) {
+      const [{ data: staff }, { data: prod }] = await Promise.all([
+        scoped(supabaseAdmin.from('housekeeping_staff').select('id, name, role, shift, status, rooms_assigned, is_active').order('name')),
+        scoped(supabaseAdmin.from('hk_staff_productivity').select('staff_name, rooms_cleaned, hours, inspection_score, productivity_score').order('updated_at', { ascending: false }).limit(50)),
+      ]);
+      const sections: any[] = [{
+        title: 'Housekeeping Staff Roster',
+        columns: ['Name', 'Role', 'Shift', 'Status', 'Rooms Assigned'],
+        rows: (staff || []).map((s: any) => ({
+          Name: s.name || '—', Role: s.role || '—', Shift: s.shift || '—',
+          Status: s.status || (s.is_active ? 'Active' : 'Inactive'), 'Rooms Assigned': s.rooms_assigned ?? 0,
+        })),
+      }];
+      if ((prod || []).length > 0) {
+        sections.push({
+          title: 'Staff Productivity',
+          columns: ['Staff', 'Rooms Cleaned', 'Hours', 'Inspection Score', 'Productivity Score'],
+          rows: (prod || []).map((p: any) => ({
+            Staff: p.staff_name || '—', 'Rooms Cleaned': p.rooms_cleaned ?? 0, Hours: p.hours ?? 0,
+            'Inspection Score': p.inspection_score ?? '—', 'Productivity Score': p.productivity_score ?? '—',
+          })),
+        });
+      }
+      return res.json({ sections, summary: { totalStaff: (staff || []).length, productivityRecords: (prod || []).length } });
+    }
+
+    if (cat === 'inventory' || /linen|amenity|minibar|inventory|supply|stock/i.test(name)) {
+      const [{ data: linen }, { data: amenities }] = await Promise.all([
+        scoped(supabaseAdmin.from('hk_linen_stock').select('name, in_stock, in_use, at_laundry, damaged, lost, par').order('name')),
+        scoped(supabaseAdmin.from('hk_amenity_stock').select('name, category, quantity, par_level, unit').order('name')),
+      ]);
+      return res.json({
+        sections: [
+          {
+            title: 'Linen Stock',
+            columns: ['Item', 'In Stock', 'In Use', 'At Laundry', 'Damaged', 'Lost', 'Par'],
+            rows: (linen || []).map((l: any) => ({
+              Item: l.name || '—', 'In Stock': l.in_stock ?? 0, 'In Use': l.in_use ?? 0,
+              'At Laundry': l.at_laundry ?? 0, Damaged: l.damaged ?? 0, Lost: l.lost ?? 0, Par: l.par ?? 0,
+            })),
+          },
+          {
+            title: 'Amenity Stock',
+            columns: ['Item', 'Category', 'Quantity', 'Par Level', 'Unit'],
+            rows: (amenities || []).map((a: any) => ({
+              Item: a.name || '—', Category: a.category || '—', Quantity: a.quantity ?? 0,
+              'Par Level': a.par_level ?? 0, Unit: a.unit || 'pcs',
+            })),
+          },
+        ],
+        summary: { linenItems: (linen || []).length, amenityItems: (amenities || []).length },
+      });
+    }
+
+    if (cat === 'quality' || /inspection|quality|lost|maintenance|audit/i.test(name)) {
+      const [{ data: insps }, { data: maint }] = await Promise.all([
+        scoped(supabaseAdmin.from('room_inspections').select('room_number, inspector, result, score, inspection_date, notes').order('inspection_date', { ascending: false }).limit(100)),
+        scoped(supabaseAdmin.from('housekeeping_maintenance_issues').select('id, room, type, stage, reported_by, reported_at').order('created_at', { ascending: false }).limit(100)),
+      ]);
+      const passCount = (insps || []).filter((i: any) => i.result === 'Pass').length;
+      return res.json({
+        sections: [
+          {
+            title: 'Room Inspections',
+            columns: ['Room', 'Inspector', 'Result', 'Score', 'Date', 'Notes'],
+            rows: (insps || []).map((i: any) => ({
+              Room: i.room_number || '—', Inspector: i.inspector || '—', Result: i.result || '—',
+              Score: i.score ?? '—', Date: i.inspection_date || '—', Notes: i.notes || '',
+            })),
+          },
+          {
+            title: 'Maintenance Issues',
+            columns: ['ID', 'Room', 'Type', 'Stage', 'Reported By', 'Reported At'],
+            rows: (maint || []).map((m: any) => ({
+              ID: m.id, Room: m.room || '—', Type: m.type || '—', Stage: m.stage || '—',
+              'Reported By': m.reported_by || '—', 'Reported At': m.reported_at || '—',
+            })),
+          },
+        ],
+        summary: { inspections: (insps || []).length, passed: passCount, maintenanceIssues: (maint || []).length },
+      });
+    }
+
+    // Operational default: Rooms + Tasks
+    const [{ data: rooms }, { data: tasks }] = await Promise.all([
+      scoped(supabaseAdmin.from('rooms').select('number, type, floor, status').order('number')),
+      scoped(supabaseAdmin.from('housekeeping_task_mgmt').select('id, type, location, assigned_to, priority, status, due_date').order('created_at', { ascending: false }).limit(100)),
+    ]);
+    return res.json({
+      sections: [
+        {
+          title: 'Room Status Summary',
+          columns: ['Room', 'Type', 'Floor', 'Status'],
+          rows: (rooms || []).map((r: any) => ({
+            Room: r.number || '—', Type: r.type || '—', Floor: r.floor ?? '—', Status: r.status || '—',
+          })),
+        },
+        {
+          title: 'Housekeeping Tasks',
+          columns: ['Task ID', 'Type', 'Location', 'Assigned To', 'Priority', 'Status', 'Due Date'],
+          rows: (tasks || []).map((t: any) => ({
+            'Task ID': t.id, Type: t.type || '—', Location: t.location || '—',
+            'Assigned To': t.assigned_to || 'Unassigned', Priority: t.priority || '—',
+            Status: t.status || '—', 'Due Date': t.due_date || '—',
+          })),
+        },
+      ],
+      summary: { totalRooms: (rooms || []).length, totalTasks: (tasks || []).length },
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to generate HK report data' });
+  }
+});
+
 // GET /api/hk-portal/reports/:id — fetch a single report
 router.get('/reports/:id', authenticate, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
