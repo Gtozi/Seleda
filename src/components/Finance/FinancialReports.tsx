@@ -38,8 +38,6 @@ import { button, layout } from '../FrontOffice/brandTheme';
 import { ModalSystem } from '../Shared/ModalSystem';
 import { ReportViewModal } from '../Shared/ReportViewModal';
 import { DataTable, type Column } from '../Shared/DataTable';
-import FinancialStatements from './FinancialStatements';
-import TrialBalance from './TrialBalance';
 import {
   exportReportToPDF,
   exportReportToExcel,
@@ -307,31 +305,7 @@ function periodLabel(p: Period, from: string, to: string): string {
 
 // ── Report renderer wiring (spec §25) ─────────────────────────────────
 // Maps a report_key to a dedicated renderer when one exists. Reports not
-// listed here fall back to a structured preview table generated below.
-type FsTab = 'profit-loss' | 'balance-sheet' | 'cash-flow';
-type RendererKind =
-  | { kind: 'financial-statements'; tab: FsTab }
-  | { kind: 'trial-balance' }
-  | { kind: 'equity' }
-  | { kind: 'preview' };
-
-function rendererFor(r: FinReportFE): RendererKind {
-  switch (r.report_key) {
-    case 'bs':
-      return { kind: 'financial-statements', tab: 'balance-sheet' };
-    case 'pl':
-      return { kind: 'financial-statements', tab: 'profit-loss' };
-    case 'cf':
-      return { kind: 'financial-statements', tab: 'cash-flow' };
-    case 'tb':
-    case 'gl_tb':
-      return { kind: 'trial-balance' };
-    case 'equity':
-      return { kind: 'equity' };
-    default:
-      return { kind: 'preview' };
-  }
-}
+// Standard <ReportViewModal /> renders all Finance reports uniformly via /data.
 
 // ── Structured preview definitions for reports without a dedicated renderer ──
 // Each entry describes the expected columns + a few placeholder rows so the
@@ -1501,24 +1475,6 @@ const FinancialReports = () => {
         loading={viewDataLoading}
         summary={viewData?.summary ?? null}
         sections={viewData?.sections ?? (viewReport ? buildReportDoc(viewReport).sections : null)}
-        customContent={viewReport ? (() => {
-          const rend = rendererFor(viewReport);
-          if (rend.kind === 'financial-statements') {
-            return (
-              <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-4 bg-white dark:bg-slate-900/40">
-                <FinancialStatements initialTab={rend.tab} />
-              </div>
-            );
-          }
-          if (rend.kind === 'trial-balance') {
-            return (
-              <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-4 bg-white dark:bg-slate-900/40">
-                <TrialBalance />
-              </div>
-            );
-          }
-          return undefined;
-        })() : undefined}
         onRunNow={() => viewReport && handleRun(viewReport)}
         running={!!runningId}
         onPrint={() => viewReport && printReportNow(viewReport)}

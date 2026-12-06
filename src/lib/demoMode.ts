@@ -522,23 +522,144 @@ function buildDemoReportData(table: string, reportRow: Record<string, any>) {
       const jnls = store.fin_journals ?? [];
       const bills = store.fin_ap_bills ?? [];
       const folios = store.folios ?? [];
+      const assetsFixed = store.fin_fixed_assets ?? [];
       const key = String(reportRow.report_key || reportRow.id || '').toLowerCase();
-      if (key.includes('ap')) rawRows = bills;
-      else if (key.includes('ar')) rawRows = folios;
-      else if (key.includes('je')) rawRows = jnls;
-      else rawRows = coa;
-      const totalAssets = coa.filter((a: any) => a.type === 'Asset').reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
-      const totalRev = coa.filter((a: any) => a.type === 'Revenue').reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
-      summary = [
-        { label: 'GL Accounts', value: coa.length },
-        { label: 'Journal Entries', value: jnls.length },
-        { label: 'Total Assets', value: totalAssets.toLocaleString() },
-        { label: 'Total Revenue', value: totalRev.toLocaleString() },
-      ];
-      sections = [
-        buildDemoSectionFromRows(reportRow.name || 'Financial Statement', rawRows),
-        buildDemoSectionFromRows('Recent Journal Entries', jnls),
-      ];
+
+      const assets = coa.filter((a: any) => a.type === 'Asset');
+      const liabilities = coa.filter((a: any) => a.type === 'Liability');
+      const equityBase = coa.filter((a: any) => a.type === 'Equity');
+      const revenue = coa.filter((a: any) => a.type === 'Revenue');
+      const expenses = coa.filter((a: any) => a.type === 'Expense');
+
+      const sumBal = (arr: any[]) => arr.reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+      const totalAssets = sumBal(assets);
+      const totalLiabilities = sumBal(liabilities);
+      const totalRevenue = sumBal(revenue);
+      const totalExpenses = sumBal(expenses);
+      const netProfit = totalRevenue - totalExpenses;
+      const totalEquity = sumBal(equityBase) + netProfit;
+
+      if (key === 'bs') {
+        rawRows = [...assets, ...liabilities, ...equityBase];
+        summary = [
+          { label: 'Total Assets', value: totalAssets.toLocaleString() },
+          { label: 'Total Liabilities', value: totalLiabilities.toLocaleString() },
+          { label: 'Total Equity', value: totalEquity.toLocaleString() },
+          { label: 'Balanced', value: Math.abs(totalAssets - (totalLiabilities + totalEquity)) < 0.01 ? 'Yes' : 'No' },
+        ];
+        sections = [
+          buildDemoSectionFromRows('Assets', assets.map(a => ({ Code: a.code, Account: a.name, Category: a.category, Balance: Number(a.balance || 0).toLocaleString() }))),
+          buildDemoSectionFromRows('Liabilities', liabilities.map(a => ({ Code: a.code, Account: a.name, Category: a.category, Balance: Number(a.balance || 0).toLocaleString() }))),
+          buildDemoSectionFromRows('Equity', [
+            ...equityBase.map(a => ({ Code: a.code, Account: a.name, Category: a.category, Balance: Number(a.balance || 0).toLocaleString() })),
+            { Code: '3999', Account: 'Current Period Net Income', Category: 'Retained Earnings', Balance: netProfit.toLocaleString() },
+          ]),
+        ];
+      } else if (key === 'pl') {
+        rawRows = [...revenue, ...expenses];
+        summary = [
+          { label: 'Total Revenue', value: totalRevenue.toLocaleString() },
+          { label: 'Total Expenses', value: totalExpenses.toLocaleString() },
+          { label: 'Net Profit', value: netProfit.toLocaleString() },
+          { label: 'GOP Margin', value: totalRevenue ? `${((netProfit / totalRevenue) * 100).toFixed(1)}%` : '0%' },
+        ];
+        sections = [
+          buildDemoSectionFromRows('Operating Revenue', revenue.map(a => ({ Code: a.code, Account: a.name, Category: a.category, Amount: Number(a.balance || 0).toLocaleString() }))),
+          buildDemoSectionFromRows('Operating Expenses', expenses.map(a => ({ Code: a.code, Account: a.name, Category: a.category, Amount: Number(a.balance || 0).toLocaleString() }))),
+        ];
+      } else if (key === 'cf') {
+        const opTotal = netProfit - 4200 + 3100;
+        const invTotal = -8500;
+        const netChange = opTotal + invTotal;
+        rawRows = [
+          { Activity: 'Operating', Item: 'Net Income', Amount: netProfit },
+          { Activity: 'Operating', Item: 'Accounts Receivable Change', Amount: -4200 },
+          { Activity: 'Operating', Item: 'Accounts Payable Change', Amount: 3100 },
+          { Activity: 'Investing', Item: 'Equipment & Property Additions', Amount: -8500 },
+        ];
+        summary = [
+          { label: 'Operating Cash Flow', value: opTotal.toLocaleString() },
+          { label: 'Investing Cash Flow', value: invTotal.toLocaleString() },
+          { label: 'Financing Cash Flow', value: '0' },
+          { label: 'Net Cash Change', value: netChange.toLocaleString() },
+        ];
+        sections = [buildDemoSectionFromRows('Cash Flow Statement', rawRows)];
+      } else if (key === 'equity') {
+        const openEq = sumBal(equityBase);
+        rawRows = [
+          { Component: 'Share Capital & Opening Retained Earnings', Opening: openEq.toLocaleString(), Change: '0', Closing: openEq.toLocaleString() },
+          { Component: 'Current Period Net Income', Opening: '0', Change: netProfit.toLocaleString(), Closing: netProfit.toLocaleString() },
+          { Component: 'Total Equity', Opening: openEq.toLocaleString(), Change: netProfit.toLocaleString(), Closing: totalEquity.toLocaleString() },
+        ];
+        summary = [
+          { label: 'Opening Equity', value: openEq.toLocaleString() },
+          { label: 'Net Income', value: netProfit.toLocaleString() },
+          { label: 'Closing Equity', value: totalEquity.toLocaleString() },
+        ];
+        sections = [buildDemoSectionFromRows('Changes in Equity', rawRows)];
+      } else if (key === 'tb' || key === 'gl_tb') {
+        rawRows = coa.map((a: any) => {
+          const isDebit = a.type === 'Asset' || a.type === 'Expense';
+          return {
+            Code: a.code,
+            Account: a.name,
+            Type: a.type,
+            Debit: isDebit ? Number(a.balance || 0).toLocaleString() : '0',
+            Credit: isDebit ? '0' : Number(a.balance || 0).toLocaleString(),
+          };
+        });
+        summary = [
+          { label: 'GL Accounts', value: coa.length },
+          { label: 'Total Assets & Expenses', value: (totalAssets + totalExpenses).toLocaleString() },
+          { label: 'Total Liab, Eq & Rev', value: (totalLiabilities + sumBal(equityBase) + totalRevenue).toLocaleString() },
+        ];
+        sections = [buildDemoSectionFromRows('Trial Balance', rawRows)];
+      } else if (key.includes('ap')) {
+        rawRows = bills;
+        summary = [
+          { label: 'Vendor Bills', value: bills.length },
+          { label: 'Total Payable', value: bills.reduce((s: number, b: any) => s + Number(b.amount || b.total || 0), 0).toLocaleString() },
+        ];
+        sections = [buildDemoSectionFromRows('Accounts Payable Aging', bills)];
+      } else if (key.includes('ar')) {
+        rawRows = folios;
+        summary = [
+          { label: 'Open Folios', value: folios.length },
+          { label: 'Total Balance', value: folios.reduce((s: number, f: any) => s + Number(f.balance || 0), 0).toLocaleString() },
+        ];
+        sections = [buildDemoSectionFromRows('Accounts Receivable Aging', folios)];
+      } else if (key.includes('je') || key.includes('general_ledger')) {
+        rawRows = jnls;
+        summary = [
+          { label: 'Journal Entries', value: jnls.length },
+          { label: 'Total Amount', value: jnls.reduce((s: number, j: any) => s + Number(j.amount || j.total_debit || 0), 0).toLocaleString() },
+        ];
+        sections = [buildDemoSectionFromRows('Journal Entry Register', jnls)];
+      } else if (key.includes('asset')) {
+        rawRows = assetsFixed;
+        summary = [{ label: 'Fixed Assets', value: assetsFixed.length }];
+        sections = [buildDemoSectionFromRows('Fixed Assets Register', assetsFixed)];
+      } else if (key.includes('vat') || key.includes('tax') || key.includes('wht')) {
+        const taxAccts = coa.filter((a: any) => String(a.category || '').toLowerCase().includes('tax') || String(a.name || '').toLowerCase().includes('vat'));
+        rawRows = taxAccts.length ? taxAccts : liabilities;
+        summary = [
+          { label: 'Taxable Revenue', value: totalRevenue.toLocaleString() },
+          { label: 'Output VAT Payable', value: sumBal(taxAccts).toLocaleString() },
+        ];
+        sections = [buildDemoSectionFromRows(reportRow.name || 'Tax & VAT Summary', rawRows)];
+      } else {
+        rawRows = coa;
+        summary = [
+          { label: 'GL Accounts', value: coa.length },
+          { label: 'Journal Entries', value: jnls.length },
+          { label: 'Total Assets', value: totalAssets.toLocaleString() },
+          { label: 'Total Revenue', value: totalRevenue.toLocaleString() },
+        ];
+        sections = [
+          buildDemoSectionFromRows(reportRow.name || 'Financial Report', coa),
+          buildDemoSectionFromRows('Recent Journal Entries', jnls),
+        ];
+      }
       break;
     }
     case 'banquet_reports': {
@@ -646,8 +767,7 @@ function handleDemoReports(
     }
     if (sub.endsWith('/data')) {
       const id = decodeURIComponent(sub.slice(1, -5));
-      const found = rows.find((r) => r.id === id || r.report_key === id) ?? rows[0];
-      if (!found) return { status: 404, body: { error: 'Report not found' } };
+      const found = rows.find((r) => r.id === id || r.report_key === id) ?? { id, report_key: id, name: id.toUpperCase() };
       return { status: 200, body: buildDemoReportData(table, found) };
     }
     const id = decodeURIComponent(sub.replace(/^\//, ''));
@@ -1067,7 +1187,90 @@ export function handleDemoApi(pathname: string, method: string, rawBody?: string
     return { status: 200, body: { rows, totalDebit, totalCredit, balanced: totalDebit === totalCredit } };
   }
   if (path.startsWith('/api/financial-statements')) {
-    return { status: 200, body: { incomeStatement: [], balanceSheet: [], cashFlow: [], equity: [] } };
+    const coa = store.fin_chart_of_accounts ?? [];
+    const mapAcct = (a: any) => ({
+      account_id: a.id,
+      account_code: a.code,
+      account_name: a.name,
+      amount: Number(a.balance || 0),
+    });
+    const assets = coa.filter((a: any) => a.type === 'Asset').map(mapAcct);
+    const liabilities = coa.filter((a: any) => a.type === 'Liability').map(mapAcct);
+    const equityBase = coa.filter((a: any) => a.type === 'Equity').map(mapAcct);
+    const revenue = coa.filter((a: any) => a.type === 'Revenue').map(mapAcct);
+    const expenses = coa.filter((a: any) => a.type === 'Expense').map(mapAcct);
+    const totalRevenue = revenue.reduce((s: number, r: any) => s + r.amount, 0);
+    const totalExpenses = expenses.reduce((s: number, e: any) => s + e.amount, 0);
+    const netProfit = totalRevenue - totalExpenses;
+    const equity = [
+      ...equityBase,
+      { account_id: 'COA-NET-PROFIT', account_code: '3999', account_name: 'Current Period Net Income', amount: netProfit },
+    ];
+    const totalAssets = assets.reduce((s: number, a: any) => s + a.amount, 0);
+    const totalLiabilities = liabilities.reduce((s: number, l: any) => s + l.amount, 0);
+    const totalEquity = equity.reduce((s: number, e: any) => s + e.amount, 0);
+
+    if (path.includes('/profit-loss')) {
+      return {
+        status: 200,
+        body: {
+          period: { start: new Date(new Date().getFullYear(), 0, 1).toISOString().slice(0, 10), end: new Date().toISOString().slice(0, 10) },
+          revenue,
+          expenses,
+          summary: {
+            total_revenue: totalRevenue,
+            total_expenses: totalExpenses,
+            gross_profit: totalRevenue - (expenses[0]?.amount || 0),
+            net_profit: netProfit,
+          },
+        },
+      };
+    }
+    if (path.includes('/balance-sheet')) {
+      return {
+        status: 200,
+        body: {
+          as_of_date: new Date().toISOString().slice(0, 10),
+          assets,
+          liabilities,
+          equity,
+          summary: {
+            total_assets: totalAssets,
+            total_liabilities: totalLiabilities,
+            total_equity: totalEquity,
+            is_balanced: Math.abs(totalAssets - (totalLiabilities + totalEquity)) < 0.01,
+            difference: Math.round((totalAssets - (totalLiabilities + totalEquity)) * 100) / 100,
+          },
+        },
+      };
+    }
+    if (path.includes('/cash-flow')) {
+      const operatingChanges = [
+        { account_id: 'cf-ar', account_code: '1200', account_name: 'Accounts Receivable Change', amount: -4200 },
+        { account_id: 'cf-ap', account_code: '2010', account_name: 'Accounts Payable Change', amount: 3100 },
+      ];
+      const operatingTotal = netProfit + operatingChanges.reduce((s, c) => s + c.amount, 0);
+      const investingItems = [{ account_id: 'cf-capex', account_code: '1500', account_name: 'Equipment & Property Additions', amount: -8500 }];
+      const investingTotal = -8500;
+      const financingItems = [{ account_id: 'cf-eq', account_code: '3000', account_name: 'Owner Capital Reserve', amount: 0 }];
+      const financingTotal = 0;
+      return {
+        status: 200,
+        body: {
+          period: { start: new Date(new Date().getFullYear(), 0, 1).toISOString().slice(0, 10), end: new Date().toISOString().slice(0, 10) },
+          operating_activities: { net_profit: netProfit, working_capital_changes: operatingChanges, total: operatingTotal },
+          investing_activities: { items: investingItems, total: investingTotal },
+          financing_activities: { items: financingItems, total: financingTotal },
+          summary: {
+            net_cash_change: operatingTotal + investingTotal + financingTotal,
+            operating_total: operatingTotal,
+            investing_total: investingTotal,
+            financing_total: financingTotal,
+          },
+        },
+      };
+    }
+    return { status: 200, body: { incomeStatement: revenue, balanceSheet: assets, cashFlow: [], equity } };
   }
   if (path.startsWith('/api/b2b')) {
     return { status: 200, body: { operators: store.b2b_operators ?? [], allotments: [], contracts: store.proc_contracts ?? [], vouchers: [], data: store.b2b_operators ?? [] } };

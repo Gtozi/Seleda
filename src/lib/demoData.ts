@@ -398,6 +398,7 @@ export const DEMO_COA: Record<string, any>[] = [
   { id: 'COA-1200', code: '1200', name: 'Accounts Receivable — Corporate & City Ledger', type: 'Asset', category: 'Current Asset', balance: 19650, is_active: true },
   { id: 'COA-2010', code: '2010', name: 'Accounts Payable — Trade Vendors', type: 'Liability', category: 'Current Liability', balance: 11200, is_active: true },
   { id: 'COA-2150', code: '2150', name: 'ERCA Output VAT Payable (15%)', type: 'Liability', category: 'Tax Liability', balance: 14820, is_active: true },
+  { id: 'COA-3000', code: '3000', name: 'Share Capital & Retained Earnings', type: 'Equity', category: 'Equity', balance: 85830, is_active: true },
   { id: 'COA-4000', code: '4000', name: 'Rooms Revenue', type: 'Revenue', category: 'Operating Revenue', balance: 84200, is_active: true },
   { id: 'COA-4100', code: '4100', name: 'Food & Beverage Revenue', type: 'Revenue', category: 'Operating Revenue', balance: 36400, is_active: true },
   { id: 'COA-5000', code: '5000', name: 'Cost of Goods Sold — F&B', type: 'Expense', category: 'Direct Cost', balance: 12100, is_active: true },
@@ -757,6 +758,8 @@ export const DEMO_ADMIN_REPORTS: Record<string, any>[] = [
 export const DEMO_FIN_REPORTS: Record<string, any>[] = [
   { id: 'fin-pl', report_key: 'pl', category: 'Financial Statements', name: 'Profit & Loss Statement', description: 'Operating revenue, departmental costs, and GOP.', last_run: ts(0, 5), status: 'Ready', format: 'PDF', frequency: 'Monthly' },
   { id: 'fin-bs', report_key: 'bs', category: 'Financial Statements', name: 'Balance Sheet', description: 'Assets, liabilities, and equity position.', last_run: ts(0, 5), status: 'Ready', format: 'PDF', frequency: 'Monthly' },
+  { id: 'fin-cf', report_key: 'cf', category: 'Financial Statements', name: 'Cash Flow Statement', description: 'Operating, investing, and financing cash flows.', last_run: ts(0, 5), status: 'Ready', format: 'PDF', frequency: 'Monthly' },
+  { id: 'fin-equity', report_key: 'equity', category: 'Financial Statements', name: 'Changes in Equity', description: 'Changes in equity statement.', last_run: ts(0, 5), status: 'Ready', format: 'PDF', frequency: 'Quarterly' },
   { id: 'fin-tb', report_key: 'tb', category: 'General Ledger', name: 'Trial Balance', description: 'Debit and credit balances across all GL accounts.', last_run: ts(0, 5), status: 'Ready', format: 'Excel', frequency: 'Daily' },
   { id: 'fin-je', report_key: 'je_register', category: 'General Ledger', name: 'Journal Entry Register', description: 'Posted and pending journal entries.', last_run: ts(0, 5), status: 'Ready', format: 'Excel', frequency: 'Daily' },
   { id: 'fin-ar', report_key: 'ar_aging', category: 'Receivables & Payables', name: 'AR Aging Summary', description: 'Outstanding guest and corporate receivables.', last_run: ts(-1, 17), status: 'Ready', format: 'Excel', frequency: 'Weekly' },
