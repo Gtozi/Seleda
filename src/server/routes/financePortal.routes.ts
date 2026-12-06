@@ -2774,6 +2774,551 @@ router.post('/reports/:id/run', authenticate, async (req, res) => {
   return res.status(201).json(run);
 });
 
+// ── GET /api/fin-portal/reports/:id/data — live report content ────────────
+router.get('/reports/:id/data', authenticate, async (req, res) => {
+  if (!ensureDb(res)) return;
+  const rawId = req.params.id;
+  const { propertyId, from, to } = req.query as Record<string, string>;
+
+  // Resolve report_key from fin_reports if caller passed UUID id, else treat rawId as report_key
+  let reportKey = rawId;
+  let reportTitle = rawId;
+  const { data: rep } = await supabaseAdmin!
+    .from('fin_reports')
+    .select('id, report_key, title, category, property_id')
+    .or(`id.eq.${rawId},report_key.eq.${rawId}`)
+    .limit(1)
+    .maybeSingle();
+  if (rep) {
+    reportKey = rep.report_key || rawId;
+    reportTitle = rep.title || rawId;
+  }
+
+  const propId = propertyId || rep?.property_id || undefined;
+  const fmtMoney = (n: any) => Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const inDateRange = (d?: string | null) => {
+    if (!d) return true;
+    const day = String(d).slice(0, 10);
+    if (from && day < from) return false;
+    if (to && day > to) return false;
+    return true;
+  };
+
+  try {
+    const sections: Array<{ title: string; columns: string[]; rows: Record<string, any>[] }> = [];
+    const summary: Record<string, any> = {};
+
+    const fetchCoa = async () => {
+      let q = supabaseAdmin!.from('usali_chart_of_accounts').select('*').order('code');
+      if (propId) q = q.eq('property_id', propId);
+      const { data } = await q;
+      return data || [];
+    };
+
+    const fetchJournals = async () => {
+      let q = supabaseAdmin!.from('journal_entries').select('*').order('entry_date', { ascending: false }).limit(500);
+      if (propId) q = q.eq('property_id', propId);
+      const { data } = await q;
+      return (data || []).filter((j: any) => inDateRange(j.entry_date || j.created_at));
+    };
+
+    switch (reportKey) {
+      case 'bs': {
+        const coa = await fetchCoa();
+        const bsCats = ['Asset', 'Liability', 'Equity'];
+        const rows = coa.filter((a: any) => bsCats.includes(a.category)).map((a: any) => ({
+          Code: a.code, Account: a.name, Category: a.category, Balance: fmtMoney(a.balance),
+        }));
+        const assets = coa.filter((a: any) => a.category === 'Asset').reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+        const liab = coa.filter((a: any) => a.category === 'Liability').reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+        const eq = coa.filter((a: any) => a.category === 'Equity').reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+        summary.totalAssets = fmtMoney(assets);
+        summary.totalLiabilities = fmtMoney(liab);
+        summary.totalEquity = fmtMoney(eq);
+        sections.push({ title: 'Balance Sheet Accounts', columns: ['Code', 'Account', 'Category', 'Balance'], rows });
+        break;
+      }
+
+      case 'pl':
+      case 'comprehensive': {
+        const coa = await fetchCoa();
+        const revAccounts = coa.filter((a: any) => a.category === 'Revenue');
+        const expAccounts = coa.filter((a: any) => a.category === 'Expense');
+        const totalRev = revAccounts.reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+        const totalExp = expAccounts.reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+        summary.totalRevenue = fmtMoney(totalRev);
+        summary.totalExpenses = fmtMoney(totalExp);
+        summary.netIncome = fmtMoney(totalRev - totalExp);
+        sections.push({
+          title: 'Revenue & Expense Accounts',
+          columns: ['Code', 'Account', 'Category', 'Department', 'Balance'],
+          rows: [...revAccounts, ...expAccounts].map((a: any) => ({
+            Code: a.code, Account: a.name, Category: a.category, Department: a.department || '—', Balance: fmtMoney(a.balance),
+          })),
+        });
+        break;
+      }
+
+      case 'tb':
+      case 'gl_tb': {
+        const coa = await fetchCoa();
+        let totalDebit = 0;
+        let totalCredit = 0;
+        const rows = coa.map((a: any) => {
+          const bal = Number(a.balance || 0);
+          const isDebitNormal = a.normal_balance === 'Debit' || a.category === 'Asset' || a.category === 'Expense';
+          const debit = isDebitNormal ? Math.max(0, bal) : Math.max(0, -bal);
+          const credit = !isDebitNormal ? Math.max(0, bal) : Math.max(0, -bal);
+          totalDebit += debit;
+          totalCredit += credit;
+          return {
+            'Account Code': a.code,
+            'Account Name': a.name,
+            Category: a.category,
+            Debit: debit ? fmtMoney(debit) : '—',
+            Credit: credit ? fmtMoney(credit) : '—',
+          };
+        });
+        summary.accounts = rows.length;
+        summary.totalDebit = fmtMoney(totalDebit);
+        summary.totalCredit = fmtMoney(totalCredit);
+        sections.push({ title: 'Trial Balance', columns: ['Account Code', 'Account Name', 'Category', 'Debit', 'Credit'], rows });
+        break;
+      }
+
+      case 'equity': {
+        const coa = await fetchCoa();
+        const eqRows = coa.filter((a: any) => a.category === 'Equity');
+        const rev = coa.filter((a: any) => a.category === 'Revenue').reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+        const exp = coa.filter((a: any) => a.category === 'Expense').reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+        const opening = eqRows.reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+        const netIncome = rev - exp;
+        summary.openingEquity = fmtMoney(opening);
+        summary.netIncome = fmtMoney(netIncome);
+        summary.closingEquity = fmtMoney(opening + netIncome);
+        sections.push({
+          title: 'Statement of Changes in Equity',
+          columns: ['Component', 'Amount'],
+          rows: [
+            { Component: 'Opening Equity (Chart of Accounts)', Amount: fmtMoney(opening) },
+            { Component: 'Current Period Net Income', Amount: fmtMoney(netIncome) },
+            { Component: 'Closing Equity', Amount: fmtMoney(opening + netIncome) },
+          ],
+        });
+        if (eqRows.length) {
+          sections.push({
+            title: 'Equity Accounts',
+            columns: ['Code', 'Account', 'Balance'],
+            rows: eqRows.map((a: any) => ({ Code: a.code, Account: a.name, Balance: fmtMoney(a.balance) })),
+          });
+        }
+        break;
+      }
+
+      case 'general_ledger':
+      case 'gl_detail': {
+        const journals = await fetchJournals();
+        const rows: Record<string, any>[] = [];
+        for (const j of journals) {
+          const lines = Array.isArray(j.lines) && j.lines.length > 0 ? j.lines : null;
+          if (lines) {
+            for (const l of lines) {
+              rows.push({
+                Date: j.entry_date || String(j.created_at || '').slice(0, 10),
+                Reference: j.reference || j.entry_number || j.id,
+                Account: l.accountName || l.accountCode || l.accountId || '—',
+                Description: l.description || j.description || '—',
+                Debit: fmtMoney(l.debit),
+                Credit: fmtMoney(l.credit),
+                Status: j.status,
+              });
+            }
+          } else {
+            rows.push({
+              Date: j.entry_date || String(j.created_at || '').slice(0, 10),
+              Reference: j.reference || j.entry_number || j.id,
+              Account: j.department || 'General',
+              Description: j.description || '—',
+              Debit: fmtMoney(j.total_debit),
+              Credit: fmtMoney(j.total_credit),
+              Status: j.status,
+            });
+          }
+        }
+        summary.entries = journals.length;
+        summary.lines = rows.length;
+        sections.push({ title: 'General Ledger Detail', columns: ['Date', 'Reference', 'Account', 'Description', 'Debit', 'Credit', 'Status'], rows });
+        break;
+      }
+
+      case 'je_register':
+      case 'je_report': {
+        const journals = await fetchJournals();
+        summary.totalEntries = journals.length;
+        summary.totalDebit = fmtMoney(journals.reduce((s: number, j: any) => s + Number(j.total_debit || 0), 0));
+        summary.totalCredit = fmtMoney(journals.reduce((s: number, j: any) => s + Number(j.total_credit || 0), 0));
+        sections.push({
+          title: 'Journal Entry Register',
+          columns: ['Entry #', 'Date', 'Source', 'Description', 'Debit', 'Credit', 'Status'],
+          rows: journals.map((j: any) => ({
+            'Entry #': j.entry_number || j.reference || j.id,
+            Date: j.entry_date || String(j.created_at || '').slice(0, 10),
+            Source: j.source || 'Manual',
+            Description: j.description || '—',
+            Debit: fmtMoney(j.total_debit),
+            Credit: fmtMoney(j.total_credit),
+            Status: j.status || 'Draft',
+          })),
+        });
+        break;
+      }
+
+      case 'account_activity':
+      case 'gl_summary': {
+        const coa = await fetchCoa();
+        const byCat: Record<string, { count: number; total: number }> = {};
+        for (const a of coa) {
+          const c = a.category || 'Other';
+          byCat[c] = byCat[c] || { count: 0, total: 0 };
+          byCat[c].count += 1;
+          byCat[c].total += Number(a.balance || 0);
+        }
+        summary.totalAccounts = coa.length;
+        sections.push({
+          title: 'Summary by Account Category',
+          columns: ['Category', 'Accounts', 'Net Balance'],
+          rows: Object.entries(byCat).map(([k, v]) => ({ Category: k, Accounts: v.count, 'Net Balance': fmtMoney(v.total) })),
+        });
+        sections.push({
+          title: 'Account Balances',
+          columns: ['Code', 'Account', 'Category', 'Normal Balance', 'Balance'],
+          rows: coa.map((a: any) => ({
+            Code: a.code, Account: a.name, Category: a.category, 'Normal Balance': a.normal_balance || '—', Balance: fmtMoney(a.balance),
+          })),
+        });
+        break;
+      }
+
+      case 'audit_trail': {
+        let q = supabaseAdmin!.from('gl_audit_trail').select('*').order('occurred_at', { ascending: false }).limit(200);
+        if (propId) q = q.eq('property_id', propId);
+        const { data } = await q;
+        const rows = (data || []).filter((r: any) => inDateRange(r.occurred_at));
+        summary.events = rows.length;
+        sections.push({
+          title: 'GL Audit Trail',
+          columns: ['Timestamp', 'User', 'Action', 'Entity', 'Details'],
+          rows: rows.map((r: any) => ({
+            Timestamp: r.occurred_at ? new Date(r.occurred_at).toLocaleString() : '—',
+            User: r.user_name || r.performed_by || 'System',
+            Action: r.action || '—',
+            Entity: r.entity_type || '—',
+            Details: r.details || r.description || '—',
+          })),
+        });
+        break;
+      }
+
+      case 'ar_aging':
+      case 'ar_ledger':
+      case 'outstanding_inv':
+      case 'customer_statement':
+      case 'ar_payment':
+      case 'bad_debt': {
+        let q = supabaseAdmin!.from('ar_invoices').select('*, ar_customers(name)').order('invoice_date', { ascending: false }).limit(300);
+        if (propId) q = q.eq('property_id', propId);
+        const { data } = await q;
+        const all = (data || []).filter((r: any) => inDateRange(r.invoice_date));
+        const filtered = reportKey === 'ar_payment'
+          ? all.filter((r: any) => Number(r.paid_amount || 0) > 0 || r.status === 'Paid')
+          : reportKey === 'outstanding_inv'
+          ? all.filter((r: any) => r.status !== 'Paid')
+          : all;
+        summary.invoices = filtered.length;
+        summary.totalBilled = fmtMoney(filtered.reduce((s: number, r: any) => s + Number(r.total_amount || 0), 0));
+        summary.totalPaid = fmtMoney(filtered.reduce((s: number, r: any) => s + Number(r.paid_amount || 0), 0));
+        sections.push({
+          title: reportTitle,
+          columns: ['Invoice #', 'Customer', 'Date', 'Due Date', 'Total', 'Paid', 'Status'],
+          rows: filtered.map((r: any) => ({
+            'Invoice #': r.invoice_number || r.id,
+            Customer: r.ar_customers?.name || r.customer_id || '—',
+            Date: r.invoice_date || '—',
+            'Due Date': r.due_date || '—',
+            Total: fmtMoney(r.total_amount),
+            Paid: fmtMoney(r.paid_amount),
+            Status: r.status || 'Open',
+          })),
+        });
+        break;
+      }
+
+      case 'collection_report': {
+        let q = supabaseAdmin!.from('ar_collections').select('*').order('days_overdue', { ascending: false }).limit(200);
+        if (propId) q = q.eq('property_id', propId);
+        const { data } = await q;
+        const rows = data || [];
+        summary.cases = rows.length;
+        summary.totalOverdue = fmtMoney(rows.reduce((s: number, r: any) => s + Number(r.amount || 0), 0));
+        sections.push({
+          title: 'AR Collections',
+          columns: ['Customer', 'Amount', 'Days Overdue', 'Next Action', 'Status'],
+          rows: rows.map((r: any) => ({
+            Customer: r.customer_id || '—',
+            Amount: fmtMoney(r.amount),
+            'Days Overdue': r.days_overdue || 0,
+            'Next Action': r.next_action || '—',
+            Status: r.status || 'Open',
+          })),
+        });
+        break;
+      }
+
+      case 'ap_aging':
+      case 'ap_ledger':
+      case 'vendor_statement':
+      case 'payment_schedule':
+      case 'outstanding_bills':
+      case 'ap_payment':
+      case 'ap_vendor': {
+        let q = supabaseAdmin!.from('ap_bills').select('*, ap_vendors(name)').order('invoice_date', { ascending: false }).limit(300);
+        if (propId) q = q.eq('property_id', propId);
+        const { data } = await q;
+        const all = (data || []).filter((r: any) => inDateRange(r.invoice_date));
+        const filtered = reportKey === 'ap_payment'
+          ? all.filter((r: any) => r.status === 'Paid' || Number(r.paid_amount || 0) > 0)
+          : reportKey === 'outstanding_bills'
+          ? all.filter((r: any) => r.status !== 'Paid')
+          : all;
+        summary.bills = filtered.length;
+        summary.totalAmount = fmtMoney(filtered.reduce((s: number, r: any) => s + Number(r.total_amount || 0), 0));
+        sections.push({
+          title: reportTitle,
+          columns: ['Bill #', 'Vendor', 'Invoice Date', 'Due Date', 'Total', 'Status'],
+          rows: filtered.map((r: any) => ({
+            'Bill #': r.invoice_number || r.id,
+            Vendor: r.ap_vendors?.name || r.vendor_id || '—',
+            'Invoice Date': r.invoice_date || '—',
+            'Due Date': r.due_date || '—',
+            Total: fmtMoney(r.total_amount),
+            Status: r.status || 'Open',
+          })),
+        });
+        break;
+      }
+
+      case 'bank_recon':
+      case 'cash_book':
+      case 'bank_book':
+      case 'bank_position':
+      case 'cash_flow':
+      case 'cf': {
+        let q = supabaseAdmin!.from('bank_accounts').select('*').order('bank_name');
+        if (propId) q = q.eq('property_id', propId);
+        const { data } = await q;
+        const rows = data || [];
+        summary.accounts = rows.length;
+        summary.totalBalance = fmtMoney(rows.reduce((s: number, b: any) => s + Number(b.current_balance ?? b.balance ?? 0), 0));
+        sections.push({
+          title: 'Bank & Cash Accounts',
+          columns: ['Bank', 'Account Name', 'Account #', 'Currency', 'Balance', 'Status'],
+          rows: rows.map((b: any) => ({
+            Bank: b.bank_name || '—',
+            'Account Name': b.account_name || '—',
+            'Account #': b.account_number || '—',
+            Currency: b.currency || 'ETB',
+            Balance: fmtMoney(b.current_balance ?? b.balance),
+            Status: b.is_active === false ? 'Inactive' : 'Active',
+          })),
+        });
+        break;
+      }
+
+      case 'petty_cash': {
+        let q = supabaseAdmin!.from('expense_requests').select('*').order('request_date', { ascending: false }).limit(200);
+        if (propId) q = q.eq('property_id', propId);
+        const { data } = await q;
+        const rows = (data || []).filter((r: any) => inDateRange(r.request_date));
+        summary.requests = rows.length;
+        summary.totalAmount = fmtMoney(rows.reduce((s: number, r: any) => s + Number(r.amount || 0), 0));
+        sections.push({
+          title: 'Expense & Petty Cash Requests',
+          columns: ['Date', 'Department', 'Category', 'Description', 'Amount', 'Status'],
+          rows: rows.map((r: any) => ({
+            Date: r.request_date || '—',
+            Department: r.department || '—',
+            Category: r.category || '—',
+            Description: r.description || '—',
+            Amount: fmtMoney(r.amount),
+            Status: r.status || 'Pending',
+          })),
+        });
+        break;
+      }
+
+      case 'budget_var':
+      case 'variance_analysis':
+      case 'dept_pl':
+      case 'cost_center_analysis':
+      case 'cost_center':
+      case 'profit_center_analysis': {
+        let q = supabaseAdmin!.from('fin_bi_cost_analysis').select('*').order('category');
+        if (propId) q = q.eq('property_id', propId);
+        const { data } = await q;
+        const rows = data || [];
+        summary.categories = rows.length;
+        summary.totalBudget = fmtMoney(rows.reduce((s: number, r: any) => s + Number(r.budget || 0), 0));
+        summary.totalActual = fmtMoney(rows.reduce((s: number, r: any) => s + Number(r.actual || 0), 0));
+        sections.push({
+          title: reportTitle,
+          columns: ['Category', 'Period', 'Budget', 'Actual', 'Variance', 'Variance %', 'Trend'],
+          rows: rows.map((r: any) => ({
+            Category: r.category,
+            Period: r.period || '—',
+            Budget: fmtMoney(r.budget),
+            Actual: fmtMoney(r.actual),
+            Variance: fmtMoney(r.variance),
+            'Variance %': `${Number(r.variance_percent || 0).toFixed(1)}%`,
+            Trend: r.trend || 'Stable',
+          })),
+        });
+        break;
+      }
+
+      case 'cash_flow_forecast':
+      case 'forecast_report':
+      case 'forecast': {
+        let q = supabaseAdmin!.from('fin_bi_forecasts').select('*').order('period');
+        if (propId) q = q.eq('property_id', propId);
+        const { data } = await q;
+        const rows = data || [];
+        summary.metrics = rows.length;
+        sections.push({
+          title: reportTitle,
+          columns: ['Metric', 'Period', 'Forecast', 'Actual', 'Variance', 'Accuracy %'],
+          rows: rows.map((r: any) => ({
+            Metric: r.metric,
+            Period: r.period || '—',
+            Forecast: fmtMoney(r.forecast),
+            Actual: fmtMoney(r.actual),
+            Variance: fmtMoney(r.variance),
+            'Accuracy %': `${Number(r.accuracy || 0).toFixed(1)}%`,
+          })),
+        });
+        break;
+      }
+
+      case 'asset_reg':
+      case 'asset_dep':
+      case 'asset_movement':
+      case 'asset_disposal': {
+        const { data } = await supabaseAdmin!.from('fixed_assets').select('*').order('asset_code');
+        const rows = data || [];
+        summary.assets = rows.length;
+        summary.totalCost = fmtMoney(rows.reduce((s: number, a: any) => s + Number(a.purchase_cost || 0), 0));
+        summary.netBookValue = fmtMoney(rows.reduce((s: number, a: any) => s + Number(a.net_book_value || 0), 0));
+        sections.push({
+          title: reportTitle,
+          columns: ['Code', 'Asset Name', 'Category', 'Purchase Cost', 'Net Book Value', 'Method', 'Status'],
+          rows: rows.map((a: any) => ({
+            Code: a.asset_code || a.id,
+            'Asset Name': a.asset_name,
+            Category: a.asset_category || '—',
+            'Purchase Cost': fmtMoney(a.purchase_cost),
+            'Net Book Value': fmtMoney(a.net_book_value),
+            Method: a.depreciation_method || 'Straight Line',
+            Status: a.status || 'Active',
+          })),
+        });
+        break;
+      }
+
+      case 'vat_report':
+      case 'wht_report':
+      case 'tax_summary':
+      case 'tax_filing': {
+        let q = supabaseAdmin!.from('fin_tax_returns').select('*').order('created_at', { ascending: false });
+        if (propId) q = q.eq('property_id', propId);
+        if (reportKey === 'vat_report') q = q.eq('tax_type', 'VAT');
+        if (reportKey === 'wht_report') q = q.eq('tax_type', 'WHT');
+        const { data } = await q;
+        const rows = data || [];
+        summary.returns = rows.length;
+        summary.netTax = fmtMoney(rows.reduce((s: number, t: any) => s + Number(t.net_tax || 0), 0));
+        sections.push({
+          title: reportTitle,
+          columns: ['Return #', 'Tax Type', 'Period', 'Taxable Base', 'Collected', 'Paid', 'Net Tax', 'Due Date', 'Status'],
+          rows: rows.map((t: any) => ({
+            'Return #': t.return_number,
+            'Tax Type': t.tax_type,
+            Period: t.period,
+            'Taxable Base': fmtMoney(t.taxable_base),
+            Collected: fmtMoney(t.tax_collected),
+            Paid: fmtMoney(t.tax_paid),
+            'Net Tax': fmtMoney(t.net_tax),
+            'Due Date': t.due_date || '—',
+            Status: t.status,
+          })),
+        });
+        break;
+      }
+
+      case 'dr':
+      case 'rev_dept':
+      case 'rev_source':
+      case 'rev_trend': {
+        let q = supabaseAdmin!.from('folio_lines').select('line_type, source_module, amount, tax_amount, posting_date, description').eq('is_voided', false).order('posting_date', { ascending: false }).limit(500);
+        if (propId) q = q.eq('property_id', propId);
+        const { data } = await q;
+        const rows = (data || []).filter((r: any) => inDateRange(r.posting_date));
+        const byMod: Record<string, { count: number; total: number }> = {};
+        for (const r of rows) {
+          const k = r.source_module || r.line_type || 'General';
+          byMod[k] = byMod[k] || { count: 0, total: 0 };
+          byMod[k].count += 1;
+          byMod[k].total += Number(r.amount || 0);
+        }
+        summary.transactions = rows.length;
+        summary.totalRevenue = fmtMoney(rows.reduce((s: number, r: any) => s + Number(r.amount || 0), 0));
+        sections.push({
+          title: 'Revenue by Source Module',
+          columns: ['Source', 'Transactions', 'Total Revenue'],
+          rows: Object.entries(byMod).map(([k, v]) => ({ Source: k, Transactions: v.count, 'Total Revenue': fmtMoney(v.total) })),
+        });
+        break;
+      }
+
+      default: {
+        const journals = await fetchJournals();
+        summary.journalEntries = journals.length;
+        sections.push({
+          title: `${reportTitle} — Recent Journal Entries`,
+          columns: ['Entry #', 'Date', 'Description', 'Debit', 'Credit', 'Status'],
+          rows: journals.slice(0, 100).map((j: any) => ({
+            'Entry #': j.entry_number || j.reference || j.id,
+            Date: j.entry_date || String(j.created_at || '').slice(0, 10),
+            Description: j.description || '—',
+            Debit: fmtMoney(j.total_debit),
+            Credit: fmtMoney(j.total_credit),
+            Status: j.status || 'Draft',
+          })),
+        });
+        break;
+      }
+    }
+
+    return res.json({
+      reportKey,
+      title: reportTitle,
+      generatedAt: new Date().toISOString(),
+      summary,
+      sections,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to generate Finance report data' });
+  }
+});
+
 // ── Report Schedules (read-only from existing report_schedules table) ──────
 
 router.get('/report-schedules', authenticate, async (req, res) => {

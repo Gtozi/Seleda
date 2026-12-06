@@ -844,6 +844,8 @@ const FinancialReports = () => {
   const [viewPeriod, setViewPeriod] = useState<Period>('MTD');
   const [viewCustomFrom, setViewCustomFrom] = useState(() => defaultCustomRange().from);
   const [viewCustomTo, setViewCustomTo] = useState(() => defaultCustomRange().to);
+  const [viewData, setViewData] = useState<{ summary?: Record<string, any>; sections: ReportSection[]; generatedAt?: string } | null>(null);
+  const [viewDataLoading, setViewDataLoading] = useState(false);
 
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleDraft, setScheduleDraft] = useState<Record<string, { frequency: string; format: ReportFormat; status: ReportStatus }>>({});
@@ -1077,10 +1079,57 @@ const FinancialReports = () => {
     };
   };
 
+  const fetchLiveReportData = useCallback(async (
+    r: FinReportFE,
+    range: { from: string; to: string },
+  ): Promise<{ summary?: Record<string, any>; sections: ReportSection[]; generatedAt?: string } | null> => {
+    try {
+      const token = localStorage.getItem('auth_token');
+      const params = new URLSearchParams();
+      if (currentPropertyId) params.set('propertyId', currentPropertyId);
+      if (range.from) params.set('from', range.from);
+      if (range.to) params.set('to', range.to);
+      const res = await fetch(
+        `/api/fin-portal/reports/${encodeURIComponent(r.report_key || r.id)}/data?${params.toString()}`,
+        { headers: token ? { Authorization: `Bearer ${token}` } : {} },
+      );
+      if (!res.ok) return null;
+      const json = await res.json();
+      const sections: ReportSection[] = Array.isArray(json?.sections) ? json.sections : [];
+      return { summary: json?.summary, sections, generatedAt: json?.generatedAt };
+    } catch {
+      return null;
+    }
+  }, [currentPropertyId]);
+
+  const docFromLive = (r: FinReportFE, live: { summary?: Record<string, any>; sections: ReportSection[]; generatedAt?: string } | null): ReportDocument => {
+    if (live && live.sections.length > 0) {
+      const outSections: ReportSection[] = [];
+      if (live.summary && Object.keys(live.summary).length > 0) {
+        outSections.push({
+          title: `Summary — ${activeLabel}`,
+          columns: ['Metric', 'Value'],
+          rows: Object.entries(live.summary).map(([k, v]) => ({
+            Metric: k.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase()),
+            Value: typeof v === 'object' ? JSON.stringify(v) : String(v),
+          })),
+        });
+      }
+      outSections.push(...live.sections);
+      return {
+        title: `${DEPT_TAG} ${r.title}`,
+        generatedAt: live.generatedAt || new Date().toISOString(),
+        sections: outSections,
+      };
+    }
+    return buildReportDoc(r);
+  };
+
   const downloadReport = async (r: FinReportFE) => {
     setDownloadingId(r.id);
     try {
-      const doc = buildReportDoc(r);
+      const live = (viewReport?.id === r.id && viewData) ? viewData : await fetchLiveReportData(r, activeRange);
+      const doc = docFromLive(r, live);
       const ext = r.format === 'Excel' ? 'xlsx' : r.format.toLowerCase();
       const filename = `${DEPT_TAG}-${r.report_key}.${ext}`;
       if (r.format === 'PDF') {
@@ -1099,11 +1148,15 @@ const FinancialReports = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   };
 
-  const printReportNow = (r: FinReportFE) => {
+  const printReportNow = async (r: FinReportFE) => {
+    setDownloadingId(r.id);
     try {
-      printReport(buildReportDoc(r));
+      const live = (viewReport?.id === r.id && viewData) ? viewData : await fetchLiveReportData(r, activeRange);
+      printReport(docFromLive(r, live));
     } catch (e: any) {
       addNotification(e?.message || `Failed to print ${r.title}`, 'warning', 'Finance');
+    } finally {
+      setDownloadingId(null);
     }
   };
 
@@ -1112,6 +1165,7 @@ const FinancialReports = () => {
     setViewPeriod(period);
     setViewCustomFrom(customFrom);
     setViewCustomTo(customTo);
+    setViewData(null);
     setViewReport(r);
   };
 
@@ -1119,6 +1173,19 @@ const FinancialReports = () => {
     () => periodDateRange(viewPeriod, viewCustomFrom, viewCustomTo),
     [viewPeriod, viewCustomFrom, viewCustomTo],
   );
+
+  useEffect(() => {
+    if (!viewReport) return;
+    let cancelled = false;
+    setViewDataLoading(true);
+    fetchLiveReportData(viewReport, viewRange).then(data => {
+      if (!cancelled) {
+        setViewData(data);
+        setViewDataLoading(false);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [viewReport, viewRange, fetchLiveReportData]);
   const viewLabel = useMemo(
     () => periodLabel(viewPeriod, viewCustomFrom, viewCustomTo),
     [viewPeriod, viewCustomFrom, viewCustomTo],
@@ -1545,7 +1612,59 @@ const FinancialReports = () => {
                 if (rend.kind === 'equity') {
                   return <StatementOfChangesInEquity periodCols={equityPeriodCols} />;
                 }
-                // Structured preview for reports without a dedicated renderer
+                if (viewDataLoading) {
+                  return (
+                    <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-6 text-center text-slate-500">
+                      <Loader2 size={18} className="animate-spin inline-block mr-2" />
+                      Loading live report data…
+                    </div>
+                  );
+                }
+                if (viewData && viewData.sections.length > 0) {
+                  return (
+                    <div className="space-y-4">
+                      {viewData.summary && Object.keys(viewData.summary).length > 0 && (
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                          {Object.entries(viewData.summary).map(([k, v]) => (
+                            <div key={k} className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
+                              <div className="text-xs text-slate-500 capitalize">{k.replace(/([A-Z])/g, ' $1')}</div>
+                              <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">{String(v)}</div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {viewData.sections.map((sec, si) => {
+                        const cols: Column<Record<string, any>>[] = sec.columns.map(c => ({
+                          key: c,
+                          label: c,
+                          render: (row: Record<string, any>) => (
+                            <span className="text-xs text-slate-700 dark:text-slate-200">{String(row[c] ?? '—')}</span>
+                          ),
+                        }));
+                        return (
+                          <div key={si} className="space-y-2">
+                            <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">{sec.title}</div>
+                            {sec.rows.length === 0 ? (
+                              <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-4 text-xs text-slate-400 text-center">
+                                No records found for {viewLabel}.
+                              </div>
+                            ) : (
+                              <div className="rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
+                                <DataTable
+                                  columns={cols}
+                                  data={sec.rows.slice(0, 100)}
+                                  rowKey={(_, i) => `${si}-${i}`}
+                                  containerClassName="rounded-xl border-0 shadow-none"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                }
+                // Structured preview fallback if live query returned no sections
                 const def = previewDef(viewReport);
                 const cols: Column<Record<string, string | number>>[] = def.columns.map(c => ({
                   key: c,

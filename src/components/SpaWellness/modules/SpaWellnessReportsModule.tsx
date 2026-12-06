@@ -378,12 +378,16 @@ export default function SpaWellnessReportsModule() {
     }
   };
 
-  // Fetch a single report (includes last_result output payload).
+  // Fetch a single report (includes last_result output payload); auto-run if empty.
   const openReport = async (r: Report) => {
     setViewReport(r);
     try {
       const full = normalizeReport({ id: r.id, ...asObject(await apiGet(`/${encodeURIComponent(r.id)}`)) }, 0);
-      setViewReport(prev => (prev?.id === r.id ? { ...r, ...full } : prev));
+      const merged = { ...r, ...full };
+      setViewReport(prev => (prev?.id === r.id ? merged : prev));
+      if (!merged.last_result) {
+        await runReport(merged);
+      }
     } catch {
       // Keep the list-level row if the detail fetch fails.
     }
