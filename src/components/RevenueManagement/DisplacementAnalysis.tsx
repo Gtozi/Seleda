@@ -5,6 +5,7 @@ import StatCard from '../FrontOffice/StatCard';
 import { PageHeader, SectionCard } from '../FrontOffice/ui';
 import { button } from '../FrontOffice/brandTheme';
 import { rmsGet, rmsRequest } from '../../services/rmsService';
+import SubTabBar from './SubTabBar';
 
 const API = '/api/rms-portal/displacement-analysis';
 
@@ -78,6 +79,7 @@ export default function DisplacementAnalysis() {
   const [selectedScenario, setSelectedScenario] = useState<string | null>(null);
   const [comparisonPeriod, setComparisonPeriod] = useState('30');
   const [showForm, setShowForm] = useState(false);
+  const [activeSubTab, setActiveSubTab] = useState<'scenarios' | 'formula'>('scenarios');
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
@@ -124,7 +126,16 @@ export default function DisplacementAnalysis() {
       <StatCard title="Net Profitability" value={`$${netProfitability.toLocaleString()}`} icon={BarChart3} tone={netProfitability >= 0 ? 'success' : 'danger'} />
     </div>
 
-    <SectionCard title="Displacement Scenarios" icon={Calculator} pad="md" actions={<button className={button.secondary} onClick={() => setShowForm(true)} disabled={busy}>+ Add Scenario</button>}>
+    <SubTabBar
+      tabs={[
+        { id: 'scenarios', label: 'Displacement Scenarios', icon: Calculator, count: activeScenarios.length },
+        { id: 'formula', label: 'Calculation Formula', icon: BarChart3, count: formulas.length },
+      ]}
+      activeTab={activeSubTab}
+      onChange={setActiveSubTab}
+    />
+
+    {activeSubTab === 'scenarios' && <SectionCard title="Displacement Scenarios" icon={Calculator} pad="md" actions={<button className={button.secondary} onClick={() => setShowForm(true)} disabled={busy}>+ Add Scenario</button>}>
       <div className="space-y-4">
         {activeScenarios.map(s => <div key={s.id} onClick={() => setSelectedScenario(s.id)} className={`p-4 rounded-lg border-2 cursor-pointer transition-all ${selectedScenario === s.id ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20' : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'}`}>
           <div className="flex items-start justify-between mb-4"><div className="flex-1"><div className="flex items-center gap-2 mb-1"><h4 className="font-semibold text-slate-900 dark:text-white">{s.name}</h4><span className={`px-2 py-0.5 rounded-full text-xs font-medium ${recommendationColors[s.recommendation] || 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'}`}>{s.recommendation}</span></div><p className="text-sm text-slate-600 dark:text-slate-400">{s.dates} • {s.rooms} rooms × {s.nights} nights</p></div><div className="text-right"><p className="text-xs text-slate-600 dark:text-slate-400">Confidence</p><p className="text-lg font-bold text-slate-900 dark:text-white">{s.confidence}%</p></div></div>
@@ -133,9 +144,9 @@ export default function DisplacementAnalysis() {
         </div>)}
         {!activeScenarios.length && <p className="text-center py-8 text-slate-500">No displacement scenarios</p>}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="Displacement Calculation Formula" icon={Calculator} pad="md">
+    {activeSubTab === 'formula' && <SectionCard title="Displacement Calculation Formula" icon={Calculator} pad="md">
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {formulas.map(f => <div key={f.id} className="p-4 bg-slate-50 dark:bg-slate-700/50 rounded-lg border border-slate-200 dark:border-slate-600">
           <h4 className="font-semibold text-slate-900 dark:text-white mb-2">{f.title}</h4>
@@ -144,7 +155,7 @@ export default function DisplacementAnalysis() {
           <p className="text-xs text-slate-500">Example: {f.example}</p>
         </div>)}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
     {showForm && <ScenarioForm onCancel={() => setShowForm(false)} onSave={saveScenario} saving={busy} />}
   </div>;

@@ -5,6 +5,7 @@ import StatCard from '../FrontOffice/StatCard';
 import { Badge, PageHeader, SectionCard } from '../FrontOffice/ui';
 import { button } from '../FrontOffice/brandTheme';
 import { rmsGet, rmsRequest } from '../../services/rmsService';
+import SubTabBar from './SubTabBar';
 
 const API = '/api/rms-portal/promotions-analysis';
 
@@ -81,6 +82,7 @@ export default function PromotionsAnalysis() {
   const [selectedPromotion, setSelectedPromotion] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'all' | PromoStatus>('active');
   const [form, setForm] = useState<Promo | 'new' | null>(null);
+  const [activeSubTab, setActiveSubTab] = useState<'promotions' | 'coupons' | 'revenue'>('promotions');
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
@@ -133,7 +135,17 @@ export default function PromotionsAnalysis() {
       <StatCard title="Total Bookings" value={metrics.totalBookings} icon={Users} tone="warning" />
     </div>
 
-    <SectionCard title="Promotions" icon={Tag} pad="md">
+    <SubTabBar
+      tabs={[
+        { id: 'promotions', label: 'Promotions', icon: Tag, count: filtered.length },
+        { id: 'coupons', label: 'Coupon Performance', icon: Percent, count: coupons.length },
+        { id: 'revenue', label: 'Campaign Revenue', icon: BarChart3, count: activePromos.length },
+      ]}
+      activeTab={activeSubTab}
+      onChange={setActiveSubTab}
+    />
+
+    {activeSubTab === 'promotions' && <SectionCard title="Promotions" icon={Tag} pad="md">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {filtered.map(p => <div key={p.id} onClick={() => setSelectedPromotion(p.id)} className={`p-4 rounded-lg border-2 cursor-pointer transition-all ${selectedPromotion === p.id ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20' : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'}`}>
           <div className="flex items-start justify-between mb-3">
@@ -159,9 +171,9 @@ export default function PromotionsAnalysis() {
         </div>)}
         {!filtered.length && <p className="col-span-full text-center py-8 text-slate-500">No {viewMode === 'all' ? '' : viewMode + ' '}promotions</p>}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="Coupon Performance" icon={Tag} pad="md">
+    {activeSubTab === 'coupons' && <SectionCard title="Coupon Performance" icon={Tag} pad="md">
       <div className="space-y-3">
         {coupons.map(c => <div key={c.id} className="flex items-center justify-between p-4 bg-slate-50 dark:bg-slate-700/50 rounded-lg border border-slate-200 dark:border-slate-600">
           <div className="flex items-center gap-3"><Tag className="w-5 h-5 text-slate-600 dark:text-slate-400"/><div><h4 className="font-medium text-slate-900 dark:text-white">{c.code}</h4><div className="flex items-center gap-4 text-sm text-slate-600 dark:text-slate-400"><span>Usage: {c.usage_count}</span><span>Redemptions: {c.redemptions}</span></div></div></div>
@@ -172,9 +184,9 @@ export default function PromotionsAnalysis() {
         </div>)}
         {!coupons.length && <p className="text-center py-8 text-slate-500">No coupon data</p>}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="Campaign Revenue Breakdown" icon={BarChart3} pad="md">
+    {activeSubTab === 'revenue' && <SectionCard title="Campaign Revenue Breakdown" icon={BarChart3} pad="md">
       <div className="space-y-3">
         {activePromos.map(p => {
           const incrementalPercent = Number(p.revenue) > 0 ? Math.round((Number(p.incremental_revenue) / Number(p.revenue)) * 100) : 0;
@@ -189,7 +201,7 @@ export default function PromotionsAnalysis() {
         })}
         {!activePromos.length && <p className="text-center py-8 text-slate-500">No active campaigns</p>}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
     {form && <PromoForm promo={form === 'new' ? undefined : form} onCancel={() => setForm(null)} onSave={savePromo} saving={busy} />}
   </div>;

@@ -34,6 +34,7 @@ import { PageHeader, SectionCard, Badge } from '../FrontOffice/ui';
 import { button, type StatusTone } from '../FrontOffice/brandTheme';
 import { useERP } from '../../context/ERPContext';
 import { rmsGet, rmsPost, rmsPut, rmsDelete } from '../../services/rmsService';
+import SubTabBar from './SubTabBar';
 
 const API = '/api/rms-portal/competitors';
 
@@ -218,6 +219,7 @@ const CompetitorManagement = () => {
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<Competitor | null>(null);
   const [rateModalFor, setRateModalFor] = useState<Competitor | null>(null);
+  const [activeSubTab, setActiveSubTab] = useState<'competitors' | 'analysis' | 'alerts'>('competitors');
   const { currentPropertyId } = useERP();
 
   const load = useCallback(async () => {
@@ -362,20 +364,32 @@ const CompetitorManagement = () => {
         <StatCard title="Parity Alerts" value={stats.alerts}       icon={AlertCircle} tone="danger" />
       </div>
 
-      {/* Search */}
-      <div className="relative">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
-        <input
-          type="text"
-          placeholder="Search competitors…"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          className="w-full pl-10 pr-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400"
-        />
-      </div>
+      <SubTabBar
+        tabs={[
+          { id: 'competitors', label: 'Competitor List', icon: Building2, count: filtered.length },
+          { id: 'analysis', label: 'Competitor Analysis', icon: DollarSign, count: competitors.length },
+          { id: 'alerts', label: 'Rate Parity Alerts', icon: AlertCircle, count: parityAlerts.length },
+        ]}
+        activeTab={activeSubTab}
+        onChange={setActiveSubTab}
+      />
 
-      {/* Competitor List */}
-      <SectionCard pad="none">
+      {activeSubTab === 'competitors' && (
+        <>
+          {/* Search */}
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search competitors…"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-10 pr-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400"
+            />
+          </div>
+
+          {/* Competitor List */}
+          <SectionCard pad="none">
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead className="bg-slate-50 dark:bg-slate-700/50 border-b border-slate-200 dark:border-slate-700">
@@ -408,9 +422,12 @@ const CompetitorManagement = () => {
             <p className="text-slate-600 dark:text-slate-400">No competitors found</p>
           </div>
         )}
-      </SectionCard>
+          </SectionCard>
+        </>
+      )}
 
       {/* Competitor Analysis */}
+      {activeSubTab === 'analysis' && (
       <SectionCard title="Competitor Analysis" icon={Building2} pad="md">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {competitors.map((c) => (
@@ -421,8 +438,10 @@ const CompetitorManagement = () => {
           )}
         </div>
       </SectionCard>
+      )}
 
       {/* Rate Parity Alerts */}
+      {activeSubTab === 'alerts' && (
       <SectionCard
         title="Rate Parity Alerts"
         icon={AlertCircle}
@@ -467,6 +486,7 @@ const CompetitorManagement = () => {
           )}
         </div>
       </SectionCard>
+      )}
 
       {/* Form Modal */}
       {showForm && (

@@ -5,6 +5,7 @@ import StatCard from '../FrontOffice/StatCard';
 import { PageHeader, SectionCard } from '../FrontOffice/ui';
 import { button } from '../FrontOffice/brandTheme';
 import { rmsGet, rmsRequest } from '../../services/rmsService';
+import SubTabBar from './SubTabBar';
 
 const API = '/api/rms-portal/market-segmentation';
 
@@ -68,6 +69,7 @@ export default function MarketSegmentation() {
   const [selectedSegment, setSelectedSegment] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('revenue');
   const [showForm, setShowForm] = useState(false);
+  const [activeSubTab, setActiveSubTab] = useState<'segments' | 'mix' | 'top'>('segments');
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
@@ -106,6 +108,17 @@ export default function MarketSegmentation() {
       <StatCard title="Avg Occupancy" value={`${avgOccupancy}%`} icon={Bed} tone="accent" />
     </div>
 
+    <SubTabBar
+      tabs={[
+        { id: 'segments', label: 'Market Segments', icon: Users, count: activeSegments.length },
+        { id: 'mix', label: 'Revenue Mix', icon: BarChart3, count: segmentMix.length },
+        { id: 'top', label: 'Top Performing Segments', icon: TrendingUp, count: topPerformers.length },
+      ]}
+      activeTab={activeSubTab}
+      onChange={setActiveSubTab}
+    />
+
+    {activeSubTab === 'segments' && <>
     <div className="flex justify-end"><select value={viewMode} onChange={e => setViewMode(e.target.value as ViewMode)} className="px-3 py-2 bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-lg text-sm text-slate-700 dark:text-slate-300"><option value="revenue">Revenue View</option><option value="adr">ADR View</option><option value="revpar">RevPAR View</option><option value="occupancy">Occupancy View</option><option value="profitability">Profitability View</option></select></div>
 
     <SectionCard title="Market Segments" icon={Users} pad="md">
@@ -117,15 +130,18 @@ export default function MarketSegmentation() {
         </div>; })}
       </div>
     </SectionCard>
+    </>}
 
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    {activeSubTab === 'mix' && (
       <SectionCard title="Revenue Mix by Segment" icon={BarChart3} pad="md">
         <div className="space-y-3">{segmentMix.map(item => <div key={item.name} className="flex items-center gap-3"><span className="w-32 text-sm text-slate-600 dark:text-slate-400">{item.name}</span><div className="flex-1 h-4 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden"><div className={`h-full rounded-full transition-all ${colorClasses[item.color] ? colorClasses[item.color].replace('text-', 'bg-').split(' ')[0] : 'bg-blue-600'}`} style={{ width: `${item.percentage}%` }}/></div><span className="w-12 text-sm font-medium text-slate-900 dark:text-white text-right">{item.percentage}%</span></div>)}</div>
       </SectionCard>
+    )}
+    {activeSubTab === 'top' && (
       <SectionCard title="Top Performing Segments" icon={TrendingUp} pad="md">
         <div className="space-y-3">{topPerformers.map((segment, idx) => <div key={segment.id} className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-700/50 rounded-lg"><div className="flex items-center gap-3"><span className="w-6 h-6 flex items-center justify-center bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded-full text-sm font-bold">{idx + 1}</span><span className="font-medium text-slate-900 dark:text-white">{segment.name}</span></div><div className="text-right"><p className="font-semibold text-slate-900 dark:text-white">${Number(segment.revenue).toLocaleString()}</p><p className={`text-sm ${segment.growth >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>{segment.growth >= 0 ? '+' : ''}{segment.growth}%</p></div></div>)}</div>
       </SectionCard>
-    </div>
+    )}
 
     {showForm && <SegmentForm onCancel={() => setShowForm(false)} onSave={save} saving={busy} />}
   </div>;

@@ -5,6 +5,7 @@ import StatCard from '../FrontOffice/StatCard';
 import { Badge, PageHeader, SectionCard } from '../FrontOffice/ui';
 import { button } from '../FrontOffice/brandTheme';
 import { rmsGet, rmsRequest } from '../../services/rmsService';
+import SubTabBar from './SubTabBar';
 
 const API = '/api/rms-portal/overbooking-management';
 
@@ -130,6 +131,7 @@ export default function OverbookingManagement() {
   const [selectedRoomType, setSelectedRoomType] = useState<string | null>(null);
   const [showPartnerForm, setShowPartnerForm] = useState(false);
   const [showRiskForm, setShowRiskForm] = useState(false);
+  const [activeSubTab, setActiveSubTab] = useState<'limits' | 'wash' | 'cancellations' | 'noshows' | 'partners' | 'risks'>('limits');
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
@@ -185,7 +187,20 @@ export default function OverbookingManagement() {
       <StatCard title="Wash Rate (30d)" value={`${num(washAnalysis.find(w=>w.period.includes('30'))?.wash_rate)}%`} icon={BarChart3} tone="accent" />
     </div>
 
-    <SectionCard title="Overbooking Limits by Room Type" icon={Bed} pad="md">
+    <SubTabBar
+      tabs={[
+        { id: 'limits', label: 'Overbooking Limits', icon: Bed, count: limits.length },
+        { id: 'wash', label: 'Wash Analysis', icon: Activity, count: washAnalysis.length },
+        { id: 'cancellations', label: 'Cancellation Trends', icon: TrendingDown, count: cancellationTrends.length },
+        { id: 'noshows', label: 'No-Show Predictions', icon: Users, count: noshowPredictions.length },
+        { id: 'partners', label: 'Walk Partners', icon: Shield, count: walkPartners.length },
+        { id: 'risks', label: 'Risk Assessment', icon: AlertTriangle, count: riskAssessment.length },
+      ]}
+      activeTab={activeSubTab}
+      onChange={setActiveSubTab}
+    />
+
+    {activeSubTab === 'limits' && <SectionCard title="Overbooking Limits by Room Type" icon={Bed} pad="md">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         {limits.map(limit => { const usage = limit.overbook_limit ? Math.round((limit.current_overbook / limit.overbook_limit) * 100) : 0; return <div key={limit.id} onClick={() => setSelectedRoomType(limit.id)} className={`p-4 rounded-lg border-2 cursor-pointer transition-all ${selectedRoomType === limit.id ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20' : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'}`}>
           <div className="flex justify-between mb-3"><div className="flex items-center gap-2"><Bed className="w-5 h-5 text-slate-600 dark:text-slate-400"/><h4 className="font-semibold text-slate-900 dark:text-white">{limit.room_type}</h4></div><Badge tone={limit.risk_level === 'high' || limit.risk_level === 'critical' ? 'danger' : limit.risk_level === 'medium' ? 'warning' : 'success'}>{limit.risk_level}</Badge></div>
@@ -193,40 +208,40 @@ export default function OverbookingManagement() {
           <div className="mt-3 flex gap-2"><button onClick={(e)=>{e.stopPropagation();adjustLimit(limit.id,-1)}} disabled={busy} className="px-2 py-1 text-xs bg-slate-200 dark:bg-slate-700 rounded">-1</button><button onClick={(e)=>{e.stopPropagation();adjustLimit(limit.id,1)}} disabled={busy} className="px-2 py-1 text-xs bg-slate-200 dark:bg-slate-700 rounded">+1</button></div>
         </div>; })}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="Wash Analysis (Cancellations + No-Shows)" icon={Activity} pad="md">
+    {activeSubTab === 'wash' && <SectionCard title="Wash Analysis (Cancellations + No-Shows)" icon={Activity} pad="md">
       <div className="space-y-3">
         {washAnalysis.map(w => { const variance = w.wash_rate - w.expected_wash; return <div key={w.id} className="flex justify-between p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50"><div className="flex items-center gap-4"><Activity className="w-5 h-5 text-slate-600 dark:text-slate-400"/><div><h4 className="font-medium text-slate-900 dark:text-white">{w.period}</h4><div className="flex gap-4 text-sm text-slate-600 dark:text-slate-400"><span>Cancellations: {w.cancellations}</span><span>No-Shows: {w.no_shows}</span></div></div></div><div className="flex gap-6 text-right"><div><p className="text-sm text-slate-600 dark:text-slate-400">Wash Rate</p><p className="text-lg font-semibold text-slate-900 dark:text-white">{w.wash_rate}%</p></div><div><p className="text-sm text-slate-600 dark:text-slate-400">Expected</p><p className="text-lg font-semibold text-slate-900 dark:text-white">{w.expected_wash}%</p></div><div><p className="text-sm text-slate-600 dark:text-slate-400">Variance</p><p className={`text-lg font-semibold ${variance >= 0 ? 'text-green-600' : 'text-red-600'}`}>{variance >= 0 ? '+' : ''}{variance}%</p></div></div></div>; })}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="Cancellation Trends by Segment" icon={TrendingDown} pad="md">
+    {activeSubTab === 'cancellations' && <SectionCard title="Cancellation Trends by Segment" icon={TrendingDown} pad="md">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         {cancellationTrends.map(t => <div key={t.id} className="p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50"><h4 className="font-medium text-slate-900 dark:text-white mb-2">{t.segment}</h4><div className="flex justify-between"><div><p className="text-sm text-slate-600 dark:text-slate-400">Cancellation Rate</p><p className="text-lg font-semibold text-slate-900 dark:text-white">{t.rate}%</p></div><div className="flex items-center gap-2">{t.trend === 'up' ? <TrendingUp className="w-4 h-4 text-red-500"/> : t.trend === 'down' ? <TrendingDown className="w-4 h-4 text-green-500"/> : <Activity className="w-4 h-4 text-slate-400"/>}<span className={`text-sm font-medium ${t.change > 0 ? 'text-red-600' : t.change < 0 ? 'text-green-600' : 'text-slate-600'}`}>{t.change > 0 ? '+' : ''}{t.change}%</span></div></div></div>)}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="No-Show Predictions" icon={Users} pad="md">
+    {activeSubTab === 'noshows' && <SectionCard title="No-Show Predictions" icon={Users} pad="md">
       <div className="space-y-3">
         {noshowPredictions.map(p => { const rate = p.bookings ? Math.round((p.predicted_no_shows / p.bookings) * 100) : 0; return <div key={p.id} className="flex justify-between p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50"><div className="flex items-center gap-4"><Users className="w-5 h-5 text-slate-600 dark:text-slate-400"/><div><div className="flex items-center gap-2 mb-1"><h4 className="font-medium text-slate-900 dark:text-white">{p.date}</h4><span className="text-sm text-slate-600 dark:text-slate-400">• {p.room_type}</span></div><div className="flex gap-4 text-sm text-slate-600 dark:text-slate-400"><span>Bookings: {p.bookings}</span><span>Predicted No-Shows: {p.predicted_no_shows}</span></div></div></div><div className="flex gap-6 text-right"><div><p className="text-sm text-slate-600 dark:text-slate-400">No-Show Rate</p><p className="text-lg font-semibold text-slate-900 dark:text-white">{rate}%</p></div><div><p className="text-sm text-slate-600 dark:text-slate-400">Confidence</p><p className="text-lg font-semibold text-blue-600">{p.confidence}%</p></div></div></div>; })}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="Walk Strategy Partners" icon={Shield} pad="md" actions={<button className={button.secondary} onClick={() => setShowPartnerForm(true)} disabled={busy}>+ Add Partner</button>}>
+    {activeSubTab === 'partners' && <SectionCard title="Walk Strategy Partners" icon={Shield} pad="md" actions={<button className={button.secondary} onClick={() => setShowPartnerForm(true)} disabled={busy}>+ Add Partner</button>}>
       <div className="space-y-3">
         {walkPartners.map(p => <div key={p.id} className="flex justify-between p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50"><div className="flex items-center gap-3"><Shield className="w-5 h-5 text-blue-500"/><div><h4 className="font-medium text-slate-900 dark:text-white">{p.partner}</h4><div className="flex gap-4 text-sm text-slate-600 dark:text-slate-400"><span>Distance: {p.distance}</span><span>Rate: {p.rate}</span></div></div></div><div className="flex items-center gap-3"><Badge tone={p.agreement === 'active' ? 'success' : 'warning'}>{p.agreement}</Badge><button onClick={() => deletePartner(p.id)} disabled={busy} className="p-2 hover:bg-red-100 dark:hover:bg-red-900/30 rounded-lg transition-colors"><Trash2 className="w-4 h-4 text-red-600"/></button></div></div>)}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="Risk Assessment" icon={AlertTriangle} pad="md" actions={<button className={button.secondary} onClick={() => setShowRiskForm(true)} disabled={busy}>+ Add Risk</button>}>
+    {activeSubTab === 'risks' && <SectionCard title="Risk Assessment" icon={AlertTriangle} pad="md" actions={<button className={button.secondary} onClick={() => setShowRiskForm(true)} disabled={busy}>+ Add Risk</button>}>
       <div className="space-y-3">
         {riskAssessment.map(r => <div key={r.id} className={`p-4 rounded-lg border ${r.risk_level === 'critical' ? 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800' : r.risk_level === 'high' ? 'bg-orange-50 dark:bg-orange-900/20 border-orange-200 dark:border-orange-800' : 'bg-slate-50 dark:bg-slate-700/50 border-slate-200 dark:border-slate-600'}`}>
           <div className="flex justify-between mb-3"><div className="flex items-center gap-3"><AlertTriangle className={`w-5 h-5 ${r.risk_level === 'critical' ? 'text-red-500' : r.risk_level === 'high' ? 'text-orange-500' : 'text-amber-500'}`}/><div><div className="flex items-center gap-2 mb-1"><h4 className="font-medium text-slate-900 dark:text-white">{r.date}</h4><span className={`px-2 py-0.5 rounded-full text-xs font-medium ${riskColors[r.risk_level]} border`}>{r.risk_level}</span></div><p className="text-sm text-slate-600 dark:text-slate-400">{r.room_type} • {r.overbook_count} overbooked</p></div></div></div>
           <div className="space-y-1"><p className="text-xs text-slate-600 dark:text-slate-400">Risk Factors:</p>{r.factors.map((f, i) => <p key={i} className="text-sm text-slate-700 dark:text-slate-300">• {f}</p>)}</div>
         </div>)}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
     {showPartnerForm && <PartnerForm onCancel={() => setShowPartnerForm(false)} onSave={savePartner} saving={busy} />}
     {showRiskForm && <RiskForm onCancel={() => setShowRiskForm(false)} onSave={saveRisk} saving={busy} />}

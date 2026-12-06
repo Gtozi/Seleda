@@ -5,6 +5,7 @@ import StatCard from '../FrontOffice/StatCard';
 import { Badge, PageHeader, SectionCard } from '../FrontOffice/ui';
 import { button } from '../FrontOffice/brandTheme';
 import { rmsGet, rmsRequest } from '../../services/rmsService';
+import SubTabBar from './SubTabBar';
 
 const API = '/api/rms-portal/inventory-controls';
 
@@ -90,6 +91,7 @@ export default function InventoryControls() {
   const [busy, setBusy] = useState(false);
   const [selectedRoomType, setSelectedRoomType] = useState<string | null>(null);
   const [edit, setEdit] = useState<EditState>(undefined);
+  const [activeSubTab, setActiveSubTab] = useState<'inventory' | 'limits' | 'allotments' | 'stopsell'>('inventory');
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
@@ -144,7 +146,18 @@ export default function InventoryControls() {
       <StatCard title="Remaining Limit" value={totalRemaining} icon={Calendar} tone="accent" />
     </div>
 
-    <SectionCard title="Room Inventory" icon={Bed} pad="md">
+    <SubTabBar
+      tabs={[
+        { id: 'inventory', label: 'Room Inventory', icon: Bed, count: roomTypes.length },
+        { id: 'limits', label: 'Sell Limits', icon: Calendar, count: sellLimits.length },
+        { id: 'allotments', label: 'Allotments', icon: Users, count: allotments.length },
+        { id: 'stopsell', label: 'Stop Sell Dates', icon: AlertTriangle, count: stopSellDates.length },
+      ]}
+      activeTab={activeSubTab}
+      onChange={setActiveSubTab}
+    />
+
+    {activeSubTab === 'inventory' && <SectionCard title="Room Inventory" icon={Bed} pad="md">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         {roomTypes.map(room => { const pct = room.total_rooms ? Math.round((room.sold / room.total_rooms) * 100) : 0; return <div key={room.id} onClick={() => setSelectedRoomType(room.id)} className={`p-4 rounded-lg border-2 cursor-pointer transition-all ${selectedRoomType === room.id ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20' : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'}`}>
           <div className="flex justify-between mb-3"><div className="flex items-center gap-2"><Bed className="w-5 h-5 text-slate-600 dark:text-slate-400"/><h4 className="font-semibold text-slate-900 dark:text-white">{room.name}</h4></div>{room.stop_sell ? <Lock className="w-5 h-5 text-red-500"/> : <Unlock className="w-5 h-5 text-green-500"/>}</div>
@@ -153,9 +166,9 @@ export default function InventoryControls() {
           <div className="mt-3 flex justify-end"><Toggle label="Stop sell" checked={room.stop_sell} onChange={() => toggleStopSellRoom(room)} disabled={busy}/></div>
         </div>; })}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="Sell Limits" icon={Calendar} pad="md" actions={<button className={button.primary} onClick={() => setEdit({ type: 'limit', data: null })} disabled={busy}><Plus className="w-4 h-4"/>Add Limit</button>}>
+    {activeSubTab === 'limits' && <SectionCard title="Sell Limits" icon={Calendar} pad="md" actions={<button className={button.primary} onClick={() => setEdit({ type: 'limit', data: null })} disabled={busy}><Plus className="w-4 h-4"/>Add Limit</button>}>
       <div className="space-y-3">
         {sellLimits.map(l => { const pct = l.limit_amount ? Math.round((l.used / l.limit_amount) * 100) : 0; return <div key={l.id} className="flex justify-between p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50">
           <div><div className="flex items-center gap-2 mb-1"><h4 className="font-medium text-slate-900 dark:text-white">{l.room_type}</h4><Badge tone="info">{l.channel}</Badge></div><div className="flex gap-4 text-sm text-slate-600 dark:text-slate-400"><span>Limit: {l.limit_amount}</span><span>Used: {l.used}</span><span className="font-medium text-slate-900 dark:text-white">Remaining: {l.limit_amount - l.used}</span></div></div>
@@ -163,9 +176,9 @@ export default function InventoryControls() {
         </div>; })}
         {!sellLimits.length && <p className="text-center py-8 text-slate-500">No sell limits</p>}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="Allotments" icon={Users} pad="md" actions={<button className={button.primary} onClick={() => setEdit({ type: 'allotment', data: null })} disabled={busy}><Plus className="w-4 h-4"/>Add Allotment</button>}>
+    {activeSubTab === 'allotments' && <SectionCard title="Allotments" icon={Users} pad="md" actions={<button className={button.primary} onClick={() => setEdit({ type: 'allotment', data: null })} disabled={busy}><Plus className="w-4 h-4"/>Add Allotment</button>}>
       <div className="space-y-3">
         {allotments.map(a => { const pct = a.total ? Math.round((a.released / a.total) * 100) : 0; return <div key={a.id} className="flex justify-between p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50">
           <div><div className="flex items-center gap-2 mb-1"><Users className="w-4 h-4 text-slate-600 dark:text-slate-400"/><h4 className="font-medium text-slate-900 dark:text-white">{a.operator}</h4><Badge tone={a.active ? 'success' : 'neutral'}>{a.active ? 'Active' : 'Inactive'}</Badge></div><div className="flex gap-4 text-sm text-slate-600 dark:text-slate-400"><span>{a.room_type}</span><span>Total: {a.total}</span><span>Released: {a.released}</span><span className="font-medium text-slate-900 dark:text-white">Remaining: {a.total - a.released}</span></div></div>
@@ -173,9 +186,9 @@ export default function InventoryControls() {
         </div>; })}
         {!allotments.length && <p className="text-center py-8 text-slate-500">No allotments</p>}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="Stop Sell Dates" icon={AlertTriangle} pad="md" actions={<button className={button.primary} onClick={() => setEdit({ type: 'stop_sell', data: null })} disabled={busy}><Plus className="w-4 h-4"/>Add Stop Sell</button>}>
+    {activeSubTab === 'stopsell' && <SectionCard title="Stop Sell Dates" icon={AlertTriangle} pad="md" actions={<button className={button.primary} onClick={() => setEdit({ type: 'stop_sell', data: null })} disabled={busy}><Plus className="w-4 h-4"/>Add Stop Sell</button>}>
       <div className="space-y-3">
         {stopSellDates.map(d => <div key={d.id} className="flex justify-between p-4 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20">
           <div className="flex items-center gap-3"><Lock className="w-5 h-5 text-red-500"/><div><h4 className="font-medium text-slate-900 dark:text-white">{d.room_type}</h4><p className="text-sm text-slate-600 dark:text-slate-400">{d.start_date} → {d.end_date}</p><p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{d.reason}</p></div></div>
@@ -183,7 +196,7 @@ export default function InventoryControls() {
         </div>)}
         {!stopSellDates.length && <p className="text-center py-8 text-slate-500">No stop sell dates</p>}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
     {edit && <FormModal edit={edit} busy={busy} onCancel={() => setEdit(undefined)} onSave={save} />}
   </div>;

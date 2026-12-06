@@ -32,6 +32,7 @@ import { PageHeader, SectionCard, Badge } from '../FrontOffice/ui';
 import { useERP } from '../../context/ERPContext';
 import { button, type StatusTone } from '../FrontOffice/brandTheme';
 import { rmsGet } from '../../services/rmsService';
+import SubTabBar from './SubTabBar';
 
 // ── Types ────────────────────────────────────────────────────────────────
 interface ForecastRow {
@@ -145,6 +146,7 @@ const DemandForecasts = () => {
   const [period, setPeriod] = useState<'7' | '30' | '90' | '365'>('30');
   const [roomType, setRoomType] = useState<string>('all');
   const [exporting, setExporting] = useState(false);
+  const [activeSubTab, setActiveSubTab] = useState<'forecast' | 'factors' | 'accuracy'>('forecast');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -288,7 +290,18 @@ const DemandForecasts = () => {
         <StatCard title="High Demand Days" value={metrics.highDemandDays}      icon={TrendingUp} tone="danger" />
       </div>
 
+      <SubTabBar
+        tabs={[
+          { id: 'forecast', label: 'Demand Forecast', icon: TrendingUp, count: forecasts.length },
+          { id: 'factors', label: 'Demand Factors', icon: Activity, count: factors.length },
+          { id: 'accuracy', label: 'Forecast Accuracy', icon: CheckCircle2, count: accuracy.length },
+        ]}
+        activeTab={activeSubTab}
+        onChange={setActiveSubTab}
+      />
+
       {/* Forecast Chart / Table */}
+      {activeSubTab === 'forecast' && (
       <SectionCard title="Demand Forecast" icon={TrendingUp} pad="md">
         <div className="space-y-3">
           {forecasts.map((f) => (
@@ -299,8 +312,10 @@ const DemandForecasts = () => {
           )}
         </div>
       </SectionCard>
+      )}
 
       {/* Demand Factors */}
+      {activeSubTab === 'factors' && (
       <SectionCard title="Demand Factors" icon={Activity} pad="md">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {factors.map((factor) => (
@@ -311,8 +326,10 @@ const DemandForecasts = () => {
           )}
         </div>
       </SectionCard>
+      )}
 
       {/* Forecast Accuracy */}
+      {activeSubTab === 'accuracy' && (
       <SectionCard title="Forecast Accuracy" icon={CheckCircle2} pad="md">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {accuracy.map((a) => (
@@ -323,6 +340,7 @@ const DemandForecasts = () => {
           )}
         </div>
       </SectionCard>
+      )}
     </div>
   );
 };

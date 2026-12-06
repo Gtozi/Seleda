@@ -5,6 +5,7 @@ import StatCard from '../FrontOffice/StatCard';
 import { Badge, PageHeader, SectionCard } from '../FrontOffice/ui';
 import { button } from '../FrontOffice/brandTheme';
 import { rmsGet, rmsRequest } from '../../services/rmsService';
+import SubTabBar from './SubTabBar';
 
 const API = '/api/rms-portal/yield-management';
 
@@ -98,6 +99,7 @@ export default function YieldManagement() {
   const [busy, setBusy] = useState(false);
   const [selectedOptimization, setSelectedOptimization] = useState<string>('occupancy');
   const [showScenarioForm, setShowScenarioForm] = useState(false);
+  const [activeSubTab, setActiveSubTab] = useState<'focus' | 'metrics' | 'opportunities' | 'scenarios'>('focus');
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
@@ -150,25 +152,36 @@ export default function YieldManagement() {
       <StatCard title="Scenarios" value={activeScenarios} icon={BarChart3} tone="accent" />
     </div>
 
-    <SectionCard title="Optimization Focus" icon={Target} pad="md">
+    <SubTabBar
+      tabs={[
+        { id: 'focus', label: 'Optimization Focus', icon: Target, count: optimizationTypes.length },
+        { id: 'metrics', label: 'Metrics vs Targets', icon: TrendingUp, count: yieldMetrics.length },
+        { id: 'opportunities', label: 'Opportunities', icon: Zap, count: opportunities.length },
+        { id: 'scenarios', label: 'Yield Scenarios', icon: BarChart3, count: scenarios.length },
+      ]}
+      activeTab={activeSubTab}
+      onChange={setActiveSubTab}
+    />
+
+    {activeSubTab === 'focus' && <SectionCard title="Optimization Focus" icon={Target} pad="md">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {optimizationTypes.map(opt => { const Icon = (opt.icon_name && ICONS[opt.icon_name]) || Target; return <button key={opt.code} onClick={() => setSelectedOptimization(opt.code)} className={`p-4 rounded-lg border-2 text-left transition-all ${selectedOptimization===opt.code ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20' : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'}`}>
           <div className="flex items-center gap-3 mb-2"><div className={`p-2 rounded-lg ${selectedOptimization===opt.code ? 'bg-blue-100 dark:bg-blue-900/30' : 'bg-slate-100 dark:bg-slate-700'}`}><Icon className="w-5 h-5"/></div><h4 className="font-semibold text-slate-900 dark:text-white">{opt.name}</h4></div>
           <p className="text-sm text-slate-600 dark:text-slate-400">{opt.description}</p>
         </button>; })}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="Yield Metrics vs Targets" icon={TrendingUp} pad="md">
+    {activeSubTab === 'metrics' && <SectionCard title="Yield Metrics vs Targets" icon={TrendingUp} pad="md">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         {yieldMetrics.map(m => { const pct = m.target_value !== 0 ? Math.min(100, Math.max(0, Math.round((m.current_value / m.target_value) * 100))) : 0; const gapPct = m.target_value !== 0 ? Math.round(((m.target_value - m.current_value) / m.target_value) * 100) : 0; return <div key={m.id} className="p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50">
           <div className="flex justify-between mb-2"><h4 className="font-medium text-slate-900 dark:text-white">{m.metric_name}</h4>{m.trend === 'up' ? <ArrowUpRight className="w-4 h-4 text-green-500"/> : <ArrowDownRight className="w-4 h-4 text-red-500"/>}</div>
           <div className="space-y-1"><div className="flex justify-between text-sm"><span className="text-slate-600 dark:text-slate-400">Current</span><span className="font-medium text-slate-900 dark:text-white">{m.current_value}</span></div><div className="flex justify-between text-sm"><span className="text-slate-600 dark:text-slate-400">Target</span><span className="font-medium text-slate-900 dark:text-white">{m.target_value}</span></div><div className="h-2 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden mt-2"><div className="h-full bg-blue-600 rounded-full" style={{ width: `${pct}%` }}/></div><p className="text-xs text-slate-600 dark:text-slate-400 mt-1">{gapPct}% gap to target</p></div>
         </div>; })}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="Optimization Opportunities" icon={Zap} pad="md">
+    {activeSubTab === 'opportunities' && <SectionCard title="Optimization Opportunities" icon={Zap} pad="md">
       <div className="space-y-3">
         {opportunities.map(o => <div key={o.id} className={`flex justify-between p-4 rounded-lg border ${o.applied ? 'bg-green-50 dark:bg-green-900/10' : 'bg-slate-50 dark:bg-slate-700/50'}`}>
           <div><div className="flex items-center gap-2 mb-1"><Badge tone={o.applied ? 'success' : 'info'}>{o.opportunity_type}</Badge><h4 className="font-medium text-slate-900 dark:text-white">{o.room_type}</h4></div><p className="text-sm text-slate-600 dark:text-slate-400">{o.suggestion}</p></div>
@@ -179,9 +192,9 @@ export default function YieldManagement() {
         </div>)}
         {!opportunities.length && <p className="text-center py-8 text-slate-500">No opportunities</p>}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="Yield Scenarios" icon={BarChart3} pad="md">
+    {activeSubTab === 'scenarios' && <SectionCard title="Yield Scenarios" icon={BarChart3} pad="md">
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {scenarios.map(s => <div key={s.id} className={`p-4 rounded-lg border ${s.active ? 'bg-slate-50 dark:bg-slate-700/50' : 'opacity-60 bg-slate-100 dark:bg-slate-800'}`}>
           <div className="flex justify-between items-start mb-3"><h4 className="font-semibold text-slate-900 dark:text-white">{s.name}</h4><Badge tone={s.active ? 'success' : 'neutral'}>{s.active ? 'Active' : 'Inactive'}</Badge></div>
@@ -189,7 +202,7 @@ export default function YieldManagement() {
         </div>)}
         {!scenarios.length && <p className="text-center py-8 text-slate-500">No scenarios</p>}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
     {showScenarioForm && <ScenarioForm onCancel={() => setShowScenarioForm(false)} onSave={createScenario} saving={busy} />}
   </div>;

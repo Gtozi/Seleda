@@ -32,6 +32,7 @@ import { PageHeader, SectionCard, Badge } from '../FrontOffice/ui';
 import { useERP } from '../../context/ERPContext';
 import { button, type StatusTone } from '../FrontOffice/brandTheme';
 import { rmsGet, rmsRequest } from '../../services/rmsService';
+import SubTabBar from './SubTabBar';
 
 // ── Types ────────────────────────────────────────────────────────────────
 interface LOSRule {
@@ -151,6 +152,7 @@ const LOSRules = () => {
   const [editingRule, setEditingRule] = useState<LOSRule | null>(null);
   const [showAdjForm, setShowAdjForm] = useState(false);
   const [editingAdj, setEditingAdj] = useState<LOSAdjustment | null>(null);
+  const [activeSubTab, setActiveSubTab] = useState<'constraints' | 'adjustments'>('constraints');
   const { currentPropertyId } = useERP();
 
   const load = useCallback(async () => {
@@ -288,7 +290,17 @@ const LOSRules = () => {
         <StatCard title="Active Adjustments" value={stats.activeAdjustments} icon={AlertCircle} tone="warning" />
       </div>
 
+      <SubTabBar
+        tabs={[
+          { id: 'constraints', label: 'Stay Constraints', icon: Clock, count: rules.length },
+          { id: 'adjustments', label: 'Pricing Adjustments', icon: Percent, count: adjustments.length },
+        ]}
+        activeTab={activeSubTab}
+        onChange={setActiveSubTab}
+      />
+
       {/* Stay Constraints */}
+      {activeSubTab === 'constraints' && (
       <SectionCard title="Stay Constraints" icon={Clock} pad="none">
         <div className="overflow-x-auto">
           <table className="w-full">
@@ -366,8 +378,10 @@ const LOSRules = () => {
           </div>
         )}
       </SectionCard>
+      )}
 
       {/* Pricing Adjustments */}
+      {activeSubTab === 'adjustments' && (
       <SectionCard
         title="LOS Pricing Adjustments"
         icon={Percent}
@@ -444,6 +458,7 @@ const LOSRules = () => {
           </div>
         )}
       </SectionCard>
+      )}
 
       {/* Rule Form Modal */}
       {showRuleForm && (

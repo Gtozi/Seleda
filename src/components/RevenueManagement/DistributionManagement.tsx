@@ -5,6 +5,7 @@ import StatCard from '../FrontOffice/StatCard';
 import { PageHeader, SectionCard } from '../FrontOffice/ui';
 import { button } from '../FrontOffice/brandTheme';
 import { rmsGet, rmsRequest } from '../../services/rmsService';
+import SubTabBar from './SubTabBar';
 
 const API = '/api/rms-portal/distribution-management';
 
@@ -112,6 +113,7 @@ export default function DistributionManagement() {
   const [busy, setBusy] = useState(false);
   const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
   const [showRuleForm, setShowRuleForm] = useState(false);
+  const [activeSubTab, setActiveSubTab] = useState<'channels' | 'parity' | 'rules' | 'schedule'>('channels');
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
@@ -166,7 +168,18 @@ export default function DistributionManagement() {
       <StatCard title="Connection Rate" value={`${connectedPercent}%`} icon={CheckCircle2} tone="success" />
     </div>
 
-    <SectionCard title="Channel Connection Status" icon={Globe} pad="md">
+    <SubTabBar
+      tabs={[
+        { id: 'channels', label: 'Channel Status', icon: Globe, count: channels.length },
+        { id: 'parity', label: 'Rate Parity', icon: AlertTriangle, count: parityIssues.filter(p => p.active).length },
+        { id: 'rules', label: 'Distribution Rules', icon: Settings, count: rules.length },
+        { id: 'schedule', label: 'Sync Schedule', icon: RefreshCw, count: syncSchedule.length },
+      ]}
+      activeTab={activeSubTab}
+      onChange={setActiveSubTab}
+    />
+
+    {activeSubTab === 'channels' && <SectionCard title="Channel Connection Status" icon={Globe} pad="md">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         {channels.map(channel => <div key={channel.code} onClick={() => setSelectedChannel(channel.id)} className={`p-4 rounded-lg border-2 cursor-pointer transition-all ${selectedChannel === channel.id ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20' : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'}`}>
           <div className="flex justify-between mb-3"><div className="flex items-center gap-2"><Globe className="w-5 h-5 text-slate-600 dark:text-slate-400"/><h4 className="font-semibold text-slate-900 dark:text-white">{channel.name}</h4></div>{channel.status === 'connected' ? <CheckCircle2 className="w-5 h-5 text-green-500"/> : <XCircle className="w-5 h-5 text-red-500"/>}</div>
@@ -177,9 +190,9 @@ export default function DistributionManagement() {
           <div className="mt-3 flex justify-end"><Toggle label="Availability" checked={channel.availability_sync} onChange={() => toggleChannel(channel, 'availability_sync')} disabled={busy}/></div>
         </div>)}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="Rate Parity Monitoring" icon={AlertTriangle} pad="md" actions={<span className="text-sm text-slate-600 dark:text-slate-400">{violations} violations</span>}>
+    {activeSubTab === 'parity' && <SectionCard title="Rate Parity Monitoring" icon={AlertTriangle} pad="md" actions={<span className="text-sm text-slate-600 dark:text-slate-400">{violations} violations</span>}>
       <div className="space-y-3">
         {parityIssues.filter(p=>p.active).map(issue => <div key={issue.id} className={`flex justify-between p-4 rounded-lg border ${issue.status === 'violation' ? 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800' : 'bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-800'}`}>
           <div className="flex items-center gap-3"><AlertTriangle className={`w-5 h-5 ${issue.status === 'violation' ? 'text-red-500' : 'text-amber-500'}`}/><div><div className="flex items-center gap-2 mb-1"><h4 className="font-medium text-slate-900 dark:text-white">{issue.channel}</h4><span className="text-sm text-slate-600 dark:text-slate-400">• {issue.room_type}</span></div><div className="flex gap-4 text-sm text-slate-600 dark:text-slate-400"><span>Our rate: ${issue.our_rate}</span><span>Channel: ${issue.channel_rate}</span></div></div></div>
@@ -187,9 +200,9 @@ export default function DistributionManagement() {
         </div>)}
         {!parityIssues.filter(p=>p.active).length && <p className="text-center py-8 text-slate-500">No parity issues</p>}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="Distribution Rules" icon={Settings} pad="md" actions={<button className={button.primary} onClick={() => setShowRuleForm(true)} disabled={busy}><Settings className="w-4 h-4"/>Add Rule</button>}>
+    {activeSubTab === 'rules' && <SectionCard title="Distribution Rules" icon={Settings} pad="md" actions={<button className={button.primary} onClick={() => setShowRuleForm(true)} disabled={busy}><Settings className="w-4 h-4"/>Add Rule</button>}>
       <div className="space-y-3">
         {rules.map(rule => <div key={rule.id} className="flex justify-between p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50">
           <div className="flex items-center gap-3">{rule.active ? <Unlock className="w-5 h-5 text-green-500"/> : <Lock className="w-5 h-5 text-slate-400"/>}<div><div className="flex items-center gap-2 mb-1"><h4 className="font-medium text-slate-900 dark:text-white">{rule.channel}</h4><span className="text-sm text-slate-600 dark:text-slate-400">• {rule.room_type}</span></div><div className="flex gap-4 text-sm text-slate-600 dark:text-slate-400"><span>Allocation: {rule.allocation}%</span><span>Restriction: {rule.restriction}</span></div></div></div>
@@ -197,16 +210,16 @@ export default function DistributionManagement() {
         </div>)}
         {!rules.length && <p className="text-center py-8 text-slate-500">No distribution rules</p>}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="Sync Schedule" icon={RefreshCw} pad="md">
+    {activeSubTab === 'schedule' && <SectionCard title="Sync Schedule" icon={RefreshCw} pad="md">
       <div className="space-y-3">
         {syncSchedule.map(s => <div key={s.id} className="flex justify-between p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50">
           <div className="flex items-center gap-3"><RefreshCw className="w-5 h-5 text-blue-500"/><div><h4 className="font-medium text-slate-900 dark:text-white">{s.sync_type}</h4><p className="text-sm text-slate-600 dark:text-slate-400">Frequency: {s.frequency}</p></div></div>
           <div className="flex items-center gap-6 text-sm"><div><p className="text-slate-600 dark:text-slate-400">Last Run</p><p className="font-medium text-slate-900 dark:text-white">{formatTimestamp(s.last_run, 'Never')}</p></div><div><p className="text-slate-600 dark:text-slate-400">Next Run</p><p className="font-medium text-slate-900 dark:text-white">{formatTimestamp(s.next_run, '—')}</p></div></div>
         </div>)}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
     {showRuleForm && <RuleForm onCancel={() => setShowRuleForm(false)} onSave={saveRule} saving={busy} />}
   </div>;

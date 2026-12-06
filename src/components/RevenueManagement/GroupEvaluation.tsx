@@ -5,6 +5,7 @@ import StatCard from '../FrontOffice/StatCard';
 import { Badge, PageHeader, SectionCard } from '../FrontOffice/ui';
 import { button } from '../FrontOffice/brandTheme';
 import { rmsGet, rmsRequest } from '../../services/rmsService';
+import SubTabBar from './SubTabBar';
 
 const API = '/api/rms-portal/group-evaluation';
 
@@ -78,6 +79,7 @@ export default function GroupEvaluation() {
   const [selectedInquiry, setSelectedInquiry] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<InquiryStatus>('pending');
   const [showForm, setShowForm] = useState(false);
+  const [activeSubTab, setActiveSubTab] = useState<'inquiries' | 'criteria'>('inquiries');
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
@@ -127,7 +129,16 @@ export default function GroupEvaluation() {
       <StatCard title="Total Rooms" value={totalRooms} icon={Bed} tone="accent" />
     </div>
 
-    <SectionCard title="Group Inquiries" icon={Users} pad="md">
+    <SubTabBar
+      tabs={[
+        { id: 'inquiries', label: 'Group Inquiries', icon: Users, count: filtered.length },
+        { id: 'criteria', label: 'Evaluation Criteria', icon: Settings, count: criteria.length },
+      ]}
+      activeTab={activeSubTab}
+      onChange={setActiveSubTab}
+    />
+
+    {activeSubTab === 'inquiries' && <SectionCard title="Group Inquiries" icon={Users} pad="md">
       <div className="space-y-3">
         {filtered.map(inquiry => <div key={inquiry.id} onClick={() => setSelectedInquiry(inquiry.id)} className={`p-4 rounded-lg border-2 cursor-pointer transition-all ${selectedInquiry === inquiry.id ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20' : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'}`}>
           <div className="flex items-start justify-between mb-3"><div className="flex-1"><div className="flex items-center gap-2 mb-1"><h4 className="font-semibold text-slate-900 dark:text-white">{inquiry.name}</h4><Badge tone={inquiry.priority === 'high' ? 'danger' : inquiry.priority === 'medium' ? 'warning' : 'success'}>{inquiry.priority}</Badge><Badge tone={inquiry.recommendation === 'accept' ? 'success' : inquiry.recommendation === 'reject' ? 'danger' : 'warning'}>{inquiry.recommendation}</Badge><Badge tone={inquiry.status === 'approved' ? 'success' : inquiry.status === 'rejected' ? 'danger' : 'warning'}>{inquiry.status}</Badge></div><p className="text-sm text-slate-600 dark:text-slate-400">{inquiry.company} {inquiry.contact && `• ${inquiry.contact}`}</p></div><div className="text-right"><p className="text-xs text-slate-600 dark:text-slate-400">Confidence</p><p className="text-lg font-bold text-slate-900 dark:text-white">{inquiry.confidence}%</p></div></div>
@@ -139,13 +150,13 @@ export default function GroupEvaluation() {
         </div>)}
         {!filtered.length && <p className="text-center py-8 text-slate-500">No inquiries</p>}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="Evaluation Criteria" icon={Settings} pad="md">
+    {activeSubTab === 'criteria' && <SectionCard title="Evaluation Criteria" icon={Settings} pad="md">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         {criteria.map(c => { const Icon = (c.icon_name && ICONS[c.icon_name]) || Settings; return <div key={c.id} className="p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50"><div className="flex items-center gap-3 mb-2"><div className="p-2 bg-blue-100 dark:bg-blue-900/30 rounded-lg"><Icon className="w-5 h-5 text-blue-600 dark:text-blue-400"/></div><div className="flex-1"><h4 className="font-medium text-slate-900 dark:text-white">{c.title}</h4><p className="text-xs text-slate-600 dark:text-slate-400">{c.description}</p></div></div><div className="flex justify-between"><span className="text-sm text-slate-600 dark:text-slate-400">Weight</span><span className="font-semibold text-blue-600 dark:text-blue-400">{c.weight}%</span></div></div>; })}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
     {showForm && <InquiryForm onCancel={() => setShowForm(false)} onSave={saveInquiry} saving={busy} />}
   </div>;

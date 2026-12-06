@@ -4,6 +4,7 @@ import { useERP } from '../../context/ERPContext';
 import StatCard from '../FrontOffice/StatCard';
 import { PageHeader, SectionCard } from '../FrontOffice/ui';
 import { rmsGet } from '../../services/rmsService';
+import SubTabBar from './SubTabBar';
 
 const API = '/api/rms-portal/channel-performance';
 
@@ -53,6 +54,7 @@ export default function ChannelPerformance() {
   const [error, setError] = useState<string | null>(null);
   const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
   const [dateRange, setDateRange] = useState('30');
+  const [activeSubTab, setActiveSubTab] = useState<'overview' | 'top'>('overview');
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
@@ -87,7 +89,16 @@ export default function ChannelPerformance() {
       <StatCard title="Avg Acq. Cost" value={`${avgAcquisitionCost}%`} icon={Settings} tone="danger" />
     </div>
 
-    <SectionCard title="Channel Performance" icon={Globe} pad="md">
+    <SubTabBar
+      tabs={[
+        { id: 'overview', label: 'Channel Performance', icon: Globe, count: activeChannels.length },
+        { id: 'top', label: 'Top Performing Channels', icon: TrendingUp, count: topChannels.length },
+      ]}
+      activeTab={activeSubTab}
+      onChange={setActiveSubTab}
+    />
+
+    {activeSubTab === 'overview' && <SectionCard title="Channel Performance" icon={Globe} pad="md">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {activeChannels.map(channel => { const Icon = (channel.icon_name && ICONS[channel.icon_name]) || Globe; const margin = marginPct(channel.revenue, channel.net_revenue); return <div key={channel.code || channel.id} onClick={() => setSelectedChannel(channel.id)} className={`p-4 rounded-lg border-2 cursor-pointer transition-all ${selectedChannel === channel.id ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20' : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'}`}>
           <div className="flex items-center gap-3 mb-3"><div className="p-2 bg-slate-100 dark:bg-slate-700 rounded-lg"><Icon className="w-5 h-5"/></div><div className="flex-1"><h4 className="font-semibold text-slate-900 dark:text-white">{channel.name}</h4><p className={`text-sm ${channel.growth >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>{channel.growth >= 0 ? '+' : ''}{channel.growth}% growth</p></div></div>
@@ -95,15 +106,15 @@ export default function ChannelPerformance() {
           <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-700"><div className="flex justify-between text-xs"><span className="text-slate-600 dark:text-slate-400">Channel Margin</span><span className="font-medium text-slate-900 dark:text-white">{100 - margin}%</span></div></div>
         </div>; })}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="Top Performing Channels (Net Revenue)" icon={TrendingUp} pad="md">
+    {activeSubTab === 'top' && <SectionCard title="Top Performing Channels (Net Revenue)" icon={TrendingUp} pad="md">
       <div className="space-y-3">
         {topChannels.map((channel, idx) => { const margin = marginPct(channel.revenue, channel.net_revenue); return <div key={channel.id} className="flex items-center justify-between p-4 bg-slate-50 dark:bg-slate-700/50 rounded-lg">
           <div className="flex items-center gap-4"><span className="w-8 h-8 flex items-center justify-center bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded-full text-sm font-bold">{idx + 1}</span><div><h4 className="font-medium text-slate-900 dark:text-white">{channel.name}</h4><p className="text-sm text-slate-600 dark:text-slate-400">{channel.bookings} bookings</p></div></div>
           <div className="flex items-center gap-6"><div className="text-right"><p className="text-sm text-slate-600 dark:text-slate-400">Revenue</p><p className="font-semibold text-slate-900 dark:text-white">${Number(channel.revenue).toLocaleString()}</p></div><div className="text-right"><p className="text-sm text-slate-600 dark:text-slate-400">Net Revenue</p><p className="font-semibold text-green-600 dark:text-green-400">${Number(channel.net_revenue).toLocaleString()}</p></div><div className="text-right"><p className="text-sm text-slate-600 dark:text-slate-400">Margin</p><p className="font-semibold text-slate-900 dark:text-white">{100 - margin}%</p></div><div className="text-right"><p className={`text-sm font-medium ${channel.growth >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>{channel.growth >= 0 ? '+' : ''}{channel.growth}%</p></div></div>
         </div>; })}
       </div>
-    </SectionCard>
+    </SectionCard>}
   </div>;
 }

@@ -5,6 +5,7 @@ import StatCard from '../FrontOffice/StatCard';
 import { Badge, PageHeader, SectionCard } from '../FrontOffice/ui';
 import { button } from '../FrontOffice/brandTheme';
 import { rmsGet, rmsRequest } from '../../services/rmsService';
+import SubTabBar from './SubTabBar';
 
 const API = '/api/rms-portal/dynamic-pricing';
 
@@ -82,6 +83,7 @@ export default function DynamicPricing() {
   const [busy, setBusy] = useState(false);
   const [selectedStrategy, setSelectedStrategy] = useState<string>('bar');
   const [ruleForm, setRuleForm] = useState<Rule | null | undefined>(undefined);
+  const [activeSubTab, setActiveSubTab] = useState<'strategies' | 'adjustments'>('strategies');
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
@@ -144,6 +146,16 @@ export default function DynamicPricing() {
       <StatCard title="Avg Lift" value={`${avgLift}%`} icon={DollarSign} tone="warning" />
     </div>
 
+    <SubTabBar
+      tabs={[
+        { id: 'strategies', label: 'Strategies & Rules', icon: Zap, count: rules.length },
+        { id: 'adjustments', label: 'Recent Rate Adjustments', icon: Activity, count: adjustments.length },
+      ]}
+      activeTab={activeSubTab}
+      onChange={setActiveSubTab}
+    />
+
+    {activeSubTab === 'strategies' && <>
     <SectionCard title="Pricing Strategies" icon={Zap} pad="md">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
         {strategies.map(s => <button key={s.code} onClick={() => setSelectedStrategy(s.code)} className={`p-4 rounded-lg border-2 text-left transition-all ${selectedStrategy===s.code ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20' : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'}`}>
@@ -169,8 +181,9 @@ export default function DynamicPricing() {
         {!selectedRules.length && <p className="text-center py-8 text-slate-500">No rules for this strategy</p>}
       </div>
     </SectionCard>
+    </>}
 
-    <SectionCard title="Recent Rate Adjustments" icon={Activity} pad="md">
+    {activeSubTab === 'adjustments' && <SectionCard title="Recent Rate Adjustments" icon={Activity} pad="md">
       <div className="space-y-3">
         {adjustments.slice(0,5).map(a => { const change = a.new_rate - a.old_rate; const pct = a.old_rate ? Math.round((change / a.old_rate) * 100) : 0; return <div key={a.id} className="p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50 flex justify-between items-center">
           <div><div className="flex items-center gap-2 mb-1"><h4 className="font-medium text-slate-900 dark:text-white">{a.room_type}</h4><span className="text-xs text-slate-500">{fmtDateTime(a.created_at)}</span></div><p className="text-sm text-slate-600 dark:text-slate-400">{a.reason}</p></div>
@@ -178,7 +191,7 @@ export default function DynamicPricing() {
         </div>; })}
         {!adjustments.length && <p className="text-center py-8 text-slate-500">No recent adjustments</p>}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
     {ruleForm !== undefined && <RuleForm rule={ruleForm} strategies={strategies} strategyCode={selectedStrategy} saving={busy} onCancel={() => setRuleForm(undefined)} onSave={saveRule}/>}
   </div>;

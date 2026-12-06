@@ -5,6 +5,7 @@ import StatCard from '../FrontOffice/StatCard';
 import { Badge, PageHeader, SectionCard } from '../FrontOffice/ui';
 import { button } from '../FrontOffice/brandTheme';
 import { rmsGet, rmsRequest } from '../../services/rmsService';
+import SubTabBar from './SubTabBar';
 
 const API = '/api/rms-portal/rate-management';
 
@@ -88,6 +89,7 @@ export default function RateManagement() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [activeSubTab, setActiveSubTab] = useState<'plans' | 'seasonal' | 'weekend'>('plans');
   const [edit, setEdit] = useState<EditState | undefined>(undefined);
 
   const load = useCallback(async () => {
@@ -140,7 +142,17 @@ export default function RateManagement() {
       <StatCard title="Weekend Spread" value={`+${weekendSpread}`} icon={Calendar} tone="warning" />
     </div>
 
-    <SectionCard title="Rate Plans" icon={DollarSign} pad="md">
+    <SubTabBar
+      tabs={[
+        { id: 'plans', label: 'Rate Plans', icon: DollarSign, count: ratePlans.length },
+        { id: 'seasonal', label: 'Seasonal Rates', icon: Calendar, count: seasonalRates.length },
+        { id: 'weekend', label: 'Weekend Rates', icon: Calendar, count: weekendRates.length },
+      ]}
+      activeTab={activeSubTab}
+      onChange={setActiveSubTab}
+    />
+
+    {activeSubTab === 'plans' && <SectionCard title="Rate Plans" icon={DollarSign} pad="md">
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {ratePlans.map(plan => <div key={plan.id} className="p-4 rounded-lg border-2 border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600 transition-all">
           <div className="flex justify-between mb-2">
@@ -152,9 +164,9 @@ export default function RateManagement() {
           <div className="flex gap-1 pt-3 border-t border-slate-200 dark:border-slate-700"><IconButton title="Edit" onClick={() => setEdit({ type: 'plan', data: plan })}><Edit className="w-4 h-4 text-slate-500"/></IconButton><IconButton title="Duplicate" onClick={() => setEdit({ type: 'plan', data: { ...plan, id: '', name: `${plan.name} Copy`, code: `${plan.code}_COPY` } })}><Copy className="w-4 h-4 text-slate-500"/></IconButton><IconButton title="Delete" onClick={() => remove('plan', plan.id)} disabled={busy}><Trash2 className="w-4 h-4 text-red-600"/></IconButton></div>
         </div>)}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="Seasonal Rates" icon={Calendar} pad="md" actions={<button className={button.primary} onClick={() => setEdit({ type: 'season', data: null })} disabled={busy}><Plus className="w-4 h-4"/>Add Season</button>}>
+    {activeSubTab === 'seasonal' && <SectionCard title="Seasonal Rates" icon={Calendar} pad="md" actions={<button className={button.primary} onClick={() => setEdit({ type: 'season', data: null })} disabled={busy}><Plus className="w-4 h-4"/>Add Season</button>}>
       <div className="space-y-3">
         {seasonalRates.map(s => <div key={s.id} className="flex justify-between p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50">
           <div><div className="flex items-center gap-2 mb-1"><h4 className="font-medium text-slate-900 dark:text-white">{s.name}</h4><Badge tone={s.active ? 'success' : 'neutral'}>{s.active ? 'Active' : 'Inactive'}</Badge></div><p className="text-sm text-slate-600 dark:text-slate-400">{s.start_date} → {s.end_date}</p></div>
@@ -162,9 +174,9 @@ export default function RateManagement() {
         </div>)}
         {!seasonalRates.length && <p className="text-center py-8 text-slate-500">No seasonal rates</p>}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="Weekend Rates" icon={Calendar} pad="md" actions={<button className={button.primary} onClick={() => setEdit({ type: 'weekend', data: null })} disabled={busy}><Plus className="w-4 h-4"/>Configure</button>}>
+    {activeSubTab === 'weekend' && <SectionCard title="Weekend Rates" icon={Calendar} pad="md" actions={<button className={button.primary} onClick={() => setEdit({ type: 'weekend', data: null })} disabled={busy}><Plus className="w-4 h-4"/>Configure</button>}>
       <div className="space-y-3">
         {weekendRates.map(w => <div key={w.id} className="flex justify-between p-4 rounded-lg border bg-slate-50 dark:bg-slate-700/50">
           <div><div className="flex items-center gap-2 mb-1"><h4 className="font-medium text-slate-900 dark:text-white">{w.room_type}</h4><Badge tone={w.active ? 'success' : 'neutral'}>{w.active ? 'Active' : 'Inactive'}</Badge></div><div className="flex gap-4 text-sm text-slate-600 dark:text-slate-400"><span>Weekday: ${w.weekday_rate}</span><span>Weekend: ${w.weekend_rate}</span></div></div>
@@ -172,7 +184,7 @@ export default function RateManagement() {
         </div>)}
         {!weekendRates.length && <p className="text-center py-8 text-slate-500">No weekend rates configured</p>}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
     {edit && <FormModal edit={edit} busy={busy} onCancel={() => setEdit(undefined)} onSave={save} />}
   </div>;

@@ -5,6 +5,7 @@ import StatCard from '../FrontOffice/StatCard';
 import { Badge, PageHeader, SectionCard } from '../FrontOffice/ui';
 import { button } from '../FrontOffice/brandTheme';
 import { rmsGet, rmsRequest } from '../../services/rmsService';
+import SubTabBar from './SubTabBar';
 
 const API = '/api/rms-portal/business-intelligence';
 
@@ -100,6 +101,7 @@ export default function BusinessIntelligence() {
   const [busy, setBusy] = useState(false);
   const [selectedMetric, setSelectedMetric] = useState<Metric>('revenue');
   const [showTrendForm, setShowTrendForm] = useState(false);
+  const [activeSubTab, setActiveSubTab] = useState<'yoy' | 'trend' | 'market' | 'accuracy' | 'heatmap'>('yoy');
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
@@ -155,7 +157,19 @@ export default function BusinessIntelligence() {
       <StatCard title="Avg RevPAR" value={`$${totals.avgRevpar}`} icon={TrendingUp} tone="warning" />
     </div>
 
-    <SectionCard title="Year-over-Year Comparison" icon={TrendingUp} pad="md">
+    <SubTabBar
+      tabs={[
+        { id: 'yoy', label: 'YoY Comparison', icon: TrendingUp, count: yoy.length },
+        { id: 'trend', label: 'Performance Trend', icon: BarChart3, count: periods.length },
+        { id: 'market', label: 'Market Trends', icon: TrendingUp, count: trends.length },
+        { id: 'accuracy', label: 'Forecast Accuracy', icon: Activity, count: accuracy.length },
+        { id: 'heatmap', label: 'Revenue Heat Map', icon: BarChart3, count: heatRoomTypes.length },
+      ]}
+      activeTab={activeSubTab}
+      onChange={setActiveSubTab}
+    />
+
+    {activeSubTab === 'yoy' && <SectionCard title="Year-over-Year Comparison" icon={TrendingUp} pad="md">
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         {yoy.map(item => <div key={item.id} className="p-4 bg-slate-50 dark:bg-slate-700/50 rounded-lg border border-slate-200 dark:border-slate-600">
           <p className="text-sm text-slate-600 dark:text-slate-400 mb-1">{item.metric}</p>
@@ -168,9 +182,9 @@ export default function BusinessIntelligence() {
           <p className="text-xs text-slate-600 dark:text-slate-400">Previous: {isCurrency(item.metric) ? '$' : ''}{Number(item.previous_value).toLocaleString()}</p>
         </div>)}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title={`${metricLabel} Trend`} icon={BarChart3} pad="md" actions={<div className="flex gap-2">{(['revenue','occupancy','adr','revpar'] as Metric[]).map(m => <button key={m} onClick={() => setSelectedMetric(m)} className={`px-3 py-1 rounded text-sm font-medium transition-colors ${selectedMetric === m ? 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700'}`}>{m.toUpperCase()}</button>)}</div>}>
+    {activeSubTab === 'trend' && <SectionCard title={`${metricLabel} Trend`} icon={BarChart3} pad="md" actions={<div className="flex gap-2">{(['revenue','occupancy','adr','revpar'] as Metric[]).map(m => <button key={m} onClick={() => setSelectedMetric(m)} className={`px-3 py-1 rounded text-sm font-medium transition-colors ${selectedMetric === m ? 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700'}`}>{m.toUpperCase()}</button>)}</div>}>
       <div className="h-64 flex items-end gap-2">
         {periods.map(d => <div key={d.id} className="flex-1 flex flex-col items-center justify-end h-full">
           <div className="w-full bg-blue-600 rounded-t transition-all hover:bg-blue-700" style={{ height: `${(metricValue(d) / maxMetric) * 100}%` }}/>
@@ -178,9 +192,9 @@ export default function BusinessIntelligence() {
           <p className="text-xs font-medium text-slate-900 dark:text-white">{selectedMetric === 'occupancy' ? `${metricValue(d)}%` : `$${metricValue(d).toLocaleString()}`}</p>
         </div>)}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="Market Trends" icon={TrendingUp} pad="md" actions={<button className={button.secondary} onClick={() => setShowTrendForm(true)} disabled={busy}><Plus className="w-4 h-4"/>Add Trend</button>}>
+    {activeSubTab === 'market' && <SectionCard title="Market Trends" icon={TrendingUp} pad="md" actions={<button className={button.secondary} onClick={() => setShowTrendForm(true)} disabled={busy}><Plus className="w-4 h-4"/>Add Trend</button>}>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {trends.map(t => <div key={t.id} className="p-4 bg-slate-50 dark:bg-slate-700/50 rounded-lg border border-slate-200 dark:border-slate-600">
           <div className="flex items-center justify-between mb-2">
@@ -191,9 +205,9 @@ export default function BusinessIntelligence() {
         </div>)}
         {!trends.length && <p className="col-span-full text-center py-8 text-slate-500">No market trends</p>}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="Forecast Accuracy" icon={Activity} pad="md">
+    {activeSubTab === 'accuracy' && <SectionCard title="Forecast Accuracy" icon={Activity} pad="md">
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {accuracy.map(f => <div key={f.id} className="p-4 bg-slate-50 dark:bg-slate-700/50 rounded-lg border border-slate-200 dark:border-slate-600">
           <p className="text-sm text-slate-600 dark:text-slate-400 mb-1">{f.period}</p>
@@ -202,9 +216,9 @@ export default function BusinessIntelligence() {
           <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">Variance: ±{f.variance}%</p>
         </div>)}
       </div>
-    </SectionCard>
+    </SectionCard>}
 
-    <SectionCard title="Revenue Heat Map (Room Type vs Month)" icon={BarChart3} pad="md">
+    {activeSubTab === 'heatmap' && <SectionCard title="Revenue Heat Map (Room Type vs Month)" icon={BarChart3} pad="md">
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead><tr className="border-b border-slate-200 dark:border-slate-700"><th className="text-left p-2 text-slate-600 dark:text-slate-400">Room Type</th>{MONTHS.slice(0, 6).map(m => <th key={m} className="text-center p-2 text-slate-600 dark:text-slate-400">{m}</th>)}</tr></thead>
@@ -216,7 +230,7 @@ export default function BusinessIntelligence() {
           </tbody>
         </table>
       </div>
-    </SectionCard>
+    </SectionCard>}
 
     {showTrendForm && <TrendForm onCancel={() => setShowTrendForm(false)} onSave={saveTrend} saving={busy} />}
   </div>;
