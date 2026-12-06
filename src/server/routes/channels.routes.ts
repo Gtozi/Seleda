@@ -100,7 +100,7 @@ router.get('/:id/mappings', authenticate, async (req, res) => {
 router.put('/:id/mappings', authenticate, requirePermission('settings:update'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
   const { id } = req.params;
-  const { our_room_type_id, channel_room_code, channel_room_name, rate_multiplier, active } = req.body;
+  const { our_room_type_id, channel_room_code, channel_room_name, channel_rate_plan_code, pricing_model, rate_multiplier, active } = req.body;
   const { data, error } = await supabaseAdmin
     .from('channel_room_mapping')
     .upsert({
@@ -108,6 +108,8 @@ router.put('/:id/mappings', authenticate, requirePermission('settings:update'), 
       our_room_type_id,
       channel_room_code,
       channel_room_name,
+      ...(channel_rate_plan_code !== undefined ? { channel_rate_plan_code } : {}),
+      ...(pricing_model !== undefined ? { pricing_model } : {}),
       rate_multiplier: rate_multiplier || 1.0,
       active: active !== false,
     }, { onConflict: 'channel_id,our_room_type_id' })

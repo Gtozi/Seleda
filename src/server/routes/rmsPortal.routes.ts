@@ -922,7 +922,10 @@ router.post('/channels/:id/mappings', authenticate, requireRole(...RMS_WRITE_ROL
   if (!channel) return res.status(404).json({ error: 'Channel not found' });
   const { data, error } = await supabaseAdmin.from('channel_room_mapping').insert({
     channel_id: req.params.id, our_room_type_id: b.our_room_type_id, channel_room_code: b.channel_room_code,
-    channel_room_name: b.channel_room_name || null, quality_score: b.quality_score ?? 1,
+    channel_room_name: b.channel_room_name || null,
+    channel_rate_plan_code: b.channel_rate_plan_code || null,
+    pricing_model: b.pricing_model || 'Standard',
+    quality_score: b.quality_score ?? 1,
     rate_multiplier: b.rate_multiplier ?? 1, inventory_multiplier: b.inventory_multiplier ?? 1,
     active: b.active !== false, sync_enabled: b.sync_enabled !== false,
   }).select().single();
@@ -933,7 +936,7 @@ router.post('/channels/:id/mappings', authenticate, requireRole(...RMS_WRITE_ROL
 router.put('/channels/:channelId/mappings/:id', authenticate, requireRole(...RMS_WRITE_ROLES), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
   const propertyId = propBody(req);
-  const allowed = ['our_room_type_id','channel_room_code','channel_room_name','quality_score','rate_multiplier','inventory_multiplier','active','sync_enabled'];
+  const allowed = ['our_room_type_id','channel_room_code','channel_room_name','channel_rate_plan_code','pricing_model','quality_score','rate_multiplier','inventory_multiplier','active','sync_enabled'];
   const updates = Object.fromEntries(allowed.filter(key => req.body?.[key] !== undefined).map(key => [key, req.body[key]]));
   if (propertyId) {
     const cq = supabaseAdmin.from('channel_connections').select('id').eq('id', req.params.channelId).eq('property_id', propertyId).maybeSingle();

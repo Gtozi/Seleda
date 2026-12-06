@@ -30,6 +30,7 @@
  */
 
 import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
+import { BookingComAdapter, type PulledBookingWithMeta } from './bookingComAdapter';
 
 // ── Types ────────────────────────────────────────────────────────────────
 
@@ -57,6 +58,8 @@ export interface ChannelRoomMapping {
   our_room_type_id: string;
   channel_room_code: string;
   channel_room_name: string | null;
+  channel_rate_plan_code?: string | null;
+  pricing_model?: string | null;
   rate_multiplier: number;
   inventory_multiplier: number;
   active: boolean;
@@ -97,7 +100,7 @@ export interface ChannelSyncResult {
   log: any;
 }
 
-interface ChannelAdapter {
+export interface ChannelAdapter {
   testConnection(): Promise<{ ok: boolean; error?: string }>;
   pushRates(items: Record<string, any>[]): Promise<SyncOutcome>;
   pushInventory(items: Record<string, any>[]): Promise<SyncOutcome>;
@@ -112,7 +115,8 @@ export function hasChannelCredentials(channel: Pick<ChannelConnection, 'credenti
   // and must keep the channel on the simulated path.
   const real = (v: any) => typeof v === 'string' && v.trim() !== '' && !v.trim().toLowerCase().startsWith('placeholder');
   return !!(
-    real(c.api_key) || real(c.apiKey) || real(c.token) || real(c.access_token) ||
+    real(c.api_key) || real(c.apiKey) || real(c.token) || real(c.jwt) || real(c.access_token) ||
+    (real(c.client_id) && real(c.client_secret)) ||
     (real(c.username) && real(c.password)) ||
     (c.headers && typeof c.headers === 'object' && Object.keys(c.headers).length > 0)
   );
@@ -284,10 +288,19 @@ class SimulatedChannelAdapter implements ChannelAdapter {
   async pullBookings() { return { bookings: [] as ChannelBooking[], errors: [] }; }
 }
 
+function isBookingComChannel(channel: Pick<ChannelConnection, 'channel_code' | 'settings'>): boolean {
+  const code = String(channel.channel_code || '').toUpperCase();
+  return code === 'BOOKING' || code === 'BOOKING_COM' || channel.settings?.provider === 'booking_com';
+}
+
 function resolveAdapter(channel: ChannelConnection, mappings: ChannelRoomMapping[]): ChannelAdapter {
-  return !channel.test_mode && hasChannelCredentials(channel)
-    ? new GenericRestChannelAdapter(channel, mappings)
-    : new SimulatedChannelAdapter(mappings);
+  if (channel.test_mode || !hasChannelCredentials(channel)) {
+    return new SimulatedChannelAdapter(mappings);
+  }
+  if (isBookingComChannel(channel)) {
+    return new BookingComAdapter(channel, mappings);
+  }
+  return new GenericRestChannelAdapter(channel, mappings);
 }
 
 // ── Payload builders ─────────────────────────────────────────────────────
@@ -315,7 +328,8 @@ async function buildRateItems(channel: ChannelConnection, mappings: ChannelRoomM
 }
 
 async function buildInventoryItems(channel: ChannelConnection, mappings: ChannelRoomMapping[]) {
-  const horizon = Number(channel.settings?.inventory_horizon_days) || DEFAULT_INVENTORY_HORIZON_DAYS;
+  const defaultHorizon = isBookingComChannel(channel) ? 365 : DEFAULT_INVENTORY_HORIZON_DAYS;
+  const horizon = Number(channel.settings?.inventory_horizon_days) || defaultHorizon;
   const start = new Date(); start.setUTCHours(0, 0, 0, 0);
   const end = addDays(start, horizon);
   const typeIds = mappings.map(m => m.our_room_type_id);
@@ -409,18 +423,46 @@ export async function runChannelSync(
     if (pulled.errors.length) aggregate.failed += 1;
     aggregate.processed += pulled.bookings.length;
     if (pulled.bookings.length && !simulated) {
-      const { error: upErr } = await supabaseAdmin.from('channel_bookings')
-        .upsert(pulled.bookings.map(b => ({
-          ...b,
+      const bookingRows = pulled.bookings.map(b => {
+        const meta = b as PulledBookingWithMeta;
+        return {
+          channel_booking_id: b.channel_booking_id,
+          channel_confirmation_code: b.channel_confirmation_code,
+          guest_name: b.guest_name,
+          guest_email: b.guest_email,
+          guest_phone: b.guest_phone,
+          room_type_id: b.room_type_id,
+          check_in_date: b.check_in_date,
+          check_out_date: b.check_out_date,
+          adults: b.adults,
+          children: b.children,
+          channel_rate: b.channel_rate,
+          channel_currency: b.channel_currency,
+          booking_status: b.booking_status,
+          channel_raw_data: b.channel_raw_data,
+          ruid: meta.ruid || null,
           channel_id: channelId,
           property_id: channel.property_id || null,
           nights: Math.max(1, Math.round((new Date(b.check_out_date).getTime() - new Date(b.check_in_date).getTime()) / 86400000) || 1),
           total_amount: Number(b.channel_rate || 0),
           sync_status: 'pending',
-        })), { onConflict: 'channel_id,channel_booking_id' });
+        };
+      });
+      const { error: upErr } = await supabaseAdmin.from('channel_bookings')
+        .upsert(bookingRows, { onConflict: 'channel_id,channel_booking_id' });
       if (upErr) { aggregate.failed += pulled.bookings.length; aggregate.errors.push(upErr.message); }
       else {
         aggregate.successful += pulled.bookings.length;
+        if (adapter instanceof BookingComAdapter) {
+          const ackRes = await adapter.acknowledgeBookings(pulled.bookings as PulledBookingWithMeta[]);
+          aggregate.errors.push(...ackRes.errors);
+          if (ackRes.ackedIds.length) {
+            await supabaseAdmin.from('channel_bookings')
+              .update({ ack_status: 'acked', acked_at: new Date().toISOString() })
+              .eq('channel_id', channelId)
+              .in('channel_booking_id', ackRes.ackedIds);
+          }
+        }
         const newSettings = { ...(channel.settings || {}), last_booking_pull: new Date().toISOString() };
         await supabaseAdmin.from('channel_connections').update({ settings: newSettings }).eq('id', channelId);
       }
@@ -429,6 +471,7 @@ export async function runChannelSync(
 
   const finishedAt = new Date();
   const status = simulated ? 'simulated' : aggregate.failed === 0 ? 'success' : aggregate.successful > 0 ? 'partial' : 'failed';
+  const ruids = adapter instanceof BookingComAdapter ? adapter.getCollectedRuids() : [];
   const { data: log, error: logError } = await supabaseAdmin.from('inventory_sync_log').insert({
     channel_id: channelId,
     sync_type: 'full',
@@ -439,6 +482,7 @@ export async function runChannelSync(
     records_failed: aggregate.failed,
     status,
     error_summary: aggregate.errors.length ? { errors: aggregate.errors.slice(0, 10) } : null,
+    ruids,
     trigger_type: opts.trigger || 'manual',
   }).select().single();
   if (logError) throw new Error(logError.message);
@@ -474,8 +518,80 @@ export async function testChannelConnection(channelId: string, propertyId?: stri
 // ── Scheduled runner ─────────────────────────────────────────────────────
 
 const SYNC_TICK_MS = Number(process.env.CHANNEL_SYNC_TICK_MS) || 60_000;
+const BOOKING_COM_POLL_MS = Number(process.env.BOOKING_COM_POLL_MS) || 20_000;
 let syncTimer: ReturnType<typeof setInterval> | null = null;
+let bookingComPollTimer: ReturnType<typeof setInterval> | null = null;
 let syncRunning = false;
+let bookingComPollRunning = false;
+
+/** Fast 20s reservation-only poll for live Booking.com channels (pull + ACK). */
+async function pollBookingComReservations() {
+  if (bookingComPollRunning || !hasSupabaseAdminConfig || !supabaseAdmin) return;
+  bookingComPollRunning = true;
+  try {
+    const { data: channels, error } = await supabaseAdmin
+      .from('channel_connections')
+      .select('*')
+      .eq('active', true)
+      .eq('test_mode', false)
+      .eq('booking_sync_enabled', true);
+    if (error || !channels) return;
+
+    for (const ch of channels as ChannelConnection[]) {
+      if (!isBookingComChannel(ch) || !hasChannelCredentials(ch)) continue;
+      try {
+        const { data: mappingRows } = await supabaseAdmin
+          .from('channel_room_mapping')
+          .select('*')
+          .eq('channel_id', ch.id)
+          .eq('active', true);
+        const adapter = new BookingComAdapter(ch, (mappingRows || []) as ChannelRoomMapping[]);
+        const since = ch.settings?.last_booking_pull || ch.last_sync_at || new Date(Date.now() - 86400000).toISOString();
+        const pulled = await adapter.pullBookings(since);
+        if (pulled.bookings.length > 0) {
+          const rows = pulled.bookings.map(b => ({
+            channel_booking_id: b.channel_booking_id,
+            channel_confirmation_code: b.channel_confirmation_code,
+            guest_name: b.guest_name,
+            guest_email: b.guest_email,
+            guest_phone: b.guest_phone,
+            room_type_id: b.room_type_id,
+            check_in_date: b.check_in_date,
+            check_out_date: b.check_out_date,
+            adults: b.adults,
+            children: b.children,
+            channel_rate: b.channel_rate,
+            channel_currency: b.channel_currency,
+            booking_status: b.booking_status,
+            channel_raw_data: b.channel_raw_data,
+            ruid: b.ruid || null,
+            channel_id: ch.id,
+            property_id: ch.property_id || null,
+            nights: Math.max(1, Math.round((new Date(b.check_out_date).getTime() - new Date(b.check_in_date).getTime()) / 86400000) || 1),
+            total_amount: Number(b.channel_rate || 0),
+            sync_status: 'pending',
+          }));
+          const { error: upErr } = await supabaseAdmin
+            .from('channel_bookings')
+            .upsert(rows, { onConflict: 'channel_id,channel_booking_id' });
+          if (!upErr) {
+            const ackRes = await adapter.acknowledgeBookings(pulled.bookings);
+            if (ackRes.ackedIds.length) {
+              await supabaseAdmin.from('channel_bookings')
+                .update({ ack_status: 'acked', acked_at: new Date().toISOString() })
+                .eq('channel_id', ch.id)
+                .in('channel_booking_id', ackRes.ackedIds);
+            }
+          }
+        }
+      } catch (e) {
+        console.error(`[booking-com-poll] failed for ${ch.channel_code}:`, (e as Error).message);
+      }
+    }
+  } finally {
+    bookingComPollRunning = false;
+  }
+}
 
 async function syncDueChannels() {
   if (syncRunning || !hasSupabaseAdminConfig || !supabaseAdmin) return;
@@ -504,11 +620,18 @@ async function syncDueChannels() {
 }
 
 export function startChannelSyncScheduler() {
-  if (syncTimer || !hasSupabaseAdminConfig) return;
-  syncTimer = setInterval(() => { syncDueChannels().catch(e => console.error('[channel-sync] tick error:', e)); }, SYNC_TICK_MS);
-  if (typeof syncTimer.unref === 'function') syncTimer.unref();
+  if (!hasSupabaseAdminConfig) return;
+  if (!syncTimer) {
+    syncTimer = setInterval(() => { syncDueChannels().catch(e => console.error('[channel-sync] tick error:', e)); }, SYNC_TICK_MS);
+    if (typeof syncTimer.unref === 'function') syncTimer.unref();
+  }
+  if (!bookingComPollTimer) {
+    bookingComPollTimer = setInterval(() => { pollBookingComReservations().catch(e => console.error('[booking-com-poll] tick error:', e)); }, BOOKING_COM_POLL_MS);
+    if (typeof bookingComPollTimer.unref === 'function') bookingComPollTimer.unref();
+  }
 }
 
 export function stopChannelSyncScheduler() {
   if (syncTimer) { clearInterval(syncTimer); syncTimer = null; }
+  if (bookingComPollTimer) { clearInterval(bookingComPollTimer); bookingComPollTimer = null; }
 }
