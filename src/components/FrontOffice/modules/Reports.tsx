@@ -39,6 +39,7 @@ import StatCard from '../StatCard';
 import { PageHeader, SectionCard, Badge } from '../ui';
 import { button, layout } from '../brandTheme';
 import { ModalSystem } from '../../Shared/ModalSystem';
+import { ReportViewModal } from '../../Shared/ReportViewModal';
 import { useERP } from '../../../context/ERPContext';
 import {
   exportReportToPDF,
@@ -1944,161 +1945,45 @@ const Reports = () => {
       </div>
 
       {/* ── View Modal ─────────────────────────────────────────────── */}
-      <ModalSystem
+      <ReportViewModal
         isOpen={showReportModal}
         onClose={() => setShowReportModal(false)}
         title={selectedReport?.name || 'Report'}
-        subtitle={selectedReport ? `${DEPT_TAG}-${selectedReport.id} · ${CATEGORY_LABELS[selectedReport.category]} · ${activeLabel}` : ''}
-        variant="info"
-        size="xl"
-        showFooter={true}
-        cancelLabel="Close"
-        footer={
-          <div className="flex items-center justify-between gap-3">
-            <div className="text-xs text-slate-500">
-              {selectedReport && `Generated: ${new Date().toLocaleString()}`}
-            </div>
-            <div className="flex gap-2">
-              <button
-                onClick={() => selectedReport && handleGenerateReport(selectedReport)}
-                disabled={isLoading}
-                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2"
-              >
-                {isLoading ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-                Run Now
-              </button>
-              <button
-                onClick={handlePrintReport}
-                disabled={!reportData?.data?.length}
-                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2"
-              >
-                <Printer size={14} />
-                Print
-              </button>
-              <button
-                onClick={() => selectedReport && handleDownloadReport(selectedReport)}
-                disabled={!!downloadingId || !reportData?.data?.length}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs uppercase tracking-widest transition disabled:opacity-50 flex items-center gap-2"
-              >
-                {downloadingId ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-                Download {format}
-              </button>
-              <button
-                onClick={() => setShowReportModal(false)}
-                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        }
-      >
-        {selectedReport && (
-          <div className="space-y-5">
-            {/* Metadata grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
-                <div className="text-xs text-slate-500 mb-1">Category</div>
-                <div className="text-sm font-medium text-slate-700 dark:text-slate-200">{CATEGORY_LABELS[selectedReport.category]}</div>
-              </div>
-              <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
-                <div className="text-xs text-slate-500 mb-1">Period</div>
-                <div className="text-sm font-medium text-slate-700 dark:text-slate-200">{activeLabel}</div>
-              </div>
-              <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
-                <div className="text-xs text-slate-500 mb-1">Format</div>
-                <Badge tone={FORMAT_TONE[format]}>{format}</Badge>
-              </div>
-              <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
-                <div className="text-xs text-slate-500 mb-1">Report ID</div>
-                <div className="text-sm font-mono font-medium text-slate-700 dark:text-slate-200">{DEPT_TAG}-{selectedReport.id}</div>
-              </div>
-            </div>
-
-            <div>
-              <div className="text-xs text-slate-500 mb-1">Description</div>
-              <p className="text-sm text-slate-700 dark:text-slate-300">{selectedReport.description}</p>
-            </div>
-
-            {/* Summary panel */}
-            {reportData?.summary && !reportData.summary.error && (
-              <div className="border-t border-slate-100 dark:border-slate-800 pt-4">
-                <h4 className="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-3 flex items-center gap-2">
-                  <FileText className="w-4 h-4" /> Summary
-                </h4>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {Object.entries(reportData.summary)
-                    .filter(([key]) => key !== 'message' && key !== 'error')
-                    .map(([key, value]: [string, any]) => {
-                      const isObject = value !== null && typeof value === 'object';
-                      return (
-                        <div key={key} className={`bg-slate-50 dark:bg-slate-800/60 rounded-lg p-2.5 ${isObject ? 'sm:col-span-2' : ''}`}>
-                          <div className="text-[10px] text-slate-500 uppercase tracking-wide">
-                            {key.replace(/([A-Z])/g, ' $1').trim()}
-                          </div>
-                          <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-                            {renderSummaryValue(value)}
-                          </div>
-                        </div>
-                      );
-                    })}
-                </div>
-              </div>
-            )}
-
-            {reportData?.summary?.error && (
-              <div className="p-4 bg-red-50 dark:bg-red-900/20 rounded-lg border border-red-200 dark:border-red-800">
-                <h4 className="font-semibold text-red-900 dark:text-red-400 mb-1">Error</h4>
-                <p className="text-sm text-red-700 dark:text-red-300">{renderSummaryValue(reportData.summary.error)}</p>
-              </div>
-            )}
-
-            {/* Data table */}
-            <div className="border-t border-slate-100 dark:border-slate-800 pt-4">
-              <h4 className="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-3 flex items-center gap-2">
-                <Eye className="w-4 h-4" /> Data Preview
-              </h4>
-              {isLoading ? (
-                <div className="text-sm text-slate-500 py-6 text-center">
-                  <Loader2 className="w-4 h-4 animate-spin inline-block mr-2" />
-                  Loading report…
-                </div>
-              ) : Array.isArray(reportData?.data) && reportData.data.length > 0 ? (() => {
-                const flatRows = reportData.data.map((row: any) => flattenRow(row));
-                const flatKeys = Object.keys(flatRows[0]);
-                return (
-                  <div className="overflow-x-auto overflow-y-auto max-h-96 rounded-lg border border-slate-200 dark:border-slate-700">
-                    <table className="w-full text-xs">
-                      <thead className="bg-slate-50 dark:bg-slate-800/60 text-left text-slate-500 sticky top-0">
-                        <tr>
-                          {flatKeys.map(key => (
-                            <th key={key} className="px-3 py-2 font-medium whitespace-nowrap">{prettifyKey(key)}</th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
-                        {flatRows.map((row: any, index: number) => (
-                          <tr key={index} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
-                            {flatKeys.map(key => (
-                              <td key={key} className="px-3 py-2 text-slate-700 dark:text-slate-200 whitespace-pre-line break-words">
-                                {formatCellValue(row[key])}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                );
-              })() : (
-                <div className="text-sm text-slate-500 dark:text-slate-400 py-6 text-center">
-                  {toText(reportData?.message) || 'No data available for this report in the selected period.'}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-      </ModalSystem>
+        subtitle={selectedReport ? `${DEPT_TAG}-${selectedReport.id} · ${CATEGORY_LABELS[selectedReport.category]}` : ''}
+        description={selectedReport?.description}
+        status="Ready"
+        statusTone="success"
+        format={format}
+        formatTone={FORMAT_TONE[format]}
+        frequency="On Demand"
+        category={selectedReport ? CATEGORY_LABELS[selectedReport.category] : ''}
+        periodLabel={activeLabel}
+        lastRunLabel={selectedReport ? new Date().toLocaleString() : undefined}
+        loading={isLoading}
+        error={reportData?.summary?.error ? renderSummaryValue(reportData.summary.error) : null}
+        summary={reportData?.summary && !reportData.summary.error
+          ? Object.fromEntries(
+              Object.entries(reportData.summary)
+                .filter(([k]) => k !== 'message' && k !== 'error')
+                .map(([k, v]) => [k, renderSummaryValue(v)])
+            )
+          : null}
+        sections={Array.isArray(reportData?.data) && reportData.data.length > 0 ? (() => {
+          const flatRows = reportData.data.map((row: any) => flattenRow(row));
+          const flatKeys = Object.keys(flatRows[0]);
+          return [{
+            title: `${selectedReport?.name || 'Report'} — ${activeLabel}`,
+            columns: flatKeys,
+            rows: flatRows,
+          }];
+        })() : null}
+        emptyMessage={toText(reportData?.message) || 'No data available for this report in the selected period.'}
+        onRunNow={() => selectedReport && handleGenerateReport(selectedReport)}
+        running={isLoading}
+        onPrint={handlePrintReport}
+        onDownload={() => selectedReport && handleDownloadReport(selectedReport)}
+        downloading={!!downloadingId}
+      />
     </div>
   );
 };

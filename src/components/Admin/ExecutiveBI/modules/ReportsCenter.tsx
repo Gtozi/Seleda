@@ -30,6 +30,7 @@ import StatCard from '../../../FrontOffice/StatCard';
 import { PageHeader, SectionCard, Badge } from '../../../FrontOffice/ui';
 import { button, layout } from '../../../FrontOffice/brandTheme';
 import { ModalSystem } from '../../../Shared/ModalSystem';
+import { ReportViewModal } from '../../../Shared/ReportViewModal';
 import {
   exportReportToPDF,
   exportReportToExcel,
@@ -655,141 +656,50 @@ export default function ReportsCenter() {
       ) : null}
 
       {/* View modal */}
-      <ModalSystem
+      <ReportViewModal
         isOpen={!!viewReport}
         onClose={() => setViewReport(null)}
         title={viewReport?.name || 'Report'}
         subtitle={viewReport ? `${taggedId(viewReport)} · ${CATEGORY_LABELS[viewReport.category]} · ${viewReport.source}` : ''}
-        variant="info"
-        size="lg"
-        showFooter={true}
-        cancelLabel="Close"
-        footer={
-          <div className="flex items-center justify-between gap-3">
-            <div className="text-xs text-slate-500">
-              {viewReport && `Last run: ${formatDateTime(viewReport.lastRun)}`}
-            </div>
-            <div className="flex gap-2">
-              {viewReport && canRun(viewReport) && (
-                <button onClick={() => openView(viewReport)} disabled={!!runningId || viewLoading}
-                  className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2">
-                  {(runningId || viewLoading) ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-                  Run Now
-                </button>
-              )}
-              {viewReport && (
-                <button onClick={() => printReportNow(viewReport)} disabled={!!downloadingId}
-                  className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2">
-                  <Printer size={14} /> Print
-                </button>
-              )}
-              <button onClick={() => viewReport && downloadReport(viewReport)} disabled={!!downloadingId}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs uppercase tracking-widest transition disabled:opacity-50 flex items-center gap-2">
-                {downloadingId ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-                Download {viewReport?.format}
-              </button>
-              <button
-                onClick={() => setViewReport(null)}
-                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        }
-      >
-        {viewReport && (
-          <div className="space-y-4 text-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-slate-600 dark:text-slate-400">{viewReport.description}</p>
-              <span className="text-xs text-slate-500 font-mono">{activeLabel}</span>
-            </div>
-
-            {viewLoading ? (
-              <div className="py-10 text-center text-slate-500">
-                <Loader2 size={18} className="animate-spin inline-block mr-2" />
-                Loading report content…
-              </div>
-            ) : viewError ? (
-              <div className="rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-900/20 p-4 text-rose-700 dark:text-rose-300 text-xs">
-                {viewError}
-              </div>
-            ) : viewData ? (() => {
-              const merged = mergeComparison(viewData);
-              return (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between text-xs text-slate-500">
-                    <span>{viewData.rowCount} row{viewData.rowCount === 1 ? '' : 's'} · {viewData.tookMs}ms</span>
-                    {viewData.comparison?.previousRows && <span>Includes prior-period comparison</span>}
-                  </div>
-                  {merged.rows.length === 0 ? (
-                    <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-6 text-center text-xs text-slate-500">
-                      No records found for {activeLabel}.
-                    </div>
-                  ) : (
-                    <div className="overflow-x-auto max-h-[380px] overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700">
-                      <table className="w-full text-xs">
-                        <thead className="sticky top-0 bg-slate-50 dark:bg-slate-800 text-left text-slate-500 uppercase">
-                          <tr>
-                            {merged.columns.map(c => (
-                              <th key={c} className="px-3 py-2 font-medium whitespace-nowrap">{c}</th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
-                          {merged.rows.slice(0, 100).map((row, ri) => (
-                            <tr key={ri} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                              {merged.columns.map(c => (
-                                <td key={c} className="px-3 py-2 text-slate-700 dark:text-slate-200 whitespace-nowrap">
-                                  {row[c] == null ? '—' : typeof row[c] === 'number' ? row[c].toLocaleString() : String(row[c])}
-                                </td>
-                              ))}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                      {merged.rows.length > 100 && (
-                        <p className="text-[11px] text-slate-400 px-3 py-2">Showing 100 of {merged.rows.length} rows. Download for full data.</p>
-                      )}
-                    </div>
-                  )}
-                  {viewData.comparison?.benchmarks?.length ? (
-                    <div className="rounded-lg border border-slate-200 dark:border-slate-700 overflow-x-auto">
-                      <div className="px-3 py-2 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                        Benchmarks — KPI Targets
-                      </div>
-                      <table className="w-full text-xs">
-                        <thead className="text-left text-slate-400">
-                          <tr>
-                            <th className="px-3 py-1.5 font-medium">Metric</th>
-                            <th className="px-3 py-1.5 font-medium">Department</th>
-                            <th className="px-3 py-1.5 font-medium">Target</th>
-                            <th className="px-3 py-1.5 font-medium">Unit</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
-                          {viewData.comparison.benchmarks.map((b, bi) => (
-                            <tr key={bi}>
-                              <td className="px-3 py-1.5 text-slate-700 dark:text-slate-200">{b.metric}</td>
-                              <td className="px-3 py-1.5 text-slate-500">{b.department}</td>
-                              <td className="px-3 py-1.5 text-slate-700 dark:text-slate-200">{b.target ?? '—'}</td>
-                              <td className="px-3 py-1.5 text-slate-500">{b.unit}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })() : (
-              <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-6 text-center text-xs text-slate-500">
-                No report data available for this period.
-              </div>
-            )}
-          </div>
-        )}
-      </ModalSystem>
+        description={viewReport?.description}
+        status={viewReport?.status}
+        statusTone={viewReport ? (STATUS_TONE[viewReport.status] || 'info') : 'info'}
+        format={viewReport?.format}
+        formatTone={viewReport ? (FORMAT_TONE[viewReport.format] || 'info') : 'info'}
+        frequency={viewReport ? viewReport.frequency.replace(/_/g, ' ') : undefined}
+        category={viewReport ? CATEGORY_LABELS[viewReport.category] : ''}
+        periodLabel={activeLabel}
+        lastRunLabel={viewReport ? formatDateTime(viewReport.lastRun) : undefined}
+        loading={viewLoading}
+        error={viewError}
+        summary={viewData ? { Rows: viewData.rowCount, 'Query Time': `${viewData.tookMs}ms` } : null}
+        sections={viewData ? (() => {
+          const merged = mergeComparison(viewData);
+          const secs: ReportSection[] = [{
+            title: `${viewReport?.name || 'Report'} — ${activeLabel}`,
+            columns: merged.columns,
+            rows: merged.rows,
+          }];
+          if (viewData.comparison?.benchmarks?.length) {
+            secs.push({
+              title: 'Benchmarks — KPI Targets',
+              columns: ['Metric', 'Department', 'Target', 'Unit'],
+              rows: viewData.comparison.benchmarks.map(b => ({
+                Metric: b.metric,
+                Department: b.department,
+                Target: b.target ?? '—',
+                Unit: b.unit,
+              })),
+            });
+          }
+          return secs;
+        })() : null}
+        onRunNow={viewReport && canRun(viewReport) ? () => openView(viewReport) : undefined}
+        running={!!runningId || viewLoading}
+        onPrint={() => viewReport && printReportNow(viewReport)}
+        onDownload={() => viewReport && downloadReport(viewReport)}
+        downloading={!!downloadingId}
+      />
 
       {/* Schedule modal — edits frequency / format / status per report */}
       <ModalSystem

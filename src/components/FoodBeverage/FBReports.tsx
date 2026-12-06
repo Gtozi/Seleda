@@ -42,6 +42,7 @@ import StatCard from '../FrontOffice/StatCard';
 import { PageHeader, SectionCard, Badge } from '../FrontOffice/ui';
 import { button, layout } from '../FrontOffice/brandTheme';
 import { ModalSystem } from '../Shared/ModalSystem';
+import { ReportViewModal } from '../Shared/ReportViewModal';
 import {
   exportReportToPDF,
   exportReportToExcel,
@@ -1550,102 +1551,30 @@ export default function FBReports() {
       </div>
 
       {/* ── View Modal ─────────────────────────────────────────────── */}
-      <ModalSystem
+      <ReportViewModal
         isOpen={!!viewReport}
         onClose={() => setViewReport(null)}
         title={viewReport?.name || 'Report'}
         subtitle={viewReport ? `${taggedId(viewReport.id)} · ${FUNCTION_LABELS[viewReport.category]}` : ''}
-        variant="info"
-        size="xl"
-        showFooter={true}
-        cancelLabel="Close"
-        footer={
-          <div className="flex items-center justify-between gap-3">
-            <div className="text-xs text-slate-500">
-              {viewReport && `Last run: ${formatDateTime(viewReport.last_run)}`}
-            </div>
-            <div className="flex gap-2">
-              <button
-                onClick={() => viewReport && runReport(viewReport)}
-                disabled={!!runningId}
-                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2"
-              >
-                {runningId ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-                Run Now
-              </button>
-              <button
-                onClick={() => viewReport && printReportNow(viewReport)}
-                disabled={!!downloadingId || previewLoading}
-                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2"
-              >
-                <Printer size={14} />
-                Print
-              </button>
-              <button
-                onClick={() => viewReport && downloadReport(viewReport)}
-                disabled={!!downloadingId}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs uppercase tracking-widest transition disabled:opacity-50 flex items-center gap-2"
-              >
-                {downloadingId ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-                Download {viewReport?.format}
-              </button>
-              <button
-                onClick={() => setViewReport(null)}
-                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        }
-      >
-        {viewReport && (
-          <div className="space-y-5">
-            {/* Metadata grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
-                <div className="text-xs text-slate-500 mb-1">Status</div>
-                <Badge tone={STATUS_TONE[viewReport.status]}>{viewReport.status}</Badge>
-              </div>
-              <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
-                <div className="text-xs text-slate-500 mb-1">Format</div>
-                <Badge tone={FORMAT_TONE[viewReport.format]}>{viewReport.format}</Badge>
-              </div>
-              <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
-                <div className="text-xs text-slate-500 mb-1">Frequency</div>
-                <div className="text-sm font-medium text-slate-700 dark:text-slate-200">{viewReport.frequency}</div>
-              </div>
-              <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
-                <div className="text-xs text-slate-500 mb-1">Function</div>
-                <div className="text-sm font-medium text-slate-700 dark:text-slate-200">{FUNCTION_LABELS[viewReport.category]}</div>
-              </div>
-              <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
-                <div className="text-xs text-slate-500 mb-1">Period</div>
-                <div className="text-sm font-medium text-slate-700 dark:text-slate-200">{activeLabel}</div>
-              </div>
-            </div>
-
-            <div>
-              <div className="text-xs text-slate-500 mb-1">Description</div>
-              <p className="text-sm text-slate-700 dark:text-slate-300">{viewReport.description}</p>
-            </div>
-
-            {viewReport.updated_at && (
-              <div className="text-xs text-slate-400">
-                Last updated: {formatDateTime(viewReport.updated_at)}
-              </div>
-            )}
-
-            {/* Live preview */}
-            <div className="border-t border-slate-100 dark:border-slate-800 pt-4">
-              <h4 className="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-3 flex items-center gap-2">
-                <Eye className="w-4 h-4" /> Live Data Preview
-              </h4>
-              {renderPreview()}
-            </div>
-          </div>
-        )}
-      </ModalSystem>
+        description={viewReport?.description}
+        status={viewReport?.status}
+        statusTone={viewReport ? STATUS_TONE[viewReport.status] : 'info'}
+        format={viewReport?.format}
+        formatTone={viewReport ? FORMAT_TONE[viewReport.format] : 'info'}
+        frequency={viewReport?.frequency}
+        category={viewReport ? FUNCTION_LABELS[viewReport.category] : ''}
+        periodLabel={activeLabel}
+        lastRunLabel={viewReport ? formatDateTime(viewReport.last_run) : undefined}
+        updatedAtLabel={viewReport?.updated_at ? formatDateTime(viewReport.updated_at) : undefined}
+        loading={previewLoading}
+        sections={viewReport && previewData ? buildReportDoc(viewReport, previewData).sections : null}
+        emptyMessage={`No preview data available for ${activeLabel}.`}
+        onRunNow={() => viewReport && runReport(viewReport).then(() => viewReport && openView(viewReport))}
+        running={!!runningId}
+        onPrint={() => viewReport && printReportNow(viewReport)}
+        onDownload={() => viewReport && downloadReport(viewReport)}
+        downloading={!!downloadingId}
+      />
 
       {/* ── Schedule Modal ─────────────────────────────────────────── */}
       <ModalSystem

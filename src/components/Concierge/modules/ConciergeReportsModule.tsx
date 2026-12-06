@@ -31,6 +31,7 @@ import StatCard from '../../FrontOffice/StatCard';
 import { PageHeader, SectionCard, Badge } from '../../FrontOffice/ui';
 import { button, layout } from '../../FrontOffice/brandTheme';
 import { ModalSystem } from '../../Shared/ModalSystem';
+import { ReportViewModal } from '../../Shared/ReportViewModal';
 import { conciergeFetch } from '../conciergeApi';
 import {
   exportReportToPDF,
@@ -726,151 +727,30 @@ export default function ConciergeReportsModule() {
       </div>
 
       {/* ── View Modal ─────────────────────────────────────────────── */}
-      <ModalSystem
+      <ReportViewModal
         isOpen={!!viewReport}
         onClose={() => { setViewReport(null); setViewData(null); }}
         title={viewReport?.name || 'Report'}
         subtitle={viewReport ? `${taggedId(viewReport.id)} · ${CATEGORY_LABELS[viewReport.category]}` : ''}
-        variant="info"
-        size="xl"
-        showFooter={true}
-        cancelLabel="Close"
-        footer={
-          <div className="flex items-center justify-between gap-3">
-            <div className="text-xs text-slate-500">
-              {viewReport && `Last run: ${formatDateTime(viewReport.last_run)}`}
-            </div>
-            <div className="flex gap-2">
-              <button
-                onClick={() => viewReport && runReport(viewReport)}
-                disabled={!!runningId}
-                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2"
-              >
-                {runningId ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-                Run Now
-              </button>
-              <button
-                onClick={() => viewReport && printReportNow(viewReport)}
-                disabled={!!downloadingId || viewLoading}
-                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2"
-              >
-                <Printer size={14} />
-                Print
-              </button>
-              <button
-                onClick={() => viewReport && downloadReport(viewReport)}
-                disabled={!!downloadingId}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs uppercase tracking-widest transition disabled:opacity-50 flex items-center gap-2"
-              >
-                {downloadingId ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-                Download {viewReport?.format}
-              </button>
-              <button
-                onClick={() => { setViewReport(null); setViewData(null); }}
-                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        }
-      >
-        {viewReport && (
-          <div className="space-y-5">
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
-                <div className="text-xs text-slate-500 mb-1">Status</div>
-                <Badge tone={STATUS_TONE[viewReport.status]}>{viewReport.status}</Badge>
-              </div>
-              <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
-                <div className="text-xs text-slate-500 mb-1">Format</div>
-                <Badge tone={FORMAT_TONE[viewReport.format]}>{viewReport.format}</Badge>
-              </div>
-              <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
-                <div className="text-xs text-slate-500 mb-1">Frequency</div>
-                <div className="text-sm font-medium text-slate-700 dark:text-slate-200">{viewReport.frequency}</div>
-              </div>
-              <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
-                <div className="text-xs text-slate-500 mb-1">Category</div>
-                <div className="text-sm font-medium text-slate-700 dark:text-slate-200">{CATEGORY_LABELS[viewReport.category]}</div>
-              </div>
-              <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
-                <div className="text-xs text-slate-500 mb-1">Period</div>
-                <div className="text-sm font-medium text-slate-700 dark:text-slate-200">{activeLabel}</div>
-              </div>
-            </div>
-
-            <div>
-              <div className="text-xs text-slate-500 mb-1">Description</div>
-              <p className="text-sm text-slate-700 dark:text-slate-300">{viewReport.description}</p>
-            </div>
-
-            {viewReport.updated_at && (
-              <div className="text-xs text-slate-400">
-                Last updated: {formatDateTime(viewReport.updated_at)}
-              </div>
-            )}
-
-            {/* ── Live generated data ──── */}
-            <div className="border-t border-slate-100 dark:border-slate-800 pt-4">
-              <h4 className="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-3 flex items-center gap-2">
-                <FileBarChart size={16} /> Report Data · {activeLabel}
-              </h4>
-              {viewLoading ? (
-                <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-6 text-center text-slate-500">
-                  <Loader2 size={18} className="animate-spin inline-block mr-2" />
-                  Generating report data…
-                </div>
-              ) : viewData ? (
-                <div className="space-y-4">
-                  {viewData.summary && Object.keys(viewData.summary).length > 0 && (
-                    <div className="flex flex-wrap gap-2">
-                      {Object.entries(viewData.summary).map(([k, v]) => (
-                        <span key={k} className="text-xs px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-medium">
-                          {k}: <b>{typeof v === 'object' ? JSON.stringify(v) : String(v)}</b>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  {viewData.sections.map((sec, i) => (
-                    <div key={i} className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-4">
-                      <div className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">{sec.title}</div>
-                      <div className="overflow-x-auto max-h-56 overflow-y-auto">
-                        <table className="w-full text-sm">
-                          <thead>
-                            <tr className="text-left text-xs uppercase text-slate-400">
-                              {sec.columns.map(c => <th key={c} className="pr-4 py-1 font-medium">{c}</th>)}
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
-                            {sec.rows.slice(0, 50).map((row, ri) => (
-                              <tr key={ri}>
-                                {sec.columns.map(c => (
-                                  <td key={c} className="pr-4 py-1.5 text-slate-600 dark:text-slate-300 whitespace-nowrap">{String(row[c] ?? '—')}</td>
-                                ))}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                        {sec.rows.length === 0 && (
-                          <div className="text-xs text-slate-400 py-3 text-center">No data for this period.</div>
-                        )}
-                        {sec.rows.length > 50 && (
-                          <div className="text-[10px] text-slate-400 pt-2">Showing 50 of {sec.rows.length} rows — download for the full report.</div>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-4 text-sm text-slate-500">
-                  Report data unavailable for this report.
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-      </ModalSystem>
+        description={viewReport?.description}
+        status={viewReport?.status}
+        statusTone={viewReport ? STATUS_TONE[viewReport.status] : 'info'}
+        format={viewReport?.format}
+        formatTone={viewReport ? FORMAT_TONE[viewReport.format] : 'info'}
+        frequency={viewReport?.frequency}
+        category={viewReport ? CATEGORY_LABELS[viewReport.category] : ''}
+        periodLabel={activeLabel}
+        lastRunLabel={viewReport ? formatDateTime(viewReport.last_run) : undefined}
+        updatedAtLabel={viewReport?.updated_at ? formatDateTime(viewReport.updated_at) : undefined}
+        loading={viewLoading}
+        summary={viewData?.summary ?? null}
+        sections={viewData?.sections ?? null}
+        onRunNow={() => viewReport && runReport(viewReport)}
+        running={!!runningId}
+        onPrint={() => viewReport && printReportNow(viewReport)}
+        onDownload={() => viewReport && downloadReport(viewReport)}
+        downloading={!!downloadingId}
+      />
 
       {/* ── Schedule Modal ─────────────────────────────────────────── */}
       <ModalSystem

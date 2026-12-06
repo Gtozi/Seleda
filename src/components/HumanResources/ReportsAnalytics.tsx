@@ -40,6 +40,7 @@ import { useERP } from '../../context/ERPContext';
 import StatCard from '../FrontOffice/StatCard';
 import { PageHeader, SectionCard, Badge } from '../FrontOffice/ui';
 import { ModalSystem } from '../Shared/ModalSystem';
+import { ReportViewModal } from '../Shared/ReportViewModal';
 import { button, layout } from '../FrontOffice/brandTheme';
 import {
   exportReportToPDF,
@@ -621,104 +622,28 @@ const ReportsAnalytics = () => {
       )}
 
       {/* View Modal */}
-      <ModalSystem
+      <ReportViewModal
         isOpen={!!viewReport}
         onClose={() => setViewReport(null)}
         title={viewReport?.name || 'Report'}
         subtitle={viewReport ? `HR-${viewReport.report_id} · ${CATEGORY_LABELS[viewReport.report_type]}` : ''}
-        variant="info"
-        size="lg"
-        showFooter={true}
-        cancelLabel="Close"
-        footer={
-          <div className="flex items-center justify-between gap-3">
-            <div className="text-xs text-slate-500">
-              {viewReport && `Last generated: ${formatLastRun(viewReport.last_generated)}`}
-            </div>
-            <div className="flex gap-2">
-              <button
-                onClick={() => viewReport && runReport(viewReport).then(() => viewReport && openView(viewReport))}
-                disabled={!!runningId || dataLoading}
-                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2"
-              >
-                {runningId ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-                Run Now
-              </button>
-              <button
-                onClick={() => viewReport && printReportNow(viewReport)}
-                disabled={!!downloadingId || dataLoading}
-                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2"
-              >
-                <Printer size={14} />
-                Print
-              </button>
-              <button
-                onClick={() => viewReport && handleDownload(viewReport)}
-                disabled={!!downloadingId}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs uppercase tracking-widest transition disabled:opacity-50 flex items-center gap-2"
-              >
-                {downloadingId ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-                Download {viewReport?.format || 'PDF'}
-              </button>
-              <button
-                onClick={() => setViewReport(null)}
-                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        }
-      >
-        {viewReport && (
-          <div className="space-y-4">
-            <p className="text-sm text-slate-600 dark:text-slate-400">{viewReport.description || '—'}</p>
-            {dataLoading ? (
-              <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-6 text-center text-slate-500">
-                <Loader2 size={18} className="animate-spin inline-block mr-2" />
-                Loading report content…
-              </div>
-            ) : reportData && reportData.sections.length > 0 ? (
-              <div className="space-y-4 max-h-[400px] overflow-y-auto">
-                {reportData.sections.map((sec, i) => (
-                  <div key={i} className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
-                    <h5 className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-2 uppercase tracking-wider">{sec.title}</h5>
-                    {sec.rows.length === 0 ? (
-                      <p className="text-xs text-slate-400 py-2">No data for this period.</p>
-                    ) : (
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-xs">
-                          <thead className="text-left text-slate-400">
-                            <tr>
-                              {sec.columns.map(c => <th key={c} className="px-2 py-1 font-medium whitespace-nowrap">{c}</th>)}
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
-                            {sec.rows.slice(0, 50).map((row, ri) => (
-                              <tr key={ri} className="hover:bg-slate-100 dark:hover:bg-slate-700/30">
-                                {sec.columns.map(c => (
-                                  <td key={c} className="px-2 py-1 text-slate-700 dark:text-slate-200 whitespace-nowrap">
-                                    {String(row[c] ?? '—')}
-                                  </td>
-                                ))}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                        {sec.rows.length > 50 && (
-                          <p className="text-[10px] text-slate-400 mt-1">Showing 50 of {sec.rows.length} rows. Download for full data.</p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-slate-400 py-4 text-center">No report data available for this period.</p>
-            )}
-          </div>
-        )}
-      </ModalSystem>
+        description={viewReport?.description || '—'}
+        status={viewReport?.status}
+        statusTone={viewReport ? STATUS_TONE[viewReport.status] : 'info'}
+        format={viewReport?.format || 'PDF'}
+        formatTone={(viewReport?.format || '').toLowerCase() === 'pdf' ? 'danger' : (viewReport?.format || '').toLowerCase().includes('excel') ? 'success' : 'info'}
+        frequency={viewReport?.scheduled ? 'Scheduled' : 'On Demand'}
+        category={viewReport ? CATEGORY_LABELS[viewReport.report_type] : ''}
+        periodLabel={activeLabel}
+        lastRunLabel={viewReport ? formatLastRun(viewReport.last_generated) : undefined}
+        loading={dataLoading}
+        sections={reportData?.sections ?? null}
+        onRunNow={() => viewReport && runReport(viewReport).then(() => viewReport && openView(viewReport))}
+        running={!!runningId}
+        onPrint={() => viewReport && printReportNow(viewReport)}
+        onDownload={() => viewReport && handleDownload(viewReport)}
+        downloading={!!downloadingId}
+      />
 
       {/* Modal */}
       <ModalSystem

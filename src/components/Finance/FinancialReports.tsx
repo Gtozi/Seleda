@@ -36,6 +36,7 @@ import StatCard from '../FrontOffice/StatCard';
 import { PageHeader, SectionCard, Badge } from '../FrontOffice/ui';
 import { button, layout } from '../FrontOffice/brandTheme';
 import { ModalSystem } from '../Shared/ModalSystem';
+import { ReportViewModal } from '../Shared/ReportViewModal';
 import { DataTable, type Column } from '../Shared/DataTable';
 import FinancialStatements from './FinancialStatements';
 import TrialBalance from './TrialBalance';
@@ -1482,239 +1483,48 @@ const FinancialReports = () => {
       </div>
 
       {/* ── View Modal ─────────────────────────────────────────────── */}
-      <ModalSystem
+      <ReportViewModal
         isOpen={!!viewReport}
         onClose={() => setViewReport(null)}
         title={viewReport?.title || 'Report'}
         subtitle={viewReport ? `${taggedId(viewReport.report_key)} · ${viewReport.category}` : ''}
-        variant="info"
-        size="xl"
-        showFooter={true}
-        cancelLabel="Close"
-        footer={
-          <div className="flex items-center justify-between gap-3">
-            <div className="text-xs text-slate-500">
-              {viewReport && `Last run: ${formatDateTime(viewReport.last_run_at)}`}
-            </div>
-            <div className="flex gap-2">
-              <button
-                onClick={() => viewReport && handleRun(viewReport)}
-                disabled={!!runningId}
-                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2"
-              >
-                {runningId ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-                Run Now
-              </button>
-              <button
-                onClick={() => viewReport && printReportNow(viewReport)}
-                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition flex items-center gap-2"
-              >
-                <Printer size={14} />
-                Print
-              </button>
-              <button
-                onClick={() => viewReport && downloadReport(viewReport)}
-                disabled={!!downloadingId}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs uppercase tracking-widest transition disabled:opacity-50 flex items-center gap-2"
-              >
-                {downloadingId ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-                Download {viewReport?.format}
-              </button>
-              <button
-                onClick={() => setViewReport(null)}
-                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        }
-      >
-        {viewReport && (
-          <div className="space-y-5">
-            {/* Period selector + metadata summary */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="flex rounded-xl overflow-hidden border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800">
-                  {PERIODS.map(p => (
-                    <button
-                      key={p}
-                      onClick={() => {
-                        if (p === 'Custom') {
-                          const range = defaultCustomRange();
-                          setViewCustomFrom(range.from);
-                          setViewCustomTo(range.to);
-                        }
-                        setViewPeriod(p);
-                      }}
-                      className={`px-3 py-1.5 text-sm font-medium transition-colors ${
-                        viewPeriod === p
-                          ? 'bg-[var(--color-accent-operations)] text-white'
-                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
-                      }`}
-                    >
-                      {p}
-                    </button>
-                  ))}
-                </div>
-                {viewPeriod === 'Custom' && (
-                  <div className="flex items-center gap-1.5 text-sm">
-                    <input
-                      type="date"
-                      value={viewCustomFrom}
-                      onChange={e => setViewCustomFrom(e.target.value)}
-                      className="px-2 py-1.5 text-sm border border-gray-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-gray-900 dark:text-white"
-                    />
-                    <span className="text-slate-400">→</span>
-                    <input
-                      type="date"
-                      value={viewCustomTo}
-                      onChange={e => setViewCustomTo(e.target.value)}
-                      className="px-2 py-1.5 text-sm border border-gray-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-gray-900 dark:text-white"
-                    />
-                  </div>
-                )}
+        description={viewReport?.description || '—'}
+        status={viewReport?.status}
+        statusTone={viewReport ? STATUS_TONE[(viewReport.status as ReportStatus) || 'Scheduled'] : 'info'}
+        format={viewReport?.format}
+        formatTone={viewReport ? FORMAT_TONE[(viewReport.format as ReportFormat) || 'PDF'] : 'info'}
+        frequency={viewReport?.frequency}
+        category={viewReport?.category}
+        periodLabel={viewLabel}
+        lastRunLabel={viewReport ? formatDateTime(viewReport.last_run_at) : undefined}
+        updatedAtLabel={viewReport?.updated_at ? formatDateTime(viewReport.updated_at) : undefined}
+        loading={viewDataLoading}
+        summary={viewData?.summary ?? null}
+        sections={viewData?.sections ?? (viewReport ? buildReportDoc(viewReport).sections : null)}
+        customContent={viewReport ? (() => {
+          const rend = rendererFor(viewReport);
+          if (rend.kind === 'financial-statements') {
+            return (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-4 bg-white dark:bg-slate-900/40">
+                <FinancialStatements initialTab={rend.tab} />
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge tone={STATUS_TONE[(viewReport.status as ReportStatus) || 'Scheduled']}>{viewReport.status}</Badge>
-                <Badge tone={FORMAT_TONE[(viewReport.format as ReportFormat) || 'PDF']}>{viewReport.format}</Badge>
-                <span className="text-xs text-slate-500 font-mono">{viewLabel}</span>
+            );
+          }
+          if (rend.kind === 'trial-balance') {
+            return (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-4 bg-white dark:bg-slate-900/40">
+                <TrialBalance />
               </div>
-            </div>
-
-            <div>
-              <div className="text-xs text-slate-500 mb-1">Description</div>
-              <p className="text-sm text-slate-700 dark:text-slate-300">{viewReport.description || '—'}</p>
-            </div>
-
-            {/* ── Actual report content (spec §25) ──── */}
-            <div className="border-t border-slate-100 dark:border-slate-800 pt-4">
-              <h4 className="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-3 flex items-center gap-2">
-                <Eye size={16} /> {viewReport.title}
-              </h4>
-
-              {(() => {
-                const rend = rendererFor(viewReport);
-                if (rend.kind === 'financial-statements') {
-                  return (
-                    <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-4 bg-white dark:bg-slate-900/40">
-                      <FinancialStatements initialTab={rend.tab} />
-                    </div>
-                  );
-                }
-                if (rend.kind === 'trial-balance') {
-                  return (
-                    <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-4 bg-white dark:bg-slate-900/40">
-                      <TrialBalance />
-                    </div>
-                  );
-                }
-                if (rend.kind === 'equity') {
-                  return <StatementOfChangesInEquity periodCols={equityPeriodCols} />;
-                }
-                if (viewDataLoading) {
-                  return (
-                    <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-6 text-center text-slate-500">
-                      <Loader2 size={18} className="animate-spin inline-block mr-2" />
-                      Loading live report data…
-                    </div>
-                  );
-                }
-                if (viewData && viewData.sections.length > 0) {
-                  return (
-                    <div className="space-y-4">
-                      {viewData.summary && Object.keys(viewData.summary).length > 0 && (
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                          {Object.entries(viewData.summary).map(([k, v]) => (
-                            <div key={k} className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3">
-                              <div className="text-xs text-slate-500 capitalize">{k.replace(/([A-Z])/g, ' $1')}</div>
-                              <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">{String(v)}</div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                      {viewData.sections.map((sec, si) => {
-                        const cols: Column<Record<string, any>>[] = sec.columns.map(c => ({
-                          key: c,
-                          label: c,
-                          render: (row: Record<string, any>) => (
-                            <span className="text-xs text-slate-700 dark:text-slate-200">{String(row[c] ?? '—')}</span>
-                          ),
-                        }));
-                        return (
-                          <div key={si} className="space-y-2">
-                            <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">{sec.title}</div>
-                            {sec.rows.length === 0 ? (
-                              <div className="rounded-lg bg-slate-50 dark:bg-slate-800/60 p-4 text-xs text-slate-400 text-center">
-                                No records found for {viewLabel}.
-                              </div>
-                            ) : (
-                              <div className="rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
-                                <DataTable
-                                  columns={cols}
-                                  data={sec.rows.slice(0, 100)}
-                                  rowKey={(_, i) => `${si}-${i}`}
-                                  containerClassName="rounded-xl border-0 shadow-none"
-                                />
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  );
-                }
-                // Structured preview fallback if live query returned no sections
-                const def = previewDef(viewReport);
-                const cols: Column<Record<string, string | number>>[] = def.columns.map(c => ({
-                  key: c,
-                  label: c,
-                  render: (row: Record<string, string | number>) => (
-                    <span className="text-xs text-slate-700 dark:text-slate-200">{String(row[c] ?? '—')}</span>
-                  ),
-                }));
-                return (
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">
-                    <DataTable
-                      columns={cols}
-                      data={def.rows}
-                      rowKey={(_, i) => String(i)}
-                      containerClassName="rounded-xl border-0 shadow-none"
-                    />
-                  </div>
-                );
-              })()}
-            </div>
-
-            {/* Compact metadata footer */}
-            <div className="border-t border-slate-100 dark:border-slate-800 pt-4">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                <div>
-                  <div className="text-slate-500 mb-0.5">Report ID</div>
-                  <div className="font-mono text-slate-700 dark:text-slate-200">{taggedId(viewReport.report_key)}</div>
-                </div>
-                <div>
-                  <div className="text-slate-500 mb-0.5">Frequency</div>
-                  <div className="text-slate-700 dark:text-slate-200">{viewReport.frequency}</div>
-                </div>
-                <div>
-                  <div className="text-slate-500 mb-0.5">Last Run</div>
-                  <div className="text-slate-700 dark:text-slate-200">{formatDateTime(viewReport.last_run_at)}</div>
-                </div>
-                <div>
-                  <div className="text-slate-500 mb-0.5">Last Run By</div>
-                  <div className="text-slate-700 dark:text-slate-200">{viewReport.last_run_by || '—'}</div>
-                </div>
-              </div>
-              {viewReport.updated_at && (
-                <div className="text-xs text-slate-400 mt-2">
-                  Last updated: {formatDateTime(viewReport.updated_at)}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-      </ModalSystem>
+            );
+          }
+          return undefined;
+        })() : undefined}
+        onRunNow={() => viewReport && handleRun(viewReport)}
+        running={!!runningId}
+        onPrint={() => viewReport && printReportNow(viewReport)}
+        onDownload={() => viewReport && downloadReport(viewReport)}
+        downloading={!!downloadingId}
+      />
 
       {/* ── Schedule Modal ─────────────────────────────────────────── */}
       <ModalSystem

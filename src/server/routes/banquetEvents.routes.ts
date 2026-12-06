@@ -2733,6 +2733,328 @@ router.get('/reports/generated/:id/export', authenticate, async (req, res) => {
   return res.send(lines.join('\n'));
 });
 
+async function buildBanquetReportData(category: string, propertyId: string | undefined, start: string, end: string) {
+  let evQ = supabaseAdmin!.from('event_bookings')
+    .select('*')
+    .gte('start_date', start)
+    .lte('start_date', end)
+    .order('start_date', { ascending: true });
+  if (propertyId) evQ = evQ.eq('property_id', propertyId);
+  const { data: evts } = await evQ;
+  const rows: any[] = evts || [];
+  const n = (v: any) => Number(v || 0);
+  const evName = (e: any) => e.event_name || e.title || e.name || e.id;
+  const evClient = (e: any) => e.client_name || e.organizer_name || e.contact_name || '—';
+
+  switch (category) {
+    case 'event_summary': {
+      const byTypeMap = new Map<string, { count: number; attendance: number; revenue: number }>();
+      for (const e of rows) {
+        const t = e.event_type || 'Other';
+        const cur = byTypeMap.get(t) || { count: 0, attendance: 0, revenue: 0 };
+        cur.count += 1;
+        cur.attendance += n(e.expected_attendance);
+        cur.revenue += n(e.grand_total);
+        byTypeMap.set(t, cur);
+      }
+      const totalAttendance = rows.reduce((s, e) => s + n(e.expected_attendance), 0);
+      return {
+        summary: [
+          { label: 'Total Events', value: rows.length },
+          { label: 'Completed', value: rows.filter(e => e.status === 'Completed').length },
+          { label: 'In Progress', value: rows.filter(e => e.status === 'InProgress').length },
+          { label: 'Upcoming', value: rows.filter(e => ['Inquiry', 'Tentative', 'Confirmed', 'Planning'].includes(e.status)).length },
+          { label: 'Expected Attendance', value: totalAttendance.toLocaleString() },
+        ],
+        sections: [
+          {
+            title: 'Events by Type',
+            columns: ['Event Type', 'Events', 'Expected Attendance', 'Grand Total'],
+            rows: Array.from(byTypeMap.entries()).map(([type, v]) => ({
+              'Event Type': type,
+              Events: v.count,
+              'Expected Attendance': v.attendance,
+              'Grand Total': v.revenue.toFixed(2),
+            })),
+          },
+          {
+            title: 'Event Bookings',
+            columns: ['ID', 'Event Name', 'Client', 'Type', 'Start Date', 'Status', 'Attendance', 'Grand Total'],
+            rows: rows.map(e => ({
+              ID: e.id,
+              'Event Name': evName(e),
+              Client: evClient(e),
+              Type: e.event_type || 'Other',
+              'Start Date': e.start_date || '—',
+              Status: e.status || '—',
+              Attendance: n(e.actual_attendance ?? e.expected_attendance),
+              'Grand Total': n(e.grand_total).toFixed(2),
+            })),
+          },
+        ],
+      };
+    }
+    case 'revenue': {
+      const eventIds = rows.map(e => e.id);
+      const byCategory: Record<string, number> = {};
+      if (eventIds.length) {
+        const { data: charges } = await supabaseAdmin!.from('event_charges')
+          .select('charge_type, total_amount, is_voided')
+          .in('event_id', eventIds);
+        for (const c of charges || []) {
+          if (c.is_voided) continue;
+          byCategory[c.charge_type || 'Other'] = (byCategory[c.charge_type || 'Other'] || 0) + n(c.total_amount);
+        }
+      }
+      const totalRevenue = rows.reduce((s, e) => s + n(e.grand_total), 0);
+      const totalCollected = rows.reduce((s, e) => s + n(e.paid_total), 0);
+      const totalOutstanding = rows.reduce((s, e) => s + n(e.balance_due), 0);
+      return {
+        summary: [
+          { label: 'Total Revenue', value: totalRevenue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) },
+          { label: 'Collected', value: totalCollected.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) },
+          { label: 'Outstanding', value: totalOutstanding.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) },
+          { label: 'Events', value: rows.length },
+        ],
+        sections: [
+          {
+            title: 'Charges by Category',
+            columns: ['Charge Category', 'Total Amount'],
+            rows: Object.entries(byCategory).map(([cat, amt]) => ({
+              'Charge Category': cat,
+              'Total Amount': amt.toFixed(2),
+            })),
+          },
+          {
+            title: 'Event Revenue Breakdown',
+            columns: ['ID', 'Event Name', 'Start Date', 'Status', 'Grand Total', 'Paid', 'Balance Due'],
+            rows: rows.map(e => ({
+              ID: e.id,
+              'Event Name': evName(e),
+              'Start Date': e.start_date || '—',
+              Status: e.status || '—',
+              'Grand Total': n(e.grand_total).toFixed(2),
+              Paid: n(e.paid_total).toFixed(2),
+              'Balance Due': n(e.balance_due).toFixed(2),
+            })),
+          },
+        ],
+      };
+    }
+    case 'occupancy': {
+      const withActual = rows.filter(e => e.actual_attendance != null);
+      const expectedTotal = rows.reduce((s, e) => s + n(e.expected_attendance), 0);
+      const actualTotal = withActual.reduce((s, e) => s + n(e.actual_attendance), 0);
+      const utilRate = expectedTotal ? Math.round((actualTotal / expectedTotal) * 1000) / 10 : 0;
+      const byDayMap = new Map<string, { events: number; expected: number; actual: number }>();
+      for (const e of rows) {
+        const d = e.start_date || 'Unknown';
+        const cur = byDayMap.get(d) || { events: 0, expected: 0, actual: 0 };
+        cur.events += 1;
+        cur.expected += n(e.expected_attendance);
+        cur.actual += n(e.actual_attendance);
+        byDayMap.set(d, cur);
+      }
+      const peak = Array.from(byDayMap.entries()).sort((a, b) => b[1].expected - a[1].expected)[0];
+      return {
+        summary: [
+          { label: 'Total Events', value: rows.length },
+          { label: 'Expected Attendance', value: expectedTotal.toLocaleString() },
+          { label: 'Actual Attendance', value: actualTotal.toLocaleString() },
+          { label: 'Utilization Rate', value: `${utilRate}%` },
+          { label: 'Peak Day', value: peak ? `${peak[0]} (${peak[1].expected})` : '—' },
+        ],
+        sections: [
+          {
+            title: 'Attendance by Date',
+            columns: ['Date', 'Events', 'Expected Attendance', 'Actual Attendance'],
+            rows: Array.from(byDayMap.entries()).map(([date, v]) => ({
+              Date: date,
+              Events: v.events,
+              'Expected Attendance': v.expected,
+              'Actual Attendance': v.actual,
+            })),
+          },
+          {
+            title: 'Event Attendance Details',
+            columns: ['ID', 'Event Name', 'Type', 'Start Date', 'Expected', 'Actual', 'Status'],
+            rows: rows.map(e => ({
+              ID: e.id,
+              'Event Name': evName(e),
+              Type: e.event_type || 'Other',
+              'Start Date': e.start_date || '—',
+              Expected: n(e.expected_attendance),
+              Actual: e.actual_attendance != null ? n(e.actual_attendance) : '—',
+              Status: e.status || '—',
+            })),
+          },
+        ],
+      };
+    }
+    case 'vendor': {
+      const eventIds = rows.map(e => e.id);
+      let vQ = supabaseAdmin!.from('banquet_vendors').select('*');
+      if (propertyId) vQ = vQ.eq('property_id', propertyId);
+      if (eventIds.length) vQ = vQ.in('event_id', eventIds);
+      const { data: vendors } = await vQ;
+      const vrows = vendors || [];
+      const byTypeMap = new Map<string, { count: number; value: number }>();
+      for (const v of vrows) {
+        const t = v.vendor_type || 'Other';
+        const cur = byTypeMap.get(t) || { count: 0, value: 0 };
+        cur.count += 1;
+        cur.value += n(v.contract_value);
+        byTypeMap.set(t, cur);
+      }
+      const totalValue = vrows.reduce((s: number, v: any) => s + n(v.contract_value), 0);
+      return {
+        summary: [
+          { label: 'Total Vendors', value: vrows.length },
+          { label: 'Confirmed', value: vrows.filter((v: any) => ['Active', 'Confirmed', 'Booked'].includes(v.status)).length },
+          { label: 'Contract Value', value: totalValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) },
+          { label: 'Events in Period', value: rows.length },
+        ],
+        sections: [
+          {
+            title: 'Vendors by Type',
+            columns: ['Vendor Type', 'Count', 'Total Contract Value'],
+            rows: Array.from(byTypeMap.entries()).map(([type, v]) => ({
+              'Vendor Type': type,
+              Count: v.count,
+              'Total Contract Value': v.value.toFixed(2),
+            })),
+          },
+          {
+            title: 'Vendor Assignments',
+            columns: ['Vendor', 'Type', 'Status', 'Contract Value', 'Event ID'],
+            rows: vrows.map((v: any) => ({
+              Vendor: v.vendor_name || v.name || v.id,
+              Type: v.vendor_type || 'Other',
+              Status: v.status || '—',
+              'Contract Value': n(v.contract_value).toFixed(2),
+              'Event ID': v.event_id || '—',
+            })),
+          },
+        ],
+      };
+    }
+    case 'resource': {
+      const venueIds = new Set<string>();
+      for (const e of rows) for (const vid of e.venue_ids || []) venueIds.add(vid);
+      let eqQ = supabaseAdmin!.from('banquet_equipment').select('*');
+      if (propertyId) eqQ = eqQ.eq('property_id', propertyId);
+      const { data: equip } = await eqQ;
+      const eqRows = equip || [];
+      return {
+        summary: [
+          { label: 'Venues Used', value: venueIds.size },
+          { label: 'Events in Period', value: rows.length },
+          { label: 'Equipment Items', value: eqRows.length },
+        ],
+        sections: [
+          {
+            title: 'Events & Venue Allocation',
+            columns: ['ID', 'Event Name', 'Start Date', 'Venues Assigned', 'Expected Attendance', 'Status'],
+            rows: rows.map(e => ({
+              ID: e.id,
+              'Event Name': evName(e),
+              'Start Date': e.start_date || '—',
+              'Venues Assigned': Array.isArray(e.venue_ids) ? e.venue_ids.join(', ') || '—' : '—',
+              'Expected Attendance': n(e.expected_attendance),
+              Status: e.status || '—',
+            })),
+          },
+          {
+            title: 'Equipment Inventory',
+            columns: ['Name', 'Category', 'Quantity', 'Status'],
+            rows: eqRows.map((eq: any) => ({
+              Name: eq.name || eq.item_name || eq.id,
+              Category: eq.category || 'General',
+              Quantity: eq.quantity ?? eq.available_quantity ?? '—',
+              Status: eq.status || 'Active',
+            })),
+          },
+        ],
+      };
+    }
+    case 'guest_feedback': {
+      const scored = rows.filter(e => e.satisfaction_score != null);
+      const avgRating = scored.length
+        ? Math.round((scored.reduce((s, e) => s + n(e.satisfaction_score), 0) / scored.length) * 100) / 100
+        : null;
+      const satPct = scored.length
+        ? Math.round((scored.reduce((s, e) => s + n(e.satisfaction_score), 0) / (scored.length * 5)) * 1000) / 10
+        : null;
+      const feedbackRows = rows.filter(e => e.satisfaction_score != null || e.feedback);
+      return {
+        summary: [
+          { label: 'Scored Responses', value: scored.length },
+          { label: 'Avg Rating', value: avgRating != null ? `${avgRating} / 5` : '—' },
+          { label: 'Satisfaction', value: satPct != null ? `${satPct}%` : '—' },
+          { label: 'Comments', value: rows.filter(e => e.feedback).length },
+        ],
+        sections: [
+          {
+            title: 'Guest Feedback & Satisfaction',
+            columns: ['ID', 'Event Name', 'Type', 'Start Date', 'Score', 'Feedback'],
+            rows: feedbackRows.map(e => ({
+              ID: e.id,
+              'Event Name': evName(e),
+              Type: e.event_type || 'Other',
+              'Start Date': e.start_date || '—',
+              Score: e.satisfaction_score != null ? `${e.satisfaction_score}/5` : '—',
+              Feedback: e.feedback || '—',
+            })),
+          },
+        ],
+      };
+    }
+    default:
+      return {
+        summary: [{ label: 'Events in Period', value: rows.length }],
+        sections: [
+          {
+            title: 'Event Bookings',
+            columns: ['ID', 'Event Name', 'Type', 'Start Date', 'Status', 'Grand Total'],
+            rows: rows.map(e => ({
+              ID: e.id,
+              'Event Name': evName(e),
+              Type: e.event_type || 'Other',
+              'Start Date': e.start_date || '—',
+              Status: e.status || '—',
+              'Grand Total': n(e.grand_total).toFixed(2),
+            })),
+          },
+        ],
+      };
+  }
+}
+
+// GET /reports/:id/data — live structured report data for View / Print / Export
+router.get('/reports/:id/data', authenticate, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
+  const { data: row, error: loadErr } = await supabaseAdmin.from('banquet_event_report_catalog')
+    .select('id, property_id, category, name, description, status, format, frequency, last_run, updated_at')
+    .eq('id', req.params.id)
+    .maybeSingle();
+  if (loadErr) return res.status(500).json({ error: loadErr.message });
+  if (!row) return res.status(404).json({ error: 'Report not found' });
+  const fallback = reportDateRange(row.frequency);
+  const start = typeof req.query.from === 'string' && req.query.from ? req.query.from : fallback.start;
+  const end = typeof req.query.to === 'string' && req.query.to ? req.query.to : fallback.end;
+  try {
+    const data = await buildBanquetReportData(row.category, resolvePropertyId(req) || row.property_id, start, end);
+    return res.json({
+      report: row,
+      dateRange: { start, end },
+      summary: data.summary,
+      sections: data.sections,
+    });
+  } catch (e: any) {
+    return res.status(500).json({ error: e.message || 'Failed to load report data' });
+  }
+});
+
 // POST /reports/:id/run — generate a real report from live data
 router.post('/reports/:id/run', authenticate, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);

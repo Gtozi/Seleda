@@ -60,6 +60,15 @@ import { button, layout, sectionTitle } from '../FrontOffice/brandTheme';
 import StatCard from '../FrontOffice/StatCard';
 import BanquetInventoryModule from './BanquetInventoryModule';
 import BanquetStaffManagement from './BanquetStaffManagement';
+import { ReportViewModal } from '../Shared/ReportViewModal';
+import {
+  exportReportToPDF,
+  exportReportToExcel,
+  exportReportToCSV,
+  printReport,
+  type ReportDocument,
+  type ReportSection,
+} from '../FrontDesk/reportExportUtils';
 
 type BanquetEventsView = 
   | 'dashboard'
@@ -9381,6 +9390,16 @@ const ReportsView = ({ events, loading, onRefresh, getStatusColor, addNotificati
   const [reportsLoading, setReportsLoading] = useState(false);
   const [runningId, setRunningId] = useState<string | null>(null);
   const [runningAll, setRunningAll] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [printingId, setPrintingId] = useState<string | null>(null);
+  const [viewReport, setViewReport] = useState<BEReport | null>(null);
+  const [viewLoading, setViewLoading] = useState(false);
+  const [viewError, setViewError] = useState<string | null>(null);
+  const [viewData, setViewData] = useState<{
+    summary: { label: string; value: string | number }[];
+    sections: ReportSection[];
+    dateRange?: { start: string; end: string };
+  } | null>(null);
 
   const API = '/api/banquet-events/reports';
   const headers = banquetHeaders();
@@ -9458,6 +9477,73 @@ const ReportsView = ({ events, loading, onRefresh, getStatusColor, addNotificati
   const totalCollected = events.reduce((s: number, e: Event) => s + (Number(e.paidTotal) || 0), 0);
   const totalAttendance = events.reduce((s: number, e: Event) => s + (Number(e.actualAttendance) || Number(e.expectedAttendance) || 0), 0);
 
+  const fetchReportData = useCallback(async (r: BEReport) => {
+    const qs = new URLSearchParams({ from: activeRange.from, to: activeRange.to });
+    const res = await fetch(`${API}/${encodeURIComponent(r.id)}/data?${qs.toString()}`, { headers: banquetHeaders() });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(toText(asObject(json).error) || `Failed to load report data (${res.status})`);
+    const obj = asObject(json);
+    return {
+      summary: asArray(obj.summary).map((s: any) => ({ label: toText(s?.label), value: s?.value ?? '—' })),
+      sections: asArray(obj.sections).map((sec: any) => ({
+        title: toText(sec?.title),
+        columns: asArray(sec?.columns).map((c: any) => toText(c)),
+        rows: asArray(sec?.rows).map((row: any) => asObject(row)),
+      })) as ReportSection[],
+      dateRange: obj.dateRange ? { start: toText(obj.dateRange.start), end: toText(obj.dateRange.end) } : undefined,
+    };
+  }, [activeRange]);
+
+  const buildReportDoc = useCallback((r: BEReport, data: { sections: ReportSection[]; dateRange?: { start: string; end: string } }): ReportDocument => ({
+    title: `${BE_DEPT_TAG} ${r.name}`,
+    generatedAt: new Date().toLocaleString(),
+    dateRange: data.dateRange ? `${data.dateRange.start} → ${data.dateRange.end}` : `${activeRange.from} → ${activeRange.to}`,
+    sections: data.sections,
+  }), [activeRange]);
+
+  const openView = useCallback(async (r: BEReport) => {
+    setViewReport(r);
+    setViewData(null);
+    setViewError(null);
+    setViewLoading(true);
+    try {
+      const data = await fetchReportData(r);
+      setViewData(data);
+    } catch (e: any) {
+      setViewError(e?.message || 'Failed to load report data.');
+    } finally {
+      setViewLoading(false);
+    }
+  }, [fetchReportData]);
+
+  const downloadReport = async (r: BEReport) => {
+    setDownloadingId(r.id);
+    try {
+      const data = viewReport?.id === r.id && viewData ? viewData : await fetchReportData(r);
+      const doc = buildReportDoc(r, data);
+      const filename = `${BE_DEPT_TAG}-${r.id}-${new Date().toISOString().slice(0, 10)}`;
+      if (r.format === 'PDF') exportReportToPDF(doc, filename);
+      else if (r.format === 'Excel') exportReportToExcel(doc, filename);
+      else exportReportToCSV(doc, filename);
+    } catch (e: any) {
+      addNotification(e?.message || `Failed to export ${r.name}`, 'warning');
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
+  const printReportRow = async (r: BEReport) => {
+    setPrintingId(r.id);
+    try {
+      const data = viewReport?.id === r.id && viewData ? viewData : await fetchReportData(r);
+      printReport(buildReportDoc(r, data));
+    } catch (e: any) {
+      addNotification(e?.message || `Failed to print ${r.name}`, 'warning');
+    } finally {
+      setPrintingId(null);
+    }
+  };
+
   const runReport = async (r: BEReport) => {
     setRunningId(r.id);
     setAllReports(prev => prev.map(x => (x.id === r.id ? { ...x, status: 'Generating' } : x)));
@@ -9466,6 +9552,10 @@ const ReportsView = ({ events, loading, onRefresh, getStatusColor, addNotificati
       if (res.ok) {
         const updated = normalizeBEReport(await res.json(), 0);
         setAllReports(prev => prev.map(x => (x.id === r.id ? { ...x, ...updated, id: x.id } : x)));
+        if (viewReport?.id === r.id) {
+          setViewReport(prev => (prev ? { ...prev, ...updated, id: prev.id } : prev));
+          fetchReportData(r).then(setViewData).catch(() => {});
+        }
         addNotification(`${r.name} refreshed`, 'success');
       } else {
         setAllReports(prev => prev.map(x => (x.id === r.id ? { ...x, status: r.status } : x)));
@@ -9683,12 +9773,31 @@ const ReportsView = ({ events, loading, onRefresh, getStatusColor, addNotificati
                                   Run
                                 </button>
                                 <button
-                                  onClick={() => addNotification(`${r.name}: ${r.description}`, 'info')}
+                                  onClick={() => openView(r)}
+                                  disabled={isRunning}
                                   className={button.ghost}
-                                  title="View details"
+                                  title="View report"
                                 >
                                   <Eye className="w-4 h-4" />
                                   View
+                                </button>
+                                <button
+                                  onClick={() => downloadReport(r)}
+                                  disabled={isRunning || downloadingId === r.id}
+                                  className={button.ghost}
+                                  title={`Download as ${r.format}`}
+                                >
+                                  {downloadingId === r.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                                  {downloadingId === r.id ? 'Exporting' : 'Download'}
+                                </button>
+                                <button
+                                  onClick={() => printReportRow(r)}
+                                  disabled={isRunning || printingId === r.id}
+                                  className={button.ghost}
+                                  title="Print report"
+                                >
+                                  {printingId === r.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+                                  Print
                                 </button>
                               </div>
                             </td>
@@ -9764,6 +9873,33 @@ const ReportsView = ({ events, loading, onRefresh, getStatusColor, addNotificati
           Reports are generated automatically based on their schedule and can be delivered to Finance, Executive BI, and Banquet leadership. Manual re-runs are available for users with report access.
         </p>
       </div>
+
+      <ReportViewModal
+        isOpen={!!viewReport}
+        onClose={() => setViewReport(null)}
+        title={viewReport?.name || 'Banquet Report'}
+        subtitle={viewReport ? `${BE_DEPT_TAG}-${viewReport.id} · ${BE_CATEGORY_LABELS[viewReport.category] || viewReport.category}` : ''}
+        description={viewReport?.description}
+        status={viewReport?.status}
+        statusTone={viewReport ? BE_REPORT_STATUS_TONE[viewReport.status] : 'neutral'}
+        format={viewReport?.format}
+        formatTone={viewReport ? BE_REPORT_FORMAT_TONE[viewReport.format] : 'neutral'}
+        frequency={viewReport?.frequency}
+        category={viewReport ? (BE_CATEGORY_LABELS[viewReport.category] || viewReport.category) : undefined}
+        periodLabel={`${activeLabel} (${activeRange.from} → ${activeRange.to})`}
+        lastRunLabel={viewReport ? beFormatLastRun(viewReport.last_run) : undefined}
+        loading={viewLoading}
+        error={viewError}
+        summary={viewData?.summary}
+        sections={viewData?.sections}
+        emptyMessage="No banquet records found for the selected period."
+        onRunNow={viewReport ? () => runReport(viewReport) : undefined}
+        running={!!(viewReport && runningId === viewReport.id)}
+        onPrint={viewReport ? () => printReportRow(viewReport) : undefined}
+        onDownload={viewReport ? () => downloadReport(viewReport) : undefined}
+        downloading={!!(viewReport && downloadingId === viewReport.id)}
+        downloadLabel={viewReport?.format ? `Download ${viewReport.format}` : 'Download'}
+      />
     </div>
   );
 };

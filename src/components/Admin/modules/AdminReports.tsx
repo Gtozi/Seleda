@@ -11,18 +11,20 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FileText, Download, Search, Clock, CheckCircle2, AlertTriangle, Eye,
-  FileBarChart, Loader2, RefreshCw, Play, Database,
+  FileBarChart, Loader2, RefreshCw, Play, Database, Printer,
 } from 'lucide-react';
 import StatCard from '../../FrontOffice/StatCard';
 import { PageHeader, SectionCard, Badge } from '../../FrontOffice/ui';
 import { button, layout } from '../../FrontOffice/brandTheme';
 import { ModalSystem } from '../../Shared/ModalSystem';
+import { ReportViewModal } from '../../Shared/ReportViewModal';
 import { adminAuthHeaders } from '../shared/ResourceManager';
 import { asArray, asObject, toText, nullableText, num } from '../shared/apiSafety';
 import {
   exportReportToPDF,
   exportReportToExcel,
   exportReportToCSV,
+  printReport,
   type ReportDocument,
   type ReportSection,
 } from '../../FrontDesk/reportExportUtils';
@@ -157,8 +159,6 @@ const API = '/api/admin/reports';
 const DEPT_TAG = 'ADMIN';
 const taggedId = (id: string) => `${DEPT_TAG}-${id}`;
 
-const cell = (v: any) => (v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
-
 function formatLastRun(iso: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -174,6 +174,7 @@ const AdminReports: React.FC = () => {
   const [runningId, setRunningId] = useState<string | null>(null);
   const [runningAll, setRunningAll] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [printingId, setPrintingId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [period, setPeriod] = useState<Period>('MTD');
@@ -269,30 +270,48 @@ const AdminReports: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runReport]);
 
+  const buildReportDoc = useCallback((r: AdminReport, rows: any[]): ReportDocument => {
+    const cols = Array.from(new Set(rows.flatMap(row => Object.keys(asObject(row))))).slice(0, 12);
+    const section: ReportSection = {
+      title: `${r.name} — ${r.datasetLabel || r.dataset}`,
+      columns: cols,
+      rows,
+    };
+    return {
+      title: `${DEPT_TAG} ${r.name}`,
+      generatedAt: new Date().toLocaleString(),
+      dateRange: r.dateColumn && activeRange
+        ? `${period} (${activeRange.from.slice(0, 10)} → ${activeRange.to.slice(0, 10)})`
+        : 'All records',
+      sections: [section],
+    };
+  }, [activeRange, period]);
+
   // ── Download: run then export via shared report utils ─────────────
   const downloadReport = async (r: AdminReport) => {
     setDownloadingId(r.id);
     try {
       const res = await runReport(r, 5000);
       if (!res) return;
-      const { rows } = res;
-      const cols = Array.from(new Set(rows.flatMap(row => Object.keys(asObject(row))))).slice(0, 12);
-      const section: ReportSection = {
-        title: `${r.name} — ${r.datasetLabel || r.dataset}`,
-        columns: cols,
-        rows,
-      };
-      const doc: ReportDocument = {
-        title: `${DEPT_TAG} ${r.name}`,
-        generatedAt: new Date().toLocaleString(),
-        sections: [section],
-      };
+      const doc = buildReportDoc(r, res.rows);
       const filename = `${taggedId(r.id)}-${r.dataset}-${new Date().toISOString().slice(0, 10)}`;
       if (r.format === 'PDF') exportReportToPDF(doc, filename);
       else if (r.format === 'Excel') exportReportToExcel(doc, filename);
       else exportReportToCSV(doc, filename);
     } finally {
       setDownloadingId(null);
+    }
+  };
+
+  // ── Print: run then print via shared report utils ─────────────────
+  const printReportRow = async (r: AdminReport) => {
+    setPrintingId(r.id);
+    try {
+      const res = await runReport(r, 5000);
+      if (!res) return;
+      printReport(buildReportDoc(r, res.rows));
+    } finally {
+      setPrintingId(null);
     }
   };
 
@@ -534,11 +553,11 @@ const AdminReports: React.FC = () => {
                           </td>
                           <td className="px-6 py-3 text-right">
                             <div className="inline-flex gap-2">
-                              <button onClick={() => openView(r)} disabled={isRunning} className={button.ghost}>
-                                <Eye className="w-4 h-4" /> View
-                              </button>
                               <button onClick={() => runReport(r)} disabled={isRunning} className={button.ghost} title="Run report">
                                 {isRunning ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />} Run
+                              </button>
+                              <button onClick={() => openView(r)} disabled={isRunning} className={button.ghost} title="View report">
+                                <Eye className="w-4 h-4" /> View
                               </button>
                               <button
                                 onClick={() => downloadReport(r)}
@@ -548,6 +567,15 @@ const AdminReports: React.FC = () => {
                               >
                                 {downloadingId === r.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
                                 {downloadingId === r.id ? 'Exporting' : 'Download'}
+                              </button>
+                              <button
+                                onClick={() => printReportRow(r)}
+                                disabled={isRunning || printingId === r.id}
+                                className={button.ghost}
+                                title="Print report"
+                              >
+                                {printingId === r.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
+                                Print
                               </button>
                             </div>
                           </td>
@@ -573,70 +601,43 @@ const AdminReports: React.FC = () => {
       </div>
 
       {/* ── View Modal ─────────────────────────────────────────────── */}
-      <ModalSystem
+      <ReportViewModal
         isOpen={!!viewReport}
         onClose={() => setViewReport(null)}
         title={viewReport?.name || 'Report'}
         subtitle={viewReport ? `${taggedId(viewReport.id)} · ${viewReport.datasetLabel || viewReport.dataset}` : ''}
-        variant="info"
-        size="xl"
-        showFooter={true}
-        cancelLabel="Close"
-        footer={
-          <div className="flex items-center justify-between w-full">
-            <span className="text-xs text-slate-500">
-              {previewRows ? `${previewRows.length} row(s) returned (preview limit 500)` : ''}
-            </span>
-            <div className="flex gap-2">
-              <button onClick={() => viewReport && downloadReport(viewReport)} disabled={!previewRows?.length} className={button.secondary}>
-                <Download className="w-4 h-4" /> {viewReport?.format || 'CSV'}
-              </button>
-            </div>
-          </div>
-        }
-      >
-        <div className="p-6">
-          {previewLoading ? (
-            <div className="text-sm text-slate-500 py-6 text-center">
-              <Loader2 className="w-4 h-4 animate-spin inline-block mr-2" /> Running report…
-            </div>
-          ) : previewError ? (
-            <div className="text-sm text-red-600 py-6 text-center flex items-center justify-center gap-2">
-              <AlertTriangle className="w-4 h-4" /> {previewError}
-            </div>
-          ) : !previewRows || previewRows.length === 0 ? (
-            <div className="text-sm text-slate-500 dark:text-slate-400 py-6 text-center">
-              No data returned for this dataset.
-            </div>
-          ) : (
-            <div className="overflow-x-auto overflow-y-auto max-h-[28rem] rounded-lg border border-slate-200 dark:border-slate-700">
-              <table className="w-full text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-800/60 text-left text-slate-500 sticky top-0">
-                  <tr>
-                    {previewCols.map(c => <th key={c} className="px-3 py-2 font-medium whitespace-nowrap">{c}</th>)}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
-                  {previewRows.slice(0, 200).map((row, i) => (
-                    <tr key={i}>
-                      {previewCols.map(c => (
-                        <td key={c} className="px-3 py-2 text-slate-700 dark:text-slate-200 max-w-[220px] truncate" title={cell(row[c])}>
-                          {cell(row[c])}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {previewRows.length > 200 && (
-                <div className="px-3 py-2 text-[10px] text-slate-400 border-t border-slate-100 dark:border-slate-700">
-                  Showing first 200 of {previewRows.length} rows — download for the full extract.
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      </ModalSystem>
+        description={viewReport?.description}
+        status={viewReport?.status}
+        statusTone={viewReport ? STATUS_TONE[viewReport.status] : 'neutral'}
+        format={viewReport?.format}
+        formatTone={viewReport ? FORMAT_TONE[viewReport.format] : 'neutral'}
+        frequency={viewReport?.frequency}
+        category={viewReport?.category}
+        periodLabel={viewReport?.dateColumn && activeRange ? `${period} (${activeRange.from.slice(0, 10)} → ${activeRange.to.slice(0, 10)})` : 'All records'}
+        lastRunLabel={viewReport ? formatLastRun(viewReport.last_run) : undefined}
+        loading={previewLoading}
+        error={previewError}
+        summary={previewRows ? [
+          { label: 'Rows Returned', value: previewRows.length },
+          { label: 'Columns', value: previewCols.length },
+          { label: 'Dataset', value: viewReport?.datasetLabel || viewReport?.dataset || '—' },
+        ] : []}
+        sections={previewRows && previewRows.length > 0 ? [{
+          title: `${viewReport?.name || 'Report'} — ${viewReport?.datasetLabel || viewReport?.dataset || ''}`,
+          columns: previewCols,
+          rows: previewRows.slice(0, 200),
+        }] : []}
+        emptyMessage="No data returned for this dataset."
+        onRunNow={viewReport ? () => openView(viewReport) : undefined}
+        running={!!(viewReport && (previewLoading || runningId === viewReport.id))}
+        onPrint={viewReport ? () => {
+          if (previewRows?.length) printReport(buildReportDoc(viewReport, previewRows));
+          else printReportRow(viewReport);
+        } : undefined}
+        onDownload={viewReport ? () => downloadReport(viewReport) : undefined}
+        downloading={!!(viewReport && downloadingId === viewReport.id)}
+        downloadLabel={viewReport?.format ? `Download ${viewReport.format}` : 'Download'}
+      />
 
       {/* ── Schedule Modal ─────────────────────────────────────────── */}
       <ModalSystem
