@@ -28,6 +28,8 @@ import {
   Loader2,
   RefreshCw,
   Save,
+  Play,
+  Printer,
 } from 'lucide-react';
 import { useERP } from '../../context/ERPContext';
 import StatCard from '../FrontOffice/StatCard';
@@ -41,6 +43,7 @@ import {
   exportReportToPDF,
   exportReportToExcel,
   exportReportToCSV,
+  printReport,
   type ReportDocument,
   type ReportSection,
 } from '../FrontDesk/reportExportUtils';
@@ -1096,6 +1099,14 @@ const FinancialReports = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   };
 
+  const printReportNow = (r: FinReportFE) => {
+    try {
+      printReport(buildReportDoc(r));
+    } catch (e: any) {
+      addNotification(e?.message || `Failed to print ${r.title}`, 'warning', 'Finance');
+    }
+  };
+
   // ── View modal: open with the current global period pre-selected ──────
   const openView = (r: FinReportFE) => {
     setViewPeriod(period);
@@ -1349,6 +1360,15 @@ const FinancialReports = () => {
                           <td className="px-6 py-3 text-right">
                             <div className="inline-flex gap-2">
                               <button
+                                onClick={() => handleRun(r)}
+                                disabled={isRunning || downloadingId === r.id}
+                                className={button.ghost}
+                                title="Run report"
+                              >
+                                {isRunning ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
+                                {isRunning ? 'Running' : 'Run'}
+                              </button>
+                              <button
                                 onClick={() => openView(r)}
                                 className={button.ghost}
                               >
@@ -1362,6 +1382,14 @@ const FinancialReports = () => {
                               >
                                 {downloadingId === r.id ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
                                 {downloadingId === r.id ? 'Downloading' : 'Download'}
+                              </button>
+                              <button
+                                onClick={() => printReportNow(r)}
+                                disabled={isRunning || downloadingId === r.id}
+                                className={button.ghost}
+                                title="Print report"
+                              >
+                                <Printer size={14} /> Print
                               </button>
                             </div>
                           </td>
@@ -1409,6 +1437,13 @@ const FinancialReports = () => {
               >
                 {runningId ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
                 Run Now
+              </button>
+              <button
+                onClick={() => viewReport && printReportNow(viewReport)}
+                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition flex items-center gap-2"
+              >
+                <Printer size={14} />
+                Print
               </button>
               <button
                 onClick={() => viewReport && downloadReport(viewReport)}

@@ -624,14 +624,6 @@ export default function ProcurementReportsModule() {
                                 {downloadingId === r.id ? 'Downloading' : 'Download'}
                               </button>
                               <button
-                                onClick={() => downloadReport(r, 'PDF')}
-                                disabled={isRunning || downloadingId === r.id}
-                                className={button.ghost}
-                                title="Download as PDF"
-                              >
-                                <FileText size={14} /> PDF
-                              </button>
-                              <button
                                 onClick={() => printReportNow(r)}
                                 disabled={isRunning || downloadingId === r.id}
                                 className={button.ghost}
@@ -685,14 +677,6 @@ export default function ProcurementReportsModule() {
               >
                 {runningId ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
                 Run Now
-              </button>
-              <button
-                onClick={() => viewReport && downloadReport(viewReport, 'PDF')}
-                disabled={!!downloadingId}
-                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2"
-              >
-                <FileText size={14} />
-                PDF
               </button>
               <button
                 onClick={() => viewReport && printReportNow(viewReport)}

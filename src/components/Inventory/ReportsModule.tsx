@@ -10,7 +10,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FileText, Clock, Loader2, ServerCrash, Download, BarChart3,
-  Search, Eye, RefreshCw, AlertTriangle, FileBarChart,
+  Search, Eye, RefreshCw, AlertTriangle, FileBarChart, Play, Printer,
 } from 'lucide-react';
 import StatCard from '../FrontOffice/StatCard';
 import { PageHeader, SectionCard, Badge } from '../FrontOffice/ui';
@@ -21,7 +21,10 @@ import { fetchReport, type ReportData } from '../../services/inventoryService';
 import InventoryTable from './InventoryTable';
 import PeriodSelector, { usePeriodRange, type Period } from './PeriodSelector';
 import {
+  exportReportToPDF,
+  exportReportToExcel,
   exportReportToCSV,
+  printReport,
   type ReportDocument,
 } from '../FrontDesk/reportExportUtils';
 
@@ -116,6 +119,7 @@ const ReportsModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar })
   const [data, setData] = useState<ReportData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [runningId, setRunningId] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   const load = useCallback(async (reportId: string) => {
@@ -154,25 +158,70 @@ const ReportsModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeRange.from, activeRange.to]);
 
-  const downloadReport = useCallback((r: ReportDef) => {
+  const fetchFreshRows = useCallback(async (r: ReportDef): Promise<any[]> => {
+    if (viewReport?.id === r.id && data?.rows) {
+      return data.rows as any[];
+    }
+    const d = await fetchReport(r.id, {
+      propertyId: currentPropertyId || undefined,
+      startDate: activeRange.from,
+      endDate: activeRange.to,
+    });
+    return (d ? normalizeReportData(d).rows : []) as any[];
+  }, [viewReport, data, currentPropertyId, activeRange.from, activeRange.to]);
+
+  const buildReportDoc = useCallback((r: ReportDef, reportRows: any[]): ReportDocument => ({
+    title: `${r.name} — ${activeLabel}`,
+    generatedAt: new Date().toISOString(),
+    sections: [{
+      title: `${r.name} — ${activeLabel}`,
+      columns: reportRows.length > 0 ? Object.keys(reportRows[0]) : ['Notice'],
+      rows: reportRows.length > 0 ? reportRows : [{ Notice: 'No data available for this period.' }],
+    }],
+  }), [activeLabel]);
+
+  const downloadReport = useCallback(async (r: ReportDef) => {
     setDownloadingId(r.id);
     try {
-      const rows = (data?.rows as any[]) || [];
-      const doc: ReportDocument = {
-        title: `${r.name} — ${activeLabel}`,
-        generatedAt: new Date().toISOString(),
-        sections: [{
-          title: r.name,
-          columns: rows.length > 0 ? Object.keys(rows[0]) : [],
-          rows,
-        }],
-      };
-      const ext = r.format === 'PDF' ? 'csv' : r.format === 'Excel' ? 'csv' : 'csv';
-      exportReportToCSV(doc, `${taggedId(r.id)}.${ext}`);
+      const reportRows = await fetchFreshRows(r);
+      const doc = buildReportDoc(r, reportRows);
+      const ext = r.format === 'Excel' ? 'xlsx' : r.format.toLowerCase();
+      const filename = `${taggedId(r.id)}.${ext}`;
+      if (r.format === 'PDF') exportReportToPDF(doc, filename);
+      else if (r.format === 'Excel') exportReportToExcel(doc, filename);
+      else exportReportToCSV(doc, filename);
     } finally {
       setDownloadingId(null);
     }
-  }, [data, activeLabel]);
+  }, [fetchFreshRows, buildReportDoc]);
+
+  const runReport = useCallback(async (r: ReportDef) => {
+    setRunningId(r.id);
+    try {
+      const d = await fetchReport(r.id, {
+        propertyId: currentPropertyId || undefined,
+        startDate: activeRange.from,
+        endDate: activeRange.to,
+      });
+      if (viewReport?.id === r.id) {
+        setData(d ? normalizeReportData(d) : null);
+      }
+    } catch (e: any) {
+      setError(e?.message || 'Failed to run report');
+    } finally {
+      setRunningId(null);
+    }
+  }, [currentPropertyId, activeRange.from, activeRange.to, viewReport]);
+
+  const printReportNow = useCallback(async (r: ReportDef) => {
+    setDownloadingId(r.id);
+    try {
+      const reportRows = await fetchFreshRows(r);
+      printReport(buildReportDoc(r, reportRows));
+    } finally {
+      setDownloadingId(null);
+    }
+  }, [fetchFreshRows, buildReportDoc]);
 
   // Filter reports by search
   const filteredReports = useMemo(() => {
@@ -400,19 +449,36 @@ const ReportsModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar })
                         <td className="px-6 py-3 text-right">
                           <div className="inline-flex gap-2">
                             <button
+                              onClick={() => runReport(r)}
+                              disabled={runningId === r.id || downloadingId === r.id}
+                              className={button.ghost}
+                              title="Run report"
+                            >
+                              {runningId === r.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+                              {runningId === r.id ? 'Running' : 'Run'}
+                            </button>
+                            <button
                               onClick={() => openView(r)}
                               className={button.ghost}
                             >
                               <Eye className="w-4 h-4" /> View
                             </button>
                             <button
-                              onClick={() => { openView(r); setTimeout(() => downloadReport(r), 100); }}
-                              disabled={downloadingId === r.id}
+                              onClick={() => downloadReport(r)}
+                              disabled={runningId === r.id || downloadingId === r.id}
                               className={button.ghost}
                               title={`Download as ${r.format}`}
                             >
                               {downloadingId === r.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-                              Download
+                              {downloadingId === r.id ? 'Downloading' : 'Download'}
+                            </button>
+                            <button
+                              onClick={() => printReportNow(r)}
+                              disabled={runningId === r.id || downloadingId === r.id}
+                              className={button.ghost}
+                              title="Print report"
+                            >
+                              <Printer className="w-4 h-4" /> Print
                             </button>
                           </div>
                         </td>
@@ -459,6 +525,14 @@ const ReportsModule: React.FC<{ subTabBar?: React.ReactNode }> = ({ subTabBar })
               >
                 {loading ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
                 Run Now
+              </button>
+              <button
+                onClick={() => viewReport && printReportNow(viewReport)}
+                disabled={!!downloadingId || loading}
+                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2"
+              >
+                <Printer size={14} />
+                Print
               </button>
               <button
                 onClick={() => viewReport && downloadReport(viewReport)}

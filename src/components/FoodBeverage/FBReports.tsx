@@ -34,6 +34,8 @@ import {
   DollarSign,
   Users,
   Percent,
+  Play,
+  Printer,
 } from 'lucide-react';
 import { useERP } from '../../context/ERPContext';
 import StatCard from '../FrontOffice/StatCard';
@@ -44,6 +46,7 @@ import {
   exportReportToPDF,
   exportReportToExcel,
   exportReportToCSV,
+  printReport,
   type ReportDocument,
   type ReportSection,
 } from '../FrontDesk/reportExportUtils';
@@ -786,37 +789,39 @@ export default function FBReports() {
         ]),
       };
     } else {
-      // Fallback: report metadata only
       section = {
-        title: 'Report Metadata',
-        columns: ['Field', 'Value'],
-        rows: [
-          ['Report ID', taggedId(r.id)],
-          ['Function', FUNCTION_LABELS[r.category]],
-          ['Status', r.status],
-          ['Format', r.format],
-          ['Frequency', r.frequency],
-          ['Last Run', formatLastRun(r.last_run)],
-        ],
+        title: `${r.name} — ${activeLabel}`,
+        columns: ['Notice'],
+        rows: [{ Notice: 'No report data available for this period.' }],
       };
     }
+
+    const toKeyedSection = (s: { title: string; columns: string[]; rows: any[] }): ReportSection => ({
+      title: s.title,
+      columns: s.columns,
+      rows: s.rows.map(row =>
+        Array.isArray(row)
+          ? Object.fromEntries(s.columns.map((c, idx) => [c, row[idx] ?? '']))
+          : row,
+      ),
+    });
 
     // Prepend a rollup Summary section so the exported document reads as a
     // complete period report, not just a raw data dump.
     const summaryStats = computeAnalyticsSummary(kind, data);
     const summarySection: ReportSection | null = summaryStats.length > 0
-      ? {
+      ? toKeyedSection({
           title: `Summary — ${activeLabel}`,
           columns: ['Metric', 'Value'],
           rows: summaryStats.map(s => [s.label, s.value]),
-        }
+        })
       : null;
 
+    const keyedMain = toKeyedSection(section);
     return {
-      reportName: `${DEPT_TAG} ${r.name}`,
-      businessDate,
-      propertyName: 'SELEDA Hotel ERP — F&B',
-      sections: summarySection ? [summarySection, section] : [section],
+      title: `${DEPT_TAG} ${r.name}`,
+      generatedAt: new Date().toISOString(),
+      sections: summarySection ? [summarySection, keyedMain] : [keyedMain],
     };
   };
 
@@ -830,12 +835,13 @@ export default function FBReports() {
         data = asArray(await apiGet(ANALYTICS_API, path)).map((row: any, i: number) => normalizePreviewRow(kind, row, i));
       }
       const doc = buildReportDoc(r, data);
+      const filename = `${DEPT_TAG}-${r.id}.${r.format === 'Excel' ? 'xlsx' : r.format.toLowerCase()}`;
       if (r.format === 'PDF') {
-        exportReportToPDF(doc);
+        exportReportToPDF(doc, filename);
       } else if (r.format === 'Excel') {
-        exportReportToExcel(doc);
+        exportReportToExcel(doc, filename);
       } else {
-        exportReportToCSV(doc);
+        exportReportToCSV(doc, filename);
       }
       addNotification(`${taggedId(r.id)} · ${r.name} downloaded as ${r.format}`, 'success', 'F&B');
       // Also mark as run in the DB
@@ -846,6 +852,25 @@ export default function FBReports() {
       setDownloadingId(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  };
+
+  const printReportNow = async (r: Report) => {
+    setDownloadingId(r.id);
+    try {
+      const kind = previewKindFor(r);
+      let data: any[] = (previewData && viewReport?.id === r.id) ? previewData : [];
+      if (data.length === 0) {
+        const path = analyticsPath(kind, period, activeRange);
+        if (path) {
+          data = asArray(await apiGet(ANALYTICS_API, path)).map((row: any, i: number) => normalizePreviewRow(kind, row, i));
+        }
+      }
+      printReport(buildReportDoc(r, data));
+    } catch (e: any) {
+      addNotification(e.message || `Failed to print ${r.name}`, 'warning', 'F&B');
+    } finally {
+      setDownloadingId(null);
+    }
   };
 
   // ── View modal: fetch analytics preview ───────────────────────────
@@ -1470,6 +1495,15 @@ export default function FBReports() {
                           <td className="px-6 py-3 text-right">
                             <div className="inline-flex gap-2">
                               <button
+                                onClick={() => runReport(r)}
+                                disabled={isRunning || downloadingId === r.id}
+                                className={button.ghost}
+                                title="Run report"
+                              >
+                                {isRunning ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+                                {isRunning ? 'Running' : 'Run'}
+                              </button>
+                              <button
                                 onClick={() => openView(r)}
                                 className={button.ghost}
                               >
@@ -1483,6 +1517,14 @@ export default function FBReports() {
                               >
                                 {downloadingId === r.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
                                 {downloadingId === r.id ? 'Downloading' : 'Download'}
+                              </button>
+                              <button
+                                onClick={() => printReportNow(r)}
+                                disabled={isRunning || downloadingId === r.id}
+                                className={button.ghost}
+                                title="Print report"
+                              >
+                                <Printer className="w-4 h-4" /> Print
                               </button>
                             </div>
                           </td>
@@ -1530,6 +1572,14 @@ export default function FBReports() {
               >
                 {runningId ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
                 Run Now
+              </button>
+              <button
+                onClick={() => viewReport && printReportNow(viewReport)}
+                disabled={!!downloadingId || previewLoading}
+                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2"
+              >
+                <Printer size={14} />
+                Print
               </button>
               <button
                 onClick={() => viewReport && downloadReport(viewReport)}

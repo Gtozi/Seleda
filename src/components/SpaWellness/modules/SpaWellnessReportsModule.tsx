@@ -24,6 +24,8 @@ import {
   Loader2,
   RefreshCw,
   Save,
+  Play,
+  Printer,
 } from 'lucide-react';
 import { useERP } from '../../../context/ERPContext';
 import StatCard from '../../FrontOffice/StatCard';
@@ -34,6 +36,7 @@ import {
   exportReportToPDF,
   exportReportToExcel,
   exportReportToCSV,
+  printReport,
   type ReportDocument,
   type ReportSection,
 } from '../../FrontDesk/reportExportUtils';
@@ -455,6 +458,19 @@ export default function SpaWellnessReportsModule() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   };
 
+  const printReportNow = async (r: Report) => {
+    setDownloadingId(r.id);
+    try {
+      let full = r;
+      try { full = { ...r, ...normalizeReport({ id: r.id, ...asObject(await apiGet(`/${encodeURIComponent(r.id)}`)) }, 0) }; } catch {}
+      printReport(buildReportDoc(full));
+    } catch (e: any) {
+      addNotification(e.message || `Failed to print ${r.name}`, 'warning', 'Spa');
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
   // ── Schedule modal ────────────────────────────────────────────────
   const openSchedule = () => {
     const draft: Record<string, { frequency: string; format: ReportFormat; status: ReportStatus }> = {};
@@ -670,6 +686,15 @@ export default function SpaWellnessReportsModule() {
                           <td className="px-6 py-3 text-right">
                             <div className="inline-flex gap-2">
                               <button
+                                onClick={() => runReport(r)}
+                                disabled={isRunning || downloadingId === r.id}
+                                className={button.ghost}
+                                title="Run report"
+                              >
+                                {isRunning ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
+                                {isRunning ? 'Running' : 'Run'}
+                              </button>
+                              <button
                                 onClick={() => openReport(r)}
                                 className={button.ghost}
                               >
@@ -683,6 +708,14 @@ export default function SpaWellnessReportsModule() {
                               >
                                 {downloadingId === r.id ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
                                 {downloadingId === r.id ? 'Downloading' : 'Download'}
+                              </button>
+                              <button
+                                onClick={() => printReportNow(r)}
+                                disabled={isRunning || downloadingId === r.id}
+                                className={button.ghost}
+                                title="Print report"
+                              >
+                                <Printer size={14} /> Print
                               </button>
                             </div>
                           </td>
@@ -730,6 +763,14 @@ export default function SpaWellnessReportsModule() {
               >
                 {runningId ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
                 Run Now
+              </button>
+              <button
+                onClick={() => viewReport && printReportNow(viewReport)}
+                disabled={!!downloadingId}
+                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2"
+              >
+                <Printer size={14} />
+                Print
               </button>
               <button
                 onClick={() => viewReport && downloadReport(viewReport)}

@@ -22,6 +22,7 @@ import {
   Loader2,
   RefreshCw,
   Activity,
+  Play,
   Printer,
 } from 'lucide-react';
 import { useERP } from '../../../../context/ERPContext';
@@ -581,24 +582,22 @@ export default function ReportsCenter() {
                           <td className="px-6 py-3"><Badge tone={STATUS_TONE[r.status] || 'info'}>{r.status}</Badge></td>
                           <td className="px-6 py-3 text-right">
                             <div className="inline-flex gap-2">
+                              <button
+                                onClick={() => canRun(r) ? runReport(r) : openView(r)}
+                                disabled={isRunning || downloadingId === r.id}
+                                className={button.ghost}
+                                title="Run report"
+                              >
+                                {isRunning ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
+                                {isRunning ? 'Running' : 'Run'}
+                              </button>
                               <button onClick={() => openView(r)} className={button.ghost}>
                                 <Eye size={14} /> View
                               </button>
-                              {canRun(r) && (
-                                <button onClick={() => runReport(r)} disabled={isRunning}
-                                  className={button.ghost} title="Re-run report">
-                                  {isRunning ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-                                  {isRunning ? 'Running' : 'Run'}
-                                </button>
-                              )}
                               <button onClick={() => downloadReport(r)} disabled={isRunning || downloadingId === r.id}
                                 className={button.ghost} title={`Download as ${r.format}`}>
                                 {downloadingId === r.id ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
                                 {downloadingId === r.id ? 'Downloading' : 'Download'}
-                              </button>
-                              <button onClick={() => downloadReport(r, 'PDF')} disabled={isRunning || downloadingId === r.id}
-                                className={button.ghost} title="Download as PDF">
-                                <FileText size={14} /> PDF
                               </button>
                               <button onClick={() => printReportNow(r)} disabled={isRunning || downloadingId === r.id}
                                 className={button.ghost} title="Print report">
@@ -688,6 +687,12 @@ export default function ReportsCenter() {
                 className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs uppercase tracking-widest transition disabled:opacity-50 flex items-center gap-2">
                 {downloadingId ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
                 Download {viewReport?.format}
+              </button>
+              <button
+                onClick={() => setViewReport(null)}
+                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition"
+              >
+                Close
               </button>
             </div>
           </div>

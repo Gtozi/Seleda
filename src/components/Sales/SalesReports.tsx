@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   FileText, Download, Search, Clock, CheckCircle2, AlertTriangle,
   Eye, FileBarChart, Loader2, RefreshCw, Save,
-  DollarSign, Users, Percent, BarChart3,
+  DollarSign, Users, Percent, BarChart3, Play, Printer,
 } from 'lucide-react';
 import { useERP } from '../../context/ERPContext';
 import StatCard from '../FrontOffice/StatCard';
@@ -15,7 +15,7 @@ import {
   previewSalesReport, updateSalesReport, type SalesReport, type SalesReportStats,
 } from '../../services/salesService';
 import {
-  exportReportToPDF, exportReportToExcel, exportReportToCSV,
+  exportReportToPDF, exportReportToExcel, exportReportToCSV, printReport,
   type ReportDocument, type ReportSection,
 } from '../FrontDesk/reportExportUtils';
 
@@ -160,15 +160,24 @@ function periodLabel(p: Period, from: string, to: string): string {
 }
 
 function buildGenericReportDoc(report: SalesReport, data: any[]): ReportDocument {
-  const businessDate = new Date().toISOString().split('T')[0];
-  const cols = data.length > 0 ? Object.keys(data[0]) : ['Field', 'Value'];
+  const cols = data.length > 0 ? Object.keys(data[0]) : ['Notice'];
   const section: ReportSection = data.length > 0
-    ? { title: `${report.name} — Preview`, columns: cols, rows: data.map(r => cols.map(c => String(asObject(r)[c] ?? '—'))) }
-    : { title: 'No preview data', columns: ['Field', 'Value'], rows: [['Status', 'No data available for the selected period']] };
+    ? {
+        title: `${report.name} — Preview`,
+        columns: cols,
+        rows: data.map(r => {
+          const obj = asObject(r);
+          return Object.fromEntries(cols.map(c => [c, obj[c] ?? '—']));
+        }),
+      }
+    : {
+        title: report.name,
+        columns: ['Notice'],
+        rows: [{ Notice: 'No data available for the selected period.' }],
+      };
   return {
-    reportName: `${DEPT_TAG} ${report.name}`,
-    businessDate,
-    propertyName: 'SELEDA Hotel ERP — Sales',
+    title: `${DEPT_TAG} ${report.name}`,
+    generatedAt: new Date().toISOString(),
     sections: [section],
   };
 }
@@ -268,13 +277,27 @@ const SalesReports: React.FC = () => {
     try {
       const data = await previewSalesReport(r.id);
       const doc = buildGenericReportDoc(r, asArray(data));
-      if (r.format === 'PDF') exportReportToPDF(doc);
-      else if (r.format === 'Excel') exportReportToExcel(doc);
-      else exportReportToCSV(doc);
-      addNotification(`${taggedId(r.id)} · ${r.name} downloaded as ${r.format}`, 'success', 'Sales');
+      const fmt = r.format || 'PDF';
+      const filename = `${DEPT_TAG}-${r.id}.${fmt === 'Excel' ? 'xlsx' : fmt.toLowerCase()}`;
+      if (fmt === 'PDF') exportReportToPDF(doc, filename);
+      else if (fmt === 'Excel') exportReportToExcel(doc, filename);
+      else exportReportToCSV(doc, filename);
+      addNotification(`${taggedId(r.id)} · ${r.name} downloaded as ${fmt}`, 'success', 'Sales');
       runReport(r);
     } catch (e: any) {
       addNotification(e.message || `Failed to download ${r.name}`, 'warning', 'Sales');
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
+  const printReportNow = async (r: SalesReport) => {
+    setDownloadingId(r.id);
+    try {
+      const data = (previewData && viewReport?.id === r.id) ? previewData : asArray(await previewSalesReport(r.id));
+      printReport(buildGenericReportDoc(r, data));
+    } catch (e: any) {
+      addNotification(e.message || `Failed to print ${r.name}`, 'warning', 'Sales');
     } finally {
       setDownloadingId(null);
     }
@@ -466,10 +489,17 @@ const SalesReports: React.FC = () => {
                           </td>
                           <td className="px-6 py-3 text-right">
                             <div className="inline-flex gap-2">
+                              <button onClick={() => runReport(r)} disabled={isRunning || isDownloading} className={button.ghost} title="Run report">
+                                {isRunning ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+                                {isRunning ? 'Running' : 'Run'}
+                              </button>
                               <button onClick={() => openView(r)} className={button.ghost}><Eye className="w-4 h-4" /> View</button>
                               <button onClick={() => downloadReport(r)} disabled={isRunning || isDownloading} className={button.ghost} title={`Download as ${r.format || 'PDF'}`}>
                                 {isDownloading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
                                 {isDownloading ? 'Downloading' : 'Download'}
+                              </button>
+                              <button onClick={() => printReportNow(r)} disabled={isRunning || isDownloading} className={button.ghost} title="Print report">
+                                <Printer className="w-4 h-4" /> Print
                               </button>
                             </div>
                           </td>
@@ -505,6 +535,9 @@ const SalesReports: React.FC = () => {
             <div className="flex gap-2">
               <button onClick={() => viewReport && runReport(viewReport)} disabled={!!runningId} className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2">
                 {runningId ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />} Run Now
+              </button>
+              <button onClick={() => viewReport && printReportNow(viewReport)} disabled={!!downloadingId} className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2">
+                <Printer size={14} /> Print
               </button>
               <button onClick={() => viewReport && downloadReport(viewReport)} disabled={!!downloadingId} className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs uppercase tracking-widest transition disabled:opacity-50 flex items-center gap-2">
                 {downloadingId ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} Download {viewReport?.format}

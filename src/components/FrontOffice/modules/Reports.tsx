@@ -32,6 +32,7 @@ import {
   AlertTriangle,
   Eye,
   Percent,
+  Play,
 } from 'lucide-react';
 import { supabase } from '../../../lib/supabase';
 import StatCard from '../StatCard';
@@ -43,6 +44,7 @@ import {
   exportReportToPDF,
   exportReportToExcel,
   exportReportToCSV,
+  printReport,
   type ReportDocument,
   type ReportSection,
 } from '../../FrontDesk/reportExportUtils';
@@ -1578,6 +1580,59 @@ const Reports = () => {
     }
   };
 
+  const handleRunReport = async (report: Report) => {
+    await handleGenerateReport(report);
+    setShowReportModal(false);
+    addNotification(`${report.name} refreshed`, 'success', 'Front Office');
+  };
+
+  const handlePrintRow = async (report: Report) => {
+    setDownloadingId(report.id);
+    try {
+      let data = selectedReport?.id === report.id ? reportData?.data : undefined;
+      if (!data) {
+        const { from: startDate, to: endDate } = activeRange;
+        let result: any = { summary: {}, data: [] };
+        switch (report.id) {
+          case 'RPT-001': result = await getDailyRevenueReport(startDate, endDate); break;
+          case 'RPT-002': result = await getOccupancyReport(startDate, endDate); break;
+          case 'RPT-003': result = await getArrivalsReport(startDate, endDate); break;
+          case 'RPT-004': result = await getDeparturesReport(startDate, endDate); break;
+          case 'RPT-005': result = await getInHouseGuestsReport(); break;
+          case 'RPT-006': result = await getHouseStatusReport(); break;
+          case 'RPT-007': result = await getNoShowReport(startDate, endDate); break;
+          case 'RPT-008': result = await getCancellationsReport(startDate, endDate); break;
+          case 'RPT-009': result = await getVIPGuestsReport(); break;
+          case 'RPT-010': result = await getGroupBookingsReport(startDate, endDate); break;
+          case 'RPT-011': result = await getReservationListReport(startDate, endDate); break;
+          case 'RPT-012': result = await getNightAuditReport(startDate, endDate); break;
+          case 'RPT-013': result = await getPaymentSummaryReport(startDate, endDate); break;
+          case 'RPT-014': result = await getTaxSummaryReport(startDate, endDate); break;
+          case 'RPT-015': result = await getDepositReport(startDate, endDate); break;
+          case 'RPT-016': result = await getAdjustmentReport(startDate, endDate); break;
+          case 'RPT-017': result = await getFolioReport(startDate, endDate); break;
+          case 'RPT-018': result = await getRoomMoveReport(startDate, endDate); break;
+          case 'RPT-019': result = await getRoomAssignmentReport(); break;
+          case 'RPT-020': result = await getGuestBalanceReport(); break;
+          case 'RPT-021': result = await getLongStayReport(); break;
+          case 'RPT-022': result = await getBlacklistedGuestsReport(); break;
+          case 'RPT-023': result = await getLostFoundReport(startDate, endDate); break;
+          case 'RPT-024': result = await getConciergeActivityReport(startDate, endDate); break;
+          case 'RPT-025': result = await getTransportationReport(startDate, endDate); break;
+          default: result = { summary: {}, data: [] };
+        }
+        data = normalizeRows(result?.data);
+        setReportData(normalizeReportResult(result));
+        setSelectedReport(report);
+      }
+      printReport(buildReportDoc(report, Array.isArray(data) ? data : []));
+    } catch (e: any) {
+      addNotification(e.message || `Failed to print ${report.name}`, 'warning', 'Front Office');
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
   const handlePrintReport = () => {
     if (!reportData || !selectedReport) return;
     if (!Array.isArray(reportData.data) || reportData.data.length === 0) return;
@@ -1831,6 +1886,15 @@ const Reports = () => {
                           <td className="px-6 py-3 text-right">
                             <div className="inline-flex gap-2">
                               <button
+                                onClick={() => handleRunReport(r)}
+                                disabled={isGenerating || downloadingId === r.id}
+                                className={button.ghost}
+                                title="Run report"
+                              >
+                                {isGenerating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+                                {isGenerating ? 'Running' : 'Run'}
+                              </button>
+                              <button
                                 onClick={() => handleGenerateReport(r)}
                                 disabled={isGenerating}
                                 className={button.ghost}
@@ -1847,6 +1911,14 @@ const Reports = () => {
                               >
                                 {downloadingId === r.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
                                 {downloadingId === r.id ? 'Downloading' : 'Download'}
+                              </button>
+                              <button
+                                onClick={() => handlePrintRow(r)}
+                                disabled={isGenerating || downloadingId === r.id}
+                                className={button.ghost}
+                                title="Print report"
+                              >
+                                <Printer className="w-4 h-4" /> Print
                               </button>
                             </div>
                           </td>
@@ -1887,6 +1959,14 @@ const Reports = () => {
               {selectedReport && `Generated: ${new Date().toLocaleString()}`}
             </div>
             <div className="flex gap-2">
+              <button
+                onClick={() => selectedReport && handleGenerateReport(selectedReport)}
+                disabled={isLoading}
+                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2"
+              >
+                {isLoading ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+                Run Now
+              </button>
               <button
                 onClick={handlePrintReport}
                 disabled={!reportData?.data?.length}

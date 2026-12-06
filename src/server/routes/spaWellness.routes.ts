@@ -3863,11 +3863,16 @@ async function generateSpaReport(reportId: string, propertyId?: string): Promise
       return { generated_at, summary: { treatments: rows.length }, rows };
     }
     case 'spa-occupancy': {
-      const { data: rooms } = await scope(db.from('spa_rooms').select('id').eq('is_bookable', true));
+      const { data: rooms } = await scope(db.from('spa_rooms').select('id, name').eq('is_bookable', true));
       const { data: appts } = await scope(db.from('spa_appointments').select('room_id').eq('appointment_date', today).in('status', SLOT_ACTIVE));
       const occupied = new Set((appts || []).map((a: any) => a.room_id).filter(Boolean));
       const total = (rooms || []).length;
-      return { generated_at, period: today, summary: { rooms: total, occupied: occupied.size, occupancyPct: total ? Math.round((occupied.size / total) * 100) : 0 }, rows: [...occupied] };
+      const rows = (rooms || []).map((r: any) => ({
+        room: r.name || r.id,
+        room_id: r.id,
+        status: occupied.has(r.id) ? 'Occupied' : 'Available',
+      }));
+      return { generated_at, period: today, summary: { rooms: total, occupied: occupied.size, occupancyPct: total ? Math.round((occupied.size / total) * 100) : 0 }, rows };
     }
     case 'spa-membership-growth': {
       const { data } = await scope(db.from('spa_memberships').select('id, membership_type, status, created_at, start_date'));

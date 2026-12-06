@@ -29,6 +29,8 @@ import {
   Loader2,
   RefreshCw,
   Save,
+  Play,
+  Printer,
 } from 'lucide-react';
 import { useERP } from '../../context/ERPContext';
 import StatCard from '../FrontOffice/StatCard';
@@ -39,6 +41,7 @@ import {
   exportReportToPDF,
   exportReportToExcel,
   exportReportToCSV,
+  printReport,
   type ReportDocument,
   type ReportSection,
 } from '../FrontDesk/reportExportUtils';
@@ -361,9 +364,7 @@ export default function EngineeringReportsModule() {
     }
   };
 
-  // ── Download: generate a real file (PDF / Excel / CSV) ────────────
-  // Uses real data from /reports/:id/data when available; falls back to
-  // metadata-only export if the data fetch fails.
+  // ── Download / Print: generate a real file (PDF / Excel / CSV) ────
   const buildReportDoc = (r: Report, data: ReportDataResult | null): ReportDocument => {
     if (data && data.sections.length > 0) {
       return {
@@ -376,25 +377,14 @@ export default function EngineeringReportsModule() {
         })),
       };
     }
-    // Fallback: metadata-only
-    const section: ReportSection = {
-      title: `${r.name} — ${CATEGORY_LABELS[r.category]} — ${activeLabel}`,
-      columns: ['Field', 'Value'],
-      rows: [
-        { Field: 'Report ID', Value: taggedId(r.id) },
-        { Field: 'Category', Value: CATEGORY_LABELS[r.category] },
-        { Field: 'Description', Value: r.description },
-        { Field: 'Status', Value: r.status },
-        { Field: 'Format', Value: r.format },
-        { Field: 'Frequency', Value: r.frequency },
-        { Field: 'Last Run', Value: formatLastRun(r.last_run) },
-        { Field: 'Period', Value: activeLabel },
-      ],
-    };
     return {
       title: `${DEPT_TAG} ${r.name}`,
       generatedAt: new Date().toISOString(),
-      sections: [section],
+      sections: [{
+        title: `${r.name} — ${activeLabel}`,
+        columns: ['Notice'],
+        rows: [{ Notice: 'No report data available for this period.' }],
+      }],
     };
   };
 
@@ -412,11 +402,11 @@ export default function EngineeringReportsModule() {
           const dres: any = await apiGet(`/${encodeURIComponent(r.id)}/data${qstr ? `?${qstr}` : ''}`);
           data = normalizeReportData(dres);
         } catch {
-          // Fall back to metadata-only export
+          // Handled by empty-data notice
         }
       }
       const doc = buildReportDoc(r, data);
-      const filename = `${DEPT_TAG}-${r.id}.${r.format === 'Excel' ? 'csv' : r.format.toLowerCase()}`;
+      const filename = `${DEPT_TAG}-${r.id}.${r.format === 'Excel' ? 'xlsx' : r.format.toLowerCase()}`;
       if (r.format === 'PDF') {
         exportReportToPDF(doc, filename);
       } else if (r.format === 'Excel') {
@@ -433,6 +423,28 @@ export default function EngineeringReportsModule() {
       setDownloadingId(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  };
+
+  const printReportNow = async (r: Report) => {
+    setDownloadingId(r.id);
+    try {
+      let data: ReportDataResult | null = reportData && viewReport?.id === r.id ? reportData : null;
+      if (!data) {
+        const qs = new URLSearchParams();
+        if (activeRange.from) qs.set('from', activeRange.from);
+        if (activeRange.to) qs.set('to', activeRange.to);
+        const qstr = qs.toString();
+        try {
+          const dres: any = await apiGet(`/${encodeURIComponent(r.id)}/data${qstr ? `?${qstr}` : ''}`);
+          data = normalizeReportData(dres);
+        } catch {}
+      }
+      printReport(buildReportDoc(r, data));
+    } catch (e: any) {
+      addNotification(e.message || `Failed to print ${r.name}`, 'warning', 'Maintenance');
+    } finally {
+      setDownloadingId(null);
+    }
   };
 
   // ── Schedule modal ────────────────────────────────────────────────
@@ -650,6 +662,15 @@ export default function EngineeringReportsModule() {
                           <td className="px-6 py-3 text-right">
                             <div className="inline-flex gap-2">
                               <button
+                                onClick={() => runReport(r)}
+                                disabled={isRunning || downloadingId === r.id}
+                                className={button.ghost}
+                                title="Run report"
+                              >
+                                {isRunning ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
+                                {isRunning ? 'Running' : 'Run'}
+                              </button>
+                              <button
                                 onClick={() => openViewReport(r)}
                                 className={button.ghost}
                               >
@@ -663,6 +684,14 @@ export default function EngineeringReportsModule() {
                               >
                                 {downloadingId === r.id ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
                                 {downloadingId === r.id ? 'Downloading' : 'Download'}
+                              </button>
+                              <button
+                                onClick={() => printReportNow(r)}
+                                disabled={isRunning || downloadingId === r.id}
+                                className={button.ghost}
+                                title="Print report"
+                              >
+                                <Printer size={14} /> Print
                               </button>
                             </div>
                           </td>
@@ -710,6 +739,14 @@ export default function EngineeringReportsModule() {
               >
                 {runningId ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
                 Run Now
+              </button>
+              <button
+                onClick={() => viewReport && printReportNow(viewReport)}
+                disabled={!!downloadingId || dataLoading}
+                className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-slate-200 dark:hover:bg-slate-700 transition disabled:opacity-50 flex items-center gap-2"
+              >
+                <Printer size={14} />
+                Print
               </button>
               <button
                 onClick={() => viewReport && downloadReport(viewReport)}
