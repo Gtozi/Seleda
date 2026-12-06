@@ -335,6 +335,287 @@ function defaultGetBody(): Record<string, any> {
   };
 }
 
+function buildDemoSectionFromRows(title: string, rows: Record<string, any>[], maxCols = 8) {
+  const cols = rows.length
+    ? Array.from(new Set(rows.flatMap((r) => Object.keys(r)))).slice(0, maxCols)
+    : ['Status'];
+  const cleanRows = rows.length
+    ? rows.map((r) => {
+        const out: Record<string, any> = {};
+        for (const c of cols) {
+          const v = r[c];
+          out[c] = v === null || v === undefined ? '—' : typeof v === 'object' ? JSON.stringify(v) : v;
+        }
+        return out;
+      })
+    : [{ Status: 'No records' }];
+  return { title, columns: cols, rows: cleanRows };
+}
+
+function buildDemoReportData(table: string, reportRow: Record<string, any>) {
+  const today = new Date().toISOString().slice(0, 10);
+  const startD = new Date();
+  startD.setDate(startD.getDate() - 30);
+  const start = startD.toISOString().slice(0, 10);
+
+  let rawRows: Record<string, any>[] = [];
+  let summary: { label: string; value: string | number }[] = [];
+  let sections: { title: string; columns: string[]; rows: Record<string, any>[] }[] = [];
+
+  switch (table) {
+    case 'proc_reports': {
+      const pos = store.proc_purchase_orders ?? [];
+      const vendors = store.proc_vendors ?? [];
+      const budgets = store.proc_budgets ?? [];
+      const savings = store.proc_savings ?? [];
+      const cat = String(reportRow.category || '').toLowerCase();
+      rawRows = cat.includes('vendor') ? vendors : cat.includes('budget') ? budgets : cat.includes('saving') ? savings : pos;
+      const totalSpend = pos.reduce((s: number, p: any) => s + Number(p.total_amount || p.amount || 0), 0);
+      summary = [
+        { label: 'Purchase Orders', value: pos.length },
+        { label: 'Active Vendors', value: vendors.length },
+        { label: 'Total PO Value', value: totalSpend.toLocaleString() },
+      ];
+      sections = [buildDemoSectionFromRows(reportRow.name || 'Procurement Extract', rawRows)];
+      break;
+    }
+    case 'hk_reports': {
+      const tasks = store.housekeeping_task_mgmt ?? [];
+      const linen = store.hk_linen_stock ?? [];
+      const amenities = store.hk_amenity_stock ?? [];
+      const cat = String(reportRow.category || '').toLowerCase();
+      rawRows = cat.includes('linen') ? linen : cat.includes('amenit') ? amenities : tasks;
+      summary = [
+        { label: 'HK Tasks', value: tasks.length },
+        { label: 'Completed', value: tasks.filter((t: any) => t.status === 'Completed').length },
+        { label: 'Linen Items', value: linen.length },
+      ];
+      sections = [buildDemoSectionFromRows(reportRow.name || 'Housekeeping Extract', rawRows)];
+      break;
+    }
+    case 'eng_reports': {
+      const wos = store.work_orders ?? [];
+      const equip = store.eng_equipment ?? [];
+      const parts = store.eng_spare_parts ?? [];
+      const cat = String(reportRow.category || '').toLowerCase();
+      rawRows = cat.includes('equip') || cat.includes('asset') ? equip : cat.includes('part') || cat.includes('spare') ? parts : wos;
+      summary = [
+        { label: 'Work Orders', value: wos.length },
+        { label: 'Equipment Assets', value: equip.length },
+        { label: 'Spare Parts', value: parts.length },
+      ];
+      sections = [buildDemoSectionFromRows(reportRow.name || 'Engineering Extract', rawRows)];
+      break;
+    }
+    case 'fb_reports': {
+      const orders = store.fb_orders ?? [];
+      const menu = store.menu_items ?? [];
+      const tables = store.fb_tables ?? [];
+      rawRows = orders.length ? orders : menu;
+      const rev = orders.reduce((s: number, o: any) => s + Number(o.total || o.amount || 0), 0);
+      summary = [
+        { label: 'F&B Orders', value: orders.length },
+        { label: 'Revenue', value: rev.toLocaleString() },
+        { label: 'Menu Items', value: menu.length },
+        { label: 'Dining Tables', value: tables.length },
+      ];
+      sections = [
+        buildDemoSectionFromRows('Orders Summary', orders),
+        buildDemoSectionFromRows('Menu Performance', menu),
+      ];
+      break;
+    }
+    case 'ops_reports': {
+      const rooms = store.rooms ?? [];
+      const res = store.reservations ?? [];
+      const reqs = store.guest_requests ?? [];
+      rawRows = res;
+      summary = [
+        { label: 'Total Rooms', value: rooms.length },
+        { label: 'Reservations', value: res.length },
+        { label: 'Open Requests', value: reqs.length },
+      ];
+      sections = [
+        buildDemoSectionFromRows('Reservations & Occupancy', res),
+        buildDemoSectionFromRows('Guest Requests', reqs),
+      ];
+      break;
+    }
+    case 'rms_reports': {
+      const res = store.reservations ?? [];
+      const rts = store.room_types ?? [];
+      rawRows = res;
+      const totalRev = res.reduce((s: number, r: any) => s + Number(r.total_amount || 0), 0);
+      const adr = res.length ? Math.round(totalRev / res.length) : 0;
+      summary = [
+        { label: 'Bookings', value: res.length },
+        { label: 'Room Revenue', value: totalRev.toLocaleString() },
+        { label: 'Avg Booking Value', value: adr.toLocaleString() },
+      ];
+      sections = [
+        buildDemoSectionFromRows('Booking Pace & Channel Mix', res),
+        buildDemoSectionFromRows('Room Type Rates', rts),
+      ];
+      break;
+    }
+    case 'sec_reports': {
+      const inc = store.sec_incidents ?? [];
+      const pat = store.sec_patrols ?? [];
+      const vis = store.sec_visitor_logs ?? [];
+      const cat = String(reportRow.category || '').toLowerCase();
+      rawRows = cat.includes('patrol') ? pat : cat.includes('access') || cat.includes('visitor') ? vis : inc;
+      summary = [
+        { label: 'Incidents', value: inc.length },
+        { label: 'Patrols', value: pat.length },
+        { label: 'Visitors Logged', value: vis.length },
+      ];
+      sections = [buildDemoSectionFromRows(reportRow.name || 'Security Log', rawRows)];
+      break;
+    }
+    case 'concierge_reports': {
+      const reqs = store.guest_requests ?? [];
+      const guests = store.guests ?? [];
+      const comms = store.guest_communications ?? [];
+      const cat = String(reportRow.category || '').toLowerCase();
+      rawRows = cat.includes('vip') ? guests.filter((g: any) => g.status === 'VIP') : cat.includes('comm') ? comms : reqs;
+      summary = [
+        { label: 'Guest Requests', value: reqs.length },
+        { label: 'VIP Guests', value: guests.filter((g: any) => g.status === 'VIP').length },
+        { label: 'Messages', value: comms.length },
+      ];
+      sections = [buildDemoSectionFromRows(reportRow.name || 'Concierge Activity', rawRows)];
+      break;
+    }
+    case 'spa_reports': {
+      const appts = store.spa_appointments ?? [];
+      const treats = store.spa_treatments ?? [];
+      const thers = store.spa_therapists ?? [];
+      const cat = String(reportRow.category || '').toLowerCase();
+      rawRows = cat.includes('therapist') ? thers : cat.includes('occupancy') ? appts : treats;
+      summary = [
+        { label: 'Appointments', value: appts.length },
+        { label: 'Treatments', value: treats.length },
+        { label: 'Therapists', value: thers.length },
+      ];
+      sections = [
+        buildDemoSectionFromRows(reportRow.name || 'Spa Summary', rawRows),
+        buildDemoSectionFromRows('Scheduled Appointments', appts),
+      ];
+      break;
+    }
+    case 'transport_reports': {
+      const reqs = store.transport_requests ?? [];
+      const veh = store.transport_vehicles ?? [];
+      const drv = store.transport_drivers ?? [];
+      const cat = String(reportRow.category || '').toLowerCase();
+      rawRows = cat.includes('fleet') ? veh : cat.includes('driver') ? drv : reqs;
+      summary = [
+        { label: 'Trip Requests', value: reqs.length },
+        { label: 'Fleet Vehicles', value: veh.length },
+        { label: 'Drivers', value: drv.length },
+      ];
+      sections = [buildDemoSectionFromRows(reportRow.name || 'Transport Extract', rawRows)];
+      break;
+    }
+    case 'fin_reports': {
+      const coa = store.fin_chart_of_accounts ?? [];
+      const jnls = store.fin_journals ?? [];
+      const bills = store.fin_ap_bills ?? [];
+      const folios = store.folios ?? [];
+      const key = String(reportRow.report_key || reportRow.id || '').toLowerCase();
+      if (key.includes('ap')) rawRows = bills;
+      else if (key.includes('ar')) rawRows = folios;
+      else if (key.includes('je')) rawRows = jnls;
+      else rawRows = coa;
+      const totalAssets = coa.filter((a: any) => a.type === 'Asset').reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+      const totalRev = coa.filter((a: any) => a.type === 'Revenue').reduce((s: number, a: any) => s + Number(a.balance || 0), 0);
+      summary = [
+        { label: 'GL Accounts', value: coa.length },
+        { label: 'Journal Entries', value: jnls.length },
+        { label: 'Total Assets', value: totalAssets.toLocaleString() },
+        { label: 'Total Revenue', value: totalRev.toLocaleString() },
+      ];
+      sections = [
+        buildDemoSectionFromRows(reportRow.name || 'Financial Statement', rawRows),
+        buildDemoSectionFromRows('Recent Journal Entries', jnls),
+      ];
+      break;
+    }
+    case 'banquet_reports': {
+      const evts = store.banquet_events ?? [];
+      const venues = store.banquet_venues ?? [];
+      const beos = store.banquet_beos ?? [];
+      const cat = String(reportRow.category || '').toLowerCase();
+      rawRows = cat === 'resource' ? venues : evts;
+      const rev = evts.reduce((s: number, e: any) => s + Number(e.grand_total || e.total_amount || 0), 0);
+      summary = [
+        { label: 'Events', value: evts.length },
+        { label: 'Venues', value: venues.length },
+        { label: 'BEOs', value: beos.length },
+        { label: 'Event Revenue', value: rev.toLocaleString() },
+      ];
+      sections = [
+        buildDemoSectionFromRows('Event Bookings', evts),
+        buildDemoSectionFromRows('Venues & Capacity', venues),
+      ];
+      break;
+    }
+    case 'hr_reports': {
+      const emps = store.hr_employees ?? [];
+      const att = store.hr_attendance ?? [];
+      const leaves = store.hr_leave_requests ?? [];
+      const cat = String(reportRow.category || '').toLowerCase();
+      rawRows = cat.includes('attend') ? att : cat.includes('leave') ? leaves : emps;
+      summary = [
+        { label: 'Employees', value: emps.length },
+        { label: 'Attendance Logs', value: att.length },
+        { label: 'Leave Requests', value: leaves.length },
+      ];
+      sections = [buildDemoSectionFromRows(reportRow.name || 'HR Report', rawRows)];
+      break;
+    }
+    case 'uinv_reports': {
+      const items = store.uinv_items ?? [];
+      const balances = store.uinv_stock_balances ?? [];
+      const ledger = store.uinv_stock_ledger ?? [];
+      const id = String(reportRow.id || '').toLowerCase();
+      rawRows = id.includes('movement') || id.includes('ledger') ? ledger : balances.length ? balances : items;
+      summary = [
+        { label: 'Catalog Items', value: items.length },
+        { label: 'Stock Balances', value: balances.length },
+        { label: 'Ledger Entries', value: ledger.length },
+      ];
+      sections = [
+        buildDemoSectionFromRows(reportRow.name || 'Inventory Report', rawRows),
+        buildDemoSectionFromRows('Catalog Items', items),
+      ];
+      break;
+    }
+    case 'admin_reports':
+    default: {
+      const ds = String(reportRow.dataset || '').toLowerCase();
+      if (ds.includes('audit')) rawRows = store.audit_logs ?? [];
+      else if (ds.includes('reserv')) rawRows = store.reservations ?? [];
+      else if (ds.includes('folio')) rawRows = store.folios ?? [];
+      else rawRows = store.hr_employees ?? [createDemoUser()];
+      summary = [
+        { label: 'Rows Returned', value: rawRows.length },
+        { label: 'Dataset', value: reportRow.dataset_label || reportRow.dataset || table },
+      ];
+      sections = [buildDemoSectionFromRows(reportRow.name || 'Report Data', rawRows)];
+      break;
+    }
+  }
+
+  return {
+    report: reportRow,
+    dateRange: { start, end: today },
+    summary,
+    sections,
+    rows: rawRows,
+  };
+}
+
 function handleDemoReports(
   path: string,
   prefix: string,
@@ -343,7 +624,7 @@ function handleDemoReports(
   rawBody?: string,
 ): { status: number; body: any } | null {
   if (!path.startsWith(prefix)) return null;
-  const sub = path.slice(prefix.length); // '', '/stats', '/run-all', '/:id', '/:id/run'
+  const sub = path.slice(prefix.length); // '', '/stats', '/run-all', '/:id', '/:id/data', '/:id/run'
   const rows = rowsFor(table);
   const now = new Date().toISOString();
 
@@ -363,29 +644,42 @@ function handleDemoReports(
         },
       };
     }
+    if (sub.endsWith('/data')) {
+      const id = decodeURIComponent(sub.slice(1, -5));
+      const found = rows.find((r) => r.id === id || r.report_key === id) ?? rows[0];
+      if (!found) return { status: 404, body: { error: 'Report not found' } };
+      return { status: 200, body: buildDemoReportData(table, found) };
+    }
     const id = decodeURIComponent(sub.replace(/^\//, ''));
-    const found = rows.find((r) => r.id === id);
+    const found = rows.find((r) => r.id === id || r.report_key === id);
     return found ? { status: 200, body: found } : { status: 404, body: { error: 'Report not found' } };
   }
 
   if (method === 'POST' && sub === '/run-all') {
-    rows.forEach((r) => { r.status = 'Ready'; r.last_run = now; r.updated_at = now; });
+    rows.forEach((r) => {
+      r.status = 'Ready';
+      r.last_run = now;
+      r.updated_at = now;
+      r.last_result = { generatedAt: now, ...buildDemoReportData(table, r) };
+    });
     return { status: 200, body: { refreshed: rows.length, reports: rows } };
   }
 
   if (method === 'POST' && sub.endsWith('/run')) {
     const id = decodeURIComponent(sub.slice(1, -4));
-    const found = rows.find((r) => r.id === id);
+    const found = rows.find((r) => r.id === id || r.report_key === id);
     if (!found) return { status: 404, body: { error: 'Report not found' } };
+    const data = buildDemoReportData(table, found);
     found.status = 'Ready';
     found.last_run = now;
     found.updated_at = now;
+    found.last_result = { generatedAt: now, summary: data.summary, sections: data.sections };
     return { status: 200, body: { ...found } };
   }
 
   if (method === 'PATCH') {
     const id = decodeURIComponent(sub.replace(/^\//, ''));
-    const found = rows.find((r) => r.id === id);
+    const found = rows.find((r) => r.id === id || r.report_key === id);
     if (!found) return { status: 404, body: { error: 'Report not found' } };
     try {
       const patch = rawBody ? JSON.parse(rawBody) : {};
@@ -406,7 +700,190 @@ const REPORT_ROUTE_MAP: [string, string][] = [
   ['/api/eng-portal/reports', 'eng_reports'],
   ['/api/fb/reports', 'fb_reports'],
   ['/api/ops-portal/reports', 'ops_reports'],
+  ['/api/rms-portal/reports', 'rms_reports'],
+  ['/api/sec-portal/reports', 'sec_reports'],
+  ['/api/concierge/reports', 'concierge_reports'],
+  ['/api/spa-wellness/reports', 'spa_reports'],
+  ['/api/fin-portal/reports', 'fin_reports'],
 ];
+
+function handleCustomDemoReports(path: string, m: string, rawBody?: string): { status: number; body: any } | null {
+  const now = new Date().toISOString();
+
+  // Admin reports (/api/admin/reports)
+  if (path.startsWith('/api/admin/reports')) {
+    const sub = path.slice('/api/admin/reports'.length);
+    const rows = rowsFor('admin_reports');
+    if (m === 'GET' && (sub === '' || sub === '/')) return { status: 200, body: { reports: rows } };
+    if (m === 'GET' && sub === '/stats') {
+      const byCategory: Record<string, number> = {};
+      for (const r of rows) byCategory[r.category] = (byCategory[r.category] || 0) + 1;
+      return { status: 200, body: { total: rows.length, ready: rows.filter(r => r.status === 'Ready').length, scheduled: rows.filter(r => r.status === 'Scheduled').length, failed: rows.filter(r => r.status === 'Failed').length, byCategory } };
+    }
+    if (m === 'POST' && sub === '/run-all') {
+      rows.forEach((r) => { r.status = 'Ready'; r.last_run = now; r.updated_at = now; });
+      return { status: 200, body: { refreshed: rows.length, reports: rows } };
+    }
+    if (m === 'POST' && sub.endsWith('/run')) {
+      const id = decodeURIComponent(sub.slice(1, -4));
+      const found = rows.find((r) => r.id === id);
+      if (!found) return { status: 404, body: { error: 'Report not found' } };
+      found.status = 'Ready';
+      found.last_run = now;
+      found.updated_at = now;
+      const data = buildDemoReportData('admin_reports', found);
+      return { status: 200, body: { report: found, rows: data.rows } };
+    }
+    if (m === 'PATCH') {
+      const id = decodeURIComponent(sub.replace(/^\//, ''));
+      const found = rows.find((r) => r.id === id);
+      if (!found) return { status: 404, body: { error: 'Report not found' } };
+      try {
+        const patch = rawBody ? JSON.parse(rawBody) : {};
+        if (patch.frequency) found.frequency = patch.frequency;
+        if (patch.format) found.format = patch.format;
+        if (patch.status) found.status = patch.status;
+      } catch { /* ignore */ }
+      return { status: 200, body: found };
+    }
+  }
+
+  // Transportation reports (/api/transport/reports, /report/:id/data, /report/:id/run)
+  if (path.startsWith('/api/transport/reports')) {
+    const normalized = path.replace('/api/transport/reports/report/', '/api/transport/reports/');
+    const res = handleDemoReports(normalized, '/api/transport/reports', m, 'transport_reports', rawBody);
+    if (res) return res;
+  }
+
+  // Banquet & Events reports (/api/banquet-events/reports)
+  if (path.startsWith('/api/banquet-events/reports')) {
+    const sub = path.slice('/api/banquet-events/reports'.length);
+    if (m === 'GET' && sub === '/generated') {
+      return { status: 200, body: rowsFor('banquet_generated_reports') };
+    }
+    if (m === 'GET' && sub.startsWith('/generated/') && sub.endsWith('/export')) {
+      return { status: 200, body: 'Report,Type,Status\nBanquet Event Summary,Event Summary,Completed\n' };
+    }
+    const res = handleDemoReports(path, '/api/banquet-events/reports', m, 'banquet_reports', rawBody);
+    if (res) return res;
+  }
+
+  // Inventory reports (/api/uinv-portal/reports/:id)
+  if (path.startsWith('/api/uinv-portal/reports/') && m === 'GET') {
+    const id = decodeURIComponent(path.slice('/api/uinv-portal/reports/'.length));
+    const data = buildDemoReportData('uinv_reports', { id, name: id.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) });
+    return { status: 200, body: { title: data.report.name, summary: data.summary, sections: data.sections, rows: data.rows, data: data.rows } };
+  }
+
+  // HR Analytics reports (/api/hr-portal/analytics/*)
+  if (path.startsWith('/api/hr-portal/analytics')) {
+    const sub = path.slice('/api/hr-portal/analytics'.length);
+    const rows = rowsFor('hr_reports');
+    if (m === 'GET' && sub.startsWith('/all')) return { status: 200, body: rows };
+    if (m === 'GET' && sub.startsWith('/data/')) {
+      const id = decodeURIComponent(sub.slice('/data/'.length));
+      const found = rows.find((r) => r.id === id) ?? rows[0];
+      return { status: 200, body: buildDemoReportData('hr_reports', found || { id }) };
+    }
+    if (m === 'POST' && sub.endsWith('/run')) {
+      const id = decodeURIComponent(sub.slice(1, -4));
+      const found = rows.find((r) => r.id === id);
+      if (found) { found.status = 'Ready'; found.last_run = now; }
+      return { status: 200, body: found || { status: 'Ready', last_run: now } };
+    }
+  }
+
+  // F&B analytics (/api/fb/analytics/*)
+  if (path.startsWith('/api/fb/analytics') && m === 'GET') {
+    const orders = store.fb_orders ?? [];
+    const menu = store.menu_items ?? [];
+    if (path.includes('/summary')) {
+      const totalRevenue = orders.reduce((s: number, o: any) => s + Number(o.total || o.amount || 0), 0);
+      return { status: 200, body: { totalRevenue, ordersCount: orders.length, avgCheck: orders.length ? Math.round(totalRevenue / orders.length) : 0, menuCount: menu.length } };
+    }
+    if (path.includes('/menu')) return { status: 200, body: menu };
+    return { status: 200, body: orders };
+  }
+
+  // Executive BI Reports Center (/api/executive/reports-center)
+  if (path.startsWith('/api/executive/reports-center')) {
+    const sub = path.slice('/api/executive/reports-center'.length);
+    const allSources: [string, string, string][] = [
+      ['finance', 'fin_reports', 'financial'],
+      ['fb', 'fb_reports', 'operational'],
+      ['housekeeping', 'hk_reports', 'operational'],
+      ['engineering', 'eng_reports', 'operational'],
+      ['operations', 'ops_reports', 'executive'],
+      ['rms', 'rms_reports', 'forecast'],
+      ['procurement', 'proc_reports', 'operational'],
+      ['security', 'sec_reports', 'operational'],
+      ['concierge', 'concierge_reports', 'operational'],
+      ['spa', 'spa_reports', 'operational'],
+      ['banquet', 'banquet_reports', 'operational'],
+      ['hr', 'hr_reports', 'operational'],
+    ];
+    if (m === 'GET' && (sub === '' || sub === '/')) {
+      const reports = allSources.flatMap(([source, tbl, category]) =>
+        rowsFor(tbl).map((r) => ({
+          id: `${source}:${r.id}`,
+          rawId: r.id,
+          source,
+          category,
+          name: r.name,
+          description: r.description,
+          format: r.format || 'PDF',
+          frequency: r.frequency || 'Daily',
+          status: String(r.status || 'Ready').toLowerCase(),
+          lastRun: r.last_run || now,
+        })),
+      );
+      return { status: 200, body: { reports, total: reports.length } };
+    }
+    if (m === 'POST' && sub === '/run-all') {
+      let refreshed = 0;
+      for (const [, tbl] of allSources) {
+        for (const r of rowsFor(tbl)) { r.status = 'Ready'; r.last_run = now; refreshed++; }
+      }
+      return { status: 200, body: { refreshed, errors: [] } };
+    }
+    const parts = sub.split('/').filter(Boolean);
+    if (parts.length >= 2) {
+      const [source, rawId, action] = parts;
+      const match = allSources.find(([s]) => s === source);
+      if (match) {
+        const tbl = match[1];
+        const found = rowsFor(tbl).find((r) => r.id === decodeURIComponent(rawId));
+        if (found && m === 'POST' && action === 'run') {
+          found.status = 'Ready';
+          found.last_run = now;
+          const data = buildDemoReportData(tbl, found);
+          const firstSec = data.sections[0] || { columns: [], rows: [] };
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              lastRun: now,
+              status: 'ready',
+              queryId: found.id,
+              query: { id: found.id, columns: firstSec.columns, rows: firstSec.rows, rowCount: firstSec.rows.length, tookMs: 12 },
+            },
+          };
+        }
+        if (found && m === 'PATCH') {
+          try {
+            const patch = rawBody ? JSON.parse(rawBody) : {};
+            if (patch.frequency) found.frequency = patch.frequency;
+            if (patch.format) found.format = patch.format;
+            if (patch.status) found.status = patch.status;
+          } catch { /* ignore */ }
+          return { status: 200, body: { ok: true } };
+        }
+      }
+    }
+  }
+
+  return null;
+}
 
 /**
  * Answer a `/api/*` request locally. Returns {status, body}.
@@ -420,6 +897,8 @@ export function handleDemoApi(pathname: string, method: string, rawBody?: string
     const res = handleDemoReports(path, prefix, m, table, rawBody);
     if (res) return res;
   }
+  const customReportRes = handleCustomDemoReports(path, m, rawBody);
+  if (customReportRes) return customReportRes;
 
   // Auth endpoints — never mint a real session in demo mode.
   if (path === '/api/auth/login') {

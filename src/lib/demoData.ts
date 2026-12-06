@@ -747,6 +747,79 @@ export const DEMO_HK_LAUNDRY: Record<string, any>[] = [
   { id: 'LND-1', name: 'Business Suit Dry Clean', category: 'Guest', service_type: 'Dry Clean', pieces: 2, price: 24, status: 'Ready', guest_name: 'John Carter', room_number: '301', timestamp: ts(0, 9) },
 ];
 
+export const DEMO_ADMIN_REPORTS: Record<string, any>[] = [
+  { id: 'adm-users', dataset: 'system_users', dataset_label: 'System Users', date_column: 'created_at', category: 'Administration', name: 'User & Access Directory', description: 'Active ERP user accounts, roles, and login status.', last_run: ts(0, 6), status: 'Ready', format: 'Excel', frequency: 'Daily' },
+  { id: 'adm-audit', dataset: 'audit_logs', dataset_label: 'Audit Trail', date_column: 'created_at', category: 'Compliance', name: 'System Audit Log', description: 'Security, check-in, payment, and configuration audit events.', last_run: ts(0, 6), status: 'Ready', format: 'CSV', frequency: 'Daily' },
+  { id: 'adm-reservations', dataset: 'reservations', dataset_label: 'Reservations', date_column: 'created_at', category: 'Operations', name: 'Reservation Activity Extract', description: 'All bookings, channels, and occupancy activity.', last_run: ts(-1, 18), status: 'Ready', format: 'Excel', frequency: 'Weekly' },
+  { id: 'adm-folios', dataset: 'folios', dataset_label: 'Guest Folios', date_column: 'created_at', category: 'Finance', name: 'Folio & Settlement Register', description: 'Open and settled guest folios with balances.', last_run: ts(-1, 18), status: 'Scheduled', format: 'PDF', frequency: 'Daily' },
+];
+
+export const DEMO_FIN_REPORTS: Record<string, any>[] = [
+  { id: 'fin-pl', report_key: 'pl', category: 'Financial Statements', name: 'Profit & Loss Statement', description: 'Operating revenue, departmental costs, and GOP.', last_run: ts(0, 5), status: 'Ready', format: 'PDF', frequency: 'Monthly' },
+  { id: 'fin-bs', report_key: 'bs', category: 'Financial Statements', name: 'Balance Sheet', description: 'Assets, liabilities, and equity position.', last_run: ts(0, 5), status: 'Ready', format: 'PDF', frequency: 'Monthly' },
+  { id: 'fin-tb', report_key: 'tb', category: 'General Ledger', name: 'Trial Balance', description: 'Debit and credit balances across all GL accounts.', last_run: ts(0, 5), status: 'Ready', format: 'Excel', frequency: 'Daily' },
+  { id: 'fin-je', report_key: 'je_register', category: 'General Ledger', name: 'Journal Entry Register', description: 'Posted and pending journal entries.', last_run: ts(0, 5), status: 'Ready', format: 'Excel', frequency: 'Daily' },
+  { id: 'fin-ar', report_key: 'ar_aging', category: 'Receivables & Payables', name: 'AR Aging Summary', description: 'Outstanding guest and corporate receivables.', last_run: ts(-1, 17), status: 'Ready', format: 'Excel', frequency: 'Weekly' },
+  { id: 'fin-ap', report_key: 'ap_aging', category: 'Receivables & Payables', name: 'AP Aging Summary', description: 'Vendor bills due and payment schedule.', last_run: ts(-1, 17), status: 'Ready', format: 'Excel', frequency: 'Weekly' },
+  { id: 'fin-vat', report_key: 'vat_report', category: 'Tax & Compliance', name: 'VAT & Tax Summary', description: 'ERCA VAT collected on room and F&B charges.', last_run: ts(-2, 12), status: 'Scheduled', format: 'PDF', frequency: 'Monthly' },
+];
+
+export const DEMO_RMS_REPORTS: Record<string, any>[] = [
+  { id: 'rms-pace', category: 'pace', name: 'Booking Pace & Pickup', description: 'On-the-books occupancy and ADR by arrival window.', last_run: ts(0, 6), status: 'Ready', format: 'Excel', frequency: 'Daily' },
+  { id: 'rms-revpar', category: 'performance', name: 'ADR & RevPAR Performance', description: 'Room type yield, ADR, and RevPAR breakdown.', last_run: ts(0, 6), status: 'Ready', format: 'PDF', frequency: 'Daily' },
+  { id: 'rms-channel', category: 'channel', name: 'Channel Mix & Net Yield', description: 'Direct vs OTA bookings and revenue share.', last_run: ts(-1, 8), status: 'Ready', format: 'Excel', frequency: 'Weekly' },
+];
+
+export const DEMO_SEC_REPORTS: Record<string, any>[] = [
+  { id: 'sec-incidents', category: 'incidents', name: 'Security Incident Log', description: 'All reported incidents, severity, and resolution status.', last_run: ts(0, 6), status: 'Ready', format: 'PDF', frequency: 'Daily' },
+  { id: 'sec-patrols', category: 'patrols', name: 'Guard Patrol Compliance', description: 'Checkpoint completion rates across shifts.', last_run: ts(0, 6), status: 'Ready', format: 'Excel', frequency: 'Daily' },
+  { id: 'sec-visitors', category: 'access', name: 'Visitor & Contractor Register', description: 'Gate check-in/out logs and badge issuance.', last_run: ts(-1, 19), status: 'Ready', format: 'CSV', frequency: 'Daily' },
+];
+
+export const DEMO_CONCIERGE_REPORTS: Record<string, any>[] = [
+  { id: 'conc-requests', category: 'requests', name: 'Concierge Request Log', description: 'Guest requests by type, priority, and turnaround.', last_run: ts(0, 7), status: 'Ready', format: 'Excel', frequency: 'Daily' },
+  { id: 'conc-vip', category: 'vip', name: 'VIP In-House & Arrivals', description: 'VIP guest preferences, special requests, and stays.', last_run: ts(0, 7), status: 'Ready', format: 'PDF', frequency: 'Daily' },
+  { id: 'conc-comms', category: 'communications', name: 'Guest Communications Summary', description: 'Inbound/outbound portal and email guest messages.', last_run: ts(-1, 16), status: 'Ready', format: 'CSV', frequency: 'Weekly' },
+];
+
+export const DEMO_SPA_REPORTS: Record<string, any>[] = [
+  { id: 'spa-revenue', category: 'revenue', name: 'Spa Revenue by Treatment', description: 'Treatment bookings, revenue, and average ticket.', last_run: ts(0, 7), status: 'Ready', format: 'PDF', frequency: 'Daily' },
+  { id: 'spa-occupancy', category: 'occupancy', name: 'Treatment Room Utilization', description: 'Room availability and active treatment schedules.', last_run: ts(0, 7), status: 'Ready', format: 'Excel', frequency: 'Daily' },
+  { id: 'spa-therapist', category: 'therapists', name: 'Therapist Productivity', description: 'Appointments completed and utilization per therapist.', last_run: ts(-1, 18), status: 'Ready', format: 'Excel', frequency: 'Weekly' },
+];
+
+export const DEMO_TRANSPORT_REPORTS: Record<string, any>[] = [
+  { id: 'tr-trips', category: 'trips', name: 'Transfer & Trip Log', description: 'Airport pickups, drop-offs, and city shuttle rides.', last_run: ts(0, 7), status: 'Ready', format: 'Excel', frequency: 'Daily' },
+  { id: 'tr-fleet', category: 'fleet', name: 'Fleet Utilization & Status', description: 'Vehicle availability, assignments, and mileage.', last_run: ts(0, 7), status: 'Ready', format: 'PDF', frequency: 'Weekly' },
+  { id: 'tr-drivers', category: 'drivers', name: 'Driver Dispatch Summary', description: 'Active drivers, trip counts, and on-time rate.', last_run: ts(-1, 18), status: 'Ready', format: 'CSV', frequency: 'Weekly' },
+];
+
+export const DEMO_BANQUET_REPORTS: Record<string, any>[] = [
+  { id: 'be-summary', category: 'event_summary', name: 'Event Summary Report', description: 'Bookings by status, type, and expected attendance.', last_run: ts(0, 6), status: 'Ready', format: 'PDF', frequency: 'Weekly' },
+  { id: 'be-revenue', category: 'revenue', name: 'Banquet Revenue & Collections', description: 'Event totals, deposits collected, and balances due.', last_run: ts(0, 6), status: 'Ready', format: 'Excel', frequency: 'Monthly' },
+  { id: 'be-occupancy', category: 'occupancy', name: 'Attendance & Capacity Utilization', description: 'Expected vs actual attendance across events.', last_run: ts(-1, 15), status: 'Ready', format: 'Excel', frequency: 'Monthly' },
+  { id: 'be-resource', category: 'resource', name: 'Venue & BEO Resource Allocation', description: 'Hall bookings, BEO readiness, and task completion.', last_run: ts(-1, 15), status: 'Ready', format: 'PDF', frequency: 'Weekly' },
+];
+
+export const DEMO_BANQUET_GENERATED_REPORTS: Record<string, any>[] = [
+  {
+    id: 'be-gen-1',
+    report_name: `Event Summary Report — ${iso(-30)} to ${iso(0)}`,
+    report_type: 'Event Summary',
+    date_range_start: iso(-30),
+    date_range_end: iso(0),
+    status: 'Completed',
+    generated_at: ts(0, 6),
+    summary: { totalEvents: 2, confirmed: 1, tentative: 1, totalRevenue: 24500 },
+  },
+];
+
+export const DEMO_HR_REPORTS: Record<string, any>[] = [
+  { id: 'hr-headcount', category: 'Workforce', name: 'Headcount by Department', description: 'Active employees, roles, and department distribution.', last_run: ts(0, 6), status: 'Ready', format: 'Excel', frequency: 'Monthly' },
+  { id: 'hr-attendance', category: 'Attendance', name: 'Daily Attendance & Punctuality', description: 'Shift check-in status and attendance rate.', last_run: ts(0, 6), status: 'Ready', format: 'CSV', frequency: 'Daily' },
+  { id: 'hr-leave', category: 'Leave', name: 'Leave Requests & Balances', description: 'Pending and approved employee leave requests.', last_run: ts(-1, 14), status: 'Ready', format: 'PDF', frequency: 'Weekly' },
+];
+
 // ── Table registry consumed by the demo supabase mock ────────────────────
 
 // Context fetchers scope rooms/reservations by property_id — tag the demo
@@ -838,6 +911,16 @@ export const DEMO_TABLES: Record<string, Record<string, any>[]> = {
   banquet_venues: DEMO_BANQUET_VENUES,
   banquet_events: DEMO_BANQUET_EVENTS,
   sales_leads: DEMO_SALES_LEADS,
+  admin_reports: DEMO_ADMIN_REPORTS,
+  fin_reports: DEMO_FIN_REPORTS,
+  rms_reports: DEMO_RMS_REPORTS,
+  sec_reports: DEMO_SEC_REPORTS,
+  concierge_reports: DEMO_CONCIERGE_REPORTS,
+  spa_reports: DEMO_SPA_REPORTS,
+  transport_reports: DEMO_TRANSPORT_REPORTS,
+  banquet_reports: DEMO_BANQUET_REPORTS,
+  banquet_generated_reports: DEMO_BANQUET_GENERATED_REPORTS,
+  hr_reports: DEMO_HR_REPORTS,
 };
 
 // ── API payloads (/api/settings, /api/properties, …) ─────────────────────
