@@ -312,12 +312,22 @@ export async function enrichUserWithDerivedPermissions(user: User): Promise<User
         const moduleToTab: Record<string, AllowedTab> = {
           // Top-level department keys
           'frontoffice': 'frontoffice', 'housekeeping': 'housekeeping',
-          'fnb': 'f&b', 'engineering': 'maintenance',
+          'fnb': 'f&b', 'f&b': 'f&b', 'engineering': 'maintenance', 'maintenance': 'maintenance',
           'inventory': 'inventory', 'finance': 'finance',
           'hr': 'hr', 'executive': 'executive',
           'admin': 'admin', 'procurement': 'procurement',
           'operations': 'operations', 'sales': 'sales', 'settings': 'settings',
           'revenue': 'revenue', 'security': 'security',
+          'transportation': 'transportation', 'concierge': 'concierge',
+          'spa-wellness': 'spa-wellness', 'banquet-events': 'banquet-events',
+          // Admin module IDs (from CORE_ADMIN_MODULES)
+          'executive_dashboard': 'admin', 'tenant_property': 'admin',
+          'user_security': 'admin', 'portal_management': 'admin',
+          'master_data': 'admin', 'workflow_center': 'admin',
+          'templates': 'admin', 'email_management': 'admin',
+          'pos_management': 'admin', 'rate_tax': 'admin',
+          'system_settings': 'admin', 'integration_hub': 'admin',
+          'monitoring_health': 'admin', 'reports': 'admin',
           // Sub-module prefixes → parent tab
           'fo_': 'frontoffice', 'hk_': 'housekeeping',
           'fb_': 'f&b', 'eng_': 'maintenance',
@@ -326,6 +336,8 @@ export async function enrichUserWithDerivedPermissions(user: User): Promise<User
           'admin_': 'admin', 'proc_': 'procurement',
           'sales_': 'sales', 'ops_': 'operations',
           'rms_': 'revenue', 'sec_': 'security',
+          'trans_': 'transportation', 'concierge_': 'concierge',
+          'spa_': 'spa-wellness', 'be_': 'banquet-events',
         };
 
         // Start fresh — don't inherit stale allowedTabs from DB
@@ -440,11 +452,16 @@ export async function enrichUserWithDerivedPermissions(user: User): Promise<User
     'wellness_manager': ['spa-wellness', 'settings'],
     // Banquet & Events
     'banquet': ['banquet-events', 'settings'],
+    'banquet-events': ['banquet-events', 'settings'],
     // Transportation
-    'transportation': ['operations', 'settings'],
+    'transportation': ['transportation', 'settings'],
+    'transport_manager': ['transportation', 'settings'],
     // Security
+    'security': ['security', 'settings'],
     'security_manager': ['security', 'settings'],
     'security_officer': ['security', 'settings'],
+    // Spa & Wellness
+    'spa-wellness': ['spa-wellness', 'settings'],
     // Member roles (guest-facing)
     'member': ['settings'],
   };

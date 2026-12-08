@@ -841,10 +841,12 @@ function RBACModule() {
 
 // ---------- ROLE CARD ----------
 const DEPT_ICON_COLORS: Record<string, string> = {
+  executive: 'bg-amber-100 text-amber-700',
   fnb: 'bg-amber-100 text-amber-600',
   frontoffice: 'bg-indigo-100 text-indigo-600',
   housekeeping: 'bg-sky-100 text-sky-600',
   engineering: 'bg-orange-100 text-orange-600',
+  maintenance: 'bg-orange-100 text-orange-600',
   finance: 'bg-emerald-100 text-emerald-600',
   hr: 'bg-violet-100 text-violet-600',
   inventory: 'bg-blue-100 text-blue-600',
@@ -852,6 +854,12 @@ const DEPT_ICON_COLORS: Record<string, string> = {
   sales: 'bg-rose-100 text-rose-600',
   operations: 'bg-slate-100 text-slate-600',
   security: 'bg-red-100 text-red-600',
+  admin: 'bg-zinc-100 text-zinc-700',
+  transportation: 'bg-cyan-100 text-cyan-600',
+  concierge: 'bg-purple-100 text-purple-600',
+  'spa-wellness': 'bg-pink-100 text-pink-600',
+  'banquet-events': 'bg-fuchsia-100 text-fuchsia-600',
+  revenue: 'bg-lime-100 text-lime-700',
 };
 
 function RoleCard({ role, onDelete, onEdit, registry }: { role: any; onDelete: (id: string) => void; onEdit?: (role: any) => void; registry?: any }) {
@@ -1851,9 +1859,25 @@ function EditUserModal({ user, onClose, onUpdateUser, loading }: { user: any; on
 
 // ---------- ADD ROLE MODAL ----------
 const DEPT_CATEGORY_MAP: Record<string, string> = {
-  fnb: 'food_beverage', frontoffice: 'front_office', housekeeping: 'housekeeping',
-  engineering: 'engineering', finance: 'finance', hr: 'hr', inventory: 'inventory',
-  sales: 'sales', procurement: 'sales', operations: 'operations',
+  executive: 'executive',
+  fnb: 'food_beverage',
+  frontoffice: 'front_office',
+  housekeeping: 'housekeeping',
+  engineering: 'engineering',
+  maintenance: 'engineering',
+  finance: 'finance',
+  hr: 'hr',
+  inventory: 'inventory',
+  sales: 'sales',
+  procurement: 'inventory',
+  operations: 'operations',
+  security: 'operations',
+  admin: 'system_admin',
+  transportation: 'operations',
+  concierge: 'front_office',
+  'spa-wellness': 'operations',
+  'banquet-events': 'sales',
+  revenue: 'finance',
 };
 
 const slugifyRoleName = (display: string, dept?: string) => {
