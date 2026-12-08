@@ -998,19 +998,26 @@ const FOOTPRINT_METRICS: { portal: string; metric: string; table: string }[] = [
 ];
 
 // Organizations support nullable tenant_id (migration 713): TENANT_NULL_OK_TABLES
-// allows reading legacy NULL-tenant_id rows alongside tenant-owned rows, so we
-// also restrict the list to orgs that own at least one visible property so tenant
-// admins never see other tenants' organizations. The properties query below
-// is itself ALS-filtered, so `ids` only contains this tenant's orgs.
+// allows reading legacy NULL-tenant_id rows alongside tenant-owned rows.
+// Any org whose tenant_id matches the active tenant is always visible (even
+// before any properties are created under it); legacy NULL-tenant_id orgs are
+// restricted to those that own at least one property in the current tenant.
 const orgsVisibleInScope = async (orgs: any[]): Promise<any[]> => {
   const store = getTenantStore();
   if (!store?.scope || !orgs.length) return orgs;
-  const { data: props } = await supabaseAdmin!
-    .from('properties')
-    .select('organization_id')
-    .not('organization_id', 'is', null);
-  const ids = new Set((props || []).map((p: any) => p.organization_id));
-  return orgs.filter((o: any) => ids.has(o.id));
+  const tenantId = store.scope.tenantId;
+  const hasLegacyNullOrg = orgs.some((o: any) => !o.tenant_id);
+  let propOrgIds = new Set<string>();
+  if (hasLegacyNullOrg) {
+    const { data: props } = await supabaseAdmin!
+      .from('properties')
+      .select('organization_id')
+      .not('organization_id', 'is', null);
+    propOrgIds = new Set((props || []).map((p: any) => p.organization_id));
+  }
+  return orgs.filter((o: any) =>
+    o.tenant_id ? o.tenant_id === tenantId : propOrgIds.has(o.id)
+  );
 };
 
 // Live org → property tree plus per-property row counts across every portal.
