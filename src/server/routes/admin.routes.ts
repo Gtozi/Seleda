@@ -12,6 +12,7 @@ import { isValidTenantCode, invalidateTenantCache } from '../middleware/tenant';
 import { isAdminSubdomain } from '../middleware/subdomain';
 import { mergeTenantErpSettings } from './settings.routes';
 import { invalidateTenantScopeCache, runWithTenantStore, getTenantStore } from '../services/tenantScope';
+import { invalidateAdminConfigCache } from '../services/adminConfigService';
 import {
   camelToSnakeRecord,
   snakeToCamelRecord,
@@ -198,6 +199,98 @@ router.patch('/tenants/:tenantId', authenticate, requireSuperAdmin, async (req, 
   }
 });
 
+/** Delete backup JSON objects stored in Supabase Storage for a tenant's backup_jobs. */
+async function cleanupTenantBackupStorage(tenantId: string): Promise<void> {
+  if (!supabaseAdmin) return;
+  try {
+    const { data: jobs } = await supabaseAdmin
+      .from('backup_jobs')
+      .select('id, storage_path')
+      .eq('tenant_id', tenantId);
+    if (!jobs?.length) return;
+
+    const bucket = supabaseAdmin.storage.from('backups');
+    for (const job of jobs as any[]) {
+      const prefix = String(job.storage_path || `${job.id}/`).replace(/\/+$/, '');
+      const paths: string[] = [];
+      for (const dir of [prefix, `${prefix}/tables`]) {
+        const { data: files } = await bucket.list(dir, { limit: 1000 });
+        for (const f of files || []) {
+          if (f.id) paths.push(`${dir}/${f.name}`);
+        }
+      }
+      if (paths.length) {
+        await bucket.remove(paths).catch(() => {});
+      }
+    }
+  } catch (err) {
+    console.warn('[tenant delete] backup storage cleanup failed (non-fatal):', err);
+  }
+}
+
+/** Fallback cleanup when migration 714's delete_tenant_completely RPC is not yet installed. */
+async function deleteTenantFallback(tenantId: string): Promise<string[]> {
+  if (!supabaseAdmin) return [];
+  const [{ data: assignments }, { data: directUsers }] = await Promise.all([
+    supabaseAdmin.from('tenant_user_assignments').select('user_id').eq('tenant_id', tenantId),
+    supabaseAdmin.from('system_users').select('id').eq('tenant_id', tenantId),
+  ]);
+  const candidateIds = Array.from(new Set([
+    ...(assignments || []).map((r: any) => String(r.user_id)),
+    ...(directUsers || []).map((r: any) => String(r.id)),
+  ]));
+
+  const exclusiveIds: string[] = [];
+  const authIdsToDelete: string[] = [];
+
+  if (candidateIds.length > 0) {
+    const [{ data: otherAssignments }, { data: users }] = await Promise.all([
+      supabaseAdmin
+        .from('tenant_user_assignments')
+        .select('user_id, tenant_id, is_super_admin')
+        .in('user_id', candidateIds),
+      supabaseAdmin
+        .from('system_users')
+        .select('id, role, auth_user_id')
+        .in('id', candidateIds),
+    ]);
+
+    const sharedOrSuper = new Set<string>();
+    for (const a of otherAssignments || []) {
+      if (a.tenant_id !== tenantId || a.is_super_admin) {
+        sharedOrSuper.add(String(a.user_id));
+      }
+    }
+    for (const u of users || []) {
+      const uid = String(u.id);
+      if (['super_admin', 'superadmin'].includes(String(u.role || '').toLowerCase())) {
+        sharedOrSuper.add(uid);
+      }
+      if (!sharedOrSuper.has(uid)) {
+        exclusiveIds.push(uid);
+        if (u.auth_user_id) authIdsToDelete.push(String(u.auth_user_id));
+      }
+    }
+  }
+
+  const { error: purgeError } = await supabaseAdmin.rpc('purge_tenant_data', { p_tenant_id: tenantId });
+  if (purgeError) throw new Error(`Failed to purge tenant data: ${purgeError.message}`);
+
+  await supabaseAdmin.from('user_sessions').delete().or(`active_tenant_id.eq.${tenantId},tenant_id.eq.${tenantId}`);
+  await supabaseAdmin.from('tenant_user_assignments').delete().eq('tenant_id', tenantId);
+
+  if (exclusiveIds.length > 0) {
+    for (const tbl of ['user_sessions', 'mfa_secrets', 'user_roles', 'user_role_assignments', 'organization_users', 'property_users', 'password_reset_requests', 'audit_events']) {
+      await supabaseAdmin.from(tbl).delete().in('user_id', exclusiveIds);
+    }
+    await supabaseAdmin.from('system_users').delete().in('id', exclusiveIds);
+  }
+
+  const { error } = await supabaseAdmin.from('tenants').delete().eq('id', tenantId);
+  if (error) throw new Error(error.message);
+  return authIdsToDelete;
+}
+
 // Delete tenant (super-admin only)
 router.delete('/tenants/:tenantId', authenticate, requireSuperAdmin, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) {
@@ -218,51 +311,54 @@ router.delete('/tenants/:tenantId', authenticate, requireSuperAdmin, async (req,
       return res.status(404).json({ error: 'Tenant not found' });
     }
 
-    // Purge all tenant data before deleting the tenant.
-    // purge_tenant_data() dynamically sweeps every public table that has a
-    // tenant_id column (installed by migration 707), so new tables are
-    // covered automatically without updating this route.
-    const { error: purgeError } = await supabaseAdmin.rpc('purge_tenant_data', {
+    // 1. Remove any tenant backup objects in Supabase Storage before rows are purged
+    await cleanupTenantBackupStorage(tenantId);
+
+    // 2. Purge all tenant data, exclusive users, sessions, and the tenant row
+    let authUserIdsToDelete: string[] = [];
+    const { data: rpcRes, error: rpcErr } = await supabaseAdmin.rpc('delete_tenant_completely', {
       p_tenant_id: tenantId,
     });
 
-    if (purgeError) {
-      console.error('purge_tenant_data failed:', purgeError);
-      return res.status(500).json({ error: `Failed to purge tenant data: ${purgeError.message}` });
+    if (rpcErr) {
+      const missingRpc = rpcErr.code === 'PGRST202' || /delete_tenant_completely/i.test(rpcErr.message || '');
+      if (!missingRpc) {
+        console.error('delete_tenant_completely failed:', rpcErr);
+        return res.status(500).json({ error: `Failed to delete tenant: ${rpcErr.message}` });
+      }
+      authUserIdsToDelete = await deleteTenantFallback(tenantId);
+    } else {
+      const row = Array.isArray(rpcRes) ? rpcRes[0] : rpcRes;
+      authUserIdsToDelete = Array.isArray(row?.deleted_auth_user_ids) ? row.deleted_auth_user_ids : [];
     }
 
-    // Delete user sessions for this tenant (keyed by active_tenant_id, not tenant_id)
-    await supabaseAdmin
-      .from('user_sessions')
-      .delete()
-      .eq('active_tenant_id', tenantId);
-
-    // 5. Finally delete the tenant
-    const { error } = await supabaseAdmin
-      .from('tenants')
-      .delete()
-      .eq('id', tenantId);
-
-    if (error) {
-      return res.status(500).json({ error: error.message });
+    // 3. Remove exclusive Supabase Auth accounts if linked
+    for (const authId of authUserIdsToDelete) {
+      await supabaseAdmin.auth.admin.deleteUser(authId).catch((e) => {
+        console.warn(`[tenant delete] auth.admin.deleteUser(${authId}) failed:`, e?.message);
+      });
     }
 
-    await writeAuditEvent({
-      req,
-      user: req.user,
-      action: 'tenant.delete',
-      entityType: 'tenant',
-      entityId: tenantId,
-      module: 'admin',
-      details: { tenantName: tenant.name, tenantCode: tenant.code },
-    });
+    // 4. Write platform-level audit event outside any deleted tenant ALS scope
+    await runWithTenantStore(() =>
+      writeAuditEvent({
+        req,
+        user: req.user,
+        action: 'tenant.delete',
+        entityType: 'tenant',
+        entityId: tenantId,
+        module: 'admin',
+        details: { tenantName: tenant.name, tenantCode: tenant.code },
+      })
+    );
 
     invalidateTenantCache();
-    invalidateTenantScopeCache();
+    invalidateTenantScopeCache(tenantId);
+    invalidateAdminConfigCache();
     res.json({ success: true });
-  } catch (error) {
+  } catch (error: any) {
     console.error('Error deleting tenant:', error);
-    res.status(500).json({ error: 'Failed to delete tenant' });
+    res.status(500).json({ error: error?.message || 'Failed to delete tenant' });
   }
 });
 
@@ -1233,6 +1329,8 @@ router.delete('/tenants/:tenantId/data', authenticate, requireSuperAdmin, async 
       return res.status(404).json({ error: 'Tenant not found' });
     }
 
+    await cleanupTenantBackupStorage(tenantId);
+
     const { error: purgeError } = await supabaseAdmin.rpc('purge_tenant_data', {
       p_tenant_id: tenantId,
     });
@@ -1254,6 +1352,7 @@ router.delete('/tenants/:tenantId/data', authenticate, requireSuperAdmin, async 
 
     invalidateTenantCache();
     invalidateTenantScopeCache(tenantId);
+    invalidateAdminConfigCache();
     res.json({ success: true, message: 'All tenant data deleted successfully' });
   } catch (error) {
     console.error('Delete failed:', error);

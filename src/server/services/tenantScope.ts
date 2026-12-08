@@ -173,7 +173,7 @@ const TENANT_NULL_OK_TABLES = new Set([
   'alert_rules', 'drill_down_links',
   'organizations', 'api_keys', 'admin_licenses', 'admin_identity_providers', 'admin_locales',
   'scheduled_jobs', 'scheduled_jobs_enhanced', 'job_runs', 'job_runs_enhanced',
-  'job_execution_queue', 'job_dependencies',
+  'job_execution_queue', 'job_dependencies', 'backup_jobs',
 ]);
 
 const PROPERTY_TABLES = new Set([
@@ -241,9 +241,8 @@ function applyReadFilter<Q extends Filterable>(q: Q, spec: ScopeSpec, scope: Ten
   }
 }
 
-/** Stamp tenant_id into insert/upsert payloads for tenant-scoped tables. */
+/** Stamp tenant_id into insert/upsert payloads for tenant/property/outlet-scoped tables. */
 function stampPayload(payload: any, spec: ScopeSpec, scope: TenantScopeContext): any {
-  if (spec !== 'tenant_id' && spec !== 'tenant_or_property' && spec !== 'tenant_id_null_ok') return payload;
   const stamp = (row: any) =>
     row && typeof row === 'object' && !Array.isArray(row) && row.tenant_id === undefined && scope.tenantId !== EMPTY_ID
       ? { ...row, tenant_id: scope.tenantId }
