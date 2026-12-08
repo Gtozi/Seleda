@@ -2900,9 +2900,14 @@ router.patch('/settings', authenticate, requirePermission('settings:update'), as
         updates.password_complexity = globalMinComplexity;
       }
     }
-    if (updates.session_timeout !== undefined && globalMaxTimeout > 0) {
-      const val = Number(updates.session_timeout) || globalMaxTimeout;
-      updates.session_timeout = Math.min(val, globalMaxTimeout);
+    if (updates.session_timeout !== undefined) {
+      const parsed = Math.round(Number(updates.session_timeout));
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 43200) {
+        return res.status(400).json({ error: 'sessionTimeout must be between 0 and 43200 minutes' });
+      }
+      updates.session_timeout = globalMaxTimeout > 0
+        ? Math.min(parsed > 0 ? parsed : globalMaxTimeout, globalMaxTimeout)
+        : parsed;
     }
     if (updates.api_integrations) {
       try {
@@ -2950,6 +2955,13 @@ router.patch('/settings', authenticate, requirePermission('settings:update'), as
   }
 
   // Platform-wide global_settings update (SuperAdmin on admin subdomain)
+  if (updates.session_timeout !== undefined) {
+    const parsed = Math.round(Number(updates.session_timeout));
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 43200) {
+      return res.status(400).json({ error: 'sessionTimeout must be between 0 and 43200 minutes' });
+    }
+    updates.session_timeout = parsed;
+  }
   if (updates.api_integrations) {
     try {
       const encrypted = processApiIntegrationsOnWrite(updates.api_integrations);

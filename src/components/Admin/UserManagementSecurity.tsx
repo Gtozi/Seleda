@@ -6,7 +6,7 @@
  * 4. Security Settings
  */
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Shield, Users, Key, FileSearch, Lock, Smartphone,
@@ -1535,42 +1535,79 @@ function SecuritySettingsModule() {
   const boundaries = asObject(ghs.superAdminBoundaries);
   const complexityRank: Record<string, number> = { low: 1, medium: 2, high: 3 };
   const minRank = boundaries.minPasswordComplexity ? (complexityRank[toText(boundaries.minPasswordComplexity)] || 1) : 1;
+  const maxAllowedTimeout = num(boundaries.maxSessionTimeout, 0) || 43200;
   const [form, setForm] = useState({
     passwordComplexity: toText(ghs.passwordComplexity) || 'medium',
     forceMfa: ghs.forceMfa ?? false,
     strictPasswordRotation: ghs.strictPasswordRotation ?? false,
     biometricReauth: ghs.biometricReauth ?? false,
-    sessionTimeout: ghs.sessionTimeout ?? 30,
+    sessionTimeout: String(num(ghs.sessionTimeout, 30) || 30),
     allowedIps: asArray(ghs.allowedIps).map(toText).filter(Boolean).join('\n'),
   });
-  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'success'>('idle');
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'success' | 'error'>('idle');
+  const [saveError, setSaveError] = useState<string>('');
 
-  const handleSave = () => {
+  useEffect(() => {
+    const nextGhs = asObject(globalHotelSettings);
+    setForm({
+      passwordComplexity: toText(nextGhs.passwordComplexity) || 'medium',
+      forceMfa: Boolean(nextGhs.forceMfa ?? false),
+      strictPasswordRotation: Boolean(nextGhs.strictPasswordRotation ?? false),
+      biometricReauth: Boolean(nextGhs.biometricReauth ?? false),
+      sessionTimeout: String(num(nextGhs.sessionTimeout, 30) || 30),
+      allowedIps: asArray(nextGhs.allowedIps).map(toText).filter(Boolean).join('\n'),
+    });
+  }, [
+    globalHotelSettings?.passwordComplexity,
+    globalHotelSettings?.forceMfa,
+    globalHotelSettings?.strictPasswordRotation,
+    globalHotelSettings?.biometricReauth,
+    globalHotelSettings?.sessionTimeout,
+    globalHotelSettings?.allowedIps,
+  ]);
+
+  const handleSave = async () => {
+    const parsedTimeout = Math.round(Number(form.sessionTimeout.trim()));
+    if (!form.sessionTimeout.trim() || !Number.isFinite(parsedTimeout) || parsedTimeout < 1) {
+      setSaveStatus('error');
+      setSaveError(`Session timeout must be between 1 and ${maxAllowedTimeout} minutes.`);
+      return;
+    }
+    const clampedTimeout = Math.min(maxAllowedTimeout, parsedTimeout);
     setSaveStatus('saving');
-    submitGlobalSettingsChange(
+    setSaveError('');
+    const ok = await submitGlobalSettingsChange(
       'Security & Authentication Policy',
-      `Password complexity: ${form.passwordComplexity}, MFA: ${form.forceMfa ? 'on' : 'off'}, Session timeout: ${form.sessionTimeout}min, IP whitelist: ${form.allowedIps.split('\n').filter(Boolean).length} entries.`,
+      `Password complexity: ${form.passwordComplexity}, MFA: ${form.forceMfa ? 'on' : 'off'}, Session timeout: ${clampedTimeout}min, IP whitelist: ${form.allowedIps.split('\n').filter(Boolean).length} entries.`,
       'security-setting',
       {
         passwordComplexity: form.passwordComplexity as any,
         forceMfa: form.forceMfa,
         strictPasswordRotation: form.strictPasswordRotation,
         biometricReauth: form.biometricReauth,
-        sessionTimeout: Number(form.sessionTimeout) || 30,
+        sessionTimeout: clampedTimeout,
         allowedIps: form.allowedIps.split('\n').map(s => s.trim()).filter(Boolean),
       }
     );
-    setTimeout(() => { setSaveStatus('success'); setTimeout(() => setSaveStatus('idle'), 2500); }, 400);
+    if (ok) {
+      setForm(f => ({ ...f, sessionTimeout: String(clampedTimeout) }));
+      setSaveStatus('success');
+      setTimeout(() => setSaveStatus('idle'), 2500);
+    } else {
+      setSaveStatus('error');
+      setSaveError('Failed to save security policy. Please verify your permissions and try again.');
+    }
   };
 
   // Compute security strength score
+  const numericTimeout = num(form.sessionTimeout, 30);
   const securityChecks = [
     { label: 'Password Complexity', passed: form.passwordComplexity !== 'low', weight: 2 },
     { label: 'MFA Enforcement', passed: form.forceMfa, weight: 3 },
     { label: 'Password Rotation', passed: form.strictPasswordRotation, weight: 1 },
     { label: 'Biometric Re-auth', passed: form.biometricReauth, weight: 1 },
     { label: 'IP Restrictions', passed: form.allowedIps.trim().length > 0, weight: 2 },
-    { label: 'Short Session Timeout', passed: form.sessionTimeout <= 60, weight: 1 },
+    { label: 'Short Session Timeout', passed: numericTimeout > 0 && numericTimeout <= 60, weight: 1 },
   ];
   const maxScore = securityChecks.reduce((s, c) => s + c.weight, 0);
   const currentScore = securityChecks.reduce((s, c) => s + (c.passed ? c.weight : 0), 0);
@@ -1592,8 +1629,13 @@ function SecuritySettingsModule() {
       />
 
       {saveStatus === 'success' && (
-        <div className="p-4 rounded-xl text-sm font-bold flex items-center gap-2 bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-500/20">
-          <CheckCircle2 size={16} /> Security policy change submitted for executive approval.
+        <div className="p-4 rounded-xl text-sm font-bold flex items-center gap-2 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/20">
+          <CheckCircle2 size={16} /> Security policy saved and applied.
+        </div>
+      )}
+      {saveStatus === 'error' && (
+        <div className="p-4 rounded-xl text-sm font-bold flex items-center gap-2 bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/20">
+          <AlertTriangle size={16} /> {saveError || 'Failed to save security policy.'}
         </div>
       )}
 
@@ -1648,13 +1690,13 @@ function SecuritySettingsModule() {
           </div>
           <div className="space-y-2">
             <label className="text-xs font-medium text-gray-700 dark:text-gray-300">Session Timeout (minutes)</label>
-            <input type="number" min={5} max={boundaries?.maxSessionTimeout || 480} value={form.sessionTimeout}
-              onChange={e => setForm(f => ({ ...f, sessionTimeout: Number(e.target.value) }))}
+            <input type="number" min={1} max={maxAllowedTimeout} value={form.sessionTimeout}
+              onChange={e => setForm(f => ({ ...f, sessionTimeout: e.target.value }))}
               className="w-full px-3 py-2 text-sm border border-gray-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-operations)]" />
             <p className="text-xs text-gray-500 dark:text-gray-400">
               {boundaries?.maxSessionTimeout
-                ? `Super Admin cap: max ${boundaries.maxSessionTimeout} minutes`
-                : 'Recommended: 30-60 minutes for sensitive systems'}
+                ? `Super Admin cap: 1-${boundaries.maxSessionTimeout} minutes`
+                : 'Minutes before idle sign-out (recommended: 30-60 minutes)'}
             </p>
           </div>
         </div>

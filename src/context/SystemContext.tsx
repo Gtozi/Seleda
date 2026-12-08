@@ -521,9 +521,15 @@ export const SystemProvider: React.FC<{ enabled?: boolean; children: React.React
     const next = { ...prev, ...settings };
     setGlobalHotelSettings(next);
     try {
-      const ok = await supabaseService.updateGlobalSettings(next);
-      if (!ok) setGlobalHotelSettings(prev);
-      return ok;
+      const res = await supabaseService.updateGlobalSettingsWithResponse(settings);
+      if (!res.ok) {
+        setGlobalHotelSettings(prev);
+        return false;
+      }
+      if (res.settings) {
+        setGlobalHotelSettings(current => ({ ...current, ...res.settings }));
+      }
+      return true;
     } catch (e) {
       console.error('Error updating global settings:', e);
       setGlobalHotelSettings(prev);
@@ -636,11 +642,13 @@ export const SystemProvider: React.FC<{ enabled?: boolean; children: React.React
           setCustomRoles(r => r.filter(role => role.id !== args[0]));
           fetch(`/api/admin/roles/${args[0]}`, { method: 'DELETE', credentials: 'include' }).catch(console.error);
         } else if (operation === 'updateGlobalHotelSettings') {
-          setGlobalHotelSettings(s => {
-            const next = { ...s, ...args[0] };
-            supabaseService.updateGlobalSettings(next).catch(console.error);
-            return next;
-          });
+          const patch = args[0] || {};
+          setGlobalHotelSettings(s => ({ ...s, ...patch }));
+          supabaseService.updateGlobalSettingsWithResponse(patch).then(res => {
+            if (res.ok && res.settings) {
+              setGlobalHotelSettings(s => ({ ...s, ...res.settings }));
+            }
+          }).catch(console.error);
         }
         // Persist status to DB
         fetch(`/api/admin/pending-changes/${encodeURIComponent(id)}`, {

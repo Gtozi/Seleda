@@ -353,15 +353,18 @@ function SystemModule() {
   const { globalHotelSettings, submitGlobalSettingsChange } = useERP();
   const boundaries = asObject(globalHotelSettings?.superAdminBoundaries);
   const platformMaintenance = boolOr(boundaries.platformMaintenanceMode, false);
+  const maxAllowedTimeout = num(boundaries?.maxSessionTimeout, 0) || 43200;
+  const currentTimeout = num(globalHotelSettings?.sessionTimeout, 30) || 30;
   const [form, setForm] = useState({
     maintenanceMode: globalHotelSettings?.maintenanceMode ?? false,
     maintenanceMessage:
       toText(globalHotelSettings?.maintenanceMessage) ||
       'The system is undergoing scheduled maintenance. Some features may be temporarily unavailable.',
-    sessionTimeout: num(globalHotelSettings?.sessionTimeout, 30),
+    sessionTimeout: String(currentTimeout),
     hotelLogo: toText(globalHotelSettings?.hotelLogo),
   });
-  const [saveStatus, setSaveStatus] = useState<'idle' | 'success'>('idle');
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'success' | 'error'>('idle');
+  const [saveMessage, setSaveMessage] = useState<string>('');
 
   React.useEffect(() => {
     setForm({
@@ -369,29 +372,83 @@ function SystemModule() {
       maintenanceMessage:
         toText(globalHotelSettings?.maintenanceMessage) ||
         'The system is undergoing scheduled maintenance. Some features may be temporarily unavailable.',
-      sessionTimeout: num(globalHotelSettings?.sessionTimeout, 30),
+      sessionTimeout: String(num(globalHotelSettings?.sessionTimeout, 30) || 30),
       hotelLogo: toText(globalHotelSettings?.hotelLogo),
     });
   }, [globalHotelSettings?.maintenanceMode, globalHotelSettings?.maintenanceMessage, globalHotelSettings?.sessionTimeout, globalHotelSettings?.hotelLogo]);
 
-  const handleSave = () => {
-    submitGlobalSettingsChange(
+  const parseTimeoutMinutes = (): number | null => {
+    const raw = form.sessionTimeout.trim();
+    if (!raw) return null;
+    const parsed = Math.round(Number(raw));
+    if (!Number.isFinite(parsed) || parsed < 1) return null;
+    return Math.min(maxAllowedTimeout, parsed);
+  };
+
+  const handleSave = async () => {
+    const resolvedTimeout = parseTimeoutMinutes() ?? currentTimeout;
+    setSaveStatus('saving');
+    setSaveMessage('');
+    const ok = await submitGlobalSettingsChange(
       'System Settings Update',
-      `Maintenance mode: ${form.maintenanceMode ? 'on' : 'off'}, Session timeout: ${form.sessionTimeout} min`,
+      `Maintenance mode: ${form.maintenanceMode ? 'on' : 'off'}, Session timeout: ${resolvedTimeout} min`,
       'global-setting',
       {
         maintenanceMode: form.maintenanceMode,
         maintenanceMessage: form.maintenanceMessage,
-        sessionTimeout: Number(form.sessionTimeout) || 30,
+        sessionTimeout: resolvedTimeout,
         hotelLogo: form.hotelLogo,
       }
     );
-    setSaveStatus('success');
-    setTimeout(() => setSaveStatus('idle'), 2500);
+    if (ok) {
+      setForm(f => ({ ...f, sessionTimeout: String(resolvedTimeout) }));
+      setSaveStatus('success');
+      setSaveMessage('System settings saved.');
+      setTimeout(() => setSaveStatus('idle'), 2500);
+    } else {
+      setSaveStatus('error');
+      setSaveMessage('Failed to save system settings. Please check your permissions and try again.');
+    }
+  };
+
+  const handleSaveSessionPolicy = async () => {
+    const parsed = parseTimeoutMinutes();
+    if (parsed === null) {
+      setSaveStatus('error');
+      setSaveMessage(`Session timeout must be between 1 and ${maxAllowedTimeout} minutes.`);
+      return;
+    }
+    setSaveStatus('saving');
+    setSaveMessage('');
+    const ok = await submitGlobalSettingsChange(
+      'Session Policy Update',
+      `Idle session timeout updated to ${parsed} minutes`,
+      'security-setting',
+      { sessionTimeout: parsed }
+    );
+    if (ok) {
+      setForm(f => ({ ...f, sessionTimeout: String(parsed) }));
+      setSaveStatus('success');
+      setSaveMessage(`Session timeout updated to ${parsed} minute${parsed === 1 ? '' : 's'}.`);
+      setTimeout(() => setSaveStatus('idle'), 3000);
+    } else {
+      setSaveStatus('error');
+      setSaveMessage('Failed to update session timeout. Please verify your permissions and try again.');
+    }
   };
 
   return (
     <div className="space-y-6">
+      {saveStatus === 'success' && saveMessage && (
+        <div className="bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-2xl px-5 py-3 flex items-center gap-2 text-sm text-emerald-700 dark:text-emerald-300 font-medium">
+          <CheckCircle2 size={16} /> {saveMessage}
+        </div>
+      )}
+      {saveStatus === 'error' && saveMessage && (
+        <div className="bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 rounded-2xl px-5 py-3 flex items-center gap-2 text-sm text-rose-700 dark:text-rose-300 font-medium">
+          <AlertTriangle size={16} /> {saveMessage}
+        </div>
+      )}
       {form.maintenanceMode && (
         <div className="bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 rounded-2xl px-5 py-3 flex items-center gap-2 text-sm text-rose-700 dark:text-rose-300 font-medium">
           <AlertTriangle size={16} /> Maintenance mode is currently <strong>active</strong>. A banner is shown to all users.
@@ -487,23 +544,34 @@ function SystemModule() {
         </div>
       </SectionCard>
 
-      <SectionCard title="Session Policy" subtitle="Idle timeout enforcement for signed-in users" icon={Clock} tone="warning">
+      <SectionCard
+        title="Session Policy"
+        subtitle="Idle timeout enforcement for signed-in users"
+        icon={Clock}
+        tone="warning"
+        actions={
+          <button onClick={handleSaveSessionPolicy} disabled={saveStatus === 'saving'} className={button.primary}>
+            {saveStatus === 'success' ? <CheckCircle2 size={16} /> : <Save size={16} />}
+            {saveStatus === 'saving' ? 'Saving...' : saveStatus === 'success' ? 'Saved' : 'Save Session Policy'}
+          </button>
+        }
+      >
         <div className="flex items-center justify-between gap-4">
           <div>
             <p className="text-sm font-bold text-gray-900 dark:text-white">Idle session timeout</p>
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
               {num(boundaries?.maxSessionTimeout, 0)
-                ? `Minutes of inactivity before sign-out (Super Admin cap: ${num(boundaries?.maxSessionTimeout)} min).`
-                : 'Minutes of inactivity before users are signed out.'}
+                ? `Minutes of inactivity before sign-out (1-${num(boundaries?.maxSessionTimeout)} min; Super Admin cap applies).`
+                : 'Minutes of inactivity before users are signed out (1-43200 min).'}
             </p>
           </div>
           <div className="flex items-center gap-2">
             <input
               type="number"
-              min={5}
-              max={num(boundaries?.maxSessionTimeout, 0) || 480}
+              min={1}
+              max={maxAllowedTimeout}
               value={form.sessionTimeout}
-              onChange={e => setForm(f => ({ ...f, sessionTimeout: Number(e.target.value) }))}
+              onChange={e => setForm(f => ({ ...f, sessionTimeout: e.target.value }))}
               className="w-24 px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-gray-200 dark:border-slate-700 rounded-xl text-sm font-bold text-right text-gray-900 dark:text-white outline-none focus:ring-1 focus:ring-[var(--color-accent-operations)]"
             />
             <span className="text-xs font-bold text-gray-400 uppercase">min</span>

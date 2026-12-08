@@ -943,19 +943,28 @@ export const supabaseService = {
     }
   },
 
-  async updateGlobalSettings(settings: Partial<GlobalHotelSettings>): Promise<boolean> {
+  async updateGlobalSettingsWithResponse(settings: Partial<GlobalHotelSettings>): Promise<{ ok: boolean; settings?: Partial<GlobalHotelSettings>; error?: string }> {
     const response = await fetch('/api/admin/settings', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
       body: JSON.stringify(settings),
     });
+    const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      console.error('Error updating global settings:', data.error || response.status);
-      return false;
+      const errorMsg = data.error || `HTTP ${response.status}`;
+      console.error('Error updating global settings:', errorMsg);
+      return { ok: false, error: errorMsg };
     }
-    return true;
+    return {
+      ok: true,
+      settings: data?.settings && typeof data.settings === 'object' ? data.settings : undefined,
+    };
+  },
+
+  async updateGlobalSettings(settings: Partial<GlobalHotelSettings>): Promise<boolean> {
+    const res = await this.updateGlobalSettingsWithResponse(settings);
+    return res.ok;
   },
 
   // Gift Shop Sales API

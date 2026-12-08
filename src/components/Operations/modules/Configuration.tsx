@@ -160,7 +160,7 @@ const fmtTs = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
 
 const Configuration: React.FC = () => {
-  const { currentPropertyId, formatAmount, addNotification } = useERP();
+  const { currentPropertyId, formatAmount, addNotification, refreshAllData } = useERP();
   const [tab, setTab] = useState<Tab>('approval-matrix');
   const [levels, setLevels] = useState<ApprovalLevel[]>([]);
   const [opsConfig, setOpsConfig] = useState<OpsConfigSection[]>([]);
@@ -223,9 +223,17 @@ const Configuration: React.FC = () => {
   const saveGlobal = async () => {
     setSaving('global');
     try {
-      const res = await updateGlobalSettings(globalDraft);
+      const payload: Record<string, any> = { ...globalDraft };
+      for (const f of GLOBAL_FIELDS_META) {
+        if (f.type === 'number' && payload[f.key] === '') {
+          payload[f.key] = num(globalSettings[f.key], 0);
+        }
+      }
+      const res = await updateGlobalSettings(payload);
       const updated = asObject(asObject(res)?.globalSettings ?? res);
       setGlobalSettings(updated);
+      setGlobalDraft({ ...updated });
+      await refreshAllData().catch(() => undefined);
       addNotification('Global settings saved', 'success', 'Executive');
     } catch (e: any) {
       addNotification(e?.message || 'Save failed', 'warning', 'Executive');
@@ -478,7 +486,7 @@ const Configuration: React.FC = () => {
                         className="w-5 h-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
                     ) : f.type === 'number' ? (
                       <input type="number" className={`${inputCls} w-32`} value={globalDraft[f.key] ?? ''}
-                        onChange={e => setGlobalDraft(prev => ({ ...prev, [f.key]: Number(e.target.value) }))} />
+                        onChange={e => setGlobalDraft(prev => ({ ...prev, [f.key]: e.target.value === '' ? '' : Number(e.target.value) }))} />
                     ) : (
                       <input type="text" className={`${inputCls} w-48`} value={globalDraft[f.key] ?? ''}
                         onChange={e => setGlobalDraft(prev => ({ ...prev, [f.key]: e.target.value }))} />

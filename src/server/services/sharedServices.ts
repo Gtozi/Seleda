@@ -11,15 +11,24 @@ type AllowedTab = NonNullable<User['allowedTabs']>[number];
 
 let cachedGlobalSettingsColumns: Set<string> | null = null;
 
+const RESPONSE_ONLY_SETTINGS_KEYS = new Set([
+  'super_admin_boundaries',
+  'super_admin_locked_toggles',
+]);
+
 export async function getGlobalSettingsColumns(): Promise<Set<string>> {
-  if (cachedGlobalSettingsColumns) return cachedGlobalSettingsColumns;
+  if (cachedGlobalSettingsColumns && cachedGlobalSettingsColumns.size > 0) {
+    return cachedGlobalSettingsColumns;
+  }
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return new Set();
   try {
     const { data, error } = await supabaseAdmin.rpc('get_table_columns', { p_table_name: 'global_settings' });
     if (error || !data) { console.warn('Failed to fetch global_settings columns:', error); return new Set(); }
-    const columns = Array.isArray(data) ? data.map((row: any) => row.column_name) : [];
-    cachedGlobalSettingsColumns = new Set(columns);
-    return cachedGlobalSettingsColumns;
+    const columns = Array.isArray(data) ? data.map((row: any) => row.column_name).filter(Boolean) : [];
+    if (columns.length > 0) {
+      cachedGlobalSettingsColumns = new Set(columns);
+    }
+    return cachedGlobalSettingsColumns || new Set();
   } catch (e) { console.warn('Error fetching global_settings columns:', e); return new Set(); }
 }
 
@@ -27,7 +36,10 @@ export async function filterKnownColumns(obj: Record<string, any>): Promise<Reco
   const allowedColumns = await getGlobalSettingsColumns();
   const result: Record<string, any> = {};
   for (const [key, value] of Object.entries(obj)) {
-    if (allowedColumns.has(key)) result[key] = value;
+    if (RESPONSE_ONLY_SETTINGS_KEYS.has(key)) continue;
+    if (allowedColumns.size === 0 || allowedColumns.has(key)) {
+      result[key] = value;
+    }
   }
   return result;
 }

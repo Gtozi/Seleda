@@ -2580,6 +2580,7 @@ const normalizePlatformSettings = (s: any): PlatformSettingsState => {
 // Settings Tab - Platform-wide operational, portal default, and security settings
 const SettingsTab: React.FC = () => {
   const [settings, setSettings] = useState<PlatformSettingsState>(DEFAULT_PLATFORM_SETTINGS);
+  const [sessionTimeoutDraft, setSessionTimeoutDraft] = useState<string>(String(DEFAULT_PLATFORM_SETTINGS.sessionTimeout));
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -2596,7 +2597,9 @@ const SettingsTab: React.FC = () => {
       const data = await response.json().catch(() => ({}));
       const d = asObject(data);
       if (response.ok && d.settings && typeof d.settings === 'object') {
-        setSettings(normalizePlatformSettings(d.settings));
+        const normalized = normalizePlatformSettings(d.settings);
+        setSettings(normalized);
+        setSessionTimeoutDraft(String(normalized.sessionTimeout));
         setDirty(false);
       } else {
         setNotice({ type: 'error', message: toText(d.error) || 'Failed to load platform settings' });
@@ -2624,6 +2627,9 @@ const SettingsTab: React.FC = () => {
     setNotice(null);
     try {
       const apiBase = getApiBaseUrl();
+      const resolvedTimeout = sessionTimeoutDraft.trim() === ''
+        ? 0
+        : Math.min(43200, Math.max(0, Math.round(Number(sessionTimeoutDraft) || 0)));
       const response = await fetch(`${apiBase}/api/admin/platform-settings`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -2633,7 +2639,7 @@ const SettingsTab: React.FC = () => {
           maintenanceMessage: settings.maintenanceMessage,
           publicBookingEnabled: settings.publicBookingEnabled,
           guestPortalEnabled: settings.guestPortalEnabled,
-          sessionTimeout: Number(settings.sessionTimeout) || 0,
+          sessionTimeout: resolvedTimeout,
           maxConcurrentSessions: Math.max(1, Number(settings.maxConcurrentSessions) || 3),
           passwordComplexity: settings.passwordComplexity,
           forceMfa: settings.forceMfa,
@@ -2648,7 +2654,9 @@ const SettingsTab: React.FC = () => {
       const data = await response.json().catch(() => ({}));
       const d = asObject(data);
       if (response.ok && d.settings && typeof d.settings === 'object') {
-        setSettings(normalizePlatformSettings(d.settings));
+        const normalized = normalizePlatformSettings(d.settings);
+        setSettings(normalized);
+        setSessionTimeoutDraft(String(normalized.sessionTimeout));
         setDirty(false);
         setNotice({ type: 'success', message: 'Platform settings updated and cache refreshed.' });
       } else {
@@ -2808,8 +2816,13 @@ const SettingsTab: React.FC = () => {
                     type="number"
                     min={0}
                     max={43200}
-                    value={settings.sessionTimeout}
-                    onChange={(e) => updateField('sessionTimeout', Math.max(0, parseInt(e.target.value || '0', 10)))}
+                    value={sessionTimeoutDraft}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setSessionTimeoutDraft(raw);
+                      const parsed = raw.trim() === '' ? 0 : Math.min(43200, Math.max(0, Math.round(Number(raw) || 0)));
+                      updateField('sessionTimeout', parsed);
+                    }}
                     className={inputCls}
                   />
                   <p className="text-xs text-slate-400 mt-1">0 uses default (8 hours)</p>

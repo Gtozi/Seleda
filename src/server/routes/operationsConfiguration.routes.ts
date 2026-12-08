@@ -26,6 +26,8 @@ import { Router } from 'express';
 import { authenticate } from '../middleware/auth';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 import { cacheService } from '../services/cacheService';
+import { invalidateGlobalSettingsCache } from '../services/settingsService';
+import { invalidateTenantSessionSettingsCache } from '../services/sessionService';
 
 const router = Router();
 const CACHE_TTL_MS = 30 * 1000;
@@ -248,6 +250,9 @@ router.patch('/configuration/global', authenticate, async (req, res) => {
     const { data, error } = await supabaseAdmin!
       .from('global_settings').update(patch).eq('id', existing.id).select(GLOBAL_FIELDS.join(',')).single();
     if (error) throw error;
+    invalidateGlobalSettingsCache();
+    invalidateTenantSessionSettingsCache();
+    cacheService.invalidatePattern('ops-config:*');
     return res.json({ ok: true, globalSettings: data });
   } catch (e: any) {
     console.error('[ops-config] global update failed:', e?.message || e);
