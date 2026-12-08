@@ -3,8 +3,10 @@
  * Main component integrating all guest portal modules
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams, Navigate } from 'react-router-dom';
+import { useSessionTimeout, type SessionLogoutReason } from '../../lib/sessionTimeout';
+import { logout } from '../../lib/auth';
 import {
   Home,
   User,
@@ -131,6 +133,7 @@ interface GuestIdentity {
   guestId: string;
   name: string;
   forcePasswordChange: boolean;
+  sessionTimeoutMinutes?: number;
   portalAccess?: {
     enabled?: boolean;
     blockedReason?: string | null;
@@ -160,7 +163,8 @@ const GuestLoginScreen: React.FC<{
   onSuccess: (g: GuestIdentity) => void;
   hotelLogo?: string;
   hotelName?: string;
-}> = ({ onSuccess, hotelLogo, hotelName }) => {
+  sessionExpired?: boolean;
+}> = ({ onSuccess, hotelLogo, hotelName, sessionExpired }) => {
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -184,6 +188,7 @@ const GuestLoginScreen: React.FC<{
         guestId: toText(payload.guestId ?? payload.guest_id),
         name: toText(payload.name),
         forcePasswordChange: !!(payload.forcePasswordChange ?? payload.force_password_change),
+        sessionTimeoutMinutes: typeof payload.sessionTimeoutMinutes === 'number' ? payload.sessionTimeoutMinutes : undefined,
         portalAccess: payload.portalAccess ? asObject(payload.portalAccess) : undefined,
       });
     } catch (err: any) {
@@ -218,6 +223,11 @@ const GuestLoginScreen: React.FC<{
         <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">
           Sign in with your name as it appears on your booking.
         </p>
+        {sessionExpired && !error && (
+          <div className="mb-4 text-sm text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg px-3 py-2">
+            Your session expired because the session time limit was reached. Please sign in again.
+          </div>
+        )}
         {error && (
           <div className="mb-4 text-sm text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg px-3 py-2">
             {error}
@@ -353,6 +363,7 @@ const GuestPortal: React.FC<GuestPortalProps> = ({
   // first-login change, 'ready' to render the portal.
   const [authState, setAuthState] = useState<'checking' | 'login' | 'changePassword' | 'ready'>('checking');
   const [sessionGuest, setSessionGuest] = useState<GuestIdentity | null>(null);
+  const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
 
   const hasBearerContext = !!(guestIdProp || searchParams.get('guestId') || sessionStorage.getItem('guest_portal_guest_id'));
 
@@ -372,6 +383,7 @@ const GuestPortal: React.FC<GuestPortalProps> = ({
               guestId,
               name,
               forcePasswordChange,
+              sessionTimeoutMinutes: typeof data.sessionTimeoutMinutes === 'number' ? data.sessionTimeoutMinutes : undefined,
               portalAccess: data.portalAccess ? asObject(data.portalAccess) : undefined,
             });
             if (guestId) sessionStorage.setItem('guest_portal_guest_id', guestId);
@@ -390,6 +402,29 @@ const GuestPortal: React.FC<GuestPortalProps> = ({
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const handleGuestSessionTimeout = useCallback(async (reason: SessionLogoutReason) => {
+    if (reason !== 'cross_tab_logout') {
+      await Promise.allSettled([
+        fetch('/api/guest-portal/auth/logout', { method: 'POST', credentials: 'include', keepalive: true }),
+        logout('timeout'),
+      ]);
+    }
+    localStorage.removeItem('auth_token');
+    sessionStorage.removeItem('guest_portal_guest_id');
+    sessionStorage.removeItem('guest_portal_reservation_id');
+    setSessionGuest(null);
+    setSessionExpiredNotice(true);
+    setAuthState('login');
+  }, []);
+
+  useSessionTimeout({
+    enabled: Boolean(sessionGuest) && (authState === 'ready' || authState === 'changePassword'),
+    timeoutMinutes: sessionGuest?.sessionTimeoutMinutes || 480,
+    storageScope: 'guest',
+    identityKey: sessionGuest?.guestId || null,
+    onTimeout: handleGuestSessionTimeout,
+  });
 
   // Resolve the guest context: props → ?guestId=&reservationId= deep link →
   // logged-in guest session → sessionStorage.
@@ -568,7 +603,9 @@ const GuestPortal: React.FC<GuestPortalProps> = ({
       <GuestLoginScreen
         hotelLogo={publicSettings.hotelLogo}
         hotelName={portalName}
+        sessionExpired={sessionExpiredNotice}
         onSuccess={(g) => {
+          setSessionExpiredNotice(false);
           setSessionGuest(g);
           sessionStorage.setItem('guest_portal_guest_id', g.guestId);
           setAuthState(g.forcePasswordChange ? 'changePassword' : 'ready');

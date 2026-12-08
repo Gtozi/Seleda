@@ -72,32 +72,45 @@ async function resolveGuestSession(req: any) {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return null;
   const token = parseCookies(req.headers?.cookie)[SESSION_COOKIE];
   if (!token) return null;
+  const isBackgroundPoll = req.headers?.['x-background-poll'] === '1';
   const { data: session } = await supabaseAdmin
     .from('guest_sessions')
     .select('id, guest_id, expires_at, revoked_at, last_activity')
     .eq('token_hash', hashToken(token))
     .is('revoked_at', null)
     .maybeSingle();
-  if (!session || new Date(session.expires_at).getTime() < Date.now()) return null;
+  if (!session) return null;
 
-  const { timeoutMs } = await fetchSessionSettings();
-  if (session.last_activity && Date.now() - new Date(session.last_activity).getTime() > timeoutMs) {
+  const { data: guest } = await supabaseAdmin
+    .from('guests')
+    .select('id, name, email, force_password_change, preferences, tenant_id')
+    .eq('id', session.guest_id)
+    .maybeSingle();
+  if (!guest) return null;
+
+  const { timeoutMs, timeoutMinutes } = await fetchSessionSettings(
+    req.tenant?.id || guest.tenant_id,
+    req.tenant?.settings
+  );
+  const nowMs = Date.now();
+  const expiresAtMs = new Date(session.expires_at).getTime();
+  const lastActivityMs = session.last_activity ? new Date(session.last_activity).getTime() : null;
+
+  if (expiresAtMs < nowMs || (lastActivityMs !== null && nowMs - lastActivityMs > timeoutMs)) {
     await supabaseAdmin.from('guest_sessions')
       .update({ revoked_at: new Date().toISOString() })
       .eq('id', session.id);
     return null;
   }
-  await supabaseAdmin.from('guest_sessions')
-    .update({ last_activity: new Date().toISOString() })
-    .eq('id', session.id);
-
-  const { data: guest } = await supabaseAdmin
-    .from('guests')
-    .select('id, name, email, force_password_change, preferences')
-    .eq('id', session.guest_id)
-    .maybeSingle();
-  if (!guest) return null;
-  return { sessionId: session.id, guest };
+  if (!isBackgroundPoll) {
+    await supabaseAdmin.from('guest_sessions')
+      .update({
+        last_activity: new Date(nowMs).toISOString(),
+        expires_at: new Date(nowMs + timeoutMs).toISOString(),
+      })
+      .eq('id', session.id);
+  }
+  return { sessionId: session.id, guest, sessionTimeoutMinutes: timeoutMinutes };
 }
 
 function guestSessionUser(guest: any) {
@@ -228,7 +241,11 @@ async function authenticateGuestOrStaff(req: any, res: any, next: any) {
       req.params?.guestId || req.body?.guestId || req.body?.guest_id ||
       req.query?.guestId || req.query?.guest_id;
     if (typeof reservationId !== 'string' || !reservationId) {
-      return res.status(401).json({ error: 'Not authenticated' });
+      const hasSessionCookie = Boolean(parseCookies(req.headers?.cookie)[SESSION_COOKIE]);
+      return res.status(401).json({
+        error: 'Not authenticated',
+        ...(hasSessionCookie ? { code: 'SESSION_EXPIRED' } : {}),
+      });
     }
     const { data: resv } = await supabaseAdmin
       .from('reservations')
@@ -344,7 +361,10 @@ router.post('/auth/login', guestLoginLimiter, async (req, res) => {
   // Same session cookie name; guest_sessions is the store (guests have no
   // system_users row for user_sessions to reference).
   const token = createSessionToken();
-  const { timeoutMs, maxConcurrent } = await fetchSessionSettings();
+  const { timeoutMs, timeoutMinutes, maxConcurrent } = await fetchSessionSettings(
+    req.tenant?.id || guest.tenant_id,
+    req.tenant?.settings
+  );
   const { data: active } = await supabaseAdmin
     .from('guest_sessions')
     .select('id, created_at')
@@ -366,7 +386,7 @@ router.post('/auth/login', guestLoginLimiter, async (req, res) => {
     user_agent: req.headers['user-agent'] || null,
     ip_address: req.ip || null,
   });
-  setRawSessionCookie(res, token);
+  setRawSessionCookie(res, token, timeoutMs);
 
   return res.json({
     success: true,
@@ -374,6 +394,7 @@ router.post('/auth/login', guestLoginLimiter, async (req, res) => {
     name: guest.name,
     forcePasswordChange: !!guest.force_password_change,
     portalAccess,
+    sessionTimeoutMinutes: timeoutMinutes,
   });
 });
 
@@ -381,7 +402,10 @@ router.post('/auth/login', guestLoginLimiter, async (req, res) => {
 // in (guest session or staff session) and whether a password change is due.
 router.get('/auth/session', async (req, res) => {
   const user = await getRequestUser(req);
-  if (user) return res.json({ type: 'staff', user });
+  if (user) {
+    const { timeoutMinutes } = await fetchSessionSettings(req.tenant?.id || user.activeTenantId, req.tenant?.settings);
+    return res.json({ type: 'staff', user, sessionTimeoutMinutes: timeoutMinutes });
+  }
   const guestSession = await resolveGuestSession(req);
   if (guestSession) {
     const portalAccess = resolveGuestPortalAccess(guestSession.guest.preferences);
@@ -397,9 +421,14 @@ router.get('/auth/session', async (req, res) => {
       name: guestSession.guest.name,
       forcePasswordChange: !!guestSession.guest.force_password_change,
       portalAccess,
+      sessionTimeoutMinutes: guestSession.sessionTimeoutMinutes,
     });
   }
-  return res.status(401).json({ error: 'Not authenticated' });
+  const hasSessionCookie = Boolean(parseCookies(req.headers?.cookie)[SESSION_COOKIE]);
+  return res.status(401).json({
+    error: 'Not authenticated',
+    ...(hasSessionCookie ? { code: 'SESSION_EXPIRED' } : {}),
+  });
 });
 
 // Change password — works for guest sessions (guests table) and, for

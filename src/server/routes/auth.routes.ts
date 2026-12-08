@@ -7,6 +7,7 @@ import { enrichUserWithDerivedPermissions, writeAuditEvent, hasSupabaseAdminConf
 import {
   authenticateUser, createSession, revokeRequestSession, clearSessionCookie,
   fetchPasswordPolicy, IS_FALLBACK_MODE, FALLBACK_PASSWORD, switchTenant, getUserDefaultTenantId,
+  getEffectiveSessionTimeoutMinutes,
 } from '../services/sessionService';
 import { validatePassword } from '../../lib/passwordPolicy';
 import bcrypt from 'bcryptjs';
@@ -24,9 +25,10 @@ const authMfaLimiter = rateLimit({ windowMs: 10 * 60 * 1000, max: 15, message: '
 // Verify session
 router.get('/verify', async (req, res) => {
   const user = await getRequestUser(req);
-  if (!user) return res.status(401).json({ error: 'Not authenticated' });
+  if (!user) return res.status(401).json({ error: 'Not authenticated', code: 'SESSION_EXPIRED' });
   const enriched = await enrichUserWithDerivedPermissions(user);
-  res.json({ user: enriched });
+  const sessionTimeoutMinutes = await getEffectiveSessionTimeoutMinutes(req, enriched);
+  res.json({ user: enriched, sessionTimeoutMinutes });
 });
 
 // Switch tenant (super-admin only for cross-tenant access)
@@ -145,13 +147,24 @@ router.post('/login', authLoginLimiter, async (req, res) => {
 
   const enrichedUser = await enrichUserWithDerivedPermissions(auth.user);
   await createSession(enrichedUser, req, res);
+  const sessionTimeoutMinutes = await getEffectiveSessionTimeoutMinutes(req, enrichedUser);
   await writeAuditEvent({ req, user: enrichedUser, action: 'login.success', module: 'auth', details: { forcePasswordChange: auth.forcePasswordChange } });
-  res.json({ user: enrichedUser, forcePasswordChange: auth.forcePasswordChange || false });
+  res.json({ user: enrichedUser, forcePasswordChange: auth.forcePasswordChange || false, sessionTimeoutMinutes });
 });
 
-// Logout
-router.post('/logout', authenticate, async (req, res) => {
-  if (req.user) await writeAuditEvent({ req, user: req.user, action: 'logout.success', module: 'auth' });
+// Logout — always revokes any session token and clears the cookie, even if already expired
+router.post('/logout', async (req, res) => {
+  const user = await getRequestUser(req).catch(() => null);
+  const reason = req.body?.reason === 'timeout' ? 'timeout' : 'manual';
+  if (user) {
+    await writeAuditEvent({
+      req,
+      user,
+      action: reason === 'timeout' ? 'logout.session_timeout' : 'logout.success',
+      module: 'auth',
+      details: { reason },
+    });
+  }
   await revokeRequestSession(req);
   clearSessionCookie(res);
   res.json({ success: true });

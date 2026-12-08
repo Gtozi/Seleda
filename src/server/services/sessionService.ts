@@ -20,7 +20,7 @@
 import express from 'express';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
-import type { User } from '../../types/erp';
+import type { User, Tenant } from '../../types/erp';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 import { getGlobalSettings } from './settingsService';
 import { resolvePolicy, type PasswordPolicy } from '../../lib/passwordPolicy';
@@ -113,9 +113,10 @@ export function hashToken(token: string) {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
-export function setRawSessionCookie(res: express.Response, token: string) {
+export function setRawSessionCookie(res: express.Response, token: string, ttlMs: number = SESSION_TTL_MS) {
   const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL_MS / 1000}${secure}`);
+  const maxAgeSec = Math.max(1, Math.ceil(Math.max(SESSION_TTL_MS, ttlMs) / 1000));
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSec}${secure}`);
 }
 
 export function clearSessionCookie(res: express.Response) {
@@ -245,25 +246,96 @@ export async function switchTenant(userId: string, tenantId: string, req: expres
 
 // ─── Session settings ────────────────────────────────────────────────────
 
-export async function fetchSessionSettings(): Promise<{ timeoutMs: number; maxConcurrent: number }> {
-  if (!hasSupabaseAdminConfig || !supabaseAdmin) return { timeoutMs: SESSION_TTL_MS, maxConcurrent: 3 };
-  try {
-    const settings = await getGlobalSettings();
-    const timeoutMin = Number(settings?.session_timeout) || 0;
-    const maxConcurrent = Number(settings?.max_concurrent_sessions) || 3;
-    const timeoutMs = timeoutMin > 0 ? timeoutMin * 60 * 1000 : SESSION_TTL_MS;
-    return { timeoutMs, maxConcurrent };
-  } catch {
-    return { timeoutMs: SESSION_TTL_MS, maxConcurrent: 3 };
+const TENANT_SETTINGS_CACHE_TTL_MS = 30_000;
+const tenantSettingsCache = new Map<string, { settings: Record<string, any> | null; fetchedAt: number }>();
+
+export function invalidateTenantSessionSettingsCache(tenantId?: string | null): void {
+  if (tenantId) {
+    tenantSettingsCache.delete(tenantId);
+  } else {
+    tenantSettingsCache.clear();
   }
+}
+
+async function getTenantSettingsForSession(
+  tenantId?: string | null,
+  providedSettings?: Record<string, any> | null
+): Promise<Record<string, any> | null> {
+  if (providedSettings && typeof providedSettings === 'object') return providedSettings;
+  if (!tenantId || !hasSupabaseAdminConfig || !supabaseAdmin) return null;
+
+  const cached = tenantSettingsCache.get(tenantId);
+  if (cached && Date.now() - cached.fetchedAt < TENANT_SETTINGS_CACHE_TTL_MS) {
+    return cached.settings;
+  }
+
+  try {
+    const { data, error } = await supabaseAdmin
+      .from('tenants')
+      .select('settings')
+      .eq('id', tenantId)
+      .maybeSingle();
+    if (error) return cached?.settings ?? null;
+    const settings = (data?.settings && typeof data.settings === 'object') ? data.settings : null;
+    tenantSettingsCache.set(tenantId, { settings, fetchedAt: Date.now() });
+    return settings;
+  } catch {
+    return cached?.settings ?? null;
+  }
+}
+
+export async function fetchSessionSettings(
+  tenantId?: string | null,
+  tenantSettings?: Record<string, any> | null
+): Promise<{ timeoutMs: number; timeoutMinutes: number; maxConcurrent: number }> {
+  const defaultMinutes = Math.round(SESSION_TTL_MS / 60000);
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return { timeoutMs: SESSION_TTL_MS, timeoutMinutes: defaultMinutes, maxConcurrent: 3 };
+  }
+  try {
+    const [settings, resolvedTenantSettings] = await Promise.all([
+      getGlobalSettings(),
+      getTenantSettingsForSession(tenantId, tenantSettings),
+    ]);
+    const globalMaxTimeoutMin = Number(settings?.session_timeout) || 0;
+    const tenantTimeoutMin = Number(resolvedTenantSettings?.erpSettings?.session_timeout) || 0;
+    const maxConcurrent = Number(settings?.max_concurrent_sessions) || 3;
+
+    let effectiveTimeoutMin = 0;
+    if (globalMaxTimeoutMin > 0 && tenantTimeoutMin > 0) {
+      effectiveTimeoutMin = Math.min(tenantTimeoutMin, globalMaxTimeoutMin);
+    } else if (globalMaxTimeoutMin > 0) {
+      effectiveTimeoutMin = globalMaxTimeoutMin;
+    } else if (tenantTimeoutMin > 0) {
+      effectiveTimeoutMin = tenantTimeoutMin;
+    }
+
+    const timeoutMs = effectiveTimeoutMin > 0 ? effectiveTimeoutMin * 60 * 1000 : SESSION_TTL_MS;
+    const timeoutMinutes = Math.max(1, Math.round(timeoutMs / 60000));
+    return { timeoutMs, timeoutMinutes, maxConcurrent };
+  } catch {
+    return { timeoutMs: SESSION_TTL_MS, timeoutMinutes: defaultMinutes, maxConcurrent: 3 };
+  }
+}
+
+export function resolveEffectiveUserTimeoutMs(baseTimeoutMs: number, user?: User | null): number {
+  const userMins = Number((user as any)?.securitySettings?.sessionTimeoutMins ?? (user as any)?.security_settings?.sessionTimeoutMins) || 0;
+  if (userMins > 0) {
+    return Math.min(baseTimeoutMs, userMins * 60 * 1000);
+  }
+  return baseTimeoutMs;
+}
+
+export async function getEffectiveSessionTimeoutMinutes(req: express.Request, user?: User | null): Promise<number> {
+  const { timeoutMs } = await fetchSessionSettings(req.tenant?.id || user?.activeTenantId, req.tenant?.settings);
+  const effectiveMs = resolveEffectiveUserTimeoutMs(timeoutMs, user);
+  return Math.max(1, Math.round(effectiveMs / 60000));
 }
 
 // ─── Session lifecycle ───────────────────────────────────────────────────
 
 export async function createSession(user: User, req: express.Request, res: express.Response) {
   const token = createSessionToken();
-  const { timeoutMs, maxConcurrent } = await fetchSessionSettings();
-  const expiresAt = new Date(Date.now() + timeoutMs);
 
   // Get user's default tenant — on a tenant subdomain the session is pinned
   // to that tenant so RLS/session context matches the URL.
@@ -272,9 +344,13 @@ export async function createSession(user: User, req: express.Request, res: expre
     activeTenantId = await getUserDefaultTenantId(user.id);
   }
 
+  const { timeoutMs, maxConcurrent } = await fetchSessionSettings(activeTenantId, req.tenant?.settings);
+  const effectiveTimeoutMs = resolveEffectiveUserTimeoutMs(timeoutMs, user);
+  const expiresAt = new Date(Date.now() + effectiveTimeoutMs);
+
   if (IS_FALLBACK_MODE) {
-    fallbackSessions.set(token, { user, expiresAt: Date.now() + timeoutMs });
-    setRawSessionCookie(res, token);
+    fallbackSessions.set(token, { user, expiresAt: Date.now() + effectiveTimeoutMs });
+    setRawSessionCookie(res, token, effectiveTimeoutMs);
     return;
   }
 
@@ -309,12 +385,13 @@ export async function createSession(user: User, req: express.Request, res: expre
     throw new Error('Database not configured');
   }
 
-  setRawSessionCookie(res, token);
+  setRawSessionCookie(res, token, effectiveTimeoutMs);
 }
 
 export async function getRequestUser(req: express.Request): Promise<User | null> {
   const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
   if (!token) return null;
+  const isBackgroundPoll = req.headers['x-background-poll'] === '1';
 
   if (IS_FALLBACK_MODE) {
     const session = fallbackSessions.get(token);
@@ -322,8 +399,11 @@ export async function getRequestUser(req: express.Request): Promise<User | null>
       fallbackSessions.delete(token);
       return null;
     }
-    const { timeoutMs } = await fetchSessionSettings();
-    session.expiresAt = Date.now() + timeoutMs;
+    if (!isBackgroundPoll) {
+      const { timeoutMs } = await fetchSessionSettings(req.tenant?.id, req.tenant?.settings);
+      const effectiveTimeoutMs = resolveEffectiveUserTimeoutMs(timeoutMs, session.user);
+      session.expiresAt = Date.now() + effectiveTimeoutMs;
+    }
     return session.user;
   }
 
@@ -337,28 +417,39 @@ export async function getRequestUser(req: express.Request): Promise<User | null>
       .is('revoked_at', null)
       .maybeSingle();
 
-    if (error || !session || new Date(session.expires_at).getTime() < Date.now()) return null;
-
-    const { timeoutMs } = await fetchSessionSettings();
-    if (session.last_activity) {
-      const lastActivity = new Date(session.last_activity).getTime();
-      if (Date.now() - lastActivity > timeoutMs) {
-        await supabaseAdmin.from('user_sessions')
-          .update({ revoked_at: new Date().toISOString() })
-          .eq('id', session.id);
-        return null;
-      }
-    }
-
-    await supabaseAdmin.from('user_sessions')
-      .update({ last_activity: new Date().toISOString() })
-      .eq('id', session.id);
+    if (error || !session) return null;
 
     const systemUser = Array.isArray(session.system_users) ? session.system_users[0] : session.system_users;
     if (!systemUser) return null;
 
     const user = mapSystemUserFromDb(systemUser);
     (user as any).forcePasswordChange = systemUser.force_password_change === true;
+
+    const { timeoutMs } = await fetchSessionSettings(
+      req.tenant?.id || session.active_tenant_id,
+      req.tenant?.settings
+    );
+    const effectiveTimeoutMs = resolveEffectiveUserTimeoutMs(timeoutMs, user);
+
+    const nowMs = Date.now();
+    const expiresAtMs = new Date(session.expires_at).getTime();
+    const lastActivityMs = session.last_activity ? new Date(session.last_activity).getTime() : null;
+
+    if (expiresAtMs < nowMs || (lastActivityMs !== null && nowMs - lastActivityMs > effectiveTimeoutMs)) {
+      await supabaseAdmin.from('user_sessions')
+        .update({ revoked_at: new Date().toISOString() })
+        .eq('id', session.id);
+      return null;
+    }
+
+    if (!isBackgroundPoll) {
+      await supabaseAdmin.from('user_sessions')
+        .update({
+          last_activity: new Date(nowMs).toISOString(),
+          expires_at: new Date(nowMs + effectiveTimeoutMs).toISOString(),
+        })
+        .eq('id', session.id);
+    }
 
     // Fetch tenant assignments for the user
     const tenantAssignments = await fetchUserTenants(user.id);

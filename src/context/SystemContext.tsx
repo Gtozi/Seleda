@@ -11,6 +11,7 @@ import { initialNotifications, initialRoomTypeMetadata } from './initialState';
 import { toISODate } from '../utils/date';
 import { supabaseService } from '../services/supabaseService';
 import { validateFeeComponentsMatch } from '../utils/billing';
+import { runWithBackgroundPoll } from '../lib/sessionTimeout';
 
 export interface SystemContextType {
   platformView: 'erp' | 'direct' | 'mobile';
@@ -294,7 +295,9 @@ export const SystemProvider: React.FC<{ enabled?: boolean; children: React.React
   useEffect(() => {
     if (!enabled) return;
     fetchNotifications();
-    const interval = setInterval(fetchNotifications, 60_000);
+    const interval = setInterval(() => {
+      void runWithBackgroundPoll(() => fetchNotifications());
+    }, 60_000);
     return () => clearInterval(interval);
   }, [enabled, fetchNotifications]);
 

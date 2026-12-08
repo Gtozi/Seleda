@@ -22,6 +22,7 @@ import {
   X
 } from 'lucide-react';
 import { logout } from '../../../lib/auth';
+import { broadcastSessionLogout } from '../../../lib/sessionTimeout';
 
 interface SettingsModuleProps {
   reservationId?: string;
@@ -239,6 +240,7 @@ const SettingsModule: React.FC<SettingsModuleProps> = ({
     if (signingOut) return;
     setSigningOut(true);
     try {
+      broadcastSessionLogout('guest');
       // Revokes guest_sessions + user_sessions and clears the shared cookie.
       await Promise.allSettled([
         fetch('/api/guest-portal/auth/logout', { method: 'POST', credentials: 'include' }),

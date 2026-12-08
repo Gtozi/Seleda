@@ -47,6 +47,7 @@ export default function LoginPage({ onLoginSuccess, onDemoLogin }: LoginPageProp
   const publicSettings = usePublicSettings();
   const brandLogo = publicSettings.erpLogo || '';
   const brandTitle = publicSettings.erpName || 'SELEDA';
+  const sessionExpired = searchParams.get('reason') === 'session_expired';
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -139,6 +140,12 @@ export default function LoginPage({ onLoginSuccess, onDemoLogin }: LoginPageProp
         <div className="p-8">
           {!apexHost && (
           <form onSubmit={handleSubmit} className="space-y-5" id="login-form">
+            {sessionExpired && !error && !success && (
+              <div className="p-3 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 rounded-xl flex items-center gap-2.5 text-sm">
+                <AlertCircle size={16} className="text-amber-600 dark:text-amber-400 flex-shrink-0" />
+                <span>Your session expired because the session time limit was reached. Please sign in again.</span>
+              </div>
+            )}
             {error && (
               <div className="p-3 bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-400 rounded-xl flex items-center gap-2.5 text-sm animate-bounce-subtle">
                 <AlertCircle size={16} className="text-rose-600 dark:text-rose-500 flex-shrink-0" />

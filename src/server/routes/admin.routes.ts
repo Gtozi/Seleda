@@ -7,7 +7,7 @@ import { Router } from 'express';
 import { authenticate, requirePermission } from '../middleware/auth';
 import { extractRolePermissionCodes, userCan } from '../authHelpers';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
-import { writeAuditEvent, processApiIntegrationsOnRead, processApiIntegrationsOnWrite } from '../services/sessionService';
+import { writeAuditEvent, processApiIntegrationsOnRead, processApiIntegrationsOnWrite, invalidateTenantSessionSettingsCache } from '../services/sessionService';
 import { getGlobalSettings, invalidateGlobalSettingsCache } from '../services/settingsService';
 import { isValidTenantCode, invalidateTenantCache } from '../middleware/tenant';
 import { isAdminSubdomain } from '../middleware/subdomain';
@@ -1522,6 +1522,7 @@ router.patch('/platform-settings', authenticate, requireSuperAdmin, async (req, 
     }
 
     invalidateGlobalSettingsCache();
+    invalidateTenantSessionSettingsCache();
 
     await writeAuditEvent({
       req,
@@ -2933,6 +2934,7 @@ router.patch('/settings', authenticate, requirePermission('settings:update'), as
 
     invalidateTenantCache();
     invalidateTenantScopeCache(tenantId);
+    invalidateTenantSessionSettingsCache(tenantId);
 
     await writeAuditEvent({
       req, user: req.user!, action: 'tenant.settings_updated',
@@ -2962,6 +2964,7 @@ router.patch('/settings', authenticate, requirePermission('settings:update'), as
     }).eq('id', existing.id).select().single();
     if (error) return res.status(500).json({ error: error.message });
     invalidateGlobalSettingsCache();
+    invalidateTenantSessionSettingsCache();
     await writeAuditEvent({ req, user: req.user!, action: 'settings.updated', entityType: 'GlobalSettings', entityId: existing.id, module: 'admin', details: { updates: Object.keys(updates) } });
     return res.json({ success: true, settings: data ? snakeToCamelRecord(data) : {} });
   } else {

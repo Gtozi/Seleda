@@ -4,7 +4,7 @@
  */
 
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Store, Lock, User, ArrowRight } from 'lucide-react';
 import { login, logout } from '../../lib/auth';
 import { usePublicSettings } from '../PublicPortal/shared';
@@ -70,6 +70,8 @@ export function buildPOSUser(user: any, outlets: any[]) {
 
 export default function POSLoginPage({ onLoginSuccess }: POSLoginProps) {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const sessionExpired = searchParams.get('reason') === 'session_expired';
   const publicSettings = usePublicSettings();
   const erpLogo = publicSettings.erpLogo || '';
   const erpName = publicSettings.erpName || 'SELEDA';
@@ -130,6 +132,12 @@ export default function POSLoginPage({ onLoginSuccess }: POSLoginProps) {
         {/* Login Card */}
         <div className="bg-white/10 backdrop-blur-xl border border-white/20 rounded-3xl p-8 shadow-2xl">
           <h2 className="text-xl font-bold text-white mb-6">Sign In</h2>
+
+          {sessionExpired && !error && (
+            <div className="mb-4 p-3 bg-amber-500/20 border border-amber-500/30 rounded-xl text-amber-200 text-sm">
+              Your session expired because the session time limit was reached. Please sign in again.
+            </div>
+          )}
 
           {error && (
             <div className="mb-4 p-3 bg-rose-500/20 border border-rose-500/30 rounded-xl text-rose-200 text-sm">

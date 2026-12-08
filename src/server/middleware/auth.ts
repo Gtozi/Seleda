@@ -64,7 +64,7 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
     const user = await getRequestUser(req);
     if (!user) {
       await clearAuditContext();
-      return res.status(401).json({ error: 'Not authenticated' });
+      return res.status(401).json({ error: 'Not authenticated', code: 'SESSION_EXPIRED' });
     }
     if ((user as any).forcePasswordChange && !req.originalUrl.startsWith('/api/auth/')) {
       return res.status(403).json({ error: 'Password change required', code: 'PASSWORD_CHANGE_REQUIRED' });
@@ -83,7 +83,7 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
   } catch (error) {
     console.error('Authentication middleware error:', error);
     await clearAuditContext();
-    return res.status(401).json({ error: 'Not authenticated' });
+    return res.status(401).json({ error: 'Not authenticated', code: 'SESSION_EXPIRED' });
   }
 };
 

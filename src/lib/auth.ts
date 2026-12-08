@@ -22,6 +22,13 @@ export interface AuthResponse {
   error?: string;
   requiresMFA?: boolean;
   forcePasswordChange?: boolean;
+  sessionTimeoutMinutes?: number;
+}
+
+let lastServerSessionTimeoutMinutes: number | undefined;
+
+export function getLastServerSessionTimeoutMinutes(): number | undefined {
+  return lastServerSessionTimeoutMinutes;
 }
 
 /**
@@ -52,6 +59,9 @@ export const login = async (
     }
 
     const data = await response.json();
+    if (typeof data.sessionTimeoutMinutes === 'number' && data.sessionTimeoutMinutes > 0) {
+      lastServerSessionTimeoutMinutes = data.sessionTimeoutMinutes;
+    }
 
     // Tokens are stored in httpOnly cookies by the server
     // We only store non-sensitive user data in memory
@@ -60,6 +70,7 @@ export const login = async (
       user: data.user,
       requiresMFA: data.requiresMFA,
       forcePasswordChange: data.forcePasswordChange,
+      sessionTimeoutMinutes: data.sessionTimeoutMinutes,
     };
   } catch (error) {
     console.error('Login error:', error);
@@ -73,12 +84,15 @@ export const login = async (
 /**
  * Logout and clear session
  */
-export const logout = async (): Promise<void> => {
+export const logout = async (reason: 'manual' | 'timeout' = 'manual'): Promise<void> => {
   try {
     const apiBase = getApiBaseUrl();
     await fetch(`${apiBase}/api/auth/logout`, {
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
+      keepalive: true,
+      body: JSON.stringify({ reason }),
     });
   } catch (error) {
     console.error('Logout error:', error);
@@ -110,9 +124,9 @@ export const refreshAccessToken = async (): Promise<boolean> => {
 };
 
 /**
- * Verify current session is valid
+ * Verify current session is valid and capture server-configured timeout.
  */
-export const verifySession = async (): Promise<User | null> => {
+export const verifySessionDetails = async (): Promise<{ user: User | null; sessionTimeoutMinutes?: number }> => {
   try {
     const apiBase = getApiBaseUrl();
     const response = await fetch(`${apiBase}/api/auth/verify`, {
@@ -121,15 +135,29 @@ export const verifySession = async (): Promise<User | null> => {
     });
 
     if (!response.ok) {
-      return null;
+      return { user: null };
     }
 
     const data = await response.json();
-    return data.user;
+    if (typeof data.sessionTimeoutMinutes === 'number' && data.sessionTimeoutMinutes > 0) {
+      lastServerSessionTimeoutMinutes = data.sessionTimeoutMinutes;
+    }
+    return {
+      user: data.user || null,
+      sessionTimeoutMinutes: data.sessionTimeoutMinutes,
+    };
   } catch (error) {
     console.error('Session verification error:', error);
-    return null;
+    return { user: null };
   }
+};
+
+/**
+ * Verify current session is valid
+ */
+export const verifySession = async (): Promise<User | null> => {
+  const { user } = await verifySessionDetails();
+  return user;
 };
 
 /**

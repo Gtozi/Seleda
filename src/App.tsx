@@ -31,7 +31,8 @@ import { DEPARTMENT_BY_KEY, DEPARTMENT_BY_SEGMENT, getDefaultErpPath, getDeptAcc
 import { isTabEnabledByToggles } from './config/departmentTabs';
 import { User, isFullAccessRole } from './types/erp';
 import { supabase } from './lib/supabase';
-import { logout, verifySession } from './lib/auth';
+import { logout, verifySession, verifySessionDetails, getLastServerSessionTimeoutMinutes } from './lib/auth';
+import { useSessionTimeout, runWithBackgroundPoll, broadcastSessionLogout, type SessionLogoutReason } from './lib/sessionTimeout';
 import { getSubdomainInfo, redirectToAppropriateSubdomain, isApexHost } from './lib/subdomain';
 import { usePublicSettings } from './components/PublicPortal/shared';
 import {
@@ -218,6 +219,7 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
   const [sessionChecked, setSessionChecked] = useState(false);
   const [mustChangePassword, setMustChangePassword] = useState(false);
   const [showDemoTutorial, setShowDemoTutorial] = useState(false);
+  const [serverSessionTimeoutMinutes, setServerSessionTimeoutMinutes] = useState<number | undefined>(() => getLastServerSessionTimeoutMinutes());
 
   // POS Authentication state
   const [posUser, setPosUser] = useState<any>(null);
@@ -339,9 +341,12 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
     let active = true;
     sessionVerifiedRef.current = true;
     setSessionChecked(false);
-    verifySession()
-      .then(user => {
+    verifySessionDetails()
+      .then(({ user, sessionTimeoutMinutes }) => {
         if (!active) return;
+        if (typeof sessionTimeoutMinutes === 'number' && sessionTimeoutMinutes > 0) {
+          setServerSessionTimeoutMinutes(sessionTimeoutMinutes);
+        }
         if (user) {
           setCurrentUser(user);
           // Sync userProfile with actual authentication data
@@ -451,7 +456,7 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
       if (refreshing) return;
       if (Date.now() - lastActivity >= INACTIVITY_MS) {
         refreshing = true;
-        refreshAllData().finally(() => {
+        runWithBackgroundPoll(() => refreshAllData()).finally(() => {
           lastActivity = Date.now();
           refreshing = false;
         });
@@ -470,6 +475,8 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
     sessionVerifiedRef.current = true;
     setSessionChecked(true);
     setCurrentUser(user);
+    const serverTimeout = getLastServerSessionTimeoutMinutes();
+    if (serverTimeout) setServerSessionTimeoutMinutes(serverTimeout);
     syncUserProfile({
       id: user.id,
       name: user.name,
@@ -555,13 +562,19 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
       handleExitDemo();
       return;
     }
-    await logout();
+    broadcastSessionLogout('staff');
+    await logout('manual');
+    sessionVerifiedRef.current = false;
+    setMustChangePassword(false);
+    setPosUser(null);
     setCurrentUser(null);
   };
 
   const handlePOSLoginSuccess = (user: any) => {
     setPosUser(user);
     setPosSessionChecked(true);
+    const serverTimeout = getLastServerSessionTimeoutMinutes();
+    if (serverTimeout) setServerSessionTimeoutMinutes(serverTimeout);
     // POS login mints a full ERP session — sync the shared user state so
     // cashier identity, permissions and userProfile resolve consistently.
     if (user?.erpUser) {
@@ -584,12 +597,55 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
   };
 
   const handlePOSLogout = async () => {
-    await logout();
+    broadcastSessionLogout('staff');
+    await logout('manual');
     await supabase.auth.signOut();
+    sessionVerifiedRef.current = false;
     setPosUser(null);
     setCurrentUser(null);
     navigate('/pos/login');
   };
+
+  // Resolve effective session time limit (minutes) from tenant/global/user settings
+  const effectiveSessionTimeoutMinutes = React.useMemo(() => {
+    const configured = Number(globalHotelSettings?.sessionTimeout) || 0;
+    const cap = Number(globalHotelSettings?.superAdminBoundaries?.maxSessionTimeout) || 0;
+    const userLimit = Number(currentUser?.securitySettings?.sessionTimeoutMins) || 0;
+    let minutes = configured > 0 ? configured : (serverSessionTimeoutMinutes || 480);
+    if (cap > 0) minutes = Math.min(minutes, cap);
+    if (userLimit > 0) minutes = Math.min(minutes, userLimit);
+    return Math.max(1, minutes);
+  }, [
+    globalHotelSettings?.sessionTimeout,
+    globalHotelSettings?.superAdminBoundaries?.maxSessionTimeout,
+    serverSessionTimeoutMinutes,
+    currentUser?.securitySettings?.sessionTimeoutMins,
+  ]);
+
+  const handleSessionTimeout = React.useCallback(async (reason: SessionLogoutReason) => {
+    const isPosRoute = location.pathname === '/pos' || location.pathname.startsWith('/pos/');
+    const hadPosUser = Boolean(posUser);
+    if (reason !== 'cross_tab_logout') {
+      await logout('timeout');
+    }
+    if (hadPosUser) {
+      await supabase.auth.signOut().catch(() => {});
+    }
+    sessionVerifiedRef.current = false;
+    const targetLogin = isPosRoute ? '/pos/login?reason=session_expired' : '/login?reason=session_expired';
+    navigate(targetLogin, { state: { sessionUnauthenticated: true }, replace: true });
+    setMustChangePassword(false);
+    setPosUser(null);
+    setCurrentUser(null);
+  }, [location.pathname, navigate, posUser]);
+
+  useSessionTimeout({
+    enabled: Boolean(currentUser || posUser) && !isDemoMode(),
+    timeoutMinutes: effectiveSessionTimeoutMinutes,
+    storageScope: 'staff',
+    identityKey: currentUser?.id || posUser?.id || null,
+    onTimeout: handleSessionTimeout,
+  });
 
   // Phase 3: *Dir state removed — tab is now derived from the URL (activeTab)
 
@@ -1479,13 +1535,17 @@ export default function App() {
 function AdminPortalWrapper() {
   const [sessionChecked, setSessionChecked] = useState(false);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [sessionTimeoutMinutes, setSessionTimeoutMinutes] = useState<number | undefined>(() => getLastServerSessionTimeoutMinutes());
   const navigate = useNavigate();
 
   useEffect(() => {
     const checkSession = async () => {
       try {
-        const user = await verifySession();
+        const { user, sessionTimeoutMinutes: serverTimeout } = await verifySessionDetails();
         setCurrentUser(user);
+        if (typeof serverTimeout === 'number' && serverTimeout > 0) {
+          setSessionTimeoutMinutes(serverTimeout);
+        }
       } catch (error) {
         console.error('Session verification failed:', error);
       } finally {
@@ -1494,6 +1554,25 @@ function AdminPortalWrapper() {
     };
     checkSession();
   }, []);
+
+  const handleAdminTimeout = React.useCallback(async (reason: SessionLogoutReason) => {
+    if (reason !== 'cross_tab_logout') {
+      await logout('timeout');
+    }
+    navigate('/login?reason=session_expired&redirect=/admin', {
+      state: { sessionUnauthenticated: true },
+      replace: true,
+    });
+    setCurrentUser(null);
+  }, [navigate]);
+
+  useSessionTimeout({
+    enabled: Boolean(currentUser) && !isDemoMode(),
+    timeoutMinutes: sessionTimeoutMinutes || 480,
+    storageScope: 'staff',
+    identityKey: currentUser?.id || null,
+    onTimeout: handleAdminTimeout,
+  });
 
   if (!sessionChecked) {
     return (
@@ -1512,7 +1591,9 @@ function AdminPortalWrapper() {
   }
 
   return <SuperAdminPortal currentUser={currentUser} onLogout={async () => {
-    await logout();
+    broadcastSessionLogout('staff');
+    await logout('manual');
+    setCurrentUser(null);
     navigate('/login');
   }} />;
 }
