@@ -5,7 +5,7 @@
 
 import { Router } from 'express';
 import { authenticate, requirePermission } from '../middleware/auth';
-import { extractRolePermissionCodes } from '../authHelpers';
+import { extractRolePermissionCodes, userCan } from '../authHelpers';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 import { writeAuditEvent, processApiIntegrationsOnRead, processApiIntegrationsOnWrite } from '../services/sessionService';
 import { getGlobalSettings, invalidateGlobalSettingsCache } from '../services/settingsService';
@@ -55,6 +55,19 @@ const requireSuperAdmin = async (req: any, res: any, next: any) => {
 // Platform super-admins OR tenant admins holding settings:manage. Used for
 // endpoints that serve both the SuperAdminPortal and the tenant ERP admin
 // portal (e.g. /tenant-overview).
+// Platform super-admins OR tenant admins holding users:manage / settings:manage.
+const requireSuperAdminOrUsersManage = async (req: any, res: any, next: any) => {
+  if (req.user?.isSuperAdmin) return next();
+  try {
+    const allowed = (await userCan(req.user, 'users:manage')) || (await userCan(req.user, 'settings:manage'));
+    if (allowed) return next();
+    return res.status(403).json({ error: 'Insufficient privileges', required: 'users:manage' });
+  } catch (error) {
+    console.error('Authorization middleware error:', error);
+    return res.status(500).json({ error: 'Authorization error' });
+  }
+};
+
 const requireSuperAdminOrSettingsManage = (req: any, res: any, next: any) => {
   if (req.user?.isSuperAdmin) return next();
   return requirePermission('settings:manage')(req, res, next);
@@ -632,74 +645,11 @@ router.post('/tenants/:tenantId/users', authenticate, requireSuperAdmin, async (
   }
 });
 
-const ALLOWED_USER_STATUSES = new Set(['Active', 'Inactive', 'Pending', 'Suspended', 'Locked']);
-
-// Update user status / role across the platform (super-admin only)
-router.patch('/users/:userId', authenticate, requireSuperAdmin, async (req, res) => {
-  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
-    return res.status(503).json({ error: 'Database not configured' });
-  }
-
-  const { userId } = req.params;
-  const { status, role, name } = req.body || {};
-
-  if (status !== undefined && !ALLOWED_USER_STATUSES.has(String(status))) {
-    return res.status(400).json({ error: 'Invalid status' });
-  }
-  if (role !== undefined && !String(role).trim()) {
-    return res.status(400).json({ error: 'Role cannot be empty' });
-  }
-  if (userId === req.user?.id && status !== undefined && status !== 'Active') {
-    return res.status(400).json({ error: 'You cannot deactivate or lock your own account' });
-  }
-
-  const updates: Record<string, any> = { updated_at: new Date().toISOString() };
-  if (status !== undefined) {
-    updates.status = String(status);
-    // Unlocking/reactivating clears prior failed login lockouts
-    if (status === 'Active') {
-      updates.failed_login_count = 0;
-      updates.locked_until = null;
-    }
-  }
-  if (role !== undefined) updates.role = String(role).trim();
-  if (name !== undefined && String(name).trim()) updates.name = String(name).trim();
-
-  if (Object.keys(updates).length === 1) {
-    return res.status(400).json({ error: 'Nothing to update' });
-  }
-
-  try {
-    const { data: updatedUser, error } = await supabaseAdmin
-      .from('system_users')
-      .update(updates)
-      .eq('id', userId)
-      .select('id, name, email, username, role, status')
-      .maybeSingle();
-
-    if (error) {
-      return res.status(500).json({ error: error.message });
-    }
-    if (!updatedUser) {
-      return res.status(404).json({ error: 'User not found' });
-    }
-
-    await writeAuditEvent({
-      req,
-      user: req.user,
-      action: 'user.update',
-      entityType: 'system_user',
-      entityId: userId,
-      module: 'admin',
-      details: { updates: Object.keys(updates).filter(k => k !== 'updated_at'), status: updatedUser.status, role: updatedUser.role },
-    });
-
-    res.json({ user: updatedUser });
-  } catch (error) {
-    console.error('Error updating user:', error);
-    res.status(500).json({ error: 'Failed to update user' });
-  }
-});
+// NOTE: `PATCH /api/admin/users/:id` is implemented in the tenant-scoped &
+// permission-gated ERP Admin Routes section below (`requirePermission('users:manage')`),
+// which allows both platform super-admins (globally on admin.*) and tenant admins
+// (scoped to their tenant's members). Defining a `PATCH /users/:userId` route here
+// previously shadowed `/users/:id` and caused 403 Forbidden for tenant admins.
 
 // Remove user from tenant (super-admin only)
 router.delete('/tenants/:tenantId/users/:userId', authenticate, requireSuperAdmin, async (req, res) => {
@@ -739,7 +689,7 @@ router.delete('/tenants/:tenantId/users/:userId', authenticate, requireSuperAdmi
 
 // Delete a user: SuperAdmin on admin.* deletes globally; tenant admin removes
 // the user from their tenant and only deletes system_users if no other tenants remain.
-router.delete('/users/:userId', authenticate, requireSuperAdminOrSettingsManage, async (req, res) => {
+router.delete('/users/:userId', authenticate, requireSuperAdminOrUsersManage, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) {
     return res.status(503).json({ error: 'Database not configured' });
   }
@@ -1766,6 +1716,9 @@ router.patch('/users/:id', authenticate, requirePermission('users:manage'), asyn
       return res.status(400).json({ error: `Invalid status '${rawStatus}'. Must be one of: ${USER_STATUSES.join(', ')}` });
     }
   }
+  if (req.user!.id === targetId && ((normalizedStatus && normalizedStatus !== 'Active') || updates.is_active === false)) {
+    return res.status(400).json({ error: 'You cannot deactivate or lock your own account' });
+  }
   if (req.user!.id === targetId) {
     const privilegedFields: (keyof typeof updates)[] = ['role', 'custom_role_id', 'allowed_tabs', 'allowed_settings', 'permission_matrix', 'module_access', 'data_restrictions'];
     const attemptedPrivilegeChange = privilegedFields.some(f => updates[f] !== undefined);
@@ -1801,6 +1754,7 @@ router.patch('/users/:id', authenticate, requirePermission('users:manage'), asyn
     }
     const payload: any = {};
     if (updates.full_name !== undefined) payload.name = updates.full_name;
+    else if (typeof req.body?.name === 'string' && req.body.name.trim()) payload.name = req.body.name.trim();
     if (updates.email !== undefined) payload.email = String(updates.email).toLowerCase();
     if (updates.role !== undefined) { payload.role = updates.role; payload.role_description = updates.role; }
     if (updates.custom_role_id !== undefined) {
@@ -1839,8 +1793,12 @@ router.patch('/users/:id', authenticate, requirePermission('users:manage'), asyn
       payload.force_password_change = false;
       payload.password_updated_at = new Date().toISOString();
     }
-    const { data, error } = await supabaseAdmin.from('system_users').update(payload).eq('id', targetId).select().single();
+    if (Object.keys(payload).length === 0) {
+      return res.status(400).json({ error: 'Nothing to update' });
+    }
+    const { data, error } = await supabaseAdmin.from('system_users').update(payload).eq('id', targetId).select().maybeSingle();
     if (error) return res.status(500).json({ error: error.message });
+    if (!data) return res.status(404).json({ error: 'User not found' });
     if (updates.role) await syncUserPrimaryRole(targetId, updates.role);
     await writeAuditEvent({ req, user: req.user!, action: 'user.updated', entityType: 'User', entityId: targetId, module: 'admin', details: { updates: Object.keys(payload) } });
     return res.json({ success: true, user: mapSystemUserFromDb(data) });

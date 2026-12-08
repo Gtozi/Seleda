@@ -319,6 +319,7 @@ function UserProfilesModule() {
         custom_role_id: hasCustomRole ? userData.customRoleId : null,
         mobile_number: userData.phone ? String(userData.phone).trim() : null,
         is_active: userData.status !== 'Inactive' && userData.status !== 'Locked' && userData.status !== 'Suspended',
+        status: userData.status || 'Active',
       };
       if (userData.department) payload.department = userData.department;
       const username = userData.phone || (userData.email ? userData.email.split('@')[0] : '');
