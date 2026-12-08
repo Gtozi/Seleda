@@ -14,7 +14,7 @@
 import { Router } from 'express';
 import { authenticate, requireRole } from '../middleware/auth';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
-import { hasChannelCredentials, runChannelSync, testChannelConnection } from '../services/channelSync';
+import { hasChannelCredentials, pushPromotionToBookingChannels, runChannelSync, syncBookingComMessages, syncBookingComReviews, testChannelConnection } from '../services/channelSync';
 import { fetchCompetitorRates, isSimulatedCompetitor } from '../services/competitorRates';
 import { buildRecommendationRows, competitorFeedSource, derivedRevenueKpis, meanForecastAccuracy, rateKpis, revenueGrowthPct } from '../services/rmsAnalytics';
 
@@ -911,6 +911,28 @@ router.post('/channels/:id/test', authenticate, requireRole(...RMS_WRITE_ROLES),
   }
 });
 
+router.post('/channels/:id/sync-messages', authenticate, requireRole(...RMS_WRITE_ROLES), async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
+  try {
+    const result = await syncBookingComMessages(req.params.id, propBody(req));
+    res.json({ success: true, ...result });
+  } catch (e: any) {
+    const status = e?.code === 'not_found' ? 404 : e?.code === 'unsupported' ? 400 : 502;
+    res.status(status).json({ error: e?.message || 'Message sync failed' });
+  }
+});
+
+router.post('/channels/:id/sync-reviews', authenticate, requireRole(...RMS_WRITE_ROLES), async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
+  try {
+    const result = await syncBookingComReviews(req.params.id, { propertyId: propBody(req), fromDate: req.body?.fromDate });
+    res.json({ success: true, ...result });
+  } catch (e: any) {
+    const status = e?.code === 'not_found' ? 404 : e?.code === 'unsupported' ? 400 : 502;
+    res.status(status).json({ error: e?.message || 'Review sync failed' });
+  }
+});
+
 router.post('/channels/:id/mappings', authenticate, requireRole(...RMS_WRITE_ROLES), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
   const b = req.body || {};
@@ -1672,6 +1694,17 @@ router.post('/promotions-analysis', authenticate, requireRole(...RMS_WRITE_ROLES
 router.put('/promotions-analysis/:id', authenticate, requireRole(...RMS_WRITE_ROLES), updateScoped('rms_promotions', ['name','code','promo_type','discount','status','start_date','end_date','bookings','revenue','incremental_revenue','roi','target_segment'], 'Promotion not found'));
 
 router.delete('/promotions-analysis/:id', authenticate, requireRole(...RMS_WRITE_ROLES), deleteScoped('rms_promotions'));
+
+router.post('/promotions-analysis/:id/sync-channel', authenticate, requireRole(...RMS_WRITE_ROLES), async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
+  try {
+    const out = await pushPromotionToBookingChannels(req.params.id, propBody(req));
+    res.json({ success: true, ...out });
+  } catch (e: any) {
+    const status = e?.code === 'not_found' ? 404 : 502;
+    res.status(status).json({ error: e?.message || 'Promotion sync failed' });
+  }
+});
 
 // ============================================================================
 // Business Intelligence

@@ -13,6 +13,7 @@ import {
   wakeupWindowError,
 } from '../services/conciergeSettings';
 import { canAccommodateBookings } from '../services/fbTableAllocation';
+import { replyToBookingComMessage } from '../services/channelSync';
 
 const router = express.Router();
 
@@ -1391,7 +1392,13 @@ router.put('/communications/:id/reply', requirePermission('concierge:requests:ma
       if (notifErr) console.warn('guest reply notification insert failed:', notifErr.message);
     }
 
-    res.json(data);
+    // Forward reply to Booking.com Messaging API when the thread originated there
+    const external_sync = await replyToBookingComMessage(id, String(reply).trim()).catch((e: any) => ({
+      sent: false,
+      error: e?.message || 'Booking.com reply failed',
+    }));
+
+    res.json({ ...data, external_sync });
   } catch (error) {
     console.error('Error replying to communication:', error);
     res.status(500).json({ error: 'Failed to reply to communication' });

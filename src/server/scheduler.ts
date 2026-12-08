@@ -749,11 +749,13 @@ export async function executeJob(job: ScheduledJob): Promise<void> {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return;
 
   const runId = crypto.randomUUID();
+  const jobTenantId = (job as any).tenant_id || null;
   const { error: insertError } = await supabaseAdmin.from('job_runs').insert({
     id: runId,
     job_id: job.id,
     status: 'running',
     started_at: new Date().toISOString(),
+    ...(jobTenantId ? { tenant_id: jobTenantId } : {}),
   });
 
   if (insertError) {

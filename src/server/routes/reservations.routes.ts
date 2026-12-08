@@ -9,6 +9,7 @@ import { setAuditContext } from '../authHelpers';
 import { mapFolioFromDb, mapFolioLineFromDb, mapFolioPaymentFromDb } from '../../services/dataMapper';
 import { getTaxRates } from '../services/adminConfigService';
 import { sendBookingConfirmationEmail } from '../services/bookingEmailService';
+import { reportChannelReservationEvent, syncBookingComReservationPayment } from '../services/channelSync';
 import { roomApiSchema, guestApiSchema, reservationApiSchema, roomTypeApiSchema, ratePlanApiSchema, seasonApiSchema, packageApiSchema, yieldPolicyApiSchema, airportShuttleApiSchema } from '../../schemas/backendSchemas';
 
 const router = Router();
@@ -2522,5 +2523,50 @@ router.post('/:reservationId/payments/:paymentId/void', authenticate, async (req
 
     return res.status(503).json({ error: 'Database not configured' });
   });
+
+// Report no-show or invalid credit card to connected OTA channel (e.g. Booking.com Reporting API)
+router.post('/:id/report-channel', authenticate, requirePermission('reservation:update'), async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
+  const schema = z.object({
+    action: z.enum(['cc_is_invalid', 'cancel_reservation_invalid_cc', 'is_no_show']),
+    waivedFees: z.boolean().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Invalid reporting action', details: parsed.error.flatten() });
+  }
+  try {
+    const result = await reportChannelReservationEvent(req.params.id, parsed.data.action, {
+      waivedFees: parsed.data.waivedFees,
+    });
+    if (result.reported && parsed.data.action !== 'cc_is_invalid') {
+      const nextStatus = parsed.data.action === 'is_no_show' ? 'NoShow' : 'Cancelled';
+      await supabaseAdmin.from('reservations').update({ status: nextStatus, updated_at: new Date().toISOString() }).eq('id', req.params.id);
+    }
+    await writeAuditEvent({
+      req,
+      user: req.user!,
+      action: `reservation.channel_report.${parsed.data.action}`,
+      entityType: 'Reservation',
+      entityId: req.params.id,
+      module: 'reservations',
+      details: result,
+    });
+    res.json({ success: true, ...result });
+  } catch (e: any) {
+    res.status(502).json({ error: e?.message || 'Channel reporting failed' });
+  }
+});
+
+// Fetch & sync Booking.com Payments API v1.2 payout / VCC details for a reservation
+router.get('/:id/channel-payment', authenticate, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
+  try {
+    const result = await syncBookingComReservationPayment(req.params.id);
+    res.json({ success: true, ...result });
+  } catch (e: any) {
+    res.status(502).json({ error: e?.message || 'Failed to fetch channel payment details' });
+  }
+});
 
 export default router;

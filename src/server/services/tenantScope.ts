@@ -135,33 +135,45 @@ export async function ensureStaffTenantScope(req: Request): Promise<void> {
 type ScopeSpec = 'tenant_id' | 'tenant_id_null_ok' | 'property_id' | 'property_id_null_ok' | 'outlet_id' | 'tenant_or_property';
 
 const TENANT_TABLES = new Set([
-  'accounting_periods', 'action_item', 'airport_shuttle_requests', 'alert_instances',
-  'alert_rules', 'ap_bills', 'ap_payments', 'audit_events', 'bank_accounts',
-  'bank_statement_lines', 'banquet_events', 'chart_of_accounts', 'corporate_accounts',
+  'accounting_periods', 'action_item', 'active_lost_found', 'airport_shuttle_requests', 'alert_instances',
+  'alert_rules', 'allotments', 'allotment_pickup_log', 'ap_bills', 'ap_payments', 'audit_events',
+  'bank_accounts', 'bank_statement_lines', 'banquet_events', 'bar_expiry_alerts',
+  'channel_booking_summary', 'channel_overview', 'chart_of_accounts', 'corporate_accounts',
   'daily_briefing', 'dashboard_views', 'depreciation_schedules', 'digital_keys',
-  'drill_down_links', 'employees', 'escalation', 'fixed_assets', 'folio_lines',
-  'folio_payments', 'folios', 'forecast_entries', 'group_audit_log', 'group_blocks',
-  'group_bookings', 'group_profiles', 'guest_feedbacks', 'guest_group_relationships',
-  'guest_notifications', 'guest_requests', 'guest_services', 'guests', 'hk_amenity_stock',
-  'hk_linen_stock', 'housekeeping_communication_messages', 'housekeeping_maintenance_issues',
+  'drill_down_links', 'employees', 'escalation', 'event_alerts', 'event_billing_summary',
+  'event_budget_variance', 'event_department_readiness', 'event_deposit_schedule_status',
+  'event_equipment_demand', 'event_kpis', 'events', 'fixed_assets', 'folio_lines',
+  'folio_payments', 'folio_transactions', 'folios', 'forecast_entries', 'group_audit_log',
+  'group_blocks', 'group_bookings', 'group_profiles', 'guest_communications', 'guest_feedback',
+  'guest_feedbacks', 'guest_folio_view', 'guest_group_relationships', 'guest_notifications',
+  'guest_requests', 'guest_services', 'guests', 'hk_amenity_stock', 'hk_linen_stock',
+  'housekeeping_communication_messages', 'housekeeping_maintenance_issues',
   'housekeeping_task_mgmt', 'ingredients', 'inventory_grns', 'inventory_items',
   'inventory_requisitions', 'inventory_stock_movements', 'inventory_stores',
-  'inventory_suppliers', 'journal_entries', 'journal_lines', 'lost_found', 'menu_items',
-  'allotments', 'allotment_pickup_log', 'pre_registrations', 'vouchers',
-  'work_requests', 'guest_communications', 'guest_feedback',
-  'metric_history', 'mobile_check_ins', 'orders', 'outlets', 'packages', 'password_reset_requests', 'pm_schedules',
-  'properties', 'rate_plans', 'recipes', 'reconciliation_batches', 'report_schedules',
-  'reporting_snapshots', 'requisitions', 'reservations', 'rooms', 'sales_contracts',
-  'sales_leads', 'sales_proposals', 'seasons', 'security_incidents', 'spa_appointments',
-  'spare_parts', 'staffing_status', 'stock_counts', 'stock_locations', 'stock_transactions',
-  'transport_requests', 'uinv_items', 'uinv_stock_balances', 'uinv_stock_ledger',
-  'uinv_stores', 'vendors', 'wastage_logs', 'work_orders', 'yield_policies',
+  'inventory_suppliers', 'journal_entries', 'journal_lines', 'kitchen_expiry_alerts',
+  'lost_found', 'lost_found_stats', 'menu_items', 'metric_history', 'mobile_check_ins',
+  'orders', 'organization_users', 'outlets', 'packages', 'password_reset_requests', 'pm_schedules',
+  'pre_registrations', 'properties', 'property_settings_inherited', 'property_users',
+  'rate_parity_status', 'rate_plans', 'recipes', 'reconciliation_batches', 'report_schedules',
+  'reporting_snapshots', 'requisitions', 'reservations', 'rms_competitor_comparison',
+  'rms_forecast_accuracy_summary', 'rms_pricing_performance', 'rooms', 'rooms_with_type_name',
+  'sales_contracts', 'sales_leads', 'sales_proposals', 'seasons', 'security_incidents',
+  'spa_appointments', 'spare_parts', 'staffing_status', 'stock_counts', 'stock_locations',
+  'stock_transactions', 'sync_health_summary', 'transport_requests', 'uinv_items',
+  'uinv_stock_balances', 'uinv_stock_ledger', 'uinv_stores', 'unified_inventory_items',
+  'unified_product_summary', 'unified_products', 'unified_storage_locations',
+  'unified_sync_status', 'unified_transfer_history', 'user_property_access',
+  'user_role_assignments', 'v_sales_kpi_summary', 'v_uinv_expiry_alerts', 'vendors',
+  'vouchers', 'wastage_logs', 'waste_summary', 'work_orders', 'work_requests', 'yield_policies',
 ]);
 
 // Config/content tables that also contain global (NULL tenant_id) rows.
 const TENANT_NULL_OK_TABLES = new Set([
   'guest_faqs', 'metric_definitions', 'dashboard_views', 'report_schedules',
   'alert_rules', 'drill_down_links',
+  'organizations', 'api_keys', 'admin_licenses', 'admin_identity_providers', 'admin_locales',
+  'scheduled_jobs', 'scheduled_jobs_enhanced', 'job_runs', 'job_runs_enhanced',
+  'job_execution_queue', 'job_dependencies',
 ]);
 
 const PROPERTY_TABLES = new Set([
@@ -179,11 +191,14 @@ const OUTLET_TABLES = new Set([
 ]);
 
 // Tables deliberately NOT auto-filtered: auth/session stores, platform
-// registries, and tenant management. (Parent-keyed tables gained tenant_id
-// via migration 705 and are filtered normally.)
+// registries, global RBAC definitions, and tenant management (even though
+// migration 713 adds nullable tenant_id columns to them).
 const SKIP_TABLES = new Set([
-  'system_users', 'user_sessions', 'guest_sessions', 'tenants',
-  'tenant_user_assignments', 'modules', 'global_settings', 'custom_roles',
+  'system_users', 'user_sessions', 'guest_sessions', 'mfa_secrets',
+  'tenants', 'tenant_user_assignments', 'modules', 'global_settings',
+  'custom_roles', 'roles', 'permissions', 'permission_categories',
+  'department_permission_categories', 'permission_versions', 'user_roles',
+  'role_permissions', 'setting_definitions', 'admin_reports',
 ]);
 
 function specForTable(table: string): ScopeSpec | null {

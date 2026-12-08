@@ -997,9 +997,9 @@ const FOOTPRINT_METRICS: { portal: string; metric: string; table: string }[] = [
   { portal: 'Transport', metric: 'Requests', table: 'transport_requests' },
 ];
 
-// Organizations are platform-level rows with no tenant_id — the ALS scope
-// interceptor does not filter them. When the request is tenant-scoped,
-// restrict the list to orgs that own at least one visible property so tenant
+// Organizations support nullable tenant_id (migration 713): TENANT_NULL_OK_TABLES
+// allows reading legacy NULL-tenant_id rows alongside tenant-owned rows, so we
+// also restrict the list to orgs that own at least one visible property so tenant
 // admins never see other tenants' organizations. The properties query below
 // is itself ALS-filtered, so `ids` only contains this tenant's orgs.
 const orgsVisibleInScope = async (orgs: any[]): Promise<any[]> => {
@@ -1114,7 +1114,7 @@ const TENANT_DATA_TABLES = [
   'admin_departments', 'admin_feature_flags', 'admin_devices',
 ];
 
-const NO_TENANT_COL_TABLES = new Set(['banquet_events']);
+const NO_TENANT_COL_TABLES = new Set<string>();
 
 async function fetchPublicTableColumns(tables: string[]): Promise<Record<string, string[]>> {
   const result: Record<string, string[]> = {};
@@ -1564,7 +1564,8 @@ router.post('/users', authenticate, requirePermission('users:manage'), async (re
         if (roleData) roleDesc = roleData.role_label || roleData.display_name || roleData.name;
       } catch (e) { console.error('Failed to fetch custom role:', e); }
     }
-    const { data, error } = await supabaseAdmin.from('system_users').upsert({
+    const tenantId = resolveScopedTenantId(req);
+    const userRow: Record<string, any> = {
       id: newId, name: body.full_name, email: String(body.email).toLowerCase(),
       role: body.role, role_description: roleDesc,
       avatar_initials: body.full_name?.slice(0, 2).toUpperCase() || 'U',
@@ -1576,11 +1577,18 @@ router.post('/users', authenticate, requirePermission('users:manage'), async (re
       permission_matrix: {}, password_hash: newHash,
       force_password_change: generatedPassword ? true : (body.force_password_change ?? true),
       auth_user_id: authUserId,
-    }).select().single();
+    };
+    let { data, error } = await supabaseAdmin
+      .from('system_users')
+      .upsert(tenantId ? { ...userRow, tenant_id: tenantId } : userRow)
+      .select()
+      .single();
+    if (error && tenantId && (error.code === '42703' || error.message?.includes('tenant_id'))) {
+      ({ data, error } = await supabaseAdmin.from('system_users').upsert(userRow).select().single());
+    }
     if (error) return res.status(500).json({ error: error.message });
 
     // Bind newly created user to the caller's tenant so they can sign in on this subdomain
-    const tenantId = resolveScopedTenantId(req);
     if (tenantId) {
       const { error: assignErr } = await supabaseAdmin.from('tenant_user_assignments').upsert({
         user_id: newId,
@@ -1808,7 +1816,7 @@ router.post('/roles', authenticate, requirePermission('roles:manage'), async (re
         : undefined;
 
   if (permCodes !== undefined) {
-    const syncErr = await syncRolePermissions(roleId, permCodes, supabaseAdmin);
+    const syncErr = await syncRolePermissions(roleId, permCodes, supabaseAdmin, (data as any)?.tenant_id ?? tenantId);
     if (syncErr) {
       return res.status(500).json({ error: `Role created, but failed to sync permissions: ${syncErr}` });
     }
@@ -1882,7 +1890,7 @@ router.patch('/roles/:id', authenticate, requirePermission('roles:manage'), asyn
       : Array.isArray(updates.permissions)
         ? updates.permissions
         : (Object.values(updates.permissions || {}).flat() as string[]);
-    const syncErr = await syncRolePermissions(roleId, permCodes, supabaseAdmin);
+    const syncErr = await syncRolePermissions(roleId, permCodes, supabaseAdmin, (existingRole as any).tenant_id ?? tenantId);
     if (syncErr) {
       return res.status(500).json({ error: `Role updated, but failed to sync permissions: ${syncErr}` });
     }
@@ -1941,9 +1949,9 @@ router.get('/permissions', authenticate, requirePermission('roles:manage'), asyn
 });
 
 // Sync custom role permissions to the roles/role_permissions tables for RBAC
-async function syncRolePermissions(roleId: string, permissionCodes: string[], supa: any): Promise<string | null> {
+async function syncRolePermissions(roleId: string, permissionCodes: string[], supa: any, tenantId?: string | null): Promise<string | null> {
   const uniqueCodes = Array.from(new Set((permissionCodes || []).filter(Boolean)));
-  let rpRows: { role_id: string; permission_id: string }[] = [];
+  let rpRows: { role_id: string; permission_id: string; tenant_id?: string }[] = [];
 
   if (uniqueCodes.length > 0) {
     const { data: perms, error: lookupErr } = await supa
@@ -1951,14 +1959,23 @@ async function syncRolePermissions(roleId: string, permissionCodes: string[], su
       .select('id, code')
       .in('code', uniqueCodes);
     if (lookupErr) return lookupErr.message;
-    rpRows = (perms || []).map((p: any) => ({ role_id: roleId, permission_id: p.id }));
+    rpRows = (perms || []).map((p: any) => ({
+      role_id: roleId,
+      permission_id: p.id,
+      ...(tenantId ? { tenant_id: tenantId } : {}),
+    }));
   }
 
   const { error: delErr } = await supa.from('role_permissions').delete().eq('role_id', roleId);
   if (delErr) return delErr.message;
 
   if (rpRows.length > 0) {
-    const { error: insErr } = await supa.from('role_permissions').insert(rpRows);
+    let { error: insErr } = await supa.from('role_permissions').insert(rpRows);
+    if (insErr && tenantId && (insErr.code === '42703' || insErr.message?.includes('tenant_id'))) {
+      ({ error: insErr } = await supa.from('role_permissions').insert(
+        rpRows.map(({ role_id, permission_id }) => ({ role_id, permission_id }))
+      ));
+    }
     if (insErr) return insErr.message;
   }
   return null;

@@ -233,7 +233,7 @@ export class BookingComAdapter implements ChannelAdapter {
   }
 
   private partnerId(): string {
-    return String(this.credentials().client_id || this.credentials().requestor_id || this.settings().partner_id || this.hotelCode());
+    return String(this.credentials().client_id || this.credentials().api_key || this.credentials().requestor_id || this.settings().partner_id || this.hotelCode());
   }
 
   private supplyBase(): string {
@@ -257,9 +257,11 @@ export class BookingComAdapter implements ChannelAdapter {
     if (s.auth === 'basic' && c.username) {
       return { Authorization: `Basic ${Buffer.from(`${c.username}:${c.password || ''}`).toString('base64')}` };
     }
-    if (c.client_id && c.client_secret) {
+    const clientId = c.client_id || c.api_key;
+    const clientSecret = c.client_secret || c.api_secret;
+    if (clientId && clientSecret) {
       const tokenUrl = s.token_endpoint || TOKEN_EXCHANGE_URL;
-      const jwt = await fetchMachineAccountJwt(c.client_id, c.client_secret, tokenUrl, this.timeout());
+      const jwt = await fetchMachineAccountJwt(clientId, clientSecret, tokenUrl, this.timeout());
       return { Authorization: `Bearer ${jwt}` };
     }
     if (c.token || c.jwt || c.access_token) {
@@ -569,5 +571,160 @@ export class BookingComAdapter implements ChannelAdapter {
     }
 
     return { ackedIds, errors };
+  }
+
+  /**
+   * Booking.com Reporting API (POST /hotels/xml/reporting).
+   * Reports invalid credit cards (cc_is_invalid / cancel_reservation_invalid_cc)
+   * or guest no-shows (is_no_show).
+   */
+  async reportReservationEvent(
+    channelBookingId: string,
+    action: 'cc_is_invalid' | 'cancel_reservation_invalid_cc' | 'is_no_show',
+    opts: { waivedFees?: boolean } = {},
+  ): Promise<{ ok: boolean; ruid: string | null; status: string }> {
+    const url = this.settings().endpoints?.reporting || `${this.supplyBase().replace(/\/ota$/, '')}/xml/reporting`;
+    const reportNode = action === 'is_no_show'
+      ? `<report waived_fees="${opts.waivedFees ? 'yes' : 'no'}">is_no_show</report>`
+      : `<report>${action}</report>`;
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>` +
+      `<request><reservation_id>${escapeXml(channelBookingId)}</reservation_id>${reportNode}</request>`;
+
+    const { parsed, ruid } = await this.sendXml('POST', url, xml);
+    const status = String(parsed?.response?.status || parsed?.status || 'enqueued');
+    return { ok: true, ruid, status };
+  }
+
+  /**
+   * Booking.com Promotions API (POST / DELETE /hotels/xml/promotions).
+   * Pushes active RMS promotions or deletes inactive ones.
+   */
+  async syncPromotion(promo: {
+    id?: string;
+    external_id?: string | null;
+    name: string;
+    promo_type?: string | null;
+    discount: number;
+    start_date?: string | null;
+    end_date?: string | null;
+    active?: boolean;
+  }): Promise<{ ok: boolean; ruid: string | null }> {
+    const baseXml = this.supplyBase().replace(/\/ota$/, '/xml');
+    const url = this.settings().endpoints?.promotions || `${baseXml}/promotions`;
+    const promoId = promo.external_id || promo.id || promo.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
+    if (promo.active === false) {
+      const delUrl = `${url}?id=${encodeURIComponent(promoId)}&hotel_id=${encodeURIComponent(this.hotelCode())}`;
+      const auth = await this.getAuthHeader();
+      const res = await fetch(delUrl, {
+        method: 'DELETE',
+        headers: { 'Accept-Version': '1.1', Accept: 'application/xml', ...auth },
+        signal: AbortSignal.timeout(this.timeout()),
+      });
+      const raw = await res.text();
+      const ruid = extractRuid(raw);
+      if (!res.ok) throw new Error(`DELETE ${delUrl} → HTTP ${res.status}: ${raw.slice(0, 200)}`);
+      return { ok: true, ruid };
+    }
+
+    const typeMap: Record<string, string> = {
+      early_booker: 'early_booker',
+      last_minute: 'last_minute',
+      mobile: 'mobile',
+      discount: 'basic',
+    };
+    const bType = typeMap[String(promo.promo_type || 'discount').toLowerCase()] || 'basic';
+    const start = promo.start_date || new Date().toISOString().slice(0, 10);
+    const end = promo.end_date || new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10);
+
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>` +
+      `<request>` +
+      `<promotion id="${escapeXml(promoId)}" hotel_id="${escapeXml(this.hotelCode())}" type="${escapeXml(bType)}" name="${escapeXml(promo.name)}">` +
+      `<discount value="${Math.max(1, Math.min(90, Number(promo.discount) || 10))}"/>` +
+      `<stay_dates><date_range start="${escapeXml(start)}" end="${escapeXml(end)}"/></stay_dates>` +
+      `<active>1</active>` +
+      `</promotion>` +
+      `</request>`;
+
+    const { ruid } = await this.sendXml('POST', url, xml);
+    return { ok: true, ruid };
+  }
+
+  // ── Phase 3: REST JSON helper (Messaging, Guest Reviews, Payments v1.2) ──
+
+  private restBase(): string {
+    return this.supplyBase().replace(/\/hotels\/ota$/, '');
+  }
+
+  private async sendJson(
+    method: 'GET' | 'POST',
+    url: string,
+    body?: unknown,
+    extraHeaders: Record<string, string> = {},
+  ): Promise<any> {
+    const auth = await this.getAuthHeader();
+    const res = await fetch(url, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...auth,
+        ...extraHeaders,
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(this.timeout()),
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      throw new Error(`${method} ${url} → HTTP ${res.status}: ${text.slice(0, 300)}`);
+    }
+    try { return text ? JSON.parse(text) : {}; } catch { return {}; }
+  }
+
+  /** Messaging API: list property conversations (most recent messages). */
+  async fetchConversations(): Promise<any[]> {
+    const url = this.settings().endpoints?.messaging_conversations ||
+      `${this.restBase()}/messaging/properties/${encodeURIComponent(this.hotelCode())}/conversations`;
+    const json = await this.sendJson('GET', url);
+    return Array.isArray(json?.data) ? json.data : Array.isArray(json?.conversations) ? json.conversations : Array.isArray(json) ? json : [];
+  }
+
+  /** Messaging API: post a reply to an existing guest conversation. */
+  async sendConversationMessage(conversationId: string, text: string): Promise<any> {
+    const base = this.settings().endpoints?.messaging_conversations ||
+      `${this.restBase()}/messaging/properties/${encodeURIComponent(this.hotelCode())}/conversations`;
+    const url = `${base.replace(/\/+$/, '')}/${encodeURIComponent(conversationId)}`;
+    return this.sendJson('POST', url, { message: { content: text } });
+  }
+
+  /** Guest Review API: retrieve property reviews. */
+  async fetchReviews(fromDate?: string, limit = 20): Promise<any[]> {
+    const base = this.settings().endpoints?.reviews ||
+      `${this.restBase()}/review-api/properties/${encodeURIComponent(this.hotelCode())}/reviews`;
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (fromDate) params.set('from_date', fromDate);
+    const json = await this.sendJson('GET', `${base}?${params.toString()}`);
+    return Array.isArray(json?.reviews) ? json.reviews : Array.isArray(json?.data) ? json.data : Array.isArray(json) ? json : [];
+  }
+
+  /** Guest Review API: post a public property reply to a guest review. */
+  async replyToReview(reviewId: string, reply: string): Promise<any> {
+    const base = this.settings().endpoints?.reviews ||
+      `${this.restBase()}/review-api/properties/${encodeURIComponent(this.hotelCode())}/reviews`;
+    return this.sendJson('POST', `${base}/${encodeURIComponent(reviewId)}`, { reply });
+  }
+
+  /** Payments API v1.2: retrieve reservation payout breakdown. */
+  async fetchReservationPayout(channelBookingId: string): Promise<any> {
+    const base = this.settings().endpoints?.payments || `${this.restBase()}/connectivity-payments`;
+    const url = `${base.replace(/\/+$/, '')}/reservations/${encodeURIComponent(channelBookingId)}`;
+    return this.sendJson('GET', url, undefined, { 'accept-version': '1.2' });
+  }
+
+  /** Payments API v1.2: retrieve Virtual Credit Card (VCC) details for a reservation. */
+  async fetchReservationVcc(channelBookingId: string): Promise<any> {
+    const base = this.settings().endpoints?.payments || `${this.restBase()}/connectivity-payments`;
+    const url = `${base.replace(/\/+$/, '')}/reservations/${encodeURIComponent(channelBookingId)}/payout/vcc`;
+    return this.sendJson('GET', url, undefined, { 'accept-version': '1.2' });
   }
 }
