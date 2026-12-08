@@ -9,12 +9,17 @@ export const userApiSchema = z.object({
   full_name: z.string().min(1, 'Full name is required'),
   role: z.string().min(1, 'Role is required').default('guest'),
   custom_role_id: z.string().optional().nullable(),
+  linked_employee_id: z.string().optional().nullable(),
+  property_id: z.string().optional().nullable(),
   department: z.string().optional(),
   mobile_number: z.string().optional().nullable(),
   force_password_change: z.boolean().optional(),
   is_active: z.boolean().default(true),
   allowed_tabs: z.array(z.string()).optional(),
   allowed_settings: z.record(z.string(), z.boolean()).optional(),
+  permission_matrix: z.record(z.string(), z.boolean()).optional(),
+  module_access: z.record(z.string(), z.any()).optional(),
+  data_restrictions: z.record(z.string(), z.any()).optional(),
   password: z.string().min(8, 'Password must be at least 8 characters').optional(),
 });
 

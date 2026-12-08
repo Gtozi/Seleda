@@ -5,6 +5,7 @@
 import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 import type { User } from '../../types/erp';
 import { resolvePolicy, type PasswordPolicy } from '../../lib/passwordPolicy';
+import { extractRolePermissionCodes } from '../authHelpers';
 
 type AllowedTab = NonNullable<User['allowedTabs']>[number];
 
@@ -290,7 +291,7 @@ export async function enrichUserWithDerivedPermissions(user: User): Promise<User
     try {
       const { data: roleData, error: roleError } = await supabaseAdmin
         .from('roles')
-        .select('is_superuser, module_access, role_permissions ( permissions ( code ) )')
+        .select('is_active, is_superuser, module_access, permissions, role_permissions ( permissions ( code ) )')
         .eq('id', user.customRoleId)
         .maybeSingle();
 
@@ -298,7 +299,7 @@ export async function enrichUserWithDerivedPermissions(user: User): Promise<User
         console.error('[enrich] Role lookup error for customRoleId:', user.customRoleId, roleError);
       }
 
-      if (!roleError && roleData) {
+      if (!roleError && roleData && roleData.is_active !== false) {
         if (roleData.is_superuser) {
           return {
             ...user,
@@ -340,14 +341,21 @@ export async function enrichUserWithDerivedPermissions(user: User): Promise<User
           'spa_': 'spa-wellness', 'be_': 'banquet-events',
         };
 
-        // Start fresh — don't inherit stale allowedTabs from DB
         const allowedTabs = new Set<AllowedTab>();
-        const moduleAccess = roleData.module_access || {};
-        console.log('[enrich] customRoleId:', user.customRoleId, 'module_access:', JSON.stringify(moduleAccess));
-        for (const [moduleId, access] of Object.entries(moduleAccess)) {
+        // Preserve explicit user-granted allowedTabs if configured on the user record
+        if (Array.isArray(user.allowedTabs)) {
+          for (const t of user.allowedTabs) {
+            if (t) allowedTabs.add(t);
+          }
+        }
+        const mergedModuleAccess = {
+          ...(roleData.module_access || {}),
+          ...(user.moduleAccess || {}),
+        };
+        for (const [moduleId, access] of Object.entries(mergedModuleAccess)) {
+          if (moduleId === '_explicit') continue;
           const a = access as any;
           if (a && (a.read === true || a === true)) {
-            // Try exact match first, then prefix match (e.g., 'fo_dashboard' matches 'fo_')
             let tab = moduleToTab[moduleId];
             if (!tab) {
               const prefix = Object.keys(moduleToTab).find(k => k.endsWith('_') && moduleId.startsWith(k));
@@ -357,25 +365,20 @@ export async function enrichUserWithDerivedPermissions(user: User): Promise<User
           }
         }
 
-        // Also derive tabs from permission codes
-        const codes: string[] = [];
-        (roleData.role_permissions || []).forEach((rp: any) => {
-          const perm = Array.isArray(rp.permissions) ? rp.permissions[0] : rp.permissions;
-          if (perm?.code) codes.push(perm.code);
-        });
+        // Also derive tabs from permission codes (both role_permissions and JSONB permissions)
+        const codes = extractRolePermissionCodes(roleData);
         const derived = deriveLegacyPermissions(codes);
         derived.allowedTabs.forEach(t => allowedTabs.add(t));
 
         // Always include settings for active users
         allowedTabs.add('settings');
 
-        console.log('[enrich] Final allowedTabs:', Array.from(allowedTabs));
-
         return {
           ...user,
           allowedTabs: Array.from(allowedTabs),
           allowedSettings: { ...(derived.allowedSettings || {}), ...(user.allowedSettings || {}) },
-          moduleAccess: roleData.module_access || {},
+          moduleAccess: mergedModuleAccess,
+          rbacPermissionCodes: codes,
         };
       }
     } catch (e) {
@@ -465,35 +468,56 @@ export async function enrichUserWithDerivedPermissions(user: User): Promise<User
     // Member roles (guest-facing)
     'member': ['settings'],
   };
-  if (roleToTab[user.role]) {
-    return { ...user, allowedTabs: roleToTab[user.role], allowedSettings: { ...(user.allowedSettings || {}) } };
+  const baseTabs = user.role === 'guest'
+    ? []
+    : Array.from(new Set([...(roleToTab[user.role] || []), ...(Array.isArray(user.allowedTabs) ? user.allowedTabs : [])])) as AllowedTab[];
+
+  if (user.role === 'guest' || !hasSupabaseAdminConfig || !supabaseAdmin) {
+    return {
+      ...user,
+      allowedTabs: baseTabs.length > 0 ? baseTabs : user.allowedTabs,
+      allowedSettings: { ...(user.allowedSettings || {}) },
+    };
   }
-  if (!hasSupabaseAdminConfig || !supabaseAdmin) return user;
+
   try {
     const { data, error } = await supabaseAdmin
       .from('user_roles')
-      .select('roles (is_superuser, role_permissions (permissions (code)))')
+      .select('roles (is_active, is_superuser, permissions, role_permissions (permissions (code)))')
       .eq('user_id', user.id);
-    if (error || !data || data.length === 0) return user;
-    const codes: string[] = [];
+    if (error || !data || data.length === 0) {
+      return {
+        ...user,
+        allowedTabs: baseTabs.length > 0 ? baseTabs : user.allowedTabs,
+        allowedSettings: { ...(user.allowedSettings || {}) },
+      };
+    }
+    const codeSet = new Set<string>();
     let isSuper = false;
     data.forEach((row: any) => {
       const role = Array.isArray(row.roles) ? row.roles[0] : row.roles;
-      if (role?.is_superuser) isSuper = true;
-      role?.role_permissions?.forEach((rp: any) => {
-        const perm = Array.isArray(rp.permissions) ? rp.permissions[0] : rp.permissions;
-        if (perm?.code) codes.push(perm.code);
-      });
+      if (!role || role.is_active === false) return;
+      if (role.is_superuser) isSuper = true;
+      for (const c of extractRolePermissionCodes(role)) codeSet.add(c);
     });
+    const codes = Array.from(codeSet);
     const derived = deriveLegacyPermissions(codes);
+    const mergedTabs = isSuper
+      ? (['frontoffice', 'housekeeping', 'f&b', 'maintenance', 'inventory', 'finance', 'hr', 'executive', 'admin', 'procurement', 'operations', 'sales', 'revenue', 'security', 'settings'] as AllowedTab[])
+      : (Array.from(new Set([...baseTabs, ...derived.allowedTabs])) as AllowedTab[]);
     return {
       ...user,
-      allowedTabs: isSuper
-        ? (['frontoffice', 'housekeeping', 'f&b', 'maintenance', 'inventory', 'finance', 'hr', 'executive', 'admin', 'procurement', 'operations', 'sales', 'security', 'settings'] as AllowedTab[])
-        : (derived.allowedTabs.length > 0 ? derived.allowedTabs : user.allowedTabs),
+      allowedTabs: mergedTabs.length > 0 ? mergedTabs : user.allowedTabs,
       allowedSettings: { ...(derived.allowedSettings || {}), ...(user.allowedSettings || {}) },
+      rbacPermissionCodes: codes,
     };
-  } catch { return user; }
+  } catch {
+    return {
+      ...user,
+      allowedTabs: baseTabs.length > 0 ? baseTabs : user.allowedTabs,
+      allowedSettings: { ...(user.allowedSettings || {}) },
+    };
+  }
 }
 
 export async function fetchPasswordPolicy(): Promise<PasswordPolicy | null> {
@@ -559,12 +583,15 @@ export function mapSystemUserFromDb(db: any): User {
     status: db.status,
     lastLogin: db.last_login,
     authUserId: db.auth_user_id || undefined,
-    employeeId: db.employee_id,
+    propertyId: db.property_id || undefined,
+    employeeId: db.employee_id || db.linked_employee_id || undefined,
+    linkedEmployeeId: db.linked_employee_id || undefined,
     username: db.username,
     mobileNumber: db.mobile_number,
     department: db.department,
     customRoleId: db.custom_role_id,
     moduleAccess: db.module_access || undefined,
+    permissionMatrix: db.permission_matrix || undefined,
     securitySettings: db.security_settings || undefined,
     dataRestrictions: db.data_restrictions || undefined,
     allowedTabs: db.allowed_tabs || undefined,

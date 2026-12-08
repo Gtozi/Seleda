@@ -696,7 +696,7 @@ export type UserRole =
   | 'procurement' | 'sales' | 'operations' | 'ops_manager' | 'general_manager'
   | 'system_admin' | 'admin' | 'custom' | 'gm' | 'owner' | 'pos'
   | 'concierge' | 'concierge_manager' | 'guest_services_manager'
-  | 'spa' | 'banquet' | 'transportation' | 'revenue' | 'security_manager' | 'guest';
+  | 'spa' | 'banquet' | 'transportation' | 'revenue' | 'security_manager' | 'guest' | 'member' | 'staff' | 'contractor';
 
 /**
  * Base roles that are always granted full (superuser-equivalent) access,
@@ -937,11 +937,14 @@ export interface User {
 
   // Expanded RBAC & HR Fields
   employeeId?: string;
+  linkedEmployeeId?: string;
   username?: string;
   mobileNumber?: string;
   department?: string;
   customRoleId?: string;
   moduleAccess?: Record<string, { read: boolean; edit: boolean } | boolean>;
+  permissionMatrix?: Record<string, boolean>;
+  rbacPermissionCodes?: string[];
   
   // Security Settings
   securitySettings?: {
@@ -973,6 +976,9 @@ export interface User {
     viewRoomOutlook?: boolean;
     viewSalesCampaigns?: boolean;
     manageSalesCampaigns?: boolean;
+
+    // Granular RBAC code overrides (true = allow, false = explicit deny)
+    [permissionCode: string]: boolean | undefined;
   };
 }
 

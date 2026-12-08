@@ -5,6 +5,7 @@
 
 import { Router } from 'express';
 import { authenticate, requirePermission } from '../middleware/auth';
+import { extractRolePermissionCodes } from '../authHelpers';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 import { writeAuditEvent, processApiIntegrationsOnRead, processApiIntegrationsOnWrite } from '../services/sessionService';
 import { getGlobalSettings, invalidateGlobalSettingsCache } from '../services/settingsService';
@@ -1596,6 +1597,31 @@ router.patch('/platform-settings', authenticate, requireSuperAdmin, async (req, 
 
 // ── Users ──────────────────────────────────────────────────────
 
+async function syncUserPrimaryRole(userId: string, roleName: string | undefined | null) {
+  if (!supabaseAdmin || !userId || !roleName) return;
+  const trimmed = String(roleName).trim();
+  if (!trimmed || trimmed === 'custom' || trimmed === 'member' || trimmed === 'guest') return;
+  try {
+    const { data: roleRow } = await supabaseAdmin
+      .from('roles')
+      .select('id')
+      .ilike('name', trimmed)
+      .maybeSingle();
+    if (!roleRow?.id) return;
+    const { data: existing } = await supabaseAdmin
+      .from('user_roles')
+      .select('role_id')
+      .eq('user_id', userId)
+      .eq('role_id', roleRow.id)
+      .maybeSingle();
+    if (!existing) {
+      await supabaseAdmin.from('user_roles').insert({ user_id: userId, role_id: roleRow.id });
+    }
+  } catch (e) {
+    console.warn('[admin] syncUserPrimaryRole warning (non-fatal):', e);
+  }
+}
+
 router.get('/users', authenticate, requirePermission('users:manage'), async (req, res) => {
   if (hasSupabaseAdminConfig && supabaseAdmin) {
     const tenantId = resolveScopedTenantId(req);
@@ -1676,11 +1702,14 @@ router.post('/users', authenticate, requirePermission('users:manage'), async (re
       role: body.role, role_description: roleDesc,
       avatar_initials: body.full_name?.slice(0, 2).toUpperCase() || 'U',
       status: body.is_active ? 'Active' : 'Inactive',
-      linked_employee_id: null, username: body.username || null,
+      linked_employee_id: body.linked_employee_id || null,
+      property_id: body.property_id || null,
+      username: body.username || null,
       mobile_number: body.mobile_number || null, department: body.department || null,
-      custom_role_id: customRoleId, security_settings: {}, data_restrictions: {},
+      custom_role_id: customRoleId, security_settings: {}, data_restrictions: body.data_restrictions || {},
       allowed_tabs: body.allowed_tabs || [], allowed_settings: body.allowed_settings || {},
-      permission_matrix: {}, password_hash: newHash,
+      module_access: body.module_access || {},
+      permission_matrix: body.permission_matrix || {}, password_hash: newHash,
       force_password_change: generatedPassword ? true : (body.force_password_change ?? true),
       auth_user_id: authUserId,
     };
@@ -1709,6 +1738,7 @@ router.post('/users', authenticate, requirePermission('users:manage'), async (re
       }
     }
 
+    await syncUserPrimaryRole(newId, body.role);
     await writeAuditEvent({ req, user: req.user!, action: 'user.created', entityType: 'User', entityId: newId, module: 'admin', details: { name: body.full_name, email: body.email, role: body.role, tenantId } });
     return res.json({ success: true, user: mapSystemUserFromDb(data), temporaryPassword: generatedPassword ? password : undefined });
   }
@@ -1737,7 +1767,7 @@ router.patch('/users/:id', authenticate, requirePermission('users:manage'), asyn
     }
   }
   if (req.user!.id === targetId) {
-    const privilegedFields: (keyof typeof updates)[] = ['role', 'custom_role_id', 'allowed_tabs', 'allowed_settings'];
+    const privilegedFields: (keyof typeof updates)[] = ['role', 'custom_role_id', 'allowed_tabs', 'allowed_settings', 'permission_matrix', 'module_access', 'data_restrictions'];
     const attemptedPrivilegeChange = privilegedFields.some(f => updates[f] !== undefined);
     if (attemptedPrivilegeChange) {
       await writeAuditEvent({
@@ -1797,8 +1827,13 @@ router.patch('/users/:id', authenticate, requirePermission('users:manage'), asyn
     if (updates.username !== undefined) payload.username = updates.username || null;
     if (updates.mobile_number !== undefined) payload.mobile_number = updates.mobile_number || null;
     if (updates.department !== undefined) payload.department = updates.department || null;
+    if (updates.linked_employee_id !== undefined) payload.linked_employee_id = updates.linked_employee_id || null;
+    if (updates.property_id !== undefined) payload.property_id = updates.property_id || null;
     if (updates.allowed_tabs !== undefined) payload.allowed_tabs = updates.allowed_tabs;
     if (updates.allowed_settings !== undefined) payload.allowed_settings = updates.allowed_settings;
+    if (updates.permission_matrix !== undefined) payload.permission_matrix = updates.permission_matrix;
+    if (updates.module_access !== undefined) payload.module_access = updates.module_access;
+    if (updates.data_restrictions !== undefined) payload.data_restrictions = updates.data_restrictions;
     if (updates.password) {
       payload.password_hash = await bcrypt.hash(updates.password, 10);
       payload.force_password_change = false;
@@ -1806,6 +1841,7 @@ router.patch('/users/:id', authenticate, requirePermission('users:manage'), asyn
     }
     const { data, error } = await supabaseAdmin.from('system_users').update(payload).eq('id', targetId).select().single();
     if (error) return res.status(500).json({ error: error.message });
+    if (updates.role) await syncUserPrimaryRole(targetId, updates.role);
     await writeAuditEvent({ req, user: req.user!, action: 'user.updated', entityType: 'User', entityId: targetId, module: 'admin', details: { updates: Object.keys(payload) } });
     return res.json({ success: true, user: mapSystemUserFromDb(data) });
   }
@@ -1839,8 +1875,40 @@ router.get('/roles', authenticate, requirePermission('roles:manage'), async (req
   }
   if (error) return res.status(500).json({ error: error.message });
 
+  // Count how many users in this scope hold each role (by custom_role_id, user_roles, or base role name)
+  const customRoleCounts = new Map<string, number>();
+  const baseRoleCounts = new Map<string, number>();
+  try {
+    let usersQ = supabaseAdmin.from('system_users').select('id, role, custom_role_id');
+    if (tenantId) {
+      const { data: assignments } = await supabaseAdmin
+        .from('tenant_user_assignments')
+        .select('user_id')
+        .eq('tenant_id', tenantId);
+      const userIds = (assignments || []).map((a: any) => a.user_id).filter(Boolean);
+      if (userIds.length > 0) {
+        usersQ = usersQ.in('id', userIds);
+      } else {
+        usersQ = usersQ.in('id', ['__none__']);
+      }
+    }
+    const { data: usersList } = await usersQ;
+    for (const u of usersList || []) {
+      if (u.custom_role_id) {
+        customRoleCounts.set(u.custom_role_id, (customRoleCounts.get(u.custom_role_id) || 0) + 1);
+      }
+      if (u.role) {
+        const key = String(u.role).trim().toLowerCase();
+        baseRoleCounts.set(key, (baseRoleCounts.get(key) || 0) + 1);
+      }
+    }
+  } catch { /* non-fatal */ }
+
   const roles = (data || []).map((r: any) => {
     const isSystem = Boolean(r.is_system || r.is_superuser);
+    const rbacCodes = extractRolePermissionCodes(r);
+    const countByCustom = customRoleCounts.get(r.id) || 0;
+    const countByName = baseRoleCounts.get(String(r.name || '').trim().toLowerCase()) || 0;
     return {
       id: r.id,
       name: r.name,
@@ -1850,6 +1918,7 @@ router.get('/roles', authenticate, requirePermission('roles:manage'), async (req
       isSystem,
       isSuperuser: r.is_superuser || false,
       isActive: r.is_active !== false,
+      isReadOnly: isSystem && !req.user?.isSuperAdmin,
       source: isSystem ? 'server' : 'custom',
       category: r.category || 'custom',
       department: r.department || null,
@@ -1858,10 +1927,65 @@ router.get('/roles', authenticate, requirePermission('roles:manage'), async (req
       tenantId: r.tenant_id || null,
       moduleAccess: r.module_access || {},
       permissions: r.permissions || {},
-      rbacPermissionCodes: (r.role_permissions || []).map((rp: any) => rp.permissions?.code).filter(Boolean),
+      rbacPermissionCodes: rbacCodes,
+      userCount: Math.max(countByCustom, countByName),
     };
   });
   return res.json({ roles });
+});
+
+// Clone an existing role (system or custom) into a new editable custom role
+router.post('/roles/:id/clone', authenticate, requirePermission('roles:manage'), async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
+  const sourceId = req.params.id;
+  const { name, displayName, description } = req.body || {};
+  const { data: src, error: fetchErr } = await supabaseAdmin
+    .from('roles')
+    .select(ROLE_SELECT)
+    .eq('id', sourceId)
+    .maybeSingle();
+  if (fetchErr) return res.status(500).json({ error: fetchErr.message });
+  if (!src) return res.status(404).json({ error: 'Source role not found' });
+
+  const tenantId = resolveScopedTenantId(req);
+  const newRoleId = `ROLE-${Date.now()}`;
+  const cloneName = String(name || `${src.name}_custom_${Date.now().toString().slice(-4)}`).trim();
+  const cloneDisplay = String(displayName || `${src.display_name || src.name} (Custom)`).trim();
+  const baseRow: Record<string, any> = {
+    id: newRoleId,
+    name: cloneName,
+    display_name: cloneDisplay,
+    description: description ?? src.description ?? `Cloned from ${src.display_name || src.name}`,
+    is_superuser: false,
+    is_system: false,
+    is_active: true,
+    category: src.category || 'custom',
+    department: src.department || null,
+    role_label: src.role_label || cloneDisplay,
+    parent_role_id: src.id,
+    module_access: src.module_access || {},
+    permissions: src.permissions || {},
+  };
+
+  let { data, error } = await supabaseAdmin
+    .from('roles')
+    .insert(tenantId ? { ...baseRow, tenant_id: tenantId } : baseRow)
+    .select()
+    .single();
+  if (error && tenantId && (error.code === '42703' || error.message?.includes('tenant_id'))) {
+    ({ data, error } = await supabaseAdmin.from('roles').insert(baseRow).select().single());
+  }
+  if (error) {
+    if (error.code === '23505') return res.status(409).json({ error: 'A role with this name already exists' });
+    return res.status(500).json({ error: error.message });
+  }
+
+  const codes = extractRolePermissionCodes(src);
+  if (codes.length > 0) {
+    await syncRolePermissions(newRoleId, codes, supabaseAdmin, (data as any)?.tenant_id ?? tenantId);
+  }
+  await writeAuditEvent({ req, user: req.user!, action: 'role.cloned', entityType: 'Role', entityId: newRoleId, module: 'admin', details: { sourceRoleId: sourceId, cloneName, tenantId } });
+  return res.status(201).json({ success: true, role: data });
 });
 
 router.post('/roles', authenticate, requirePermission('roles:manage'), async (req, res) => {
@@ -2087,6 +2211,207 @@ async function syncRolePermissions(roleId: string, permissionCodes: string[], su
   return null;
 }
 
+// ── User Effective Permissions & Granular Overrides ──────────────────────────
+
+router.get('/users/:userId/effective-permissions', authenticate, requirePermission('users:manage'), async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
+  const { userId } = req.params;
+  const tenantId = resolveScopedTenantId(req);
+  if (tenantId) {
+    const { data: membership } = await supabaseAdmin
+      .from('tenant_user_assignments')
+      .select('user_id')
+      .eq('tenant_id', tenantId)
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (!membership) return res.status(404).json({ error: 'User not found in this tenant' });
+  }
+
+  const { data: dbUser, error } = await supabaseAdmin
+    .from('system_users')
+    .select('*')
+    .eq('id', userId)
+    .maybeSingle();
+  if (error) return res.status(500).json({ error: error.message });
+  if (!dbUser) return res.status(404).json({ error: 'User not found' });
+
+  const mapped = mapSystemUserFromDb(dbUser);
+  const enriched = await enrichUserWithDerivedPermissions(mapped);
+
+  // Fetch assigned roles from user_roles + base role + custom role + sessions
+  const [userRolesRes, sessionsRes, propertiesRes] = await Promise.all([
+    supabaseAdmin
+      .from('user_roles')
+      .select('role_id, roles (id, name, display_name, department, is_system, is_superuser, is_active, module_access, permissions, role_permissions (permissions (code)))')
+      .eq('user_id', userId),
+    supabaseAdmin
+      .from('user_sessions')
+      .select('id, created_at, expires_at, ip_address, user_agent, revoked_at')
+      .eq('user_id', userId)
+      .is('revoked_at', null)
+      .gt('expires_at', new Date().toISOString())
+      .order('created_at', { ascending: false }),
+    supabaseAdmin.from('properties').select('id, property_name').order('property_name'),
+  ]);
+
+  let customRole: any = null;
+  if (dbUser.custom_role_id) {
+    const { data: cr } = await supabaseAdmin
+      .from('roles')
+      .select('id, name, display_name, department, is_system, is_superuser, is_active, module_access, permissions, role_permissions (permissions (code))')
+      .eq('id', dbUser.custom_role_id)
+      .maybeSingle();
+    if (cr) customRole = cr;
+  }
+
+  let baseRole: any = null;
+  if (dbUser.role && dbUser.role !== 'custom' && dbUser.role !== 'member') {
+    const { data: br } = await supabaseAdmin
+      .from('roles')
+      .select('id, name, display_name, department, is_system, is_superuser, is_active, module_access, permissions, role_permissions (permissions (code))')
+      .ilike('name', dbUser.role)
+      .maybeSingle();
+    if (br) baseRole = br;
+  }
+
+  // Build permission attribution map: code -> { allowed, source }
+  const permissionSources: Record<string, { allowed: boolean; source: string }> = {};
+  const recordFromRole = (role: any, sourceLabel: string) => {
+    if (!role || role.is_active === false) return;
+    for (const code of extractRolePermissionCodes(role)) {
+      if (!permissionSources[code]) {
+        permissionSources[code] = { allowed: true, source: sourceLabel };
+      }
+    }
+  };
+
+  recordFromRole(baseRole, `base_role:${baseRole?.display_name || baseRole?.name || dbUser.role}`);
+  recordFromRole(customRole, `custom_role:${customRole?.display_name || customRole?.name || dbUser.custom_role_id}`);
+  for (const row of userRolesRes.data || []) {
+    const role = Array.isArray((row as any).roles) ? (row as any).roles[0] : (row as any).roles;
+    recordFromRole(role, `assigned_role:${role?.display_name || role?.name || (row as any).role_id}`);
+  }
+
+  // Apply explicit user overrides (allowed_settings + permission_matrix)
+  const overrides: Record<string, boolean> = {
+    ...(dbUser.allowed_settings || {}),
+    ...(dbUser.permission_matrix || {}),
+  };
+  for (const [code, val] of Object.entries(overrides)) {
+    if (typeof val === 'boolean') {
+      permissionSources[code] = {
+        allowed: val,
+        source: val ? 'user_allow' : 'user_deny',
+      };
+    }
+  }
+
+  return res.json({
+    user: enriched,
+    baseRole: baseRole ? { id: baseRole.id, name: baseRole.name, displayName: baseRole.display_name || baseRole.name, isSuperuser: baseRole.is_superuser } : null,
+    customRole: customRole ? { id: customRole.id, name: customRole.name, displayName: customRole.display_name || customRole.name, isActive: customRole.is_active !== false } : null,
+    assignedRoles: (userRolesRes.data || []).map((row: any) => {
+      const r = Array.isArray(row.roles) ? row.roles[0] : row.roles;
+      return {
+        roleId: row.role_id,
+        name: r?.name || row.role_id,
+        displayName: r?.display_name || r?.name || row.role_id,
+        department: r?.department || null,
+        isSystem: Boolean(r?.is_system || r?.is_superuser),
+      };
+    }),
+    overrides,
+    permissionSources,
+    activeSessions: sessionsRes.data || [],
+    properties: propertiesRes.data || [],
+  });
+});
+
+router.put('/users/:userId/permissions', authenticate, requirePermission('users:manage'), async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
+  const { userId } = req.params;
+  if (req.user!.id === userId) {
+    return res.status(403).json({ error: 'Cannot modify your own permissions' });
+  }
+  const tenantId = resolveScopedTenantId(req);
+  if (tenantId) {
+    const { data: membership } = await supabaseAdmin
+      .from('tenant_user_assignments')
+      .select('user_id')
+      .eq('tenant_id', tenantId)
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (!membership) return res.status(404).json({ error: 'User not found in this tenant' });
+  }
+
+  const {
+    allowedTabs,
+    allowedSettings,
+    permissionMatrix,
+    moduleAccess,
+    dataRestrictions,
+    propertyId,
+    customRoleId,
+  } = req.body || {};
+
+  const payload: Record<string, any> = {};
+  if (Array.isArray(allowedTabs)) payload.allowed_tabs = allowedTabs;
+  if (allowedSettings && typeof allowedSettings === 'object') payload.allowed_settings = allowedSettings;
+  if (permissionMatrix && typeof permissionMatrix === 'object') payload.permission_matrix = permissionMatrix;
+  if (moduleAccess && typeof moduleAccess === 'object') payload.module_access = moduleAccess;
+  if (dataRestrictions && typeof dataRestrictions === 'object') payload.data_restrictions = dataRestrictions;
+  if (propertyId !== undefined) payload.property_id = propertyId || null;
+  if (customRoleId !== undefined) payload.custom_role_id = customRoleId || null;
+
+  if (Object.keys(payload).length === 0) {
+    return res.status(400).json({ error: 'No permission fields provided' });
+  }
+
+  const { data, error } = await supabaseAdmin
+    .from('system_users')
+    .update(payload)
+    .eq('id', userId)
+    .select()
+    .single();
+  if (error) return res.status(500).json({ error: error.message });
+
+  await writeAuditEvent({
+    req,
+    user: req.user!,
+    action: 'user.permissions_updated',
+    entityType: 'User',
+    entityId: userId,
+    module: 'admin',
+    details: { updatedFields: Object.keys(payload) },
+  });
+
+  const enriched = await enrichUserWithDerivedPermissions(mapSystemUserFromDb(data));
+  return res.json({ success: true, user: enriched });
+});
+
+router.post('/users/:userId/revoke-sessions', authenticate, requirePermission('users:manage'), async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
+  const { userId } = req.params;
+  const tenantId = resolveScopedTenantId(req);
+  if (tenantId) {
+    const { data: membership } = await supabaseAdmin
+      .from('tenant_user_assignments')
+      .select('user_id')
+      .eq('tenant_id', tenantId)
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (!membership) return res.status(404).json({ error: 'User not found in this tenant' });
+  }
+  const { error } = await supabaseAdmin
+    .from('user_sessions')
+    .update({ revoked_at: new Date().toISOString() })
+    .eq('user_id', userId)
+    .is('revoked_at', null);
+  if (error) return res.status(500).json({ error: error.message });
+  await writeAuditEvent({ req, user: req.user!, action: 'user.sessions_revoked', entityType: 'User', entityId: userId, module: 'security' });
+  return res.json({ success: true });
+});
+
 // ── User Role Assignments ────────────────────────────────────────
 
 router.post('/users/:userId/roles', authenticate, requirePermission('roles:manage'), async (req, res) => {
@@ -2108,6 +2433,26 @@ router.post('/users/:userId/roles', authenticate, requirePermission('roles:manag
     if (roleRow?.is_superuser) return res.status(403).json({ error: 'Only Super Admin can assign superuser roles' });
   }
   try {
+    // Prefer canonical `user_roles` (TEXT user_id & TEXT role_id)
+    const { data: roleExists } = await supabaseAdmin.from('roles').select('id').eq('id', roleId).maybeSingle();
+    if (roleExists) {
+      const { data: existingUr } = await supabaseAdmin
+        .from('user_roles')
+        .select('role_id')
+        .eq('user_id', req.params.userId)
+        .eq('role_id', roleId)
+        .maybeSingle();
+      if (!existingUr) {
+        const { error: urErr } = await supabaseAdmin
+          .from('user_roles')
+          .insert({ user_id: req.params.userId, role_id: roleId });
+        if (urErr) return res.status(500).json({ error: urErr.message });
+      }
+      await writeAuditEvent({ req, user: req.user!, action: 'role.assigned', entityType: 'UserRole', entityId: `${req.params.userId}:${roleId}`, module: 'admin', details: { userId: req.params.userId, roleId, propertyId, organizationId } });
+      return res.json({ success: true, assignmentId: `${req.params.userId}:${roleId}` });
+    }
+
+    // Fallback for UUID custom_roles via assign_role_to_user RPC
     const { data, error } = await supabaseAdmin.rpc('assign_role_to_user', {
       p_user_id: req.params.userId, p_role_id: roleId,
       p_property_id: propertyId || null, p_organization_id: organizationId || null,
@@ -2117,6 +2462,28 @@ router.post('/users/:userId/roles', authenticate, requirePermission('roles:manag
     await writeAuditEvent({ req, user: req.user!, action: 'role.assigned', entityType: 'UserRoleAssignment', entityId: data, module: 'admin', details: { userId: req.params.userId, roleId, propertyId, organizationId } });
     return res.json({ success: true, assignmentId: data });
   } catch (err: any) { return res.status(500).json({ error: err.message }); }
+});
+
+router.delete('/users/:userId/roles/:roleId', authenticate, requirePermission('roles:manage'), async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
+  const { userId, roleId } = req.params;
+  if (req.user!.id === userId) {
+    return res.status(403).json({ error: 'Cannot remove your own roles' });
+  }
+  const tenantId = resolveScopedTenantId(req);
+  if (tenantId) {
+    const { data: membership } = await supabaseAdmin
+      .from('tenant_user_assignments')
+      .select('user_id')
+      .eq('tenant_id', tenantId)
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (!membership) return res.status(404).json({ error: 'User not found in this tenant' });
+  }
+  await supabaseAdmin.from('user_roles').delete().eq('user_id', userId).eq('role_id', roleId);
+  await supabaseAdmin.from('user_role_assignments').delete().eq('user_id', userId).eq('role_id', roleId);
+  await writeAuditEvent({ req, user: req.user!, action: 'role.unassigned', entityType: 'UserRole', entityId: `${userId}:${roleId}`, module: 'admin', details: { userId, roleId } });
+  return res.json({ success: true });
 });
 
 // ── Module Registry ──────────────────────────────────────────────

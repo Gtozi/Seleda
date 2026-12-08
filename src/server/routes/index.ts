@@ -156,6 +156,7 @@ import conciergeRoutes from './concierge.routes';
 import spaWellnessRoutes from './spaWellness.routes';
 import authRoutes from './auth.routes';
 import adminRoutes from './admin.routes';
+import nonSystemUsersRoutes from './nonSystemUsers.routes';
 import adminControlRoutes from './adminControl.routes';
 import adminReportsRoutes from './adminReports.routes';
 import reservationsRoutes from './reservations.routes';
@@ -334,6 +335,7 @@ apiRouter.use('/spa-wellness', requireModuleEnabled('spa-wellness'), spaWellness
 apiRouter.use('/auth', authRoutes);
 apiRouter.use('/admin/control', adminControlRoutes);
 apiRouter.use('/admin/reports', adminReportsRoutes);
+apiRouter.use('/admin/non-system-users', nonSystemUsersRoutes);
 apiRouter.use('/admin', adminRoutes);
 apiRouter.use('/', reservationsRoutes); // root mount (was app.use('/api', reservationsRoutes))
 apiRouter.use('/front-office', requireModuleEnabled('frontoffice'), frontOfficeRoutes);

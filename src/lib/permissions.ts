@@ -94,23 +94,36 @@ export const validatePermission = async (
  */
 export const hasPermission = (
   user: User | null,
-  permission: Permission
+  permission: Permission | string
 ): boolean => {
   if (!user) return false;
 
-  // Inactive or pending users have no permissions
-  if (user.status === 'Inactive' || user.status === 'Pending') {
+  // Inactive, pending, suspended, or locked users have no permissions
+  if (user.status === 'Inactive' || user.status === 'Pending' || user.status === 'Suspended' || user.status === 'Locked') {
     return false;
   }
 
-  // Executive, General Manager, System Admin, Admin, GM, and Owner roles have all permissions
-  if (isFullAccessRole(user.role)) {
+  // Guests never hold ERP permissions
+  if (String(user.role || '').trim().toLowerCase() === 'guest') {
+    return false;
+  }
+
+  // Super-admins, Executive, General Manager, System Admin, Admin, GM, and Owner roles have all permissions
+  if (user.isSuperAdmin || isFullAccessRole(user.role)) {
     return true;
   }
 
-  // Check explicit allowedSettings first (whether from custom role or direct user settings)
+  // Explicit user-level denies/grants in permissionMatrix or allowedSettings
+  if (user.permissionMatrix && user.permissionMatrix[permission] !== undefined) {
+    return user.permissionMatrix[permission] === true;
+  }
   if (user.allowedSettings && user.allowedSettings[permission] !== undefined) {
     return user.allowedSettings[permission] === true;
+  }
+
+  // Server-resolved RBAC permission codes (for custom roles & DB roles)
+  if (Array.isArray(user.rbacPermissionCodes) && user.rbacPermissionCodes.includes(permission)) {
+    return true;
   }
 
   // Default permissions by role
@@ -218,9 +231,12 @@ export const hasPermission = (
     ],
     security_manager: [],
     guest: [],
+    member: [],
+    staff: [],
+    contractor: [],
   };
 
-  return rolePermissions[user.role]?.includes(permission) || false;
+  return rolePermissions[user.role as UserRole]?.includes(permission as Permission) || false;
 };
 
 /**
@@ -318,20 +334,28 @@ export const canAccessTab = (
     guest: [],
   };
 
-  // For custom roles, rely on explicit allowedTabs
-  if (user.role === 'custom') {
+  const roleKey = String(user.role || '').trim().toLowerCase();
+  if (roleKey === 'guest') return false;
+
+  // Custom roles & explicit custom-role users rely on server-derived allowedTabs
+  // (must be checked BEFORE roleToTabMap so assigning a custom sub-role to an
+  // existing department user isn't blocked by their old base role).
+  if (user.role === 'custom' || user.customRoleId) {
     return !!(user.allowedTabs && Array.isArray(user.allowedTabs) && user.allowedTabs.includes(tab as any));
   }
 
+  // Explicit cross-department grant on user.allowedTabs
+  if (user.allowedTabs && Array.isArray(user.allowedTabs) && user.allowedTabs.includes(tab as any)) {
+    return true;
+  }
+
   // For all standard non-full-access roles, enforce strict role-based access
-  // allowedTabs cannot override role boundaries
-  const roleKey = String(user.role || '').trim().toLowerCase();
   const allowedTabsForRole = roleToTabMap[user.role] || roleToTabMap[roleKey];
   if (allowedTabsForRole) {
     return allowedTabsForRole.includes(tab);
   }
 
-  // Fallback for any unmapped custom/database role: check server-derived allowedTabs
+  // Fallback for any unmapped custom/database role (e.g. 'member', 'staff', 'contractor')
   return !!(user.allowedTabs && Array.isArray(user.allowedTabs) && user.allowedTabs.includes(tab as any));
 };
 

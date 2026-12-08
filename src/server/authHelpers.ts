@@ -77,11 +77,14 @@ function mapSystemUserFromDb(db: any): User {
     lastLogin: db.last_login,
     authUserId: db.auth_user_id || undefined,
     propertyId: db.property_id || undefined,
-    employeeId: db.employee_id,
+    employeeId: db.employee_id || db.linked_employee_id || undefined,
+    linkedEmployeeId: db.linked_employee_id || undefined,
     username: db.username,
     mobileNumber: db.mobile_number,
     department: db.department,
     customRoleId: db.custom_role_id,
+    moduleAccess: db.module_access || undefined,
+    permissionMatrix: db.permission_matrix || undefined,
     securitySettings: db.security_settings || undefined,
     dataRestrictions: db.data_restrictions || undefined,
     allowedTabs: db.allowed_tabs || undefined,
@@ -141,6 +144,59 @@ export interface PermissionContext {
 }
 
 /**
+ * Extract normalized permission codes from a role record
+ * (supports both normalized `role_permissions` rows and legacy JSONB `permissions`).
+ */
+export function extractRolePermissionCodes(role: any): string[] {
+  if (!role) return [];
+  const codes = new Set<string>();
+  if (Array.isArray(role.role_permissions)) {
+    for (const rp of role.role_permissions) {
+      const perm = Array.isArray(rp?.permissions) ? rp.permissions[0] : rp?.permissions;
+      if (perm?.code) codes.add(String(perm.code));
+    }
+  }
+  const rawJson = role.permissions;
+  if (Array.isArray(rawJson)) {
+    for (const code of rawJson) {
+      if (typeof code === 'string' && code) codes.add(code);
+    }
+  } else if (rawJson && typeof rawJson === 'object') {
+    for (const [cat, actions] of Object.entries(rawJson)) {
+      if (Array.isArray(actions)) {
+        for (const act of actions) {
+          if (typeof act === 'string' && act) {
+            codes.add(act.includes(':') ? act : `${cat}:${act}`);
+          }
+        }
+      }
+    }
+  }
+  return Array.from(codes);
+}
+
+/**
+ * Evaluate explicit user-level permission overrides (allowedSettings + permissionMatrix).
+ * Returns `false` if explicitly denied, `true` if explicitly allowed, or `null` if not overridden.
+ */
+function evaluateUserOverride(user: User, action: string, permissionCode: string): boolean | null {
+  const sources: Array<Record<string, boolean | undefined> | undefined> = [
+    user.permissionMatrix as Record<string, boolean | undefined> | undefined,
+    user.allowedSettings as Record<string, boolean | undefined> | undefined,
+  ];
+  // Check explicit denies first across both raw action and normalized permissionCode
+  for (const src of sources) {
+    if (!src || typeof src !== 'object') continue;
+    if (src[permissionCode] === false || src[action] === false) return false;
+  }
+  for (const src of sources) {
+    if (!src || typeof src !== 'object') continue;
+    if (src[permissionCode] === true || src[action] === true) return true;
+  }
+  return null;
+}
+
+/**
  * Check if user has permission for specific action with optional context
  * Supports module, department, record-owner, and field-level permissions
  */
@@ -148,67 +204,146 @@ export async function userCan(user: User | null, action: string, context?: Permi
   const permissionCode = normalizePermission(action);
   if (!user || user.status === 'Inactive' || user.status === 'Pending' || user.status === 'Suspended' || user.status === 'Locked') return false;
 
-  // If user has a custom role, check only the custom role's permissions
-  if (user.customRoleId) {
-    if (!hasSupabaseAdminConfig || !supabaseAdmin) return false;
-    const { data: roleData, error: roleError } = await supabaseAdmin
-      .from('roles')
-      .select('is_superuser, role_permissions ( permissions ( code ) )')
-      .eq('id', user.customRoleId)
-      .maybeSingle();
-    if (roleError || !roleData) return false;
-    if (roleData.is_superuser) return true;
-    return (roleData.role_permissions || []).some((rp: any) => {
-      const perm = Array.isArray(rp.permissions) ? rp.permissions[0] : rp.permissions;
-      return perm?.code === permissionCode;
-    });
-  }
+  // Guests never hold ERP system permissions
+  if (String(user.role || '').trim().toLowerCase() === 'guest') return false;
 
-  if (isFullAccessRole(user.role)) return true;
-  if (user.allowedSettings?.[action as keyof NonNullable<User['allowedSettings']>]) return true;
+  // Platform super-admins bypass granular checks
+  if (user.isSuperAdmin) return true;
 
-  // Field-level permission check (Step 3.2)
-  if (context?.field) {
-    const fieldPermission = `${permissionCode}:field:${context.field}`;
-    if (user.allowedSettings?.[fieldPermission as keyof NonNullable<User['allowedSettings']>]) {
-      return !!user.allowedSettings[fieldPermission as keyof NonNullable<User['allowedSettings']>];
+  // Explicit per-user deny always wins (before role or full-access fallback, except superAdmin above)
+  const userOverride = evaluateUserOverride(user, action, permissionCode);
+  if (userOverride === false) return false;
+
+  // Context constraints apply uniformly to non-full-access users
+  const isFullAccess = isFullAccessRole(user.role);
+  if (!isFullAccess) {
+    if (context?.field) {
+      const fieldPermission = `${permissionCode}:field:${context.field}`;
+      const fieldVal = user.allowedSettings?.[fieldPermission] ?? user.permissionMatrix?.[fieldPermission];
+      if (fieldVal === false) return false;
+      if (fieldVal === true) return true;
+    }
+
+    if (context?.department && user.department !== context.department) {
+      const allowedDepts = user.dataRestrictions?.allowedDepartments || [];
+      const allowAllDepts = user.dataRestrictions?.allowAllDepartments === true;
+      const crossDeptPermission = `${permissionCode}:department:*`;
+      const hasCrossDept = Boolean(
+        user.allowedSettings?.[crossDeptPermission] ||
+        user.permissionMatrix?.[crossDeptPermission] ||
+        allowAllDepts ||
+        allowedDepts.includes(context.department)
+      );
+      if (!hasCrossDept) {
+        return false;
+      }
+    }
+
+    if (context?.recordOwnerId && context.recordOwnerId !== user.id) {
+      const ownerPermission = `${permissionCode}:owner`;
+      if (!user.allowedSettings?.[ownerPermission] && !user.permissionMatrix?.[ownerPermission]) {
+        return false;
+      }
     }
   }
 
-  // Department-level permission check (Step 3.2)
-  if (context?.department && user.department !== context.department) {
-    // Check if user has cross-department permission
-    const crossDeptPermission = `${permissionCode}:department:*`;
-    if (!user.allowedSettings?.[crossDeptPermission as keyof NonNullable<User['allowedSettings']>]) {
-      return false;
-    }
-  }
+  // Explicit per-user allow (already passed context checks above)
+  if (userOverride === true) return true;
 
-  // Record-owner check (Step 3.2)
-  if (context?.recordOwnerId && context.recordOwnerId !== user.id) {
-    const ownerPermission = `${permissionCode}:owner`;
-    if (!user.allowedSettings?.[ownerPermission as keyof NonNullable<User['allowedSettings']>]) {
-      return false;
-    }
-  }
+  if (isFullAccess) return true;
 
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return false;
 
-  const { data, error } = await supabaseAdmin
+  // 1. If user has a custom role, check it (respecting is_active!)
+  if (user.customRoleId) {
+    const { data: roleData, error: roleError } = await supabaseAdmin
+      .from('roles')
+      .select('is_active, is_superuser, permissions, role_permissions ( permissions ( code ) )')
+      .eq('id', user.customRoleId)
+      .maybeSingle();
+    if (!roleError && roleData && roleData.is_active !== false) {
+      if (roleData.is_superuser) return true;
+      if (extractRolePermissionCodes(roleData).includes(permissionCode)) return true;
+    }
+    // Also check custom_roles table if customRoleId references migration-144 custom_roles
+    const { data: legacyCustomRole } = await supabaseAdmin
+      .from('custom_roles')
+      .select('is_active, permissions')
+      .eq('id', user.customRoleId)
+      .maybeSingle();
+    if (legacyCustomRole && legacyCustomRole.is_active !== false) {
+      if ((legacyCustomRole.permissions as any)?.all === true) return true;
+      if (extractRolePermissionCodes(legacyCustomRole).includes(permissionCode)) return true;
+    }
+  }
+
+  // 2. Check normalized user_roles table
+  const { data: userRolesData, error: userRolesErr } = await supabaseAdmin
     .from('user_roles')
-    .select('roles (is_superuser, role_permissions (permissions (code)))')
+    .select('roles (is_active, is_superuser, permissions, role_permissions (permissions (code)))')
     .eq('user_id', user.id);
 
-  if (error || !data) return false;
-
-  return data.some((row: any) => {
-    const role = Array.isArray(row.roles) ? row.roles[0] : row.roles;
-    if (role?.is_superuser) return true;
-    return role?.role_permissions?.some((rp: any) => {
-      const permission = Array.isArray(rp.permissions) ? rp.permissions[0] : rp.permissions;
-      return permission?.code === permissionCode;
+  if (!userRolesErr && Array.isArray(userRolesData)) {
+    const matched = userRolesData.some((row: any) => {
+      const role = Array.isArray(row.roles) ? row.roles[0] : row.roles;
+      if (!role || role.is_active === false) return false;
+      if (role.is_superuser) return true;
+      return extractRolePermissionCodes(role).includes(permissionCode);
     });
-  });
+    if (matched) return true;
+  }
+
+  // 3. Check multi-role / property-scoped user_role_assignments (migration 144)
+  const { data: assignmentsData } = await supabaseAdmin
+    .from('user_role_assignments')
+    .select('expires_at, is_active, role_id')
+    .eq('user_id', user.id)
+    .eq('is_active', true);
+
+  if (Array.isArray(assignmentsData) && assignmentsData.length > 0) {
+    const now = Date.now();
+    const activeRoleIds = assignmentsData
+      .filter((a: any) => !a.expires_at || new Date(a.expires_at).getTime() > now)
+      .map((a: any) => a.role_id)
+      .filter(Boolean);
+    if (activeRoleIds.length > 0) {
+      const [{ data: assignedRoles }, { data: assignedCustomRoles }] = await Promise.all([
+        supabaseAdmin
+          .from('roles')
+          .select('is_active, is_superuser, permissions, role_permissions (permissions (code))')
+          .in('id', activeRoleIds),
+        supabaseAdmin
+          .from('custom_roles')
+          .select('is_active, permissions')
+          .in('id', activeRoleIds),
+      ]);
+      const matchedRoles = (assignedRoles || []).some((r: any) =>
+        r.is_active !== false && (r.is_superuser || extractRolePermissionCodes(r).includes(permissionCode))
+      );
+      if (matchedRoles) return true;
+      const matchedCustom = (assignedCustomRoles || []).some((r: any) =>
+        r.is_active !== false && ((r.permissions as any)?.all === true || extractRolePermissionCodes(r).includes(permissionCode))
+      );
+      if (matchedCustom) return true;
+    }
+  }
+
+  // 4. Fallback: resolve standard base role by name in `roles` table
+  // (covers newly created users whose `user_roles` join row was not seeded)
+  const roleName = String(user.role || '').trim();
+  if (roleName && roleName !== 'custom' && roleName !== 'member') {
+    const { data: baseRole } = await supabaseAdmin
+      .from('roles')
+      .select('is_active, is_superuser, permissions, role_permissions (permissions (code))')
+      .ilike('name', roleName)
+      .maybeSingle();
+    if (baseRole && baseRole.is_active !== false) {
+      if (baseRole.is_superuser) return true;
+      if (extractRolePermissionCodes(baseRole).includes(permissionCode)) return true;
+    }
+  }
+
+  return false;
 }
 
 /**

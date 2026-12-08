@@ -9,6 +9,7 @@ import { setAuditContext } from '../authHelpers';
 import { mapFolioFromDb, mapFolioLineFromDb, mapFolioPaymentFromDb } from '../../services/dataMapper';
 import { getTaxRates } from '../services/adminConfigService';
 import { sendBookingConfirmationEmail } from '../services/bookingEmailService';
+import { resolveGuestPortalAccess } from '../services/guestAccessPolicy';
 import { reportChannelReservationEvent, syncBookingComReservationPayment } from '../services/channelSync';
 import { roomApiSchema, guestApiSchema, reservationApiSchema, roomTypeApiSchema, ratePlanApiSchema, seasonApiSchema, packageApiSchema, yieldPolicyApiSchema, airportShuttleApiSchema } from '../../schemas/backendSchemas';
 
@@ -1592,7 +1593,17 @@ async function assertGuestFolioAccess(req: any, reservationId: string): Promise<
       .select('guest_id')
       .eq('id', reservationId)
       .maybeSingle();
-    return !!data && data.guest_id === claimed;
+    if (!data || data.guest_id !== claimed) return false;
+    const { data: guestRow } = await supabaseAdmin
+      .from('guests')
+      .select('preferences')
+      .eq('id', claimed)
+      .maybeSingle();
+    if (guestRow) {
+      const policy = resolveGuestPortalAccess(guestRow.preferences);
+      if (!policy.enabled || !policy.permissions.billingPayments) return false;
+    }
+    return true;
 }
 
   // Canonical folio read endpoint (Phase 2)

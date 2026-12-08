@@ -137,11 +137,14 @@ export function mapSystemUserFromDb(db: any): User {
     lastLogin: db.last_login,
     authUserId: db.auth_user_id || undefined,
     propertyId: db.property_id || undefined,
-    employeeId: db.employee_id,
+    employeeId: db.employee_id || db.linked_employee_id || undefined,
+    linkedEmployeeId: db.linked_employee_id || undefined,
     username: db.username,
     mobileNumber: db.mobile_number,
     department: db.department,
     customRoleId: db.custom_role_id,
+    moduleAccess: db.module_access || undefined,
+    permissionMatrix: db.permission_matrix || undefined,
     securitySettings: db.security_settings || undefined,
     dataRestrictions: db.data_restrictions || undefined,
     allowedTabs: db.allowed_tabs || undefined,
@@ -521,32 +524,7 @@ export async function authenticateUser(
 
 // ─── Permission check ────────────────────────────────────────────────────
 
-export async function userCan(user: User | null, action: string) {
-  const permissionCode = normalizePermission(action);
-  if (!user || user.status === 'Inactive' || user.status === 'Pending' || user.status === 'Suspended' || user.status === 'Locked') return false;
-  if (user.role === 'executive') return true;
-  if (user.allowedSettings?.[action as keyof NonNullable<User['allowedSettings']>]) return true;
-
-  if (hasSupabaseAdminConfig && supabaseAdmin) {
-    const { data, error } = await supabaseAdmin
-      .from('user_roles')
-      .select('roles (is_superuser, role_permissions (permissions (code)))')
-      .eq('user_id', user.id);
-
-    if (error || !data) return false;
-
-    return data.some((row: any) => {
-      const role = Array.isArray(row.roles) ? row.roles[0] : row.roles;
-      if (role?.is_superuser) return true;
-      return role?.role_permissions?.some((rp: any) => {
-        const permission = Array.isArray(rp.permissions) ? rp.permissions[0] : rp.permissions;
-        return permission?.code === permissionCode;
-      });
-    });
-  }
-
-  return false;
-}
+export { userCan } from '../authHelpers';
 
 // ─── Password policy ─────────────────────────────────────────────────────
 

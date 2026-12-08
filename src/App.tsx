@@ -403,14 +403,17 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
     if (currentUser) {
       const liveUser = systemUsers.find(u => u.id === currentUser.id);
       if (liveUser) {
-        if (liveUser.status === 'Inactive' || liveUser.status === 'Pending') {
+        if (liveUser.status === 'Inactive' || liveUser.status === 'Pending' || liveUser.status === 'Suspended' || liveUser.status === 'Locked') {
           setCurrentUser(null);
           return;
         }
-        // Check if role-relevant fields changed — if so, re-enrich via verifySession
+        // Check if role or permission fields changed — if so, re-enrich via verifySession
         const roleChanged = liveUser.role !== currentUser.role ||
           liveUser.customRoleId !== currentUser.customRoleId ||
-          liveUser.status !== currentUser.status;
+          liveUser.status !== currentUser.status ||
+          JSON.stringify(liveUser.allowedSettings || {}) !== JSON.stringify(currentUser.allowedSettings || {}) ||
+          JSON.stringify(liveUser.permissionMatrix || {}) !== JSON.stringify(currentUser.permissionMatrix || {}) ||
+          JSON.stringify(liveUser.allowedTabs || []) !== JSON.stringify(currentUser.allowedTabs || []);
         if (roleChanged) {
           // Re-verify session to get fresh enriched permissions
           verifySession().then(enriched => {
@@ -422,9 +425,9 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
         if (JSON.stringify(liveUser) !== JSON.stringify(currentUser)) {
           setCurrentUser({
             ...liveUser,
-            allowedTabs: currentUser.allowedTabs,
-            allowedSettings: currentUser.allowedSettings,
-            moduleAccess: currentUser.moduleAccess,
+            allowedTabs: liveUser.allowedTabs ?? currentUser.allowedTabs,
+            allowedSettings: liveUser.allowedSettings ?? currentUser.allowedSettings,
+            moduleAccess: liveUser.moduleAccess ?? currentUser.moduleAccess,
           });
         }
       }
@@ -602,10 +605,14 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
   // Helper: check if current user has read access to a sub-module
   const hasModuleAccess = (modId: string): boolean => {
     if (!currentUser) return false;
+    if (String(currentUser.role || '').toLowerCase() === 'guest') return false;
     if (currentUser.isSuperAdmin || isFullAccessRole(currentUser.role)) return true;
     if (!currentUser.moduleAccess || Object.keys(currentUser.moduleAccess).length === 0) return true;
     const access = currentUser.moduleAccess[modId];
-    if (access === undefined) return false;
+    if (access === undefined) {
+      // If moduleAccess was explicitly configured on the user/role, deny ungranted modules
+      return false;
+    }
     return typeof access === 'boolean' ? access : access?.read === true;
   };
 

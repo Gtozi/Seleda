@@ -43,6 +43,7 @@ import { canAccommodateBookings } from '../services/fbTableAllocation';
 import { ensureStaffTenantScope } from '../services/tenantScope';
 import { getGlobalSettings } from '../services/settingsService';
 import { resolveTenantPortalFlags } from '../services/sharedServices';
+import { resolveGuestPortalAccess, type GuestCapability } from '../services/guestAccessPolicy';
 
 const router = Router();
 
@@ -92,7 +93,7 @@ async function resolveGuestSession(req: any) {
 
   const { data: guest } = await supabaseAdmin
     .from('guests')
-    .select('id, name, email, force_password_change')
+    .select('id, name, email, force_password_change, preferences')
     .eq('id', session.guest_id)
     .maybeSingle();
   if (!guest) return null;
@@ -109,6 +110,74 @@ function guestSessionUser(guest: any) {
     avatarInitials: String(guest.name || 'G').slice(0, 2).toUpperCase(),
     status: 'Active',
   } as any;
+}
+
+/**
+ * Enforce granular non-system guest portal capability flags (`guests.preferences.portalAccess`).
+ * Staff sessions (`req.user && req.user.role !== 'guest'`) bypass guest restrictions.
+ */
+function requireGuestCapability(capability: GuestCapability) {
+  return async (req: any, res: any, next: any) => {
+    try {
+      if (req.user && req.user.role !== 'guest') return next();
+      if (!hasSupabaseAdminConfig || !supabaseAdmin) return next();
+
+      const guestId =
+        req.user?.role === 'guest'
+          ? req.user.id
+          : req.guestPrincipal?.guestId ||
+            req.params?.guestId ||
+            req.body?.guestId ||
+            req.body?.guest_id ||
+            req.query?.guestId ||
+            req.query?.guest_id;
+
+      let resolvedGuestId = typeof guestId === 'string' && guestId ? guestId : null;
+      if (!resolvedGuestId) {
+        const reservationId =
+          req.guestPrincipal?.reservationId ||
+          req.params?.reservationId ||
+          req.body?.reservationId ||
+          req.body?.reservation_id ||
+          req.query?.reservationId ||
+          req.query?.reservation_id;
+        if (typeof reservationId === 'string' && reservationId) {
+          const { data: resv } = await supabaseAdmin
+            .from('reservations')
+            .select('guest_id')
+            .eq('id', reservationId)
+            .maybeSingle();
+          resolvedGuestId = resv?.guest_id || null;
+        }
+      }
+      if (!resolvedGuestId) return next();
+
+      const { data: guestRow } = await supabaseAdmin
+        .from('guests')
+        .select('preferences')
+        .eq('id', resolvedGuestId)
+        .maybeSingle();
+      if (!guestRow) return next();
+
+      const policy = resolveGuestPortalAccess(guestRow.preferences);
+      if (!policy.enabled) {
+        return res.status(403).json({
+          error: policy.blockedReason || 'Guest portal access has been suspended',
+          code: 'GUEST_PORTAL_SUSPENDED',
+        });
+      }
+      if (!policy.permissions[capability]) {
+        return res.status(403).json({
+          error: `This guest portal feature (${capability}) is disabled for your account`,
+          code: 'GUEST_CAPABILITY_DISABLED',
+          capability,
+        });
+      }
+      return next();
+    } catch {
+      return next();
+    }
+  };
 }
 
 async function authenticateGuestOrStaff(req: any, res: any, next: any) {
@@ -133,6 +202,13 @@ async function authenticateGuestOrStaff(req: any, res: any, next: any) {
     // forced first-login password change may only reach /auth/* endpoints.
     const guestSession = await resolveGuestSession(req);
     if (guestSession) {
+      const policy = resolveGuestPortalAccess(guestSession.guest.preferences);
+      if (!policy.enabled) {
+        return res.status(403).json({
+          error: policy.blockedReason || 'Guest portal access has been suspended',
+          code: 'GUEST_PORTAL_SUSPENDED',
+        });
+      }
       req.user = guestSessionUser(guestSession.guest);
       req.guestSession = guestSession;
       if (guestSession.guest.force_password_change && !req.path.startsWith('/auth/')) {
@@ -174,6 +250,20 @@ async function authenticateGuestOrStaff(req: any, res: any, next: any) {
     if (typeof guestId === 'string' && guestId && resv.guest_id !== guestId) {
       return res.status(403).json({ error: 'Reservation does not belong to this guest' });
     }
+    const { data: bearerGuest } = await supabaseAdmin
+      .from('guests')
+      .select('preferences')
+      .eq('id', resv.guest_id)
+      .maybeSingle();
+    if (bearerGuest) {
+      const policy = resolveGuestPortalAccess(bearerGuest.preferences);
+      if (!policy.enabled) {
+        return res.status(403).json({
+          error: policy.blockedReason || 'Guest portal access has been suspended',
+          code: 'GUEST_PORTAL_SUSPENDED',
+        });
+      }
+    }
     req.guestPrincipal = { guestId: resv.guest_id, reservationId };
     return next();
   } catch {
@@ -205,7 +295,7 @@ router.post('/auth/login', guestLoginLimiter, async (req, res) => {
   // On a tenant subdomain only that tenant's guests may sign in.
   let candidatesQuery = supabaseAdmin
     .from('guests')
-    .select('id, name, email, password_hash, force_password_change, tenant_id, property_id')
+    .select('id, name, email, password_hash, force_password_change, preferences, tenant_id, property_id')
     .ilike('name', name)
     .limit(10);
   if (req.tenant) {
@@ -230,6 +320,14 @@ router.post('/auth/login', guestLoginLimiter, async (req, res) => {
     }
   }
   if (!guest) return res.status(401).json({ error: 'Invalid name or password' });
+
+  const portalAccess = resolveGuestPortalAccess(guest.preferences);
+  if (!portalAccess.enabled) {
+    return res.status(403).json({
+      error: portalAccess.blockedReason || 'Guest portal access has been suspended. Please contact the front desk.',
+      code: 'GUEST_PORTAL_SUSPENDED',
+    });
+  }
 
   if (bootstrap) {
     await supabaseAdmin.from('guests').update({
@@ -275,6 +373,7 @@ router.post('/auth/login', guestLoginLimiter, async (req, res) => {
     guestId: guest.id,
     name: guest.name,
     forcePasswordChange: !!guest.force_password_change,
+    portalAccess,
   });
 });
 
@@ -285,11 +384,19 @@ router.get('/auth/session', async (req, res) => {
   if (user) return res.json({ type: 'staff', user });
   const guestSession = await resolveGuestSession(req);
   if (guestSession) {
+    const portalAccess = resolveGuestPortalAccess(guestSession.guest.preferences);
+    if (!portalAccess.enabled) {
+      return res.status(403).json({
+        error: portalAccess.blockedReason || 'Guest portal access has been suspended',
+        code: 'GUEST_PORTAL_SUSPENDED',
+      });
+    }
     return res.json({
       type: 'guest',
       guestId: guestSession.guest.id,
       name: guestSession.guest.name,
       forcePasswordChange: !!guestSession.guest.force_password_change,
+      portalAccess,
     });
   }
   return res.status(401).json({ error: 'Not authenticated' });
@@ -488,7 +595,7 @@ router.get('/check-in/:reservationId', authenticateGuestOrStaff, async (req, res
 });
 
 // Initiate mobile check-in — idempotent per reservation
-router.post('/check-in/initiate', authenticateGuestOrStaff, async (req, res) => {
+router.post('/check-in/initiate', authenticateGuestOrStaff, requireGuestCapability('digitalCheckIn'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
   
   const {
@@ -546,7 +653,7 @@ router.post('/check-in/initiate', authenticateGuestOrStaff, async (req, res) => 
 });
 
 // Save wizard progress (step completion, arrival time, room preferences)
-router.patch('/check-in/:checkInId/progress', authenticateGuestOrStaff, async (req, res) => {
+router.patch('/check-in/:checkInId/progress', authenticateGuestOrStaff, requireGuestCapability('digitalCheckIn'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
 
   const { data: existing, error: fetchError } = await supabaseAdmin
@@ -601,7 +708,7 @@ router.patch('/check-in/:checkInId/progress', authenticateGuestOrStaff, async (r
 });
 
 // Complete mobile check-in
-router.post('/check-in/:checkInId/complete', authenticateGuestOrStaff, async (req, res) => {
+router.post('/check-in/:checkInId/complete', authenticateGuestOrStaff, requireGuestCapability('digitalCheckIn'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
   
   const {
@@ -763,7 +870,7 @@ router.get('/digital-key/:reservationId', authenticateGuestOrStaff, async (req, 
 });
 
 // Issue a device key for the reservation's room
-router.post('/digital-key/:reservationId/issue', authenticateGuestOrStaff, async (req, res) => {
+router.post('/digital-key/:reservationId/issue', authenticateGuestOrStaff, requireGuestCapability('digitalKey'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
   
   const { deviceName, deviceType, guestId } = req.body || {};
@@ -817,7 +924,7 @@ router.post('/digital-key/:reservationId/issue', authenticateGuestOrStaff, async
 });
 
 // Share access with a companion
-router.post('/digital-key/:reservationId/share', authenticateGuestOrStaff, async (req, res) => {
+router.post('/digital-key/:reservationId/share', authenticateGuestOrStaff, requireGuestCapability('digitalKey'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
 
   const { guestId, guestName, relationship } = req.body || {};
@@ -1078,7 +1185,7 @@ router.get('/room-service/orders/:reservationId', authenticateGuestOrStaff, asyn
 });
 
 // Place a room-service order — prices recomputed server-side from menu_items
-router.post('/room-service/orders', authenticateGuestOrStaff, async (req, res) => {
+router.post('/room-service/orders', authenticateGuestOrStaff, requireGuestCapability('roomService'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
 
   const {
@@ -1180,7 +1287,7 @@ router.post('/room-service/orders', authenticateGuestOrStaff, async (req, res) =
 });
 
 // Guest cancels an order while it is still pending
-router.patch('/room-service/orders/:orderId/cancel', authenticateGuestOrStaff, async (req, res) => {
+router.patch('/room-service/orders/:orderId/cancel', authenticateGuestOrStaff, requireGuestCapability('roomService'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
 
   const { data: existing, error: fetchError } = await supabaseAdmin
@@ -1242,7 +1349,7 @@ router.get('/housekeeping/requests/:reservationId', authenticateGuestOrStaff, as
 });
 
 // Create housekeeping request — resolves stay details server-side.
-router.post('/housekeeping/requests', authenticateGuestOrStaff, async (req, res) => {
+router.post('/housekeeping/requests', authenticateGuestOrStaff, requireGuestCapability('conciergeRequests'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
 
   const { reservationId, requestType, description, priority, scheduled_for } = req.body || {};
@@ -1368,7 +1475,7 @@ router.get('/maintenance/requests/:reservationId', authenticateGuestOrStaff, asy
 });
 
 // Create maintenance request — resolves stay details server-side.
-router.post('/maintenance/requests', authenticateGuestOrStaff, async (req, res) => {
+router.post('/maintenance/requests', authenticateGuestOrStaff, requireGuestCapability('conciergeRequests'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
 
   const { reservationId, issueType, description, priority, scheduled_for } = req.body || {};
@@ -1589,7 +1696,7 @@ router.get('/concierge/requests/:guestId', authenticateGuestOrStaff, async (req,
 
 // Request concierge service — writes into the shared guest_requests queue
 // (assigned_department='Concierge') so staff see it immediately.
-router.post('/concierge/requests', authenticateGuestOrStaff, async (req, res) => {
+router.post('/concierge/requests', authenticateGuestOrStaff, requireGuestCapability('conciergeRequests'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
 
   const {
@@ -1845,7 +1952,7 @@ router.get('/communications/:reservationId', authenticateGuestOrStaff, async (re
 });
 
 // Guest sends a message to the hotel — lands in the staff communications queue.
-router.post('/communications', authenticateGuestOrStaff, async (req, res) => {
+router.post('/communications', authenticateGuestOrStaff, requireGuestCapability('messaging'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
 
   const { reservation_id, message, message_type } = req.body || {};
@@ -2004,7 +2111,7 @@ router.get('/restaurants/availability/:propertyId', authenticateGuestOrStaff, as
 });
 
 // Make restaurant reservation
-router.post('/restaurants/reservations', authenticateGuestOrStaff, async (req, res) => {
+router.post('/restaurants/reservations', authenticateGuestOrStaff, requireGuestCapability('restaurantBooking'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
 
   const {
@@ -2297,7 +2404,7 @@ router.get('/spa/availability', authenticateGuestOrStaff, async (req, res) => {
   return res.json({ date, startTime, providers: available });
 });
 
-router.post('/spa/bookings', authenticateGuestOrStaff, async (req, res) => {
+router.post('/spa/bookings', authenticateGuestOrStaff, requireGuestCapability('spaBooking'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
 
   const {
@@ -2628,7 +2735,7 @@ router.patch('/spa/bookings/:id/reschedule', authenticateGuestOrStaff, async (re
 });
 
 // Guests may join the waitlist for a preferred date/treatment.
-router.post('/spa/waitlist', authenticateGuestOrStaff, async (req, res) => {
+router.post('/spa/waitlist', authenticateGuestOrStaff, requireGuestCapability('spaBooking'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
   const { guest_id, treatment_id, therapist_id, preferred_date, preferred_time, notes } = req.body || {};
   if (!guest_id || !preferred_date) {
@@ -3049,7 +3156,7 @@ router.get('/reservations/:guestId', authenticateGuestOrStaff, async (req, res) 
 });
 
 // Modify reservation dates (self-service; only before check-in)
-router.patch('/reservations/:id', authenticateGuestOrStaff, async (req, res) => {
+router.patch('/reservations/:id', authenticateGuestOrStaff, requireGuestCapability('modifyReservations'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
 
   const { data: existing, error: fetchError } = await supabaseAdmin
@@ -3118,7 +3225,7 @@ router.patch('/reservations/:id', authenticateGuestOrStaff, async (req, res) => 
 });
 
 // Cancel a reservation (self-service; only before check-in)
-router.patch('/reservations/:id/cancel', authenticateGuestOrStaff, async (req, res) => {
+router.patch('/reservations/:id/cancel', authenticateGuestOrStaff, requireGuestCapability('modifyReservations'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
 
   const { data: existing, error: fetchError } = await supabaseAdmin
@@ -3709,7 +3816,7 @@ router.get('/transport/bookings/:guestId', authenticateGuestOrStaff, async (req,
 });
 
 // Create a booking — resolves guest identity server-side from guest_id.
-router.post('/transport/bookings', authenticateGuestOrStaff, async (req, res) => {
+router.post('/transport/bookings', authenticateGuestOrStaff, requireGuestCapability('transportRequests'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
 
   const { guest_id, service_id, service_name, date, time,
@@ -4036,7 +4143,7 @@ router.get('/wallet/:guestId', authenticateGuestOrStaff, async (req, res) => {
 });
 
 // Save a card-on-file reference (display metadata only — never PAN/CVV).
-router.post('/wallet/:guestId/methods', authenticateGuestOrStaff, async (req, res) => {
+router.post('/wallet/:guestId/methods', authenticateGuestOrStaff, requireGuestCapability('billingPayments'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
   if (!(await canActForGuest(req, req.params.guestId))) {
     return res.status(403).json({ error: 'Not authorized for this guest' });

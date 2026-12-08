@@ -271,8 +271,13 @@ export const requireDepartment = (...allowedDepartments: string[]) => {
         return res.status(403).json({ error: 'Insufficient privileges' });
       }
 
+      // Check explicit user-level allowedTabs override (e.g., cross-department grants)
+      if (Array.isArray(req.user.allowedTabs) && req.user.allowedTabs.some((t) => allowedDepartments.includes(t))) {
+        return next();
+      }
+
       const mappedDepts = ROLE_TO_DEPARTMENTS[req.user.role] || ROLE_TO_DEPARTMENTS[roleKey];
-      if (mappedDepts && mappedDepts.some((d) => allowedDepartments.includes(d))) {
+      if (!req.user.customRoleId && mappedDepts && mappedDepts.some((d) => allowedDepartments.includes(d))) {
         return next();
       }
 
@@ -280,6 +285,10 @@ export const requireDepartment = (...allowedDepartments: string[]) => {
         const enriched = await enrichUserWithDerivedPermissions(req.user);
         const tabs = enriched.allowedTabs || [];
         if (tabs.some((t) => allowedDepartments.includes(t))) {
+          return next();
+        }
+        // Fallback to mappedDepts only if customRole did not replace tabs
+        if (!req.user.customRoleId && mappedDepts && mappedDepts.some((d) => allowedDepartments.includes(d))) {
           return next();
         }
       }

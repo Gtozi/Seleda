@@ -778,8 +778,31 @@ export function getDynamicDepartments(registry: ModuleRegistry | null): typeof D
   return fromDb;
 }
 
+// Department-to-permission-module + code-prefix aliases so all DB-seeded permissions appear under their department
+export const DEPARTMENT_PERMISSION_ALIASES: Record<string, { modules: string[]; prefixes: string[] }> = {
+  fnb: { modules: ['fnb', 'pos', 'pos_sales', 'pos_kitchen', 'pos_inventory', 'pos_cash_management', 'pos_reports', 'pos_settings', 'inventory', 'billing', 'reports'], prefixes: ['fb:', 'pos:', 'pos_'] },
+  frontoffice: { modules: ['frontoffice', 'reservation', 'reservations', 'folio', 'room', 'rooms', 'bookings', 'guests', 'billing', 'reports'], prefixes: ['reservation:', 'folio:', 'room:', 'guest:', 'fo:'] },
+  housekeeping: { modules: ['housekeeping', 'rooms', 'room', 'hk', 'reports'], prefixes: ['hk:', 'room:'] },
+  engineering: { modules: ['engineering', 'maintenance', 'rooms', 'eng', 'reports'], prefixes: ['eng:', 'maintenance:', 'room:'] },
+  maintenance: { modules: ['maintenance', 'engineering', 'rooms', 'eng', 'reports'], prefixes: ['eng:', 'maintenance:', 'room:'] },
+  finance: { modules: ['finance', 'folio', 'rates', 'billing', 'reports', 'settings', 'audit'], prefixes: ['fin:', 'finance:', 'folio:', 'rates:', 'billing:', 'accounting:'] },
+  hr: { modules: ['hr', 'users', 'reports'], prefixes: ['hr:', 'users:'] },
+  inventory: { modules: ['inventory', 'uinv', 'reports'], prefixes: ['inventory:', 'uinv:', 'inv:'] },
+  procurement: { modules: ['procurement', 'inventory', 'reports'], prefixes: ['procurement:', 'proc:', 'inventory:'] },
+  executive: { modules: ['executive', 'exec', 'reports', 'billing', 'settings', 'audit'], prefixes: ['exec:', 'reports:', 'audit:'] },
+  admin: { modules: ['admin', 'users', 'roles', 'settings', 'audit', 'reports', 'property'], prefixes: ['users:', 'roles:', 'settings:', 'audit:', 'property:', 'admin:', 'guest:notifications'] },
+  operations: { modules: ['operations', 'ops', 'bookings', 'rooms', 'guests', 'housekeeping', 'maintenance', 'reports'], prefixes: ['ops:', 'operations:'] },
+  sales: { modules: ['sales', 'bookings', 'guests', 'billing', 'reports'], prefixes: ['sales:', 'crm:', 'banquet:'] },
+  security: { modules: ['security', 'sec', 'rooms', 'guests', 'audit', 'reports'], prefixes: ['sec:', 'security:', 'audit:'] },
+  transportation: { modules: ['transportation', 'transport', 'bookings', 'guests', 'billing', 'reports'], prefixes: ['transport:', 'trans:'] },
+  concierge: { modules: ['concierge', 'bookings', 'guests', 'billing', 'reports'], prefixes: ['concierge:', 'guest:'] },
+  'spa-wellness': { modules: ['spa-wellness', 'spa', 'bookings', 'guests', 'billing', 'inventory', 'reports'], prefixes: ['spa:'] },
+  'banquet-events': { modules: ['banquet-events', 'banquet', 'fnb', 'bookings', 'guests', 'billing', 'inventory', 'reports'], prefixes: ['banquet:', 'fb:banquet', 'be:'] },
+  revenue: { modules: ['revenue', 'rms', 'rates', 'bookings', 'rooms', 'billing', 'reports'], prefixes: ['rms:', 'rates:', 'revenue:'] },
+};
+
 // Filter a list of permission objects (from /api/admin/permissions) to only those
-// whose `module` field matches a permission category relevant to the given department.
+// relevant to the given department (checking DB module mapping, department aliases, and code prefixes).
 // Falls back to all permissions if department is empty or no mapping is found.
 export function filterPermissionsByDepartment(
   allPermissions: Array<{ id: string; code: string; module: string; description?: string }>,
@@ -788,17 +811,33 @@ export function filterPermissionsByDepartment(
 ): Array<{ id: string; code: string; module: string; description?: string }> {
   if (!department) return allPermissions;
   const deptCategories = getDynamicDepartmentPermissionCategories(registry);
-  const categoryIds = deptCategories[department];
-  if (!categoryIds || categoryIds.length === 0) return allPermissions;
-  const validIds = new Set(categoryIds.map(c => c.id));
-  return allPermissions.filter(p => validIds.has(p.module));
+  const categoryIds = deptCategories[department] || [];
+  const aliases = DEPARTMENT_PERMISSION_ALIASES[department];
+  if (categoryIds.length === 0 && !aliases) return allPermissions;
+
+  const validModules = new Set<string>([
+    ...categoryIds.map(c => c.id),
+    ...(aliases?.modules || []),
+    department,
+  ]);
+  const prefixes = aliases?.prefixes || [];
+
+  return allPermissions.filter((p) => {
+    const mod = String(p.module || '').toLowerCase();
+    const code = String(p.code || '').toLowerCase();
+    if (validModules.has(mod)) return true;
+    return prefixes.some(prefix => code.startsWith(prefix));
+  });
 }
 
 // Build a human-readable label for a permission module name
 export function getModuleLabel(moduleName: string, registry: ModuleRegistry | null): string {
   const cats = getDynamicPermissionCategories(registry);
   const cat = cats.find(c => c.id === moduleName);
-  return cat ? cat.label : moduleName.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+  if (cat) return cat.label;
+  const dept = DEPARTMENTS.find(d => d.id === moduleName || (moduleName === 'fnb' && d.id === 'fnb'));
+  if (dept) return dept.label;
+  return moduleName.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 }
 
 // ── Module Access Selector ────────────────────────────────────────────
@@ -822,9 +861,16 @@ export function ModuleAccessSelector({
   registry = null,
 }: ModuleAccessSelectorProps) {
   const dynamicModuleAccess = getDynamicDepartmentModuleAccess(registry);
+  const [browseDept, setBrowseDept] = useState<string>(department || 'frontoffice');
+
+  useEffect(() => {
+    if (department) setBrowseDept(department);
+  }, [department]);
+
+  const activeDept = department || browseDept;
   const moduleList =
-    department && dynamicModuleAccess[department]
-      ? dynamicModuleAccess[department]
+    activeDept && dynamicModuleAccess[activeDept]
+      ? dynamicModuleAccess[activeDept]
       : GENERIC_MODULE_ACCESS;
 
   const getAccess = (id: string): ModuleAccessLevel => {
@@ -834,52 +880,118 @@ export function ModuleAccessSelector({
     return { read: false, edit: false };
   };
 
+  const handleToggle = (modId: string, key: 'read' | 'edit', nextVal: boolean) => {
+    const current = getAccess(modId);
+    if (key === 'edit') {
+      onChange(modId, 'edit', nextVal);
+      if (nextVal && !current.read) {
+        onChange(modId, 'read', true);
+      }
+    } else {
+      onChange(modId, 'read', nextVal);
+      if (!nextVal && current.edit) {
+        onChange(modId, 'edit', false);
+      }
+    }
+  };
+
+  const setAll = (read: boolean, edit: boolean) => {
+    for (const mod of moduleList) {
+      onChange(mod.id, 'read', read);
+      onChange(mod.id, 'edit', edit);
+    }
+  };
+
   const enabledCount = moduleList.filter(
     (m) => getAccess(m.id).read || getAccess(m.id).edit
   ).length;
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {!department ? (
+          <select
+            value={browseDept}
+            onChange={(e) => setBrowseDept(e.target.value)}
+            className="px-2.5 py-1 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 outline-none"
+          >
+            {DEPARTMENTS.map((d) => (
+              <option key={d.id} value={d.id}>{d.icon} {d.label} Modules</option>
+            ))}
+            <option value="generic">General Modules</option>
+          </select>
+        ) : (
+          <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+            {enabledCount} of {moduleList.length} modules enabled
+          </span>
+        )}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setAll(true, false)}
+            className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline"
+          >
+            All Read
+          </button>
+          <button
+            type="button"
+            onClick={() => setAll(true, true)}
+            className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+          >
+            All Read+Edit
+          </button>
+          {enabledCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setAll(false, false)}
+              className="text-[10px] font-bold text-slate-500 hover:text-rose-600"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
         {moduleList.map((mod) => {
           const access = getAccess(mod.id);
           const hasAny = access.read || access.edit;
 
           return (
-            <div key={mod.id} className="border border-slate-200 rounded-xl overflow-hidden">
+            <div key={mod.id} className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
               <div
                 className={`flex items-center gap-2 px-3 py-2.5 transition-all ${
                   hasAny
-                    ? 'bg-indigo-50/50 border-transparent'
-                    : 'bg-slate-50 border-transparent'
+                    ? 'bg-indigo-50/70 dark:bg-indigo-500/10 border-transparent'
+                    : 'bg-slate-50 dark:bg-slate-900/50 border-transparent'
                 }`}
               >
                 <span className="text-sm shrink-0">{mod.icon}</span>
                 <div className="flex-1 min-w-0">
-                  <div className={`font-bold ${hasAny ? 'text-indigo-700' : 'text-slate-500'}`}>
+                  <div className={`text-xs font-bold ${hasAny ? 'text-indigo-700 dark:text-indigo-300' : 'text-slate-600 dark:text-slate-300'}`}>
                     {mod.label}
                   </div>
-                  <div className="text-[9px] text-slate-400 truncate">{mod.description}</div>
+                  <div className="text-[9px] text-slate-400 dark:text-slate-500 truncate">{mod.description}</div>
                 </div>
                 <div className="flex gap-1 shrink-0 items-center">
                   <button
                     type="button"
-                    onClick={() => onChange(mod.id, 'read', !access.read)}
+                    onClick={() => handleToggle(mod.id, 'read', !access.read)}
                     className={`px-2 py-1 rounded-lg text-[9px] font-bold transition-all ${
                       access.read
                         ? 'bg-emerald-500 text-white shadow-sm'
-                        : 'bg-slate-200 text-slate-400 hover:bg-slate-300'
+                        : 'bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400 hover:bg-slate-300 dark:hover:bg-slate-600'
                     }`}
                   >
                     Read
                   </button>
                   <button
                     type="button"
-                    onClick={() => onChange(mod.id, 'edit', !access.edit)}
+                    onClick={() => handleToggle(mod.id, 'edit', !access.edit)}
                     className={`px-2 py-1 rounded-lg text-[9px] font-bold transition-all ${
                       access.edit
                         ? 'bg-indigo-500 text-white shadow-sm'
-                        : 'bg-slate-200 text-slate-400 hover:bg-slate-300'
+                        : 'bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400 hover:bg-slate-300 dark:hover:bg-slate-600'
                     }`}
                   >
                     Edit
@@ -890,8 +1002,8 @@ export function ModuleAccessSelector({
           );
         })}
       </div>
-      <p className="text-[10px] text-slate-400">
-        {enabledCount} of {moduleList.length} modules enabled. Fine-grained action permissions are set below under "RBAC Permissions".
+      <p className="text-[10px] text-slate-400 dark:text-slate-500">
+        {enabledCount} of {moduleList.length} modules enabled in this view. Fine-grained action permissions are set below under &quot;RBAC Permissions&quot;.
       </p>
     </div>
   );

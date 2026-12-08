@@ -131,7 +131,27 @@ interface GuestIdentity {
   guestId: string;
   name: string;
   forcePasswordChange: boolean;
+  portalAccess?: {
+    enabled?: boolean;
+    blockedReason?: string | null;
+    permissions?: Record<string, boolean>;
+  };
 }
+
+const MODULE_TO_GUEST_CAPABILITY: Partial<Record<ModuleType, string>> = {
+  checkin: 'digitalCheckIn',
+  digitalKey: 'digitalKey',
+  roomService: 'roomService',
+  restaurant: 'restaurantBooking',
+  spa: 'spaBooking',
+  concierge: 'conciergeRequests',
+  housekeeping: 'conciergeRequests',
+  maintenance: 'conciergeRequests',
+  transportation: 'transportRequests',
+  wallet: 'billingPayments',
+  billing: 'billingPayments',
+  messaging: 'messaging',
+};
 
 // Sign-in screen shown when the visitor has no guest session and no
 // guestId+reservationId bearer link. Username = guest name as on the
@@ -164,6 +184,7 @@ const GuestLoginScreen: React.FC<{
         guestId: toText(payload.guestId ?? payload.guest_id),
         name: toText(payload.name),
         forcePasswordChange: !!(payload.forcePasswordChange ?? payload.force_password_change),
+        portalAccess: payload.portalAccess ? asObject(payload.portalAccess) : undefined,
       });
     } catch (err: any) {
       setError(err?.message || 'Sign in failed');
@@ -347,7 +368,12 @@ const GuestPortal: React.FC<GuestPortalProps> = ({
             const guestId = toText(data.guestId ?? data.guest_id);
             const name = toText(data.name);
             const forcePasswordChange = !!(data.forcePasswordChange ?? data.force_password_change);
-            setSessionGuest({ guestId, name, forcePasswordChange });
+            setSessionGuest({
+              guestId,
+              name,
+              forcePasswordChange,
+              portalAccess: data.portalAccess ? asObject(data.portalAccess) : undefined,
+            });
             if (guestId) sessionStorage.setItem('guest_portal_guest_id', guestId);
             setAuthState(forcePasswordChange ? 'changePassword' : 'ready');
             return;
@@ -407,8 +433,15 @@ const GuestPortal: React.FC<GuestPortalProps> = ({
   // Portal/module visibility — managed in Admin → Portal Management and
   // delivered through /api/public/settings (moduleToggles + guest_portal_enabled).
   const toggles = publicSettings.moduleToggles;
-  const portalOn = publicSettings.guestPortalEnabled !== false && portalModuleOn(toggles, 'guest');
-  const moduleOn = (id: ModuleType) => portalModuleOn(toggles, guestModuleKey(id));
+  const portalOn = publicSettings.guestPortalEnabled !== false &&
+    portalModuleOn(toggles, 'guest') &&
+    sessionGuest?.portalAccess?.enabled !== false;
+  const moduleOn = (id: ModuleType) => {
+    if (!portalModuleOn(toggles, guestModuleKey(id))) return false;
+    const cap = MODULE_TO_GUEST_CAPABILITY[id];
+    if (cap && sessionGuest?.portalAccess?.permissions?.[cap] === false) return false;
+    return true;
+  };
   const dashboardOn = moduleOn('dashboard');
   if (!portalOn || (!moduleOn(activeModule) && !dashboardOn)) {
     return <GuestPortalUnavailable />;

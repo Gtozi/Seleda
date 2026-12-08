@@ -1,11 +1,16 @@
 -- =============================================================================
 -- Migration 714: Complete tenant deletion & parent-child tenant_id backstop
 -- =============================================================================
--- Fixes gaps where tenant deletion could leave orphaned data behind:
+-- Fixes gaps where tenant deletion could leave orphaned data behind or fail on
+-- FK constraints (e.g. rooms_room_type_id_fkey ON DELETE RESTRICT):
 --   1. Backfills NULL tenant_id rows on property/outlet-keyed tables and
 --      attaches trg_set_tenant_id to property-keyed tables that lacked it.
 --   2. Updates purge_tenant_data(uuid) to:
---        - Clean parent-linked child rows even if their tenant_id is NULL
+--        - Backfill tenant_id = p_tenant_id on any child rows whose parent
+--          belongs to p_tenant_id (properties, outlets, rooms, room_types,
+--          folios, reservations, journal_entries, organizations, roles,
+--          scheduled_jobs*, guests) BEFORE deleting, so the topological
+--          multi-pass / replica sweep deletes children before parents cleanly
 --        - Clean user_sessions (by tenant_id or active_tenant_id) & guest_sessions
 --        - Sweep all public base tables with a tenant_id column
 --        - Remove trigger-generated permission_versions rows after role deletes
@@ -107,107 +112,21 @@ DECLARE
   v_outlet_tables text[] := ARRAY[
     'fb_table_reservations', 'fb_room_service_orders', 'fb_room_service_menu_items'
   ];
+  v_room_type_child_tables text[] := ARRAY[
+    'rooms', 'reservations', 'rate_parity_monitor',
+    'competitor_rates', 'demand_forecasts', 'pricing_history'
+  ];
 BEGIN
-  -- 2a. Clean parent-linked child rows even if their own tenant_id was NULL
-  BEGIN
-    DELETE FROM public.guest_sessions
-    WHERE tenant_id = p_tenant_id
-       OR guest_id IN (SELECT id FROM public.guests WHERE tenant_id = p_tenant_id);
-  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
-  END;
-
-  BEGIN
-    DELETE FROM public.user_sessions
-    WHERE tenant_id = p_tenant_id
-       OR active_tenant_id = p_tenant_id;
-  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
-  END;
-
-  BEGIN
-    DELETE FROM public.property_users
-    WHERE tenant_id = p_tenant_id
-       OR property_id IN (SELECT id FROM public.properties WHERE tenant_id = p_tenant_id);
-  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
-  END;
-
-  BEGIN
-    DELETE FROM public.organization_users
-    WHERE tenant_id = p_tenant_id
-       OR organization_id IN (SELECT id FROM public.organizations WHERE tenant_id = p_tenant_id);
-  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
-  END;
-
-  BEGIN
-    DELETE FROM public.folio_lines
-    WHERE tenant_id = p_tenant_id
-       OR folio_id IN (SELECT id FROM public.folios WHERE tenant_id = p_tenant_id)
-       OR reservation_id IN (SELECT id FROM public.reservations WHERE tenant_id = p_tenant_id);
-  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
-  END;
-
-  BEGIN
-    DELETE FROM public.folio_payments
-    WHERE tenant_id = p_tenant_id
-       OR folio_id IN (SELECT id FROM public.folios WHERE tenant_id = p_tenant_id)
-       OR reservation_id IN (SELECT id FROM public.reservations WHERE tenant_id = p_tenant_id);
-  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
-  END;
-
-  BEGIN
-    DELETE FROM public.journal_lines
-    WHERE tenant_id = p_tenant_id
-       OR journal_id IN (SELECT id FROM public.journal_entries WHERE tenant_id = p_tenant_id);
-  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
-  END;
-
-  BEGIN
-    DELETE FROM public.role_permissions
-    WHERE tenant_id = p_tenant_id
-       OR role_id IN (SELECT id FROM public.roles WHERE tenant_id = p_tenant_id);
-  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
-  END;
-
-  BEGIN
-    DELETE FROM public.user_role_assignments
-    WHERE tenant_id = p_tenant_id
-       OR property_id IN (SELECT id FROM public.properties WHERE tenant_id = p_tenant_id)
-       OR organization_id IN (SELECT id FROM public.organizations WHERE tenant_id = p_tenant_id)
-       OR role_id::text IN (SELECT id::text FROM public.roles WHERE tenant_id = p_tenant_id);
-  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
-  END;
-
-  BEGIN
-    DELETE FROM public.job_runs
-    WHERE tenant_id = p_tenant_id
-       OR job_id IN (SELECT id FROM public.scheduled_jobs WHERE tenant_id = p_tenant_id);
-  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
-  END;
-
-  BEGIN
-    DELETE FROM public.job_runs_enhanced
-    WHERE tenant_id = p_tenant_id
-       OR job_id IN (SELECT id FROM public.scheduled_jobs_enhanced WHERE tenant_id = p_tenant_id);
-  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
-  END;
-
-  BEGIN
-    DELETE FROM public.job_execution_queue
-    WHERE tenant_id = p_tenant_id
-       OR job_id IN (SELECT id FROM public.scheduled_jobs_enhanced WHERE tenant_id = p_tenant_id);
-  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
-  END;
-
-  BEGIN
-    DELETE FROM public.job_dependencies
-    WHERE tenant_id = p_tenant_id
-       OR job_id IN (SELECT id FROM public.scheduled_jobs_enhanced WHERE tenant_id = p_tenant_id);
-  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
-  END;
-
+  -- 2a. Stamp tenant_id on any child rows whose parent belongs to p_tenant_id
+  --     but whose own tenant_id is NULL, so the topological sweep below deletes
+  --     all children before parents without hitting ON DELETE RESTRICT errors.
+  --     Every ID join casts ::text so mixed uuid/text columns never fail.
   FOREACH t IN ARRAY v_prop_tables LOOP
     BEGIN
       EXECUTE format(
-        'DELETE FROM public.%I WHERE tenant_id = $1 OR property_id IN (SELECT id FROM public.properties WHERE tenant_id = $1)',
+        'UPDATE public.%I SET tenant_id = $1
+         WHERE tenant_id IS NULL
+           AND property_id::text IN (SELECT id::text FROM public.properties WHERE tenant_id = $1)',
         t
       ) USING p_tenant_id;
     EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
@@ -217,12 +136,121 @@ BEGIN
   FOREACH t IN ARRAY v_outlet_tables LOOP
     BEGIN
       EXECUTE format(
-        'DELETE FROM public.%I WHERE tenant_id = $1 OR outlet_id::text IN (SELECT id::text FROM public.outlets WHERE tenant_id = $1)',
+        'UPDATE public.%I SET tenant_id = $1
+         WHERE tenant_id IS NULL
+           AND outlet_id::text IN (SELECT id::text FROM public.outlets WHERE tenant_id = $1)',
         t
       ) USING p_tenant_id;
     EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
     END;
   END LOOP;
+
+  FOREACH t IN ARRAY v_room_type_child_tables LOOP
+    BEGIN
+      EXECUTE format(
+        'UPDATE public.%I SET tenant_id = $1
+         WHERE tenant_id IS NULL
+           AND room_type_id::text IN (SELECT id::text FROM public.room_types WHERE tenant_id = $1)',
+        t
+      ) USING p_tenant_id;
+    EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
+    END;
+  END LOOP;
+
+  BEGIN
+    UPDATE public.channel_room_mapping SET tenant_id = p_tenant_id
+    WHERE tenant_id IS NULL
+      AND (our_room_type_id::text IN (SELECT id::text FROM public.room_types WHERE tenant_id = p_tenant_id)
+           OR property_id::text IN (SELECT id::text FROM public.properties WHERE tenant_id = p_tenant_id));
+  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
+  END;
+
+  BEGIN
+    UPDATE public.guest_sessions SET tenant_id = p_tenant_id
+    WHERE tenant_id IS NULL AND guest_id::text IN (SELECT id::text FROM public.guests WHERE tenant_id = p_tenant_id);
+  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
+  END;
+
+  BEGIN
+    UPDATE public.user_sessions SET tenant_id = p_tenant_id
+    WHERE tenant_id IS NULL AND active_tenant_id = p_tenant_id;
+  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
+  END;
+
+  BEGIN
+    UPDATE public.property_users SET tenant_id = p_tenant_id
+    WHERE tenant_id IS NULL AND property_id::text IN (SELECT id::text FROM public.properties WHERE tenant_id = p_tenant_id);
+  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
+  END;
+
+  BEGIN
+    UPDATE public.organization_users SET tenant_id = p_tenant_id
+    WHERE tenant_id IS NULL AND organization_id::text IN (SELECT id::text FROM public.organizations WHERE tenant_id = p_tenant_id);
+  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
+  END;
+
+  BEGIN
+    UPDATE public.folio_lines SET tenant_id = p_tenant_id
+    WHERE tenant_id IS NULL
+      AND (folio_id::text IN (SELECT id::text FROM public.folios WHERE tenant_id = p_tenant_id)
+           OR reservation_id::text IN (SELECT id::text FROM public.reservations WHERE tenant_id = p_tenant_id));
+  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
+  END;
+
+  BEGIN
+    UPDATE public.folio_payments SET tenant_id = p_tenant_id
+    WHERE tenant_id IS NULL
+      AND (folio_id::text IN (SELECT id::text FROM public.folios WHERE tenant_id = p_tenant_id)
+           OR reservation_id::text IN (SELECT id::text FROM public.reservations WHERE tenant_id = p_tenant_id));
+  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
+  END;
+
+  BEGIN
+    UPDATE public.journal_lines SET tenant_id = p_tenant_id
+    WHERE tenant_id IS NULL
+      AND (journal_entry_id::text IN (SELECT id::text FROM public.journal_entries WHERE tenant_id = p_tenant_id)
+           OR property_id::text IN (SELECT id::text FROM public.properties WHERE tenant_id = p_tenant_id));
+  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
+  END;
+
+  BEGIN
+    UPDATE public.role_permissions SET tenant_id = p_tenant_id
+    WHERE tenant_id IS NULL AND role_id::text IN (SELECT id::text FROM public.roles WHERE tenant_id = p_tenant_id);
+  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
+  END;
+
+  BEGIN
+    UPDATE public.user_role_assignments SET tenant_id = p_tenant_id
+    WHERE tenant_id IS NULL
+      AND (property_id::text IN (SELECT id::text FROM public.properties WHERE tenant_id = p_tenant_id)
+           OR organization_id::text IN (SELECT id::text FROM public.organizations WHERE tenant_id = p_tenant_id)
+           OR role_id::text IN (SELECT id::text FROM public.roles WHERE tenant_id = p_tenant_id));
+  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
+  END;
+
+  BEGIN
+    UPDATE public.job_runs SET tenant_id = p_tenant_id
+    WHERE tenant_id IS NULL AND job_id::text IN (SELECT id::text FROM public.scheduled_jobs WHERE tenant_id = p_tenant_id);
+  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
+  END;
+
+  BEGIN
+    UPDATE public.job_runs_enhanced SET tenant_id = p_tenant_id
+    WHERE tenant_id IS NULL AND job_id::text IN (SELECT id::text FROM public.scheduled_jobs_enhanced WHERE tenant_id = p_tenant_id);
+  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
+  END;
+
+  BEGIN
+    UPDATE public.job_execution_queue SET tenant_id = p_tenant_id
+    WHERE tenant_id IS NULL AND job_id::text IN (SELECT id::text FROM public.scheduled_jobs_enhanced WHERE tenant_id = p_tenant_id);
+  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
+  END;
+
+  BEGIN
+    UPDATE public.job_dependencies SET tenant_id = p_tenant_id
+    WHERE tenant_id IS NULL AND job_id::text IN (SELECT id::text FROM public.scheduled_jobs_enhanced WHERE tenant_id = p_tenant_id);
+  EXCEPTION WHEN undefined_table OR undefined_column THEN NULL;
+  END;
 
   BEGIN
     DELETE FROM public.global_settings
