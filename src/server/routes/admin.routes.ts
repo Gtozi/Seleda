@@ -1875,40 +1875,53 @@ router.get('/roles', authenticate, requirePermission('roles:manage'), async (req
   }
   if (error) return res.status(500).json({ error: error.message });
 
-  // Count how many users in this scope hold each role (by custom_role_id, user_roles, or base role name)
-  const customRoleCounts = new Map<string, number>();
-  const baseRoleCounts = new Map<string, number>();
+  // Count unique users holding each role (via custom_role_id, user_roles, or base role name)
+  const roleMemberSets = new Map<string, Set<string>>();
+  const baseRoleMemberSets = new Map<string, Set<string>>();
+  const addMember = (map: Map<string, Set<string>>, key: string, userId: string) => {
+    if (!key || !userId) return;
+    let set = map.get(key);
+    if (!set) {
+      set = new Set<string>();
+      map.set(key, set);
+    }
+    set.add(userId);
+  };
   try {
     let usersQ = supabaseAdmin.from('system_users').select('id, role, custom_role_id');
+    let scopedIds: string[] | null = null;
     if (tenantId) {
       const { data: assignments } = await supabaseAdmin
         .from('tenant_user_assignments')
         .select('user_id')
         .eq('tenant_id', tenantId);
-      const userIds = (assignments || []).map((a: any) => a.user_id).filter(Boolean);
-      if (userIds.length > 0) {
-        usersQ = usersQ.in('id', userIds);
-      } else {
-        usersQ = usersQ.in('id', ['__none__']);
-      }
+      scopedIds = (assignments || []).map((a: any) => a.user_id).filter(Boolean);
+      usersQ = scopedIds.length > 0 ? usersQ.in('id', scopedIds) : usersQ.in('id', ['__none__']);
     }
-    const { data: usersList } = await usersQ;
+    const [{ data: usersList }, { data: urList }] = await Promise.all([
+      usersQ,
+      scopedIds
+        ? (scopedIds.length > 0
+            ? supabaseAdmin.from('user_roles').select('user_id, role_id').in('user_id', scopedIds)
+            : Promise.resolve({ data: [] as any[] }))
+        : supabaseAdmin.from('user_roles').select('user_id, role_id'),
+    ]);
     for (const u of usersList || []) {
-      if (u.custom_role_id) {
-        customRoleCounts.set(u.custom_role_id, (customRoleCounts.get(u.custom_role_id) || 0) + 1);
-      }
-      if (u.role) {
-        const key = String(u.role).trim().toLowerCase();
-        baseRoleCounts.set(key, (baseRoleCounts.get(key) || 0) + 1);
-      }
+      if (u.custom_role_id) addMember(roleMemberSets, u.custom_role_id, u.id);
+      if (u.role) addMember(baseRoleMemberSets, String(u.role).trim().toLowerCase(), u.id);
+    }
+    for (const ur of urList || []) {
+      if (ur.role_id && ur.user_id) addMember(roleMemberSets, ur.role_id, ur.user_id);
     }
   } catch { /* non-fatal */ }
 
   const roles = (data || []).map((r: any) => {
     const isSystem = Boolean(r.is_system || r.is_superuser);
     const rbacCodes = extractRolePermissionCodes(r);
-    const countByCustom = customRoleCounts.get(r.id) || 0;
-    const countByName = baseRoleCounts.get(String(r.name || '').trim().toLowerCase()) || 0;
+    const combined = new Set<string>([
+      ...(roleMemberSets.get(r.id) || []),
+      ...(baseRoleMemberSets.get(String(r.name || '').trim().toLowerCase()) || []),
+    ]);
     return {
       id: r.id,
       name: r.name,
@@ -1928,10 +1941,168 @@ router.get('/roles', authenticate, requirePermission('roles:manage'), async (req
       moduleAccess: r.module_access || {},
       permissions: r.permissions || {},
       rbacPermissionCodes: rbacCodes,
-      userCount: Math.max(countByCustom, countByName),
+      userCount: combined.size,
     };
   });
   return res.json({ roles });
+});
+
+// List users assigned to a role (plus available users in scope)
+router.get('/roles/:id/members', authenticate, requirePermission('roles:manage'), async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
+  const roleId = req.params.id;
+  const tenantId = resolveScopedTenantId(req);
+
+  const { data: roleRow, error: roleErr } = await supabaseAdmin
+    .from('roles')
+    .select('id, name, display_name, is_system, is_superuser')
+    .eq('id', roleId)
+    .maybeSingle();
+  if (roleErr) return res.status(500).json({ error: roleErr.message });
+  if (!roleRow) return res.status(404).json({ error: 'Role not found' });
+
+  let usersQ = supabaseAdmin
+    .from('system_users')
+    .select('id, name, email, role, role_description, department, status, custom_role_id, linked_employee_id')
+    .order('name');
+  let scopedIds: string[] | null = null;
+  if (tenantId) {
+    const { data: assignments } = await supabaseAdmin
+      .from('tenant_user_assignments')
+      .select('user_id')
+      .eq('tenant_id', tenantId);
+    scopedIds = (assignments || []).map((a: any) => a.user_id).filter(Boolean);
+    usersQ = scopedIds.length > 0 ? usersQ.in('id', scopedIds) : usersQ.in('id', ['__none__']);
+  }
+
+  const [{ data: usersData, error: uErr }, { data: urData }] = await Promise.all([
+    usersQ,
+    supabaseAdmin.from('user_roles').select('user_id').eq('role_id', roleId),
+  ]);
+  if (uErr) return res.status(500).json({ error: uErr.message });
+
+  const urSet = new Set((urData || []).map((r: any) => r.user_id));
+  const roleNameLower = String(roleRow.name || '').trim().toLowerCase();
+
+  const members: any[] = [];
+  const availableUsers: any[] = [];
+  for (const u of usersData || []) {
+    const sources: string[] = [];
+    if (u.custom_role_id === roleId) sources.push('custom_role');
+    if (urSet.has(u.id)) sources.push('user_roles');
+    if (u.role && String(u.role).trim().toLowerCase() === roleNameLower) sources.push('base_role');
+
+    const item = {
+      id: u.id,
+      name: u.name,
+      email: u.email,
+      role: u.role,
+      roleDescription: u.role_description || u.role,
+      department: u.department,
+      status: u.status,
+      linkedEmployeeId: u.linked_employee_id || null,
+      assignmentSources: sources,
+    };
+    if (sources.length > 0) members.push(item);
+    else availableUsers.push(item);
+  }
+
+  return res.json({ role: roleRow, members, availableUsers });
+});
+
+router.post('/roles/:id/members', authenticate, requirePermission('roles:manage'), async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
+  const roleId = req.params.id;
+  const { userId, mode = 'secondary' } = req.body || {};
+  if (!userId) return res.status(400).json({ error: 'userId is required' });
+
+  const tenantId = resolveScopedTenantId(req);
+  if (tenantId) {
+    const { data: membership } = await supabaseAdmin
+      .from('tenant_user_assignments')
+      .select('user_id')
+      .eq('tenant_id', tenantId)
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (!membership) return res.status(404).json({ error: 'User not found in this tenant' });
+  }
+
+  const { data: roleRow } = await supabaseAdmin
+    .from('roles')
+    .select('id, name, display_name, role_label, is_superuser, is_system')
+    .eq('id', roleId)
+    .maybeSingle();
+  if (!roleRow) return res.status(404).json({ error: 'Role not found' });
+  if (roleRow.is_superuser && !req.user?.isSuperAdmin) {
+    return res.status(403).json({ error: 'Only Super Admin can assign superuser roles' });
+  }
+
+  if (mode === 'primary_custom' && !roleRow.is_system) {
+    const { error: updErr } = await supabaseAdmin
+      .from('system_users')
+      .update({
+        role: 'custom',
+        custom_role_id: roleId,
+        role_description: roleRow.role_label || roleRow.display_name || roleRow.name,
+      })
+      .eq('id', userId);
+    if (updErr) return res.status(500).json({ error: updErr.message });
+  } else {
+    const { data: existing } = await supabaseAdmin
+      .from('user_roles')
+      .select('role_id')
+      .eq('user_id', userId)
+      .eq('role_id', roleId)
+      .maybeSingle();
+    if (!existing) {
+      const { error: insErr } = await supabaseAdmin.from('user_roles').insert({ user_id: userId, role_id: roleId });
+      if (insErr) return res.status(500).json({ error: insErr.message });
+    }
+  }
+
+  await writeAuditEvent({
+    req,
+    user: req.user!,
+    action: 'role.member_added',
+    entityType: 'Role',
+    entityId: roleId,
+    module: 'admin',
+    details: { userId, mode },
+  });
+  return res.json({ success: true });
+});
+
+router.delete('/roles/:id/members/:userId', authenticate, requirePermission('roles:manage'), async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
+  const { id: roleId, userId } = req.params;
+  if (req.user?.id === userId) {
+    return res.status(403).json({ error: 'Cannot remove yourself from a role' });
+  }
+
+  await supabaseAdmin.from('user_roles').delete().eq('user_id', userId).eq('role_id', roleId);
+
+  const { data: userRow } = await supabaseAdmin
+    .from('system_users')
+    .select('id, custom_role_id')
+    .eq('id', userId)
+    .maybeSingle();
+  if (userRow?.custom_role_id === roleId) {
+    await supabaseAdmin
+      .from('system_users')
+      .update({ custom_role_id: null, role: 'member', role_description: 'member' })
+      .eq('id', userId);
+  }
+
+  await writeAuditEvent({
+    req,
+    user: req.user!,
+    action: 'role.member_removed',
+    entityType: 'Role',
+    entityId: roleId,
+    module: 'admin',
+    details: { userId },
+  });
+  return res.json({ success: true });
 });
 
 // Clone an existing role (system or custom) into a new editable custom role

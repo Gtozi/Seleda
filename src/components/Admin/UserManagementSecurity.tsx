@@ -13,8 +13,8 @@ import {
   Save, CheckCircle2, AlertTriangle, Search,
   Globe, ChevronRight, Activity,
   ShieldAlert, Download, Plus, Edit2, Trash2, X,
-  UserCircle2, Clock, Mail, Building2, UserCheck, UserX, RefreshCw, KeyRound,
-  Copy, LayoutGrid, Table2,
+  UserCircle2, Clock, Mail, UserCheck, UserX, RefreshCw, KeyRound,
+  Copy, LayoutGrid, Table2, BookOpen, UserPlus,
 } from 'lucide-react';
 import StatCard from '../FrontOffice/StatCard';
 import { PageHeader, SectionCard, Badge } from '../FrontOffice/ui';
@@ -36,6 +36,14 @@ import { AdminSubTabBar } from './shared/AdminSubTabBar';
 import { IdentityProvidersModule } from './modules/ControlModules';
 import UserPermissionsModal from './security/UserPermissionsModal';
 import NonSystemUsersPanel from './security/NonSystemUsersPanel';
+import RoleMembersModal from './security/RoleMembersModal';
+import {
+  inferRoleDepartment,
+  getDepartmentLabel,
+  InteractiveRoleMatrix,
+  PermissionsCatalogView,
+  ROLE_TEMPLATES,
+} from './security/RbacViews';
 import { asArray, asObject, toText, nullableText } from './shared/apiSafety';
 
 type SecurityTab = 'rbac' | 'users' | 'non_system' | 'audit' | 'security_settings' | 'password_resets' | 'identity';
@@ -164,8 +172,11 @@ function normalizeRbacRole(r: any, i: number): any {
     description: toText(o.description),
     department: nullableText(o.department),
     source: toText(o.source) || (o.is_system_role || o.isSystem ? 'server' : 'custom'),
-    isSystem: Boolean(o.isSystem ?? o.is_system_role),
+    isSystem: Boolean(o.isSystem ?? o.is_system_role ?? o.is_system),
     isSuperuser: Boolean(o.isSuperuser ?? o.is_superuser),
+    isReadOnly: Boolean(o.isReadOnly ?? o.is_read_only),
+    isActive: o.isActive !== undefined ? Boolean(o.isActive) : o.is_active !== false,
+    userCount: typeof o.userCount === 'number' ? o.userCount : (typeof o.user_count === 'number' ? o.user_count : 0),
     moduleAccess: asObject(o.moduleAccess ?? o.module_access),
     rbacPermissionCodes: asArray(o.rbacPermissionCodes ?? o.rbacPermissions),
     permissions: Array.isArray(perms) ? perms : asObject(perms),
@@ -608,13 +619,16 @@ function RBACModule() {
   const [allPermissions, setAllPermissions] = useState<any[]>([]);
   const [showAddRoleModal, setShowAddRoleModal] = useState(false);
   const [addRoleDept, setAddRoleDept] = useState<string>('');
+  const [cloneSource, setCloneSource] = useState<any>(null);
   const [editingRole, setEditingRole] = useState<any>(null);
+  const [membersRole, setMembersRole] = useState<any>(null);
   const [loading, setLoading] = useState(false);
+  const [togglingMatrixKey, setTogglingMatrixKey] = useState<string | null>(null);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [selectedDepartment, setSelectedDepartment] = useState<string>('all');
   const [roleFilter, setRoleFilter] = useState<'all' | 'system' | 'custom'>('all');
   const [roleSearch, setRoleSearch] = useState('');
-  const [viewMode, setViewMode] = useState<'cards' | 'matrix'>('cards');
+  const [viewMode, setViewMode] = useState<'cards' | 'matrix' | 'catalog'>('cards');
   const { registry } = useModuleRegistry();
 
   const fetchRoles = async () => {
@@ -702,6 +716,7 @@ function RBACModule() {
         setNotification({ type: 'success', message: 'Role created successfully' });
         setShowAddRoleModal(false);
         setAddRoleDept('');
+        setCloneSource(null);
         fetchRoles();
         return null;
       } else {
@@ -738,37 +753,56 @@ function RBACModule() {
     }
   };
 
-  const handleCloneRole = async (role: any) => {
-    setLoading(true);
+  const handleCloneRole = (role: any) => {
+    setEditingRole(null);
+    setCloneSource(role);
+    setAddRoleDept(inferRoleDepartment(role));
+    setShowAddRoleModal(true);
+  };
+
+  const handleToggleMatrixPermission = async (role: any, permCode: string) => {
+    if (role.isReadOnly || role.isSuperuser) return;
+    const currentCodes: string[] = asArray(role.rbacPermissionCodes).map(String);
+    const exists = currentCodes.includes(permCode);
+    const nextCodes = exists
+      ? currentCodes.filter((c) => c !== permCode)
+      : [...currentCodes, permCode];
+    const cellKey = `${role.id}::${permCode}`;
+    setTogglingMatrixKey(cellKey);
     try {
-      const response = await fetch(`/api/admin/roles/${role.id}/clone`, {
-        method: 'POST',
+      const response = await fetch(`/api/admin/roles/${role.id}`, {
+        method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({}),
+        body: JSON.stringify({ rbacPermissionCodes: nextCodes }),
       });
       const result = await response.json().catch(() => ({}));
       if (response.ok) {
-        setNotification({ type: 'success', message: `Cloned "${role.displayName || role.name}" into an editable custom role.` });
-        setEditingRole(null);
+        setNotification({
+          type: 'success',
+          message: `${exists ? 'Revoked' : 'Granted'} "${permCode}" on ${role.displayName || role.name}`,
+        });
         await fetchRoles();
       } else {
-        setNotification({ type: 'error', message: toText(result.error) || 'Failed to clone role' });
+        setNotification({
+          type: 'error',
+          message: toText(asObject(result).error) || 'Failed to update permission',
+        });
       }
     } catch {
-      setNotification({ type: 'error', message: 'Network error occurred while cloning role' });
+      setNotification({ type: 'error', message: 'Network error occurred while updating permission' });
     } finally {
-      setLoading(false);
+      setTogglingMatrixKey(null);
     }
   };
 
-  // Filter roles by type, department, and search query
+  // Filter roles by type, inferred/explicit department, and search query
   const filteredRoles = useMemo(() => {
     let roles = allRoles;
     if (roleFilter === 'system') roles = roles.filter(r => r.source === 'server');
     else if (roleFilter === 'custom') roles = roles.filter(r => r.source === 'custom');
     if (selectedDepartment !== 'all') {
-      roles = roles.filter(r => r.source === 'server' || r.department === selectedDepartment || (!r.department && selectedDepartment === 'operations'));
+      roles = roles.filter(r => inferRoleDepartment(r) === selectedDepartment);
     }
     const q = roleSearch.trim().toLowerCase();
     if (q) {
@@ -776,17 +810,19 @@ function RBACModule() {
         String(r.displayName || '').toLowerCase().includes(q) ||
         String(r.name || '').toLowerCase().includes(q) ||
         String(r.description || '').toLowerCase().includes(q) ||
+        String(r.roleLabel || '').toLowerCase().includes(q) ||
+        inferRoleDepartment(r).toLowerCase().includes(q) ||
         asArray(r.rbacPermissionCodes).some((c: any) => String(c).toLowerCase().includes(q))
       );
     }
     return roles;
   }, [allRoles, roleFilter, selectedDepartment, roleSearch]);
 
-  // Group filtered roles by department
+  // Group filtered roles by inferred/explicit department
   const rolesByDepartment = useMemo(() => {
     const grouped: Record<string, any[]> = {};
     for (const role of filteredRoles) {
-      const dept = role.department || 'ungrouped';
+      const dept = inferRoleDepartment(role) || 'ungrouped';
       if (!grouped[dept]) grouped[dept] = [];
       grouped[dept].push(role);
     }
@@ -799,7 +835,6 @@ function RBACModule() {
 
   const systemRoleCount = allRoles.filter(r => r.source === 'server').length;
   const customRoleCount = allRoles.filter(r => r.source === 'custom').length;
-  const deptsWithRoles = new Set(allRoles.map(r => r.department).filter(Boolean)).size;
 
   return (
     <div className="space-y-6 animate-fade-in pt-4">
@@ -819,6 +854,7 @@ function RBACModule() {
         actions={
           <button
             onClick={() => {
+              setCloneSource(null);
               setAddRoleDept(selectedDepartment !== 'all' ? selectedDepartment : '');
               setShowAddRoleModal(true);
             }}
@@ -869,6 +905,15 @@ function RBACModule() {
               >
                 <Table2 size={13} /> Matrix
               </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('catalog')}
+                className={`px-2.5 py-1.5 text-xs font-bold flex items-center gap-1 transition ${
+                  viewMode === 'catalog' ? 'bg-slate-900 dark:bg-slate-700 text-white' : 'bg-white dark:bg-slate-800 text-slate-500'
+                }`}
+              >
+                <BookOpen size={13} /> Catalog
+              </button>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
@@ -895,30 +940,53 @@ function RBACModule() {
       </SectionCard>
 
       {viewMode === 'matrix' ? (
-        <RolePermissionMatrix roles={filteredRoles} allPermissions={allPermissions} onEdit={(r) => setEditingRole(r)} />
+        <InteractiveRoleMatrix
+          roles={filteredRoles}
+          allPermissions={allPermissions}
+          togglingKey={togglingMatrixKey}
+          onTogglePermission={handleToggleMatrixPermission}
+          onSelectRole={(r) => setEditingRole(r)}
+          registry={registry}
+        />
+      ) : viewMode === 'catalog' ? (
+        <PermissionsCatalogView
+          allPermissions={allPermissions}
+          roles={allRoles}
+          onSelectRole={(r) => setEditingRole(r)}
+          registry={registry}
+        />
       ) : (() => {
-        const ungroupedRoles = rolesByDepartment['ungrouped'] || [];
-        const hasUngrouped = ungroupedRoles.length > 0 && (selectedDepartment === 'all' || roleFilter === 'system');
+        const knownDeptIds = new Set(DEPARTMENTS.map((d) => d.id));
+        const otherRoles = filteredRoles.filter((r) => !knownDeptIds.has(inferRoleDepartment(r)));
+        const hasOther = otherRoles.length > 0 && selectedDepartment === 'all';
         return (
           <>
-            {hasUngrouped && (
+            {hasOther && (
               <SectionCard
-                title={ungroupedRoles.some(r => r.source === 'custom') ? 'System & General Roles' : 'System Roles'}
-                subtitle={`${ungroupedRoles.length} role${ungroupedRoles.length !== 1 ? 's' : ''}`}
+                title="Other & Global Roles"
+                subtitle={`${otherRoles.length} role${otherRoles.length !== 1 ? 's' : ''}`}
                 icon={Shield}
                 tone="warning"
                 pad="none"
               >
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {ungroupedRoles.map((role) => (
-                    <RoleCard key={role.id} role={role} onDelete={handleDeleteRole} onEdit={(r: any) => setEditingRole(r)} onClone={handleCloneRole} registry={registry} />
+                  {otherRoles.map((role) => (
+                    <RoleCard
+                      key={role.id}
+                      role={role}
+                      onDelete={handleDeleteRole}
+                      onEdit={(r: any) => setEditingRole(r)}
+                      onClone={handleCloneRole}
+                      onMembers={(r: any) => setMembersRole(r)}
+                      registry={registry}
+                    />
                   ))}
                 </div>
               </SectionCard>
             )}
             {filteredDepartments.map((dept) => {
               const roles = rolesByDepartment[dept.id] || [];
-              if (roles.length === 0 && selectedDepartment !== 'all') return null;
+              if (roles.length === 0 && (selectedDepartment === 'all' && roleSearch.trim())) return null;
               return (
                 <SectionCard key={dept.id} title={dept.label} subtitle={`${roles.length} role${roles.length !== 1 ? 's' : ''}`} icon={Shield} tone="accent" pad="none">
                   {roles.length === 0 ? (
@@ -926,6 +994,7 @@ function RBACModule() {
                       <p className="text-sm text-gray-500 dark:text-gray-400">No roles defined for {dept.label} yet.</p>
                       <button
                         onClick={() => {
+                          setCloneSource(null);
                           setAddRoleDept(dept.id);
                           setShowAddRoleModal(true);
                         }}
@@ -937,7 +1006,15 @@ function RBACModule() {
                   ) : (
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                       {roles.map((role) => (
-                        <RoleCard key={role.id} role={role} onDelete={handleDeleteRole} onEdit={(r: any) => setEditingRole(r)} onClone={handleCloneRole} registry={registry} />
+                        <RoleCard
+                          key={role.id}
+                          role={role}
+                          onDelete={handleDeleteRole}
+                          onEdit={(r: any) => setEditingRole(r)}
+                          onClone={handleCloneRole}
+                          onMembers={(r: any) => setMembersRole(r)}
+                          registry={registry}
+                        />
                       ))}
                     </div>
                   )}
@@ -949,13 +1026,14 @@ function RBACModule() {
       })()}
 
       {showAddRoleModal && (
-        <AddRoleModal 
-          onClose={() => { setShowAddRoleModal(false); setAddRoleDept(''); }}
+        <AddRoleModal
+          onClose={() => { setShowAddRoleModal(false); setAddRoleDept(''); setCloneSource(null); }}
           onAddRole={handleAddRole}
           loading={loading}
           registry={registry}
           allPermissions={allPermissions}
           initialDepartment={addRoleDept}
+          cloneSource={cloneSource}
         />
       )}
       {editingRole && (
@@ -967,6 +1045,13 @@ function RBACModule() {
           onCloneRole={handleCloneRole}
           loading={loading}
           registry={registry}
+        />
+      )}
+      {membersRole && (
+        <RoleMembersModal
+          role={membersRole}
+          onClose={() => setMembersRole(null)}
+          onUpdated={fetchRoles}
         />
       )}
     </div>
@@ -996,109 +1081,19 @@ const DEPT_ICON_COLORS: Record<string, string> = {
   revenue: 'bg-lime-100 text-lime-700',
 };
 
-function RolePermissionMatrix({ roles, allPermissions, onEdit }: { roles: any[]; allPermissions: any[]; onEdit: (role: any) => void }) {
-  const [permFilter, setPermFilter] = useState('');
-  const modules = useMemo(() => {
-    const q = permFilter.trim().toLowerCase();
-    const map = new Map<string, any[]>();
-    for (const p of allPermissions) {
-      if (q && !String(p.code).toLowerCase().includes(q) && !String(p.module).toLowerCase().includes(q)) continue;
-      const mod = String(p.module || 'other');
-      if (!map.has(mod)) map.set(mod, []);
-      map.get(mod)!.push(p);
-    }
-    return Array.from(map.entries());
-  }, [allPermissions, permFilter]);
-
-  return (
-    <SectionCard
-      title="Role × Permission Matrix"
-      subtitle={`Comparing ${roles.length} role${roles.length !== 1 ? 's' : ''} across ${allPermissions.length} permissions`}
-      icon={Table2}
-      tone="accent"
-      pad="none"
-      actions={
-        <div className="relative w-56">
-          <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            value={permFilter}
-            onChange={(e) => setPermFilter(e.target.value)}
-            placeholder="Filter permission code..."
-            className="w-full pl-8 pr-3 py-1.5 text-xs border border-gray-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 text-gray-900 dark:text-white outline-none"
-          />
-        </div>
-      }
-    >
-      <div className="overflow-x-auto max-h-[600px]">
-        <table className="w-full text-xs border-collapse">
-          <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-900 border-b border-gray-200 dark:border-slate-700">
-            <tr>
-              <th className="text-left px-4 py-3 font-black uppercase text-slate-500 min-w-[220px] sticky left-0 bg-slate-50 dark:bg-slate-900">
-                Permission
-              </th>
-              {roles.map((r) => (
-                <th key={r.id} className="px-3 py-3 text-center font-bold text-slate-700 dark:text-slate-200 min-w-[110px]">
-                  <button
-                    type="button"
-                    onClick={() => onEdit(r)}
-                    className="hover:text-indigo-600 dark:hover:text-indigo-400 transition block mx-auto truncate max-w-[120px]"
-                    title={`${r.displayName || r.name} (${r.name})`}
-                  >
-                    {r.displayName || r.name}
-                  </button>
-                  <span className={`inline-block mt-0.5 px-1.5 py-0.2 rounded text-[8px] font-black uppercase ${
-                    r.isSystem ? 'bg-amber-100 text-amber-700' : 'bg-violet-100 text-violet-700'
-                  }`}>
-                    {r.isSystem ? 'System' : 'Custom'}
-                  </span>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100 dark:divide-slate-700">
-            {modules.map(([mod, perms]) => (
-              <React.Fragment key={mod}>
-                <tr className="bg-slate-100/70 dark:bg-slate-900/60">
-                  <td colSpan={roles.length + 1} className="px-4 py-1.5 text-[10px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                    {mod} ({perms.length})
-                  </td>
-                </tr>
-                {perms.map((p) => (
-                  <tr key={p.code} className="hover:bg-slate-50 dark:hover:bg-slate-700/30">
-                    <td className="px-4 py-2 font-mono text-[11px] text-slate-700 dark:text-slate-200 sticky left-0 bg-white dark:bg-slate-800 border-r border-slate-100 dark:border-slate-700">
-                      {p.code}
-                    </td>
-                    {roles.map((r) => {
-                      const codes: string[] = asArray(r.rbacPermissionCodes);
-                      const hasPerm = r.isSuperuser || codes.includes(p.code);
-                      return (
-                        <td key={r.id} className="px-3 py-2 text-center">
-                          {hasPerm ? (
-                            <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-bold">
-                              ✓
-                            </span>
-                          ) : (
-                            <span className="text-slate-300 dark:text-slate-600">—</span>
-                          )}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </React.Fragment>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </SectionCard>
-  );
-}
-
-function RoleCard({ role, onDelete, onEdit, onClone, registry }: { role: any; onDelete: (id: string) => void; onEdit?: (role: any) => void; onClone?: (role: any) => void; registry?: any }) {
+function RoleCard({ role, onDelete, onEdit, onClone, onMembers, registry }: {
+  role: any;
+  onDelete: (id: string) => void;
+  onEdit?: (role: any) => void;
+  onClone?: (role: any) => void;
+  onMembers?: (role: any) => void;
+  registry?: any;
+}) {
   const [expanded, setExpanded] = useState(false);
   const isSystem = role.is_system_role || role.isSystem || role.source === 'server';
   const isSuperuser = role.is_superuser || role.isSuperuser;
+  const isActive = role.isActive !== undefined ? Boolean(role.isActive) : role.is_active !== false;
+  const resolvedDept = inferRoleDepartment(role);
   const moduleAccess: Record<string, any> = role.moduleAccess || role.module_access || {};
   const enabledModules = Object.entries(moduleAccess).filter(([, v]) => {
     if (typeof v === 'boolean') return v;
@@ -1115,66 +1110,95 @@ function RoleCard({ role, onDelete, onEdit, onClone, registry }: { role: any; on
   const permCount = rbacCodes.length > 0
     ? rbacCodes.length
     : permList.length + Object.values(permObj).reduce((sum: number, actions: any) => sum + (Array.isArray(actions) ? actions.length : 0), 0);
-  const iconColor = DEPT_ICON_COLORS[role.department] || 'bg-indigo-100 text-indigo-600';
+  const iconColor = DEPT_ICON_COLORS[resolvedDept] || 'bg-indigo-100 text-indigo-600';
 
   return (
-    <div className="bg-white dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-2xl p-5 shadow-sm hover:shadow-md hover:border-slate-300 transition group">
-      <div className="flex justify-between items-start mb-3">
-        <div className="flex items-center gap-2.5">
-          <div className={`w-10 h-10 rounded-xl ${iconColor} flex items-center justify-center`}>
+    <div className={`bg-white dark:bg-slate-800 border rounded-2xl p-5 shadow-sm hover:shadow-md transition group ${
+      isActive ? 'border-gray-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600' : 'border-rose-200/70 dark:border-rose-900/50 opacity-75'
+    }`}>
+      <div className="flex justify-between items-start gap-2 mb-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className={`w-10 h-10 rounded-xl ${iconColor} flex items-center justify-center shrink-0`}>
             <Key size={18} />
           </div>
-          <div>
-            <h4 className="text-sm font-bold text-slate-900 dark:text-white">{role.displayName || role.display_name || role.name}</h4>
-            <p className="text-[10px] text-slate-400 font-mono">{role.name}</p>
+          <div className="min-w-0">
+            <h4 className="text-sm font-bold text-slate-900 dark:text-white truncate">{role.displayName || role.display_name || role.name}</h4>
+            <p className="text-[10px] text-slate-400 font-mono truncate">{role.name}</p>
           </div>
         </div>
-        <div className="flex gap-1">
+        <div className="flex items-center gap-0.5 shrink-0">
+          {onMembers && (
+            <button
+              type="button"
+              onClick={() => onMembers(role)}
+              className="px-2 py-1 hover:bg-sky-50 dark:hover:bg-sky-500/15 rounded-lg transition text-sky-600 dark:text-sky-400 flex items-center gap-1 text-[10px] font-bold"
+              title="Manage assigned members"
+            >
+              <UserPlus size={12} />
+              <span>{typeof role.userCount === 'number' ? role.userCount : 0}</span>
+            </button>
+          )}
           {onClone && (
             <button
+              type="button"
               onClick={() => onClone(role)}
-              className="p-1.5 hover:bg-emerald-50 dark:hover:bg-emerald-500/15 rounded-lg transition opacity-0 group-hover:opacity-100"
+              className="p-1.5 hover:bg-emerald-50 dark:hover:bg-emerald-500/15 rounded-lg transition text-emerald-600 dark:text-emerald-400"
               title="Clone as editable custom role"
             >
-              <Copy size={12} className="text-emerald-600 dark:text-emerald-400" />
+              <Copy size={12} />
             </button>
           )}
           {onEdit && (
             <button
+              type="button"
               onClick={() => onEdit(role)}
-              className="p-1.5 hover:bg-indigo-50 dark:hover:bg-indigo-500/15 rounded-lg transition opacity-0 group-hover:opacity-100"
+              className="p-1.5 hover:bg-indigo-50 dark:hover:bg-indigo-500/15 rounded-lg transition text-indigo-600 dark:text-indigo-400"
               title={role.isReadOnly ? 'View role (read-only)' : 'Edit role'}
             >
-              <Edit2 size={12} className="text-indigo-600 dark:text-indigo-400" />
+              <Edit2 size={12} />
             </button>
           )}
           {!isSystem && (
             <button
+              type="button"
               onClick={() => onDelete(role.id)}
-              className="p-1.5 hover:bg-rose-50 dark:hover:bg-rose-500/15 rounded-lg transition opacity-0 group-hover:opacity-100"
+              className="p-1.5 hover:bg-rose-50 dark:hover:bg-rose-500/15 rounded-lg transition text-rose-600"
               title="Delete role"
             >
-              <Trash2 size={12} className="text-rose-600" />
+              <Trash2 size={12} />
             </button>
           )}
         </div>
       </div>
 
       {role.description && (
-        <p className="text-xs text-slate-600 mb-3 leading-relaxed">{role.description}</p>
+        <p className="text-xs text-slate-600 dark:text-slate-300 mb-3 leading-relaxed">{role.description}</p>
       )}
 
-      <div className="flex gap-2 flex-wrap mb-3">
+      <div className="flex gap-1.5 flex-wrap mb-3">
         <span className={`px-2 py-0.5 rounded text-[8px] font-black uppercase ${
-          isSystem ? 'bg-amber-50 text-amber-600' : 'bg-violet-50 text-violet-600'
+          isSystem ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-600 dark:text-amber-300' : 'bg-violet-50 dark:bg-violet-500/15 text-violet-600 dark:text-violet-300'
         }`}>
           {isSystem ? 'System' : 'Custom'}
         </span>
+        {!isActive && (
+          <span className="px-2 py-0.5 rounded text-[8px] font-black uppercase bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-300">
+            Inactive
+          </span>
+        )}
+        {role.isReadOnly && (
+          <span className="px-2 py-0.5 rounded text-[8px] font-black uppercase bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 inline-flex items-center gap-0.5">
+            <Lock size={8} /> Read-Only
+          </span>
+        )}
         {isSuperuser && (
-          <span className="px-2 py-0.5 rounded text-[8px] font-black uppercase bg-rose-50 text-rose-600">
+          <span className="px-2 py-0.5 rounded text-[8px] font-black uppercase bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-300">
             Superuser
           </span>
         )}
+        <span className="px-2 py-0.5 rounded text-[8px] font-black uppercase bg-slate-100 dark:bg-slate-700/80 text-slate-600 dark:text-slate-300">
+          {getDepartmentLabel(resolvedDept)}
+        </span>
         {(role.roleLabel || role.role_label) && (
           <span className="px-2 py-0.5 rounded text-[8px] font-black uppercase bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
             {role.roleLabel || role.role_label}
@@ -1185,11 +1209,6 @@ function RoleCard({ role, onDelete, onEdit, onClone, registry }: { role: any; on
             {permCount} perms
           </span>
         )}
-        {typeof role.userCount === 'number' && (
-          <span className="px-2 py-0.5 rounded text-[8px] font-black uppercase bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300">
-            {role.userCount} user{role.userCount !== 1 ? 's' : ''}
-          </span>
-        )}
       </div>
 
       {/* Module access badges */}
@@ -1198,7 +1217,7 @@ function RoleCard({ role, onDelete, onEdit, onClone, registry }: { role: any; on
           <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-1.5">Module Access</p>
           <div className="flex gap-1 flex-wrap">
             {enabledModules.map((modId) => {
-              const deptModules = role.department && getDynamicDepartmentModuleAccess(registry)[role.department] ? getDynamicDepartmentModuleAccess(registry)[role.department] : [];
+              const deptModules = resolvedDept && getDynamicDepartmentModuleAccess(registry)[resolvedDept] ? getDynamicDepartmentModuleAccess(registry)[resolvedDept] : [];
               const mod = deptModules.find((m: any) => m.id === modId) || GENERIC_MODULE_ACCESS.find((m: any) => m.id === modId);
               const access = moduleAccess?.[modId];
               const isRead = typeof access === 'boolean' ? access : access?.read;
@@ -1253,11 +1272,11 @@ function RoleCard({ role, onDelete, onEdit, onClone, registry }: { role: any; on
             </div>
           )}
           {Object.entries(permObj).map(([cat, actions]) => (
-            <div key={cat} className="bg-slate-50 rounded-lg p-2.5 border border-slate-100">
-              <p className="text-[10px] font-black text-slate-600 uppercase mb-1.5">{cat}</p>
+            <div key={cat} className="bg-slate-50 dark:bg-slate-900/50 rounded-lg p-2.5 border border-slate-100 dark:border-slate-700">
+              <p className="text-[10px] font-black text-slate-600 dark:text-slate-300 uppercase mb-1.5">{cat}</p>
               <div className="flex gap-1 flex-wrap">
                 {asArray(actions).map((action: any) => (
-                  <span key={toText(action)} className="px-1.5 py-0.5 rounded bg-white text-slate-600 text-[9px] font-bold border border-slate-200">
+                  <span key={toText(action)} className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[9px] font-bold border border-slate-200 dark:border-slate-700">
                     {toText(action)}
                   </span>
                 ))}
@@ -2133,29 +2152,62 @@ const slugifyRoleName = (display: string, dept?: string) => {
   return dept && !base.startsWith(`${dept}_`) ? `${dept}_${base}` : base;
 };
 
-function AddRoleModal({ onClose, onAddRole, loading, registry, allPermissions, initialDepartment = '' }: {
+function AddRoleModal({ onClose, onAddRole, loading, registry, allPermissions, initialDepartment = '', cloneSource = null }: {
   onClose: () => void;
   onAddRole: (roleData: any) => Promise<string | null> | void;
   loading: boolean;
   registry?: any;
   allPermissions?: any[];
   initialDepartment?: string;
+  cloneSource?: any;
 }) {
-  const [selectedPerms, setSelectedPerms] = useState<Set<string>>(new Set());
+  const initialClonePerms: string[] = cloneSource
+    ? (Array.isArray(cloneSource.rbacPermissionCodes)
+        ? cloneSource.rbacPermissionCodes
+        : Array.isArray(cloneSource.rbacPermissions)
+          ? cloneSource.rbacPermissions
+          : [])
+    : [];
+  const initDept = cloneSource
+    ? (cloneSource.department || inferRoleDepartment(cloneSource))
+    : initialDepartment;
+
+  const [selectedPerms, setSelectedPerms] = useState<Set<string>>(new Set(initialClonePerms));
   const [permSearch, setPermSearch] = useState('');
-  const [showAllPerms, setShowAllPerms] = useState(false);
-  const [nameTouched, setNameTouched] = useState(false);
+  const [showAllPerms, setShowAllPerms] = useState(Boolean(cloneSource));
+  const [nameTouched, setNameTouched] = useState(Boolean(cloneSource));
   const [formError, setFormError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
-    name: '',
-    displayName: '',
-    description: '',
-    roleLabel: '',
-    department: initialDepartment,
-    category: (DEPT_CATEGORY_MAP[initialDepartment] || 'custom') as string,
-    moduleAccess: {} as Record<string, any>,
+    name: cloneSource ? `${cloneSource.name}_custom` : '',
+    displayName: cloneSource ? `${cloneSource.displayName || cloneSource.name} (Custom)` : '',
+    description: cloneSource ? (cloneSource.description || '') : '',
+    roleLabel: cloneSource ? (cloneSource.roleLabel || cloneSource.role_label || '') : '',
+    department: initDept,
+    category: (DEPT_CATEGORY_MAP[initDept] || cloneSource?.category || 'custom') as string,
+    moduleAccess: (cloneSource?.moduleAccess || cloneSource?.module_access || {}) as Record<string, any>,
     isSystemRole: false
   });
+
+  const applyTemplate = (tpl: typeof ROLE_TEMPLATES[number]) => {
+    const matchedCodes = (allPermissions || [])
+      .filter((p: any) => {
+        const code = String(p?.code || '').toLowerCase();
+        const mod = String(p?.module || '').toLowerCase();
+        return tpl.permissionMatchers.some((m) => code.includes(m) || mod.includes(m));
+      })
+      .map((p: any) => String(p.code));
+    setFormData((prev) => ({
+      ...prev,
+      department: tpl.department,
+      category: DEPT_CATEGORY_MAP[tpl.department] || 'custom',
+      displayName: tpl.label,
+      name: slugifyRoleName(tpl.label, tpl.department),
+      description: tpl.description,
+      moduleAccess: tpl.moduleAccess,
+    }));
+    setNameTouched(false);
+    setSelectedPerms(new Set(matchedCodes));
+  };
 
   const handleModuleAccessChange = (moduleId: string, key: 'read' | 'edit', value: boolean) => {
     setFormData(prev => {
@@ -2256,7 +2308,16 @@ function AddRoleModal({ onClose, onAddRole, loading, registry, allPermissions, i
             <div className="w-8 h-8 rounded-xl bg-[var(--color-accent-operations)]/10 flex items-center justify-center">
               <Key size={16} className="text-[var(--color-accent-operations)]" />
             </div>
-            <h3 className="text-base font-black text-gray-900 dark:text-white">Create Department Sub-Role</h3>
+            <div>
+              <h3 className="text-base font-black text-gray-900 dark:text-white">
+                {cloneSource ? `Clone "${cloneSource.displayName || cloneSource.name}"` : 'Create Department Role'}
+              </h3>
+              {cloneSource && (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Pre-filled with {selectedPerms.size} permission{selectedPerms.size !== 1 ? 's' : ''} — customize before saving
+                </p>
+              )}
+            </div>
           </div>
           <button onClick={onClose} className="p-2 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition">
             <X size={18} className="text-slate-500 dark:text-slate-400" />
@@ -2264,6 +2325,26 @@ function AddRoleModal({ onClose, onAddRole, loading, registry, allPermissions, i
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-5">
+          {!cloneSource && (
+            <div>
+              <label className="block text-[10px] font-mono uppercase text-slate-400 font-black tracking-widest mb-2">
+                Quick Templates (Optional)
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {ROLE_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => applyTemplate(tpl)}
+                    title={tpl.description}
+                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-100 dark:bg-slate-700/80 text-slate-700 dark:text-slate-200 hover:bg-indigo-50 dark:hover:bg-indigo-500/20 hover:text-indigo-700 dark:hover:text-indigo-300 border border-slate-200 dark:border-slate-600 transition"
+                  >
+                    + {tpl.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {formError && (
             <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 text-xs font-bold text-rose-700 dark:text-rose-300 flex items-center gap-2">
               <AlertTriangle size={14} className="shrink-0" />
@@ -2281,7 +2362,7 @@ function AddRoleModal({ onClose, onAddRole, loading, registry, allPermissions, i
                   className={`flex items-center gap-2 px-3 py-2.5 rounded-xl border text-xs font-bold transition ${
                     formData.department === dept.id
                       ? `${DEPT_ICON_COLORS[dept.id] || 'bg-indigo-50 border-indigo-300 text-indigo-700'} border-current shadow-sm`
-                      : 'bg-slate-50 border-slate-200 text-slate-400 hover:border-slate-300'
+                      : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-600'
                   }`}
                 >
                   <span className="text-sm">{dept.icon}</span>
@@ -2332,7 +2413,7 @@ function AddRoleModal({ onClose, onAddRole, loading, registry, allPermissions, i
               type="text"
               value={formData.roleLabel}
               onChange={(e) => setFormData({ ...formData, roleLabel: e.target.value })}
-              className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-300 outline-none transition"
+              className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-300 outline-none transition"
               placeholder="Waiter"
             />
           </div>
@@ -2342,7 +2423,7 @@ function AddRoleModal({ onClose, onAddRole, loading, registry, allPermissions, i
             <textarea
               value={formData.description}
               onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-              className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-300 outline-none resize-none transition"
+              className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-300 outline-none resize-none transition"
               rows={2}
               placeholder="Role purpose"
             />
@@ -2411,19 +2492,19 @@ function AddRoleModal({ onClose, onAddRole, loading, registry, allPermissions, i
                 const someSelected = perms.some((p: any) => selectedPerms.has(p.code));
                 const moduleLabel = getModuleLabel(module, registry);
                 return (
-                  <div key={module} className="border border-slate-200 rounded-xl overflow-hidden">
+                  <div key={module} className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
                     <div
-                      className="flex items-center gap-2 px-3 py-2.5 cursor-pointer bg-slate-50 hover:bg-slate-100 transition"
+                      className="flex items-center gap-2 px-3 py-2.5 cursor-pointer bg-slate-50 dark:bg-slate-900/60 hover:bg-slate-100 dark:hover:bg-slate-700/60 transition"
                       onClick={() => toggleModule(module, perms)}
                     >
                       <input
                         type="checkbox"
                         checked={allSelected}
                         readOnly
-                        className="w-3.5 h-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 pointer-events-none"
+                        className="w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500 pointer-events-none"
                       />
-                      <span className="text-xs font-black text-slate-700 uppercase tracking-widest">{moduleLabel}</span>
-                      <span className={`px-1.5 py-0.5 rounded-full text-[8px] font-black ${someSelected ? 'bg-indigo-100 text-indigo-600' : 'bg-slate-200 text-slate-400'}`}>
+                      <span className="text-xs font-black text-slate-700 dark:text-slate-200 uppercase tracking-widest">{moduleLabel}</span>
+                      <span className={`px-1.5 py-0.5 rounded-full text-[8px] font-black ${someSelected ? 'bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300' : 'bg-slate-200 dark:bg-slate-700 text-slate-400'}`}>
                         {perms.filter((p: any) => selectedPerms.has(p.code)).length}/{perms.length}
                       </span>
                     </div>
@@ -2436,10 +2517,10 @@ function AddRoleModal({ onClose, onAddRole, loading, registry, allPermissions, i
                               type="checkbox"
                               checked={selectedPerms.has(perm.code)}
                               onChange={() => togglePerm(perm.code)}
-                              className="w-3.5 h-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 shrink-0"
+                              className="w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500 shrink-0"
                             />
                             <div className="flex-1 min-w-0">
-                              <span className="text-[10px] font-bold text-slate-700 group-hover:text-slate-900 transition block truncate">
+                              <span className="text-[10px] font-bold text-slate-700 dark:text-slate-200 group-hover:text-slate-900 dark:group-hover:text-white transition block truncate">
                                 {parsed.label}
                               </span>
                               <span className="text-[9px] text-slate-400 block truncate font-mono">{perm.code}</span>
@@ -2453,8 +2534,8 @@ function AddRoleModal({ onClose, onAddRole, loading, registry, allPermissions, i
               })}
               {Object.keys(permissionsByModule).length === 0 && (
                 <div className="text-center py-6">
-                  <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center mx-auto mb-2">
-                    <Lock size={16} className="text-slate-300" />
+                  <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-700 flex items-center justify-center mx-auto mb-2">
+                    <Lock size={16} className="text-slate-300 dark:text-slate-500" />
                   </div>
                   <p className="text-xs text-slate-400 font-bold">
                     {formData.department
@@ -2470,7 +2551,7 @@ function AddRoleModal({ onClose, onAddRole, loading, registry, allPermissions, i
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 px-4 py-2.5 border border-slate-200 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-50 transition"
+              className="flex-1 px-4 py-2.5 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
             >
               Cancel
             </button>
@@ -2534,6 +2615,7 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, onCloneRol
   }, [allPermissions, formData.department, registry, permSearch, showAllPerms]);
 
   const selectAllFiltered = () => {
+    if (isReadOnly) return;
     setSelectedPerms(prev => {
       const next = new Set(prev);
       filteredPermissions.forEach((p: any) => next.add(p.code));
@@ -2552,6 +2634,7 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, onCloneRol
   }, [filteredPermissions]);
 
   const togglePerm = (code: string) => {
+    if (isReadOnly) return;
     setSelectedPerms(prev => {
       const next = new Set(prev);
       if (next.has(code)) next.delete(code);
@@ -2560,7 +2643,8 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, onCloneRol
     });
   };
 
-  const toggleModule = (module: string, perms: any[]) => {
+  const toggleModule = (_module: string, perms: any[]) => {
+    if (isReadOnly) return;
     const allCodes = perms.map(p => p.code);
     const allSelected = allCodes.every(c => selectedPerms.has(c));
     setSelectedPerms(prev => {
@@ -2575,6 +2659,7 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, onCloneRol
   };
 
   const handleModuleAccessChange = (moduleId: string, key: 'read' | 'edit', value: boolean) => {
+    if (isReadOnly) return;
     setFormData(prev => {
       const newAccess = { ...prev.moduleAccess };
       const existing = newAccess[moduleId];
@@ -2591,6 +2676,7 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, onCloneRol
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isReadOnly) return;
     setFormError(null);
     const err = await onUpdateRole(role.id, {
       name: formData.name,
@@ -2645,6 +2731,7 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, onCloneRol
               <span>{formError}</span>
             </div>
           )}
+          <fieldset disabled={isReadOnly} className="space-y-5 disabled:opacity-80">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-[10px] font-mono uppercase text-slate-400 font-black tracking-widest mb-2">Role Name (Internal)</label>
@@ -2653,7 +2740,7 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, onCloneRol
                 required
                 value={formData.name}
                 onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-300 outline-none font-mono transition"
+                className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-300 outline-none font-mono transition"
               />
             </div>
             <div>
@@ -2663,7 +2750,7 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, onCloneRol
                 required
                 value={formData.displayName}
                 onChange={(e) => setFormData({ ...formData, displayName: e.target.value })}
-                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-300 outline-none transition"
+                className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-300 outline-none transition"
               />
             </div>
           </div>
@@ -2673,7 +2760,7 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, onCloneRol
             <textarea
               value={formData.description}
               onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-              className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-300 outline-none resize-none transition"
+              className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-300 outline-none resize-none transition"
               rows={2}
             />
           </div>
@@ -2684,9 +2771,9 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, onCloneRol
               <select
                 value={formData.department}
                 onChange={(e) => setFormData({ ...formData, department: e.target.value })}
-                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-300 outline-none transition"
+                className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-300 outline-none transition"
               >
-                <option value="">No department</option>
+                <option value="">No department (inferred: {getDepartmentLabel(inferRoleDepartment(role))})</option>
                 {DEPARTMENTS.map((dept) => (
                   <option key={dept.id} value={dept.id}>{dept.label}</option>
                 ))}
@@ -2698,7 +2785,7 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, onCloneRol
                 type="text"
                 value={formData.roleLabel}
                 onChange={(e) => setFormData({ ...formData, roleLabel: e.target.value })}
-                className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-300 outline-none transition"
+                className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-300 outline-none transition"
                 placeholder="e.g. Waiter, Bartender"
               />
             </div>
@@ -2710,19 +2797,19 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, onCloneRol
                 type="checkbox"
                 checked={formData.isActive}
                 onChange={(e) => setFormData({ ...formData, isActive: e.target.checked })}
-                className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                className="w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500"
               />
-              <span className="text-xs font-bold text-slate-700">Active</span>
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-200">Active</span>
             </label>
           </div>
 
           {/* Module Access */}
-          <div>
+          <div className={isReadOnly ? 'pointer-events-none opacity-80' : ''}>
             <label className="block text-[10px] font-mono uppercase text-slate-400 font-black tracking-widest mb-3">Module Access & Permissions</label>
             <ModuleAccessSelector
               moduleAccess={formData.moduleAccess}
               onChange={handleModuleAccessChange}
-              department={formData.department}
+              department={formData.department || inferRoleDepartment(role)}
               registry={registry}
             />
           </div>
@@ -2785,19 +2872,19 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, onCloneRol
                 const someSelected = perms.some((p: any) => selectedPerms.has(p.code));
                 const moduleLabel = getModuleLabel(module, registry);
                 return (
-                  <div key={module} className="border border-slate-200 rounded-xl overflow-hidden">
+                  <div key={module} className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
                     <div
-                      className="flex items-center gap-2 px-3 py-2.5 cursor-pointer bg-slate-50 hover:bg-slate-100 transition"
+                      className={`flex items-center gap-2 px-3 py-2.5 bg-slate-50 dark:bg-slate-900/60 transition ${isReadOnly ? 'cursor-default' : 'cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700/60'}`}
                       onClick={() => toggleModule(module, perms)}
                     >
                       <input
                         type="checkbox"
                         checked={allSelected}
                         readOnly
-                        className="w-3.5 h-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 pointer-events-none"
+                        className="w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500 pointer-events-none"
                       />
-                      <span className="text-xs font-black text-slate-700 uppercase tracking-widest">{moduleLabel}</span>
-                      <span className={`px-1.5 py-0.5 rounded-full text-[8px] font-black ${someSelected ? 'bg-indigo-100 text-indigo-600' : 'bg-slate-200 text-slate-400'}`}>
+                      <span className="text-xs font-black text-slate-700 dark:text-slate-200 uppercase tracking-widest">{moduleLabel}</span>
+                      <span className={`px-1.5 py-0.5 rounded-full text-[8px] font-black ${someSelected ? 'bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300' : 'bg-slate-200 dark:bg-slate-700 text-slate-400'}`}>
                         {perms.filter((p: any) => selectedPerms.has(p.code)).length}/{perms.length}
                       </span>
                     </div>
@@ -2805,15 +2892,15 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, onCloneRol
                       {perms.map((perm: any) => {
                         const parsed = formatPermissionCode(perm.code);
                         return (
-                          <label key={perm.code} className="flex items-center gap-2 cursor-pointer group">
+                          <label key={perm.code} className={`flex items-center gap-2 group ${isReadOnly ? 'cursor-default' : 'cursor-pointer'}`}>
                             <input
                               type="checkbox"
                               checked={selectedPerms.has(perm.code)}
                               onChange={() => togglePerm(perm.code)}
-                              className="w-3.5 h-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 shrink-0"
+                              className="w-3.5 h-3.5 rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500 shrink-0"
                             />
                             <div className="flex-1 min-w-0">
-                              <span className="text-[10px] font-bold text-slate-700 group-hover:text-slate-900 transition block truncate">
+                              <span className="text-[10px] font-bold text-slate-700 dark:text-slate-200 group-hover:text-slate-900 dark:group-hover:text-white transition block truncate">
                                 {parsed.label}
                               </span>
                               <span className="text-[9px] text-slate-400 block truncate font-mono">{perm.code}</span>
@@ -2827,8 +2914,8 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, onCloneRol
               })}
               {Object.keys(permissionsByModule).length === 0 && (
                 <div className="text-center py-6">
-                  <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center mx-auto mb-2">
-                    <Lock size={16} className="text-slate-300" />
+                  <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-700 flex items-center justify-center mx-auto mb-2">
+                    <Lock size={16} className="text-slate-300 dark:text-slate-500" />
                   </div>
                   <p className="text-xs text-slate-400 font-bold">
                     {formData.department
@@ -2839,6 +2926,7 @@ function EditRoleModal({ role, allPermissions, onClose, onUpdateRole, onCloneRol
               )}
             </div>
           </div>
+          </fieldset>
 
           <div className="flex gap-3 pt-2 sticky bottom-0 bg-white dark:bg-slate-800 -mx-6 px-6 py-3 border-t border-slate-100 dark:border-slate-700">
             <button
