@@ -16,6 +16,7 @@ export interface MappedRoom {
   rate: number;
   features: string[];
   roomTypeId?: string;
+  propertyId?: string;
 }
 
 export interface MappedGuest {
@@ -283,6 +284,7 @@ export function mapRoomFromDb(row: Record<string, unknown>): MappedRoom {
     rate: toNumber(row.rate) ?? 0,
     features: Array.isArray(row.features) ? row.features as string[] : [],
     roomTypeId: row.room_type_id ? String(row.room_type_id) : undefined,
+    propertyId: row.property_id ? String(row.property_id) : undefined,
   };
 }
 
@@ -296,6 +298,7 @@ export function mapRoomToDb(room: Partial<MappedRoom>): Record<string, unknown> 
   if (room.rate !== undefined) row.rate = room.rate;
   if (room.features !== undefined) row.features = room.features;
   if (room.roomTypeId !== undefined) row.room_type_id = room.roomTypeId;
+  if (room.propertyId !== undefined) row.property_id = room.propertyId;
   return row;
 }
 

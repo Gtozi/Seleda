@@ -21,6 +21,7 @@ export interface Room {
   rate: number;
   features: string[];
   roomTypeId: string; // Foreign key to room_types table (required after Step 2.4)
+  propertyId?: string;
 }
 
 export interface RoomTypeDetail {

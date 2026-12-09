@@ -28,7 +28,14 @@ router.post('/rooms', authenticate, requireAnyPermission('property:manage', 'pro
   }
 
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
-  const payload = validation.data as any;
+  const headerPropId = typeof req.headers['x-property-id'] === 'string' ? req.headers['x-property-id'].trim() : '';
+  const fallbackPropId = headerPropId || (req.user as any)?.propertyId || undefined;
+  const rawItems = (isArray ? (validation.data as any[]) : [validation.data]).map((item: any) => {
+    const row = { ...item };
+    if (!row.property_id && fallbackPropId) row.property_id = fallbackPropId;
+    return row;
+  });
+  const payload = isArray ? rawItems : rawItems[0];
   const { error } = await supabaseAdmin.from('rooms').upsert(payload, { onConflict: 'id' });
   if (error) return res.status(500).json({ error: error.message });
   await writeAuditEvent({ req, user: req.user!, action: 'rooms.upserted', entityType: 'Room', module: 'property', details: { count: isArray ? (payload as any[]).length : 1 } });

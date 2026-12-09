@@ -1206,10 +1206,19 @@ export const ReservationProvider: React.FC<{ enabled?: boolean; children: React.
   }, [logAudit]);
 
   const addRoom = useCallback((roomData: Omit<Room, 'id'>) => {
-    const newRoom = { ...roomData, id: `RM-${Date.now()}` };
+    const newRoom: Room = {
+      ...roomData,
+      id: `RM-${Date.now()}`,
+      propertyId: roomData.propertyId ?? currentPropertyId ?? undefined,
+    };
     setRooms(prev => [...prev, newRoom]);
-    if (supabaseService.isConfigured()) supabaseService.upsertRooms([newRoom]).catch(console.error);
-  }, []);
+    if (supabaseService.isConfigured()) {
+      supabaseService.upsertRooms([newRoom]).catch((err) => {
+        console.error('Failed to persist new room:', err);
+        setRooms(prev => prev.filter(r => r.id !== newRoom.id));
+      });
+    }
+  }, [currentPropertyId]);
 
   const updateRoom = useCallback((id: string, updates: Partial<Room>) => {
     setRooms(prev => {
