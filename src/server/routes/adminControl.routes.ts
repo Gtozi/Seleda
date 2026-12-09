@@ -305,6 +305,39 @@ async function assertResourceAccess(req: any, res: any, def: ResourceDef, id?: s
   return true;
 }
 
+const DEFAULT_NOTIFICATION_TEMPLATES = [
+  {
+    code: 'reservation_confirmed',
+    name: 'Reservation Confirmed Email',
+    channel: 'email',
+    trigger_event: 'reservation.confirmed',
+    subject: 'Booking Confirmation — {{hotelName}} ({{reservationId}})',
+    body: 'Dear {{guestName}},\n\nThank you for your reservation at {{hotelName}}. Your booking is confirmed!\n\nConfirmation Ref: {{reservationIds}}\nStatus: {{status}}\nPayment: {{paymentStatus}}\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nRoom(s): {{roomSummary}}\nTotal Amount: {{totalAmount}}\n\nGuest Portal Login ({{guestPortalUrl}}):\nFull Name: {{guestName}}\nTemporary Password: {{guestId}}\n(You will be prompted to set a new password on your first sign-in.)',
+    recipient_roles: ['guest'],
+    active: true,
+  },
+  {
+    code: 'reservation_waitlisted',
+    name: 'Reservation Waitlisted Email',
+    channel: 'email',
+    trigger_event: 'reservation.waitlisted',
+    subject: 'Waitlist Confirmation — {{hotelName}} ({{reservationId}})',
+    body: 'Dear {{guestName}},\n\nYour reservation request at {{hotelName}} has been added to our waitlist. We will notify you promptly if a room becomes available.\n\nWaitlist Ref: {{reservationIds}}\nStatus: {{status}}\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nRoom(s): {{roomSummary}}\nTotal Amount: {{totalAmount}}',
+    recipient_roles: ['guest'],
+    active: true,
+  },
+  {
+    code: 'reservation_waitlist_promoted',
+    name: 'Waitlist Promoted Confirmation Email',
+    channel: 'email',
+    trigger_event: 'reservation.waitlist_promoted',
+    subject: 'Waitlist Promoted — Booking Confirmed — {{hotelName}} ({{reservationId}})',
+    body: 'Dear {{guestName}},\n\nGreat news! Your waitlisted reservation at {{hotelName}} has been promoted and is now confirmed.\n\nConfirmation Ref: {{reservationIds}}\nStatus: {{status}}\nCheck-in: {{checkIn}}\nCheck-out: {{checkOut}}\nRoom(s): {{roomSummary}}\nTotal Amount: {{totalAmount}}\n\nGuest Portal Login ({{guestPortalUrl}}):\nFull Name: {{guestName}}\nTemporary Password: {{guestId}}\n(You will be prompted to set a new password on your first sign-in.)',
+    recipient_roles: ['guest'],
+    active: true,
+  },
+];
+
 router.get('/:resource', ...guard, async (req, res) => {
   const def = resolve(req, res); if (!def || !dbReady(res)) return;
   let query = supabaseAdmin!.from(def.table).select('*').order(def.orderBy, { ascending: !def.descending });
@@ -318,6 +351,16 @@ router.get('/:resource', ...guard, async (req, res) => {
   }
   const { data, error } = await query;
   if (error) return res.status(500).json({ error: error.message });
+  if (req.params.resource === 'notification-templates' && (!data || data.length === 0)) {
+    const { error: seedError } = await supabaseAdmin!
+      .from('admin_notification_templates')
+      .upsert(DEFAULT_NOTIFICATION_TEMPLATES, { onConflict: 'code', ignoreDuplicates: true });
+    if (!seedError) {
+      invalidateAdminConfigCache();
+      const { data: seeded } = await supabaseAdmin!.from(def.table).select('*').order(def.orderBy, { ascending: !def.descending });
+      return res.json({ items: (seeded || []).map(camelRow) });
+    }
+  }
   return res.json({ items: (data || []).map(camelRow) });
 });
 
