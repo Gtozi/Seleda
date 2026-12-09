@@ -3783,11 +3783,6 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                       'website': 'Direct Website',
                     };
                     const resolvedChannel = sourceChannelMap[newReservationForm.source] || 'Direct Website';
-                    const resolvedBookingType = isGroupBooking
-                      ? 'Group'
-                      : newReservationForm.source === 'corporate'
-                        ? 'Corporate'
-                        : 'Individual';
                     const resolvedBillingMode = isGroupBooking
                       ? 'group'
                       : newReservationForm.source === 'corporate'
@@ -3813,7 +3808,6 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                           guest_email: newReservationForm.guestEmail || 'guest@example.com',
                           guest_phone: newReservationForm.guestPhone || '',
                           guest_status: newReservationForm.guestStatus || 'Regular',
-                          guest_nationality: newReservationForm.nationality || null,
                           check_in_date: newReservationForm.checkInDate,
                           check_out_date: newReservationForm.checkOutDate,
                           channel: resolvedChannel,
@@ -3824,12 +3818,10 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                           deposit_amount: depositAmountNum,
                           is_deposit_paid: isDepositPaidFlag,
                           payment_status: resolvedPaymentStatus,
-                          special_requests: newReservationForm.notes || '',
                           room_type: roomTypes.find(rt => rt.id === rooms[0]?.roomType)?.name || 'Standard',
                           room_type_id: editRoomTypeId,
                           room_number: rooms[0]?.roomNumber || null,
                           is_group: isGroupBooking,
-                          booking_type: resolvedBookingType,
                           billing_mode: resolvedBillingMode,
                           ...(editTenantId ? { tenant_id: editTenantId } : {}),
                           ...(editPropertyId ? { property_id: editPropertyId } : {}),
@@ -4265,7 +4257,6 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                               guest_email: memberEmail,
                               guest_phone: guestPhone,
                               guest_status: newReservationForm.guestStatus || 'Regular',
-                              guest_nationality: guestNationality || null,
                               room_type: roomTypeName,
                               room_type_id: room.roomType && !String(room.roomType).startsWith('rt-') ? room.roomType : null,
                               room_number: room.roomNumber || null,
@@ -4278,7 +4269,6 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                               total_amount: room.amount,
                               channel: resolvedChannel,
                               payment_status: resolvedPaymentStatus,
-                              special_requests: newReservationForm.notes || '',
                               notes: JSON.stringify({
                                 guestName: memberName,
                                 guestEmail: memberEmail,
@@ -4309,7 +4299,6 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                               group_booking_id: groupId,
                               corporate_account_id: corporateAccountId,
                               is_group: true,
-                              booking_type: resolvedBookingType,
                               billing_mode: resolvedBillingMode,
                               ...(createdById ? { created_by: createdById } : {}),
                               ...tenantField,
@@ -4353,7 +4342,6 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                             guest_email: newReservationForm.guestEmail || 'guest@example.com',
                             guest_phone: newReservationForm.guestPhone || '',
                             guest_status: newReservationForm.guestStatus || 'Regular',
-                            guest_nationality: guestNationality || null,
                             room_type: roomTypes.find(rt => rt.id === rooms[0]?.roomType)?.name || 'Standard',
                             room_type_id: rooms[0]?.roomType && !String(rooms[0].roomType).startsWith('rt-') ? rooms[0].roomType : null,
                             room_number: rooms[0]?.roomNumber || null,
@@ -4366,7 +4354,6 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                             total_amount: totalAmount,
                             channel: resolvedChannel,
                             payment_status: resolvedPaymentStatus,
-                            special_requests: newReservationForm.notes || '',
                             notes: JSON.stringify({
                               guestName: newReservationForm.guestName,
                               guestEmail: newReservationForm.guestEmail,
@@ -4388,7 +4375,6 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                             booking_group_id: selectedSuggestedGroupId || null,
                             group_booking_id: selectedSuggestedGroupId || null,
                             is_group: false,
-                            booking_type: resolvedBookingType,
                             billing_mode: resolvedBillingMode,
                             ...(createdById ? { created_by: createdById } : {}),
                             ...tenantField,
