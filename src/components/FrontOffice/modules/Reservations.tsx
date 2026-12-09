@@ -53,10 +53,23 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
 
-// Helper to get the current user's name and active tenant_id from the session
-async function getCurrentUserSessionContext(): Promise<{ userName: string; tenantId: string | null }> {
+// Helper to get the current user's name, id, active tenant_id, and property_id
+async function getCurrentUserSessionContext(): Promise<{
+  userId: string | null;
+  userName: string;
+  tenantId: string | null;
+  propertyId: string | null;
+}> {
+  let userId: string | null = null;
   let userName = 'System';
   let tenantId: string | null = null;
+  let propertyId: string | null = null;
+
+  try {
+    propertyId = localStorage.getItem('erp_property_id');
+  } catch {
+    // Ignore storage access errors
+  }
 
   try {
     const token = localStorage.getItem('hotel_erp_session') || localStorage.getItem('auth_token');
@@ -68,24 +81,40 @@ async function getCurrentUserSessionContext(): Promise<{ userName: string; tenan
     });
     if (response.ok) {
       const data = await response.json();
+      userId = data.user?.id || null;
       userName = data.user?.name || data.user?.username || data.user?.id || 'Unknown User';
       tenantId = data.user?.activeTenantId || data.user?.availableTenants?.[0]?.id || null;
+      if (!propertyId && data.user?.propertyId) {
+        propertyId = data.user.propertyId;
+      }
     }
   } catch {
     // Fall through to property/tenant fallback below
   }
 
-  if (!tenantId && supabase) {
+  if (propertyId && !tenantId && supabase) {
     try {
-      const propertyId = localStorage.getItem('erp_property_id');
-      if (propertyId) {
-        const { data: prop } = await supabase
-          .from('properties')
-          .select('tenant_id')
-          .eq('id', propertyId)
-          .maybeSingle();
-        if (prop?.tenant_id) tenantId = prop.tenant_id;
-      }
+      const { data: prop } = await supabase
+        .from('properties')
+        .select('tenant_id')
+        .eq('id', propertyId)
+        .maybeSingle();
+      if (prop?.tenant_id) tenantId = prop.tenant_id;
+    } catch {
+      // Ignore fallback lookup error
+    }
+  }
+
+  if (!propertyId && tenantId && supabase) {
+    try {
+      const { data: prop } = await supabase
+        .from('properties')
+        .select('id')
+        .eq('tenant_id', tenantId)
+        .order('created_at', { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      if (prop?.id) propertyId = prop.id;
     } catch {
       // Ignore fallback lookup error
     }
@@ -106,7 +135,24 @@ async function getCurrentUserSessionContext(): Promise<{ userName: string; tenan
     }
   }
 
-  return { userName, tenantId };
+  if (!propertyId && supabase) {
+    try {
+      const propQuery = supabase
+        .from('properties')
+        .select('id, tenant_id')
+        .order('created_at', { ascending: true })
+        .limit(1);
+      const { data: prop } = tenantId
+        ? await propQuery.eq('tenant_id', tenantId).maybeSingle()
+        : await propQuery.maybeSingle();
+      if (prop?.id) propertyId = prop.id;
+      if (!tenantId && prop?.tenant_id) tenantId = prop.tenant_id;
+    } catch {
+      // Ignore fallback lookup error
+    }
+  }
+
+  return { userId, userName, tenantId, propertyId };
 }
 
 async function getCurrentUserName(): Promise<string> {
@@ -3726,7 +3772,39 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                       throw new Error('Supabase client not initialized');
                     }
 
+                    const sourceChannelMap: Record<string, string> = {
+                      'walk-in': 'Walk-In',
+                      'ota': 'Booking.com',
+                      'corporate': 'Corporate',
+                      'travel-agent': 'Travel Agent',
+                      'group': 'Group',
+                      'call-center': 'Call Center',
+                      'mobile-app': 'Mobile App',
+                      'website': 'Direct Website',
+                    };
+                    const resolvedChannel = sourceChannelMap[newReservationForm.source] || 'Direct Website';
+                    const resolvedBookingType = isGroupBooking
+                      ? 'Group'
+                      : newReservationForm.source === 'corporate'
+                        ? 'Corporate'
+                        : 'Individual';
+                    const resolvedBillingMode = isGroupBooking
+                      ? 'group'
+                      : newReservationForm.source === 'corporate'
+                        ? 'corporate'
+                        : 'individual';
+                    const depositAmountNum = Number(newReservationForm.depositAmount) || 0;
+                    const isDepositPaidFlag = Boolean(newReservationForm.isDepositPaid);
+                    const resolvedPaymentStatus =
+                      newReservationForm.paymentStatus ||
+                      (isDepositPaidFlag && depositAmountNum > 0 ? 'Partial' : 'Unpaid');
+
                     if (isEditMode && editingReservation) {
+                      const editNights = Math.ceil((new Date(newReservationForm.checkOutDate).getTime() - new Date(newReservationForm.checkInDate).getTime()) / (1000 * 60 * 60 * 24)) || 1;
+                      const editRoomTypeId = rooms[0]?.roomType && !String(rooms[0].roomType).startsWith('rt-')
+                        ? rooms[0].roomType
+                        : null;
+                      const { tenantId: editTenantId, propertyId: editPropertyId } = await getCurrentUserSessionContext();
                       // Update existing reservation
                       const { error: updateError } = await supabase
                         .from('reservations')
@@ -3735,20 +3813,33 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                           guest_email: newReservationForm.guestEmail || 'guest@example.com',
                           guest_phone: newReservationForm.guestPhone || '',
                           guest_status: newReservationForm.guestStatus || 'Regular',
+                          guest_nationality: newReservationForm.nationality || null,
                           check_in_date: newReservationForm.checkInDate,
                           check_out_date: newReservationForm.checkOutDate,
-                          channel: newReservationForm.source === 'walk-in' ? 'Walk-In' : newReservationForm.source === 'ota' ? 'Booking.com' : newReservationForm.source === 'corporate' ? 'Corporate' : 'Direct Website',
+                          channel: resolvedChannel,
                           adults: totalAdults,
                           children: totalChildren,
+                          rate: totalAmount / editNights,
                           total_amount: totalAmount,
+                          deposit_amount: depositAmountNum,
+                          is_deposit_paid: isDepositPaidFlag,
+                          payment_status: resolvedPaymentStatus,
+                          special_requests: newReservationForm.notes || '',
                           room_type: roomTypes.find(rt => rt.id === rooms[0]?.roomType)?.name || 'Standard',
+                          room_type_id: editRoomTypeId,
                           room_number: rooms[0]?.roomNumber || null,
+                          is_group: isGroupBooking,
+                          booking_type: resolvedBookingType,
+                          billing_mode: resolvedBillingMode,
+                          ...(editTenantId ? { tenant_id: editTenantId } : {}),
+                          ...(editPropertyId ? { property_id: editPropertyId } : {}),
                           notes: JSON.stringify({
                             guestName: isGroupBooking ? newReservationForm.primaryContact : newReservationForm.guestName,
                             guestEmail: newReservationForm.guestEmail,
                             guestPhone: newReservationForm.guestPhone,
                             guestStatus: newReservationForm.guestStatus,
                             nationality: newReservationForm.nationality,
+                            specialRequests: newReservationForm.notes || '',
                             groupName: isGroupBooking ? newReservationForm.groupName : null,
                             primaryContact: isGroupBooking ? newReservationForm.primaryContact : null,
                             travelAgency: isGroupBooking ? newReservationForm.travelAgency : null,
@@ -3765,9 +3856,10 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                       // Create new reservation(s)
                       const nights = Math.ceil((new Date(newReservationForm.checkOutDate).getTime() - new Date(newReservationForm.checkInDate).getTime()) / (1000 * 60 * 60 * 24)) || 1;
 
-                      // Get current user and tenant_id for created_by / tenant_id fields
-                      const { userName: createdBy, tenantId } = await getCurrentUserSessionContext();
+                      // Get current user, tenant_id, and property_id for reservation columns
+                      const { userId: createdById, userName: createdBy, tenantId, propertyId } = await getCurrentUserSessionContext();
                       const tenantField = tenantId ? { tenant_id: tenantId } : {};
+                      const propertyField = propertyId ? { property_id: propertyId } : {};
 
                       // ── Create guest / group profiles FIRST ──────────────────────────
                       // We create profiles before the reservation so we can include the
@@ -3910,7 +4002,8 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                                     credit_limit: 0,
                                     credit_terms: 'Net 30',
                                     notes: `Corporate account auto-created from group booking — ${newReservationForm.groupName}`,
-                                    ...tenantField
+                                    ...tenantField,
+                                    ...propertyField
                                   });
                               }
                               corporateAccountId = corporateProfileId;
@@ -3960,7 +4053,8 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                                   credit_limit: 0,
                                   credit_terms: 'Net 30',
                                   notes: `Corporate account auto-created from group booking — ${newReservationForm.groupName}`,
-                                  ...tenantField
+                                  ...tenantField,
+                                  ...propertyField
                                 });
                               createdCorporateAccountId = corporateProfileId;
                             }
@@ -4046,7 +4140,8 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                                   is_primary_contact: isPrimary,
                                   preferences: {},
                                   identification_doc: {},
-                                  ...tenantField
+                                  ...tenantField,
+                                  ...propertyField
                                 });
                               createdGuestIds.push(guestId);
                             } else {
@@ -4129,7 +4224,8 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                                 is_primary_contact: true,
                                 preferences: {},
                                 identification_doc: {},
-                                ...tenantField
+                                ...tenantField,
+                                ...propertyField
                               });
                             roomGuestIds.push(guestId);
                             createdGuestIds.push(guestId);
@@ -4169,7 +4265,9 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                               guest_email: memberEmail,
                               guest_phone: guestPhone,
                               guest_status: newReservationForm.guestStatus || 'Regular',
+                              guest_nationality: guestNationality || null,
                               room_type: roomTypeName,
+                              room_type_id: room.roomType && !String(room.roomType).startsWith('rt-') ? room.roomType : null,
                               room_number: room.roomNumber || null,
                               check_in_date: newReservationForm.checkInDate,
                               check_out_date: newReservationForm.checkOutDate,
@@ -4178,14 +4276,16 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                               status: 'Confirmed',
                               rate: roomRate,
                               total_amount: room.amount,
-                              channel: newReservationForm.source === 'walk-in' ? 'Walk-In' : newReservationForm.source === 'ota' ? 'Booking.com' : newReservationForm.source === 'corporate' ? 'Corporate' : 'Direct Website',
-                              payment_status: 'Unpaid',
+                              channel: resolvedChannel,
+                              payment_status: resolvedPaymentStatus,
+                              special_requests: newReservationForm.notes || '',
                               notes: JSON.stringify({
                                 guestName: memberName,
                                 guestEmail: memberEmail,
                                 guestPhone: guestPhone,
                                 guestStatus: newReservationForm.guestStatus,
                                 nationality: guestNationality,
+                                specialRequests: newReservationForm.notes || '',
                                 groupName: newReservationForm.groupName,
                                 primaryContact: primaryContactName,
                                 travelAgency: newReservationForm.travelAgency,
@@ -4201,15 +4301,19 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                                 date: new Date().toISOString()
                               }],
                               payments: [],
-                              deposit_amount: 0,
-                              is_deposit_paid: false,
+                              deposit_amount: i === 0 ? depositAmountNum : 0,
+                              is_deposit_paid: i === 0 ? isDepositPaidFlag : false,
                               // ── Linkage included in initial INSERT (no UPDATE needed) ──
                               guest_id: roomGuestId,
                               booking_group_id: groupId,
                               group_booking_id: groupId,
                               corporate_account_id: corporateAccountId,
                               is_group: true,
-                              ...tenantField
+                              booking_type: resolvedBookingType,
+                              billing_mode: resolvedBillingMode,
+                              ...(createdById ? { created_by: createdById } : {}),
+                              ...tenantField,
+                              ...propertyField
                             });
 
                           if (insertError) {
@@ -4249,7 +4353,9 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                             guest_email: newReservationForm.guestEmail || 'guest@example.com',
                             guest_phone: newReservationForm.guestPhone || '',
                             guest_status: newReservationForm.guestStatus || 'Regular',
+                            guest_nationality: guestNationality || null,
                             room_type: roomTypes.find(rt => rt.id === rooms[0]?.roomType)?.name || 'Standard',
+                            room_type_id: rooms[0]?.roomType && !String(rooms[0].roomType).startsWith('rt-') ? rooms[0].roomType : null,
                             room_number: rooms[0]?.roomNumber || null,
                             check_in_date: newReservationForm.checkInDate,
                             check_out_date: newReservationForm.checkOutDate,
@@ -4258,14 +4364,16 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                             status: 'Confirmed',
                             rate: rate,
                             total_amount: totalAmount,
-                            channel: newReservationForm.source === 'walk-in' ? 'Walk-In' : newReservationForm.source === 'ota' ? 'Booking.com' : newReservationForm.source === 'corporate' ? 'Corporate' : 'Direct Website',
-                            payment_status: 'Unpaid',
+                            channel: resolvedChannel,
+                            payment_status: resolvedPaymentStatus,
+                            special_requests: newReservationForm.notes || '',
                             notes: JSON.stringify({
                               guestName: newReservationForm.guestName,
                               guestEmail: newReservationForm.guestEmail,
                               guestPhone: newReservationForm.guestPhone,
                               guestStatus: newReservationForm.guestStatus,
                               nationality: newReservationForm.nationality,
+                              specialRequests: newReservationForm.notes || '',
                               createdBy: createdBy || null
                             }),
                             charges: [{
@@ -4274,11 +4382,17 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                               date: new Date().toISOString()
                             }],
                             payments: [],
-                            deposit_amount: 0,
-                            is_deposit_paid: false,
+                            deposit_amount: depositAmountNum,
+                            is_deposit_paid: isDepositPaidFlag,
                             guest_id: primaryGuestId,
+                            booking_group_id: selectedSuggestedGroupId || null,
+                            group_booking_id: selectedSuggestedGroupId || null,
                             is_group: false,
-                            ...tenantField
+                            booking_type: resolvedBookingType,
+                            billing_mode: resolvedBillingMode,
+                            ...(createdById ? { created_by: createdById } : {}),
+                            ...tenantField,
+                            ...propertyField
                           });
 
                         if (insertError) {
