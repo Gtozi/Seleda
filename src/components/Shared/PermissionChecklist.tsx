@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.5
  */
 import { useState, useEffect, useCallback } from 'react';
+import { DEPARTMENT_TABS, type TabConfig } from '../../config/departmentTabs';
 
 // ── Types for dynamic module registry ─────────────────────────
 
@@ -186,290 +187,157 @@ export const DEPARTMENT_PERMISSION_CATEGORIES: Record<string, typeof PERMISSION_
 // Module access level: read = view only, edit = create/update/delete
 export type ModuleAccessLevel = { read: boolean; edit: boolean };
 
-// Department-specific module access lists — mirrors actual app navigation
-export const DEPARTMENT_MODULE_ACCESS: Record<string, Array<{ id: string; label: string; icon: string; description: string }>> = {
-  fnb: [
-    { id: 'fb_dashboard', label: 'Dashboard', icon: '📊', description: 'F&B overview dashboard' },
-    { id: 'fb_stores', label: 'Stores', icon: '🏪', description: 'Consolidated F&B store management' },
-    { id: 'fb_meals', label: 'In-House Meals', icon: '🍽️', description: 'In-house meal orders' },
-    { id: 'fb_kds', label: 'Kitchen/KDS', icon: '👨‍🍳', description: 'Kitchen Display System' },
-    { id: 'fb_menu', label: 'Menu Management', icon: '📋', description: 'Menu items and categories' },
-    { id: 'fb_banquets', label: 'Banquets', icon: '🎉', description: 'Banquet events management' },
-    { id: 'fb_recipes', label: 'Recipes', icon: '📖', description: 'Recipe management' },
-    { id: 'fb_beo', label: 'BEO Builder', icon: '📝', description: 'Banquet Event Order builder' },
-    { id: 'fb_waste', label: 'Waste Track', icon: '🗑️', description: 'Food waste tracking' },
-    { id: 'fb_suppliers', label: 'Suppliers', icon: '🏭', description: 'F&B supplier management' },
-    { id: 'fb_purchase_orders', label: 'Purchase Orders', icon: '🛒', description: 'F&B purchase orders' },
-    { id: 'fb_staff', label: 'Staff', icon: '👥', description: 'F&B staff management' },
-    { id: 'fb_analytics', label: 'Analytics', icon: '📉', description: 'F&B performance analytics' },
-    { id: 'fb_reports', label: 'Reports', icon: '📈', description: 'F&B reports' },
-    { id: 'fb_standard_reports', label: 'Standard Reports', icon: '📄', description: 'Standard F&B reports' },
-  ],
-  frontoffice: [
-    { id: 'fo_dashboard', label: 'Dashboard', icon: '📊', description: 'Front Office dashboard' },
-    { id: 'fo_reservations', label: 'Reservations', icon: '📅', description: 'Room reservations management' },
-    { id: 'fo_folio', label: 'Folio', icon: '💰', description: 'Guest folio and billing' },
-    { id: 'fo_crm', label: 'CRM Board', icon: '👤', description: 'Guest CRM management' },
-    { id: 'fo_reports', label: 'Reports', icon: '📈', description: 'Front Office reports' },
-    { id: 'fo_inventory', label: 'Inventory', icon: '📦', description: 'Front Office inventory' },
-    { id: 'fo_standard_reports', label: 'Standard Reports', icon: '📄', description: 'Standard Front Office reports' },
-  ],
-  housekeeping: [
-    { id: 'hk_dashboard', label: 'Dashboard', icon: '📊', description: 'Housekeeping dashboard' },
-    { id: 'hk_rooms', label: 'Rooms', icon: '🛏️', description: 'Room status management' },
-    { id: 'hk_tasks', label: 'Tasks', icon: '🧹', description: 'Housekeeping tasks' },
-    { id: 'hk_laundry', label: 'Laundry', icon: '👔', description: 'Laundry management' },
-    { id: 'hk_inventory', label: 'Inventory', icon: '📦', description: 'Housekeeping inventory' },
-    { id: 'hk_amenities', label: 'Amenities', icon: '🧴', description: 'Amenities management' },
-    { id: 'hk_lostfound', label: 'Lost & Found', icon: '🔍', description: 'Lost and found items' },
-    { id: 'hk_staff', label: 'Staff', icon: '👥', description: 'Housekeeping staff' },
-    { id: 'hk_reports', label: 'Reports', icon: '📈', description: 'Housekeeping reports' },
-    { id: 'hk_standard_reports', label: 'Standard Reports', icon: '📄', description: 'Standard Housekeeping reports' },
-  ],
-  maintenance: [
-    { id: 'eng_dashboard', label: 'Dashboard', icon: '📊', description: 'Engineering dashboard' },
-    { id: 'eng_work_requests', label: 'Work Requests', icon: '📋', description: 'Work requests intake' },
-    { id: 'eng_workorders', label: 'Work Orders', icon: '🔧', description: 'Work order management' },
-    { id: 'eng_corrective_maintenance', label: 'Corrective Maint.', icon: '🛠️', description: 'Corrective maintenance' },
-    { id: 'eng_pm', label: 'Preventive Maint.', icon: '📅', description: 'Preventive maintenance schedules' },
-    { id: 'eng_equipment_registry', label: 'Equipment Registry', icon: '🏷️', description: 'Equipment and fixed assets' },
-    { id: 'eng_building_maintenance', label: 'Building Maint.', icon: '🏢', description: 'Building maintenance tasks' },
-    { id: 'eng_energy_management', label: 'Energy Management', icon: '⚡', description: 'Energy metrics and projects' },
-    { id: 'eng_spare_parts', label: 'Spare Parts & Tools', icon: '�', description: 'Spare parts and tools' },
-    { id: 'eng_vendor_contractor', label: 'Supply & Procurement', icon: '🛒', description: 'Supply and procurement' },
-    { id: 'eng_inspections', label: 'Inspections', icon: '🔍', description: 'Equipment inspections' },
-    { id: 'eng_calibration', label: 'Calibration', icon: '🎛️', description: 'Calibration management' },
-    { id: 'eng_projects', label: 'Projects & Renovations', icon: '🏗️', description: 'Capital projects and renovations' },
-    { id: 'eng_communication', label: 'Communication', icon: '�', description: 'Engineering communication center' },
-    { id: 'eng_configuration', label: 'Configuration', icon: '⚙️', description: 'Engineering configuration' },
-    { id: 'eng_rooms', label: 'Guest Rooms', icon: '🛏️', description: 'Room maintenance issues' },
-    { id: 'eng_utilities', label: 'Utilities & Plant', icon: '💡', description: 'Utilities and plant management' },
-    { id: 'eng_staff', label: 'Technicians', icon: '�', description: 'Technician staff management' },
-    { id: 'eng_compliance', label: 'Safety & Compliance', icon: '✅', description: 'Safety and compliance' },
-    { id: 'eng_reports', label: 'Reports', icon: '�', description: 'Engineering reports' },
-  ],
-  inventory: [
-    { id: 'inv_dashboard', label: 'Dashboard', icon: '📊', description: 'Inventory dashboard' },
-    { id: 'inv_items', label: 'Item & Material Master', icon: '📦', description: 'Items, materials, and SKUs' },
-    { id: 'inv_inventory', label: 'Inventory Control', icon: '📋', description: 'Stock balances, ledger, valuation' },
-    { id: 'inv_stores', label: 'Stores & Warehouses', icon: '🏪', description: 'Stores, locations, and zones' },
-    { id: 'inv_stock_operations', label: 'Stock Operations', icon: '�', description: 'Issues, transfers, receiving, borrows' },
-    { id: 'inv_storekeeping', label: 'Storekeeping', icon: '�', description: 'Put-away, picking, returns, quarantine, serials, expiry' },
-    { id: 'inv_stock_control', label: 'Stock Control', icon: '⚙️', description: 'Adjustments, counts, waste, consumption' },
-    { id: 'inv_reservations_allocations', label: 'Reservations & Allocations', icon: '�', description: 'Stock reservations and allocations' },
-    { id: 'inv_replenishment', label: 'Replenishment & Procurement', icon: '📈', description: 'Replenishment, par levels, supply procurement' },
-    { id: 'inv_fixed_assets', label: 'Assets & Resources', icon: '🏗️', description: 'Fixed assets, physical resources, verification' },
-    { id: 'inv_reports', label: 'Valuation & Reports', icon: '📄', description: 'Inventory valuation and reports' },
-    { id: 'inv_audit', label: 'Audit & Compliance', icon: '🔍', description: 'Periods, audit logs, approvals, journals' },
-    { id: 'inv_advanced_operations', label: 'Advanced Operations', icon: '🔧', description: 'Critical spares, compatibility, guest custody, store ops' },
-    { id: 'inv_configuration', label: 'Configuration', icon: '⚙️', description: 'Inventory system configuration' },
-  ],
-  finance: [
-    { id: 'fin_dashboard', label: 'Dashboard', icon: '📊', description: 'Finance dashboard' },
-    { id: 'fin_gl', label: 'General Ledger', icon: '📚', description: 'General ledger management' },
-    { id: 'fin_sales', label: 'Sales', icon: '💰', description: 'Sales records' },
-    { id: 'fin_ap', label: 'Accounts Payable', icon: '📤', description: 'Accounts payable' },
-    { id: 'fin_ar', label: 'Accounts Receivable', icon: '📥', description: 'Accounts receivable' },
-    { id: 'fin_bank_recon', label: 'Bank Reconciliation', icon: '🏦', description: 'Bank reconciliation' },
-    { id: 'fin_reports', label: 'Reports', icon: '📈', description: 'Financial reports' },
-    { id: 'fin_trial_balance', label: 'Trial Balance', icon: '⚖️', description: 'Trial balance' },
-    { id: 'fin_statements', label: 'Financial Statements', icon: '📄', description: 'Financial statements' },
-    { id: 'fin_budget', label: 'Budget', icon: '🎯', description: 'Budget management' },
-    { id: 'fin_tax', label: 'Tax Compliance', icon: '🧾', description: 'Tax compliance' },
-    { id: 'fin_erca_vat', label: 'ERCA VAT', icon: '🏛️', description: 'ERCA VAT management' },
-    { id: 'fin_standard_reports', label: 'Standard Reports', icon: '📄', description: 'Standard Finance reports' },
-    { id: 'fin_period_close', label: 'Period Close', icon: '🔒', description: 'Period closing' },
-    { id: 'fin_assets', label: 'Fixed Assets', icon: '🏢', description: 'Fixed asset management' },
-  ],
-  hr: [
-    { id: 'hr_dashboard', label: 'Dashboard', icon: '📊', description: 'HR dashboard' },
-    { id: 'hr_employees', label: 'Employees', icon: '👥', description: 'Employee management' },
-    { id: 'hr_attendance', label: 'Attendance', icon: '⏰', description: 'Attendance tracking' },
-    { id: 'hr_payroll', label: 'Payroll', icon: '💰', description: 'Payroll management' },
-    { id: 'hr_leave', label: 'Leave', icon: '🏖️', description: 'Leave management' },
-    { id: 'hr_performance', label: 'Performance', icon: '🎯', description: 'Performance reviews' },
-    { id: 'hr_training', label: 'Training', icon: '🎓', description: 'Training management' },
-    { id: 'hr_recruitment', label: 'Recruitment', icon: '📝', description: 'Recruitment management' },
-    { id: 'hr_reports', label: 'Reports', icon: '📈', description: 'HR reports' },
-    { id: 'hr_standard_reports', label: 'Standard Reports', icon: '📄', description: 'Standard HR reports' },
-  ],
-  procurement: [
-    { id: 'proc_dashboard', label: 'Dashboard', icon: '📊', description: 'Procurement dashboard' },
-    { id: 'proc_requisitions', label: 'Requisitions', icon: '📋', description: 'Procurement requisitions' },
-    { id: 'proc_orders', label: 'Purchase Orders', icon: '🛒', description: 'Purchase order management' },
-    { id: 'proc_suppliers', label: 'Suppliers', icon: '🏭', description: 'Supplier management' },
-    { id: 'proc_rfq', label: 'RFQ', icon: '📝', description: 'Request for quotation' },
-    { id: 'proc_receiving', label: 'Receiving', icon: '📥', description: 'Goods receiving' },
-    { id: 'proc_contracts', label: 'Contracts', icon: '📜', description: 'Contract management' },
-    { id: 'proc_budget', label: 'Budget', icon: '🎯', description: 'Budget management' },
-    { id: 'proc_invoices', label: 'Invoices', icon: '🧾', description: 'Invoice management' },
-    { id: 'proc_approvals', label: 'Approvals', icon: '✅', description: 'Approval workflow' },
-    { id: 'proc_reports', label: 'Reports', icon: '📈', description: 'Procurement reports' },
-    { id: 'proc_standard_reports', label: 'Standard Reports', icon: '📄', description: 'Standard Procurement reports' },
-  ],
-  security: [
-    { id: 'sec_dashboard', label: 'Dashboard', icon: '📊', description: 'Security executive dashboard' },
-    { id: 'sec_soc', label: 'Security Operations Center', icon: '🛡️', description: 'Live SOC board: incidents, patrols, CCTV' },
-    { id: 'sec_incidents', label: 'Incident Management', icon: '⚠️', description: 'Incident lifecycle management' },
-    { id: 'sec_investigations', label: 'Investigations', icon: '🔍', description: 'Case investigations, witnesses, evidence' },
-    { id: 'sec_visitors', label: 'Visitor Management', icon: '👥', description: 'Visitor registration and blacklist' },
-    { id: 'sec_access', label: 'Access Control', icon: '🔒', description: 'Access grants and schedules' },
-    { id: 'sec_keys', label: 'Key & Keycard Management', icon: '🔑', description: 'Physical keys and keycard inventory' },
-    { id: 'sec_cctv', label: 'CCTV Management', icon: '📹', description: 'Camera registry and events' },
-    { id: 'sec_patrols', label: 'Patrol Management', icon: '👣', description: 'Patrol routes and checkpoint scans' },
-    { id: 'sec_lostfound', label: 'Lost & Found Oversight', icon: '🔍', description: 'Lost & found cases and custody' },
-    { id: 'sec_emergency', label: 'Emergency Management', icon: '🚨', description: 'Emergency notifications and responses' },
-    { id: 'sec_firesafety', label: 'Fire & Life Safety', icon: '🔥', description: 'Fire equipment and activities' },
-    { id: 'sec_risk', label: 'Risk Management', icon: '⚠️', description: 'Risk register and mitigation actions' },
-    { id: 'sec_businesscontinuity', label: 'Business Continuity', icon: '🛟', description: 'BCP plans and exercises' },
-    { id: 'sec_crisis', label: 'Crisis Management', icon: '⚠️', description: 'Crisis events and updates' },
-    { id: 'sec_healthsafety', label: 'Health & Safety', icon: '❤️', description: 'Safety inspections and hazards' },
-    { id: 'sec_compliance', label: 'Compliance Management', icon: '✅', description: 'Compliance items and audits' },
-    { id: 'sec_assetprotection', label: 'Asset Protection', icon: '🛡️', description: 'High-value asset register and checks' },
-    { id: 'sec_fraudprevention', label: 'Fraud Prevention', icon: '🕵️', description: 'Fraud cases and alerts' },
-    { id: 'sec_evidence', label: 'Evidence Management', icon: '🗄️', description: 'Evidence register and chain of custody' },
-    { id: 'sec_communication', label: 'Communication Center', icon: '💬', description: 'Security messages and acknowledgements' },
-    { id: 'sec_staff', label: 'Staff Management', icon: '👥', description: 'Security roster, shifts, training' },
-    { id: 'sec_requisitions', label: 'Requisitions', icon: '📋', description: 'Department supply requisitions' },
-    { id: 'sec_reports', label: 'Reports', icon: '📈', description: 'Security reports registry' },
-    { id: 'sec_configuration', label: 'Configuration', icon: '⚙️', description: 'Zones, patrol routes, incident config' },
-  ],
-  executive: [
-    { id: 'exec_executive_dashboard', label: 'Executive Dashboard', icon: '📊', description: 'Executive BI overview' },
-    { id: 'exec_enterprise_kpi_center', label: 'Enterprise KPI Center', icon: '🎯', description: 'Cross-property KPIs' },
-    { id: 'exec_operational_intelligence', label: 'Operational Intelligence', icon: '🔄', description: 'Operations BI' },
-    { id: 'exec_financial_intelligence', label: 'Financial Intelligence', icon: '💰', description: 'Financial BI' },
-    { id: 'exec_revenue_intelligence', label: 'Revenue Intelligence', icon: '📈', description: 'Revenue BI' },
-    { id: 'exec_guest_intelligence', label: 'Guest Intelligence', icon: '👤', description: 'Guest BI' },
-    { id: 'exec_sales_marketing_intelligence', label: 'Sales & Marketing', icon: '📣', description: 'Sales BI' },
-    { id: 'exec_benchmarking', label: 'Benchmarking', icon: '⚖️', description: 'Benchmarking analysis' },
-    { id: 'exec_forecasting', label: 'Forecasting', icon: '🔮', description: 'Executive forecasting' },
-    { id: 'exec_approvals', label: 'Approvals & Decisions', icon: '✅', description: 'Executive approvals' },
-    { id: 'exec_reports_center', label: 'Reports Center', icon: '📄', description: 'Executive reports' },
-    { id: 'exec_configuration', label: 'Configuration', icon: '⚙️', description: 'Executive BI settings' },
-  ],
-  admin: [
-    { id: 'executive_dashboard', label: 'Dashboard', icon: '📊', description: 'System admin overview' },
-    { id: 'tenant_property', label: 'Properties & Org', icon: '🏢', description: 'Organizations and properties' },
-    { id: 'user_security', label: 'Users & Access', icon: '🛡️', description: 'Users, roles, and security' },
-    { id: 'portal_management', label: 'Portals & Features', icon: '🧩', description: 'Portal toggles and features' },
-    { id: 'master_data', label: 'Master Data', icon: '🗄️', description: 'Room types and master data' },
-    { id: 'workflow_center', label: 'Rules & Workflows', icon: '🔀', description: 'Approval rules and workflows' },
-    { id: 'templates', label: 'Templates', icon: '✉️', description: 'Notification & document templates' },
-    { id: 'email_management', label: 'Email Management', icon: '📧', description: 'SMTP and email settings' },
-    { id: 'pos_management', label: 'Devices & Terminals', icon: '💻', description: 'Devices and POS terminals' },
-    { id: 'rate_tax', label: 'Payment Gateways', icon: '💳', description: 'Gateways and tax rules' },
-    { id: 'system_settings', label: 'System Settings', icon: '⚙️', description: 'Global system settings' },
-    { id: 'integration_hub', label: 'API Gateway', icon: '🔑', description: 'API keys and webhooks' },
-    { id: 'monitoring_health', label: 'System & Operations', icon: '📈', description: 'Backups, scheduler, health' },
-    { id: 'reports', label: 'Reports', icon: '📄', description: 'Admin reports' },
-  ],
-  operations: [
-    { id: 'ops_executive_dashboard', label: 'Executive Dashboard', icon: '📊', description: 'Operations overview' },
-    { id: 'ops_command_center', label: 'Command Center', icon: '🎛️', description: 'Live operations command center' },
-    { id: 'ops_daily_briefing', label: 'Daily Briefing', icon: '📋', description: 'Daily shift briefing' },
-    { id: 'ops_morning_meeting', label: 'Morning Meeting', icon: '☕', description: 'Morning meeting notes' },
-    { id: 'ops_duty_manager', label: 'Duty Manager', icon: '👔', description: 'Duty manager workspace' },
-    { id: 'ops_calendar', label: 'Operational Calendar', icon: '📅', description: 'Operations calendar' },
-    { id: 'ops_approvals', label: 'Manager Approvals', icon: '✅', description: 'Operational approvals' },
-    { id: 'ops_cross_department_tasks', label: 'Cross-Dept Tasks', icon: '🔄', description: 'Cross-department coordination' },
-    { id: 'ops_vip_management', label: 'VIP Management', icon: '⭐', description: 'VIP guest oversight' },
-    { id: 'ops_guest_recovery', label: 'Guest Recovery', icon: '💛', description: 'Service recovery' },
-    { id: 'ops_escalations', label: 'Escalation Center', icon: '🚨', description: 'Escalations handling' },
-    { id: 'ops_flash_reports', label: 'Daily Flash Reports', icon: '📈', description: 'Flash reporting' },
-    { id: 'ops_reports', label: 'Reports', icon: '📄', description: 'Operations reports' },
-    { id: 'ops_configuration', label: 'Configuration', icon: '⚙️', description: 'Operations settings' },
-  ],
-  sales: [
-    { id: 'sales_dashboard', label: 'Dashboard', icon: '📊', description: 'Sales overview dashboard' },
-    { id: 'sales_crm', label: 'CRM', icon: '👥', description: 'Customer relationship management' },
-    { id: 'sales_corporate_accounts', label: 'Corporate Accounts', icon: '🏢', description: 'Corporate accounts' },
-    { id: 'sales_travel_agents', label: 'Travel Agents', icon: '✈️', description: 'Travel agent partners' },
-    { id: 'sales_leads', label: 'Leads', icon: '🎯', description: 'Sales leads pipeline' },
-    { id: 'sales_opportunities', label: 'Opportunities', icon: '💼', description: 'Sales opportunities' },
-    { id: 'sales_proposals', label: 'Proposals', icon: '📝', description: 'Quotes and proposals' },
-    { id: 'sales_contracts', label: 'Contracts', icon: '📜', description: 'Sales contracts' },
-    { id: 'sales_campaigns', label: 'Campaigns', icon: '📣', description: 'Marketing campaigns' },
-    { id: 'sales_loyalty', label: 'Loyalty', icon: '🏅', description: 'Loyalty programs' },
-    { id: 'sales_reputation', label: 'Reputation & Public', icon: '⭐', description: 'Reputation and public profile' },
-    { id: 'sales_reports', label: 'Reports', icon: '📄', description: 'Sales reports' },
-    { id: 'sales_configuration', label: 'Configuration', icon: '⚙️', description: 'Sales configuration' },
-  ],
-  transportation: [
-    { id: 'trans_dashboard', label: 'Dashboard', icon: '📊', description: 'Transportation dashboard' },
-    { id: 'trans_my_trips', label: 'My Trips', icon: '🚗', description: 'Driver assigned trips' },
-    { id: 'trans_requests', label: 'Requests', icon: '📋', description: 'Transport requests' },
-    { id: 'trans_dispatch', label: 'Dispatch Center', icon: '🚐', description: 'Trip dispatching' },
-    { id: 'trans_trips', label: 'Trip Management', icon: '🛣️', description: 'Active and scheduled trips' },
-    { id: 'trans_airport', label: 'Airport Transfers', icon: '✈️', description: 'Airport shuttle & pickups' },
-    { id: 'trans_shuttle', label: 'Shuttle Management', icon: '🚌', description: 'Scheduled shuttles' },
-    { id: 'trans_fleet', label: 'Fleet Management', icon: '🚘', description: 'Fleet overview' },
-    { id: 'trans_vehicles', label: 'Vehicle Registry', icon: '🚙', description: 'Vehicles directory' },
-    { id: 'trans_drivers', label: 'Driver Management', icon: '🪪', description: 'Drivers and shifts' },
-    { id: 'trans_fuel', label: 'Fuel Management', icon: '⛽', description: 'Fuel logs and costs' },
-    { id: 'trans_billing', label: 'Billing & Charges', icon: '💳', description: 'Transport charges' },
-    { id: 'trans_reports', label: 'Reports', icon: '📈', description: 'Transportation reports' },
-    { id: 'trans_configuration', label: 'Configuration', icon: '⚙️', description: 'Transport configuration' },
-  ],
-  concierge: [
-    { id: 'concierge_dashboard', label: 'Executive Dashboard', icon: '📊', description: 'Concierge overview' },
-    { id: 'concierge_service_center', label: 'Guest Service Center', icon: '🛎️', description: 'Service hub' },
-    { id: 'concierge_guest_profiles', label: 'Guest Profiles', icon: '👤', description: 'Guest preferences & VIP' },
-    { id: 'concierge_guest_requests', label: 'Guest Requests', icon: '📋', description: 'Concierge requests' },
-    { id: 'concierge_desk', label: 'Concierge Desk', icon: '🗝️', description: 'Front desk concierge' },
-    { id: 'concierge_vip_services', label: 'VIP & Butler Services', icon: '👑', description: 'VIP & butler tasks' },
-    { id: 'concierge_experience_booking', label: 'Experience Booking', icon: '🎟️', description: 'Experiences & activities' },
-    { id: 'concierge_restaurant_reservations', label: 'Restaurant Bookings', icon: '🍽️', description: 'Dining reservations' },
-    { id: 'concierge_tour_management', label: 'Tour Management', icon: '🗺️', description: 'Tours & excursions' },
-    { id: 'concierge_luggage_services', label: 'Luggage & Parcels', icon: '🧳', description: 'Luggage & parcel tracking' },
-    { id: 'concierge_billing_charges', label: 'Billing & Charges', icon: '💳', description: 'Concierge billing' },
-    { id: 'concierge_reports', label: 'Reports', icon: '📈', description: 'Concierge reports' },
-    { id: 'concierge_configuration', label: 'Configuration', icon: '⚙️', description: 'Concierge settings' },
-  ],
-  'spa-wellness': [
-    { id: 'spa_dashboard', label: 'Executive Dashboard', icon: '📊', description: 'Spa & wellness overview' },
-    { id: 'spa_appointments', label: 'Appointments', icon: '📅', description: 'Spa appointment schedule' },
-    { id: 'spa_guest_wellness_profiles', label: 'Guest Wellness', icon: '🌿', description: 'Guest wellness profiles' },
-    { id: 'spa_memberships', label: 'Memberships', icon: '🏅', description: 'Wellness memberships' },
-    { id: 'spa_treatment_catalog', label: 'Treatment Catalog', icon: '💆', description: 'Treatments & services' },
-    { id: 'spa_therapists', label: 'Therapists', icon: '🧑‍⚕️', description: 'Therapist management' },
-    { id: 'spa_treatment_rooms', label: 'Rooms & Facilities', icon: '🛁', description: 'Treatment rooms' },
-    { id: 'spa_retail_shop', label: 'Retail & Inventory', icon: '🛍️', description: 'Spa retail and stock' },
-    { id: 'spa_billing_payments', label: 'Billing & Payments', icon: '💳', description: 'Spa billing' },
-    { id: 'spa_reports', label: 'Reports', icon: '📈', description: 'Spa reports' },
-    { id: 'spa_configuration', label: 'Configuration', icon: '⚙️', description: 'Spa settings' },
-  ],
-  'banquet-events': [
-    { id: 'be_dashboard', label: 'Executive Dashboard', icon: '📊', description: 'Banquet & events overview' },
-    { id: 'be_calendar', label: 'Event Calendar', icon: '📅', description: 'Venues and event calendar' },
-    { id: 'be_event_setup', label: 'Event Booking', icon: '🎉', description: 'Event bookings setup' },
-    { id: 'be_room_blocks', label: 'Room Blocks', icon: '🏨', description: 'Group room blocks' },
-    { id: 'be_planning', label: 'Event Planning', icon: '📋', description: 'Event planning & checklists' },
-    { id: 'be_catering', label: 'Catering Planning', icon: '🍽️', description: 'Banquet menus & catering' },
-    { id: 'be_logistics', label: 'Event Logistics', icon: '🚚', description: 'Equipment & logistics' },
-    { id: 'be_beo', label: 'BEO', icon: '📝', description: 'Banquet Event Orders' },
-    { id: 'be_execution', label: 'Event Execution', icon: '▶️', description: 'Live event execution' },
-    { id: 'be_billing', label: 'Billing & Deposits', icon: '💳', description: 'Event deposits & billing' },
-    { id: 'be_reports', label: 'Reports', icon: '📈', description: 'Banquet reports' },
-    { id: 'be_configuration', label: 'Configuration', icon: '⚙️', description: 'Banquet settings' },
-  ],
-  revenue: [
-    { id: 'rms_dashboard', label: 'Dashboard', icon: '📊', description: 'Revenue management dashboard' },
-    { id: 'rms_recommendations', label: 'Recommendations', icon: '💡', description: 'Pricing recommendations' },
-    { id: 'rms_dynamic_pricing', label: 'Dynamic Pricing', icon: '⚡', description: 'Dynamic pricing engine' },
-    { id: 'rms_rate_management', label: 'Rate Management', icon: '💲', description: 'Rate plans & overrides' },
-    { id: 'rms_channels', label: 'Channel Manager', icon: '🌐', description: 'OTA channels & mapping' },
-    { id: 'rms_inventory_controls', label: 'Inventory Controls', icon: '🔒', description: 'Restrictions & overbooking' },
-    { id: 'rms_forecasts', label: 'Demand Forecasts', icon: '📈', description: 'Occupancy & demand forecasts' },
-    { id: 'rms_competitors', label: 'Competitors', icon: '🏨', description: 'Competitor rate shopping' },
-    { id: 'rms_yield_management', label: 'Yield Management', icon: '🎯', description: 'Yield policies & rules' },
-    { id: 'rms_group_evaluation', label: 'Group Evaluation', icon: '👥', description: 'Group displacement analysis' },
-    { id: 'rms_reports', label: 'Reports', icon: '📄', description: 'Revenue reports' },
-    { id: 'rms_configuration', label: 'Configuration', icon: '⚙️', description: 'RMS settings' },
-  ],
+export interface ModuleAccessItem {
+  id: string;
+  label: string;
+  icon: string;
+  description: string;
+}
+
+const SECTION_ICONS: Record<string, string> = {
+  Reservations: "📅",
+  "Front Desk": "🛎️",
+  "Guests & Groups": "👥",
+  Communications: "💬",
+  "Billing & Audit": "💳",
+  Operations: "⚙️",
+  Support: "📊",
+  "Room Operations": "🛏️",
+  "Guest Services": "✨",
+  "Facilities & Stock": "📦",
+  "Team & Comms": "👥",
+  "Outlets & Menus": "🍽️",
+  "Service & Production": "👨‍🍳",
+  "Inventory & Quality": "📦",
+  "Team & Guests": "👥",
+  "Finance & Analytics": "📈",
+  Administration: "⚙️",
+  "Work Management": "🔧",
+  "Assets & Facilities": "🏢",
+  "Quality & Projects": "✅",
+  "Resources & Team": "👥",
+  "Catalog & Stores": "📦",
+  "Stock Flow": "🔄",
+  "Supply & Assets": "🏗️",
+  Governance: "🛡️",
+  Accounting: "📚",
+  "Receivables & Payables": "💳",
+  "Cash & Assets": "🏦",
+  "Planning & Control": "🎯",
+  "Compliance & Intel": "📊",
+  "Organization & People": "🏢",
+  "Talent Acquisition": "📝",
+  "Time & Attendance": "⏰",
+  "Payroll & Benefits": "💰",
+  "Growth & Engagement": "🎓",
+  "Self-Service & Ops": "👤",
+  "Incidents & Access": "🛡️",
+  "Surveillance & Patrol": "📹",
+  "Emergency & Risk": "🚨",
+  "Compliance & Protection": "🔒",
+  "Team & Support": "👥",
+  "Dispatch & Trips": "🚐",
+  "Service Lines": "✈️",
+  "Fleet & Drivers": "🚘",
+  "Finance & Support": "💳",
+  "Planning & Sourcing": "📋",
+  "Purchasing & Receiving": "🛒",
+  "Suppliers & Contracts": "🏭",
+  "Control & Support": "⚙️",
+  "CRM & Accounts": "👥",
+  "Sales Pipeline": "🎯",
+  "Marketing & Loyalty": "📣",
+  "Brand & Feedback": "⭐",
+  "Guest Relations": "🛎️",
+  "Experiences & Bookings": "🎟️",
+  "Concierge Services": "🧳",
+  "Operations & Support": "⚙️",
+  "Bookings & Guests": "📅",
+  "Services & Facilities": "💆",
+  "Retail & Billing": "🛍️",
+  "Core Intelligence": "📊",
+  "Department Intelligence": "🏢",
+  "Strategy & Decisions": "🎯",
+  "Daily Operations": "📋",
+  "Guest & Rooms": "🛏️",
+  "Safety & Compliance": "🚨",
+  Pipeline: "🎉",
+  Planning: "📋",
+  Billing: "💳",
+  "Pricing & Rates": "💲",
+  "Inventory & Channels": "🌐",
+  "Demand & Groups": "📈",
+  "Intelligence & Strategy": "🧠",
 };
 
-DEPARTMENT_MODULE_ACCESS.engineering = DEPARTMENT_MODULE_ACCESS.maintenance;
+function tabIcon(tab: TabConfig): string {
+  if (tab.id.includes("dashboard")) return "📊";
+  if (tab.id.includes("report") || tab.id.includes("flash")) return "📈";
+  if (tab.id.includes("config")) return "⚙️";
+  if (tab.id.includes("requisition")) return "📋";
+  if (tab.id.includes("staff") || tab.id.includes("employee") || tab.id.includes("therapist") || tab.id.includes("driver")) return "👥";
+  if (tab.id.includes("room")) return "🛏️";
+  if (tab.id.includes("guest")) return "👤";
+  if (tab.id.includes("billing") || tab.id.includes("folio") || tab.id.includes("payment") || tab.id.includes("payroll")) return "💳";
+  if (tab.id.includes("inventory")) return "📦";
+  if (tab.id.includes("comm")) return "💬";
+  return (tab.section && SECTION_ICONS[tab.section]) || "📦";
+}
+
+function buildModulesFromTabs(tabs: readonly TabConfig[]): ModuleAccessItem[] {
+  const seen = new Map<string, ModuleAccessItem>();
+  for (const tab of tabs) {
+    if (!tab.modId || seen.has(tab.modId)) continue;
+    seen.set(tab.modId, {
+      id: tab.modId,
+      label: tab.label,
+      icon: tabIcon(tab),
+      description: tab.section ? tab.section + " — " + tab.label : tab.label,
+    });
+  }
+  return Array.from(seen.values());
+}
+
+const ADMIN_MODULES_ACCESS: ModuleAccessItem[] = [
+  { id: "executive_dashboard", label: "Dashboard", icon: "📊", description: "System admin overview" },
+  { id: "tenant_property", label: "Properties & Org", icon: "🏢", description: "Organization & Access — Properties & Org" },
+  { id: "user_security", label: "Users & Access", icon: "🛡️", description: "Organization & Access — Users & Access" },
+  { id: "portal_management", label: "Portals & Features", icon: "🧩", description: "Organization & Access — Portals & Features" },
+  { id: "master_data", label: "Master Data", icon: "🗄️", description: "Data & Workflows — Master Data" },
+  { id: "workflow_center", label: "Rules & Workflows", icon: "🔀", description: "Data & Workflows — Rules & Workflows" },
+  { id: "templates", label: "Templates", icon: "✉️", description: "Data & Workflows — Templates" },
+  { id: "email_management", label: "Email Management", icon: "📧", description: "Data & Workflows — Email Management" },
+  { id: "pos_management", label: "Devices & Terminals", icon: "💻", description: "Infrastructure — Devices & Terminals" },
+  { id: "rate_tax", label: "Payment Gateways", icon: "💳", description: "Infrastructure — Payment Gateways" },
+  { id: "system_settings", label: "System Settings", icon: "⚙️", description: "Infrastructure — System Settings" },
+  { id: "integration_hub", label: "API Gateway", icon: "🔑", description: "Infrastructure — API Gateway" },
+  { id: "monitoring_health", label: "System & Operations", icon: "📈", description: "Operations — System & Operations" },
+  { id: "reports", label: "Reports", icon: "📄", description: "Operations — Reports" },
+];
+
+// Department-specific module access lists — derived directly from DEPARTMENT_TABS + admin modules
+export const DEPARTMENT_MODULE_ACCESS: Record<string, ModuleAccessItem[]> = {
+  frontoffice: buildModulesFromTabs(DEPARTMENT_TABS.frontoffice),
+  housekeeping: buildModulesFromTabs(DEPARTMENT_TABS.housekeeping),
+  fnb: buildModulesFromTabs(DEPARTMENT_TABS["f&b"]),
+  "f&b": buildModulesFromTabs(DEPARTMENT_TABS["f&b"]),
+  maintenance: buildModulesFromTabs(DEPARTMENT_TABS.maintenance),
+  engineering: buildModulesFromTabs(DEPARTMENT_TABS.maintenance),
+  inventory: buildModulesFromTabs(DEPARTMENT_TABS.inventory),
+  finance: buildModulesFromTabs(DEPARTMENT_TABS.finance),
+  hr: buildModulesFromTabs(DEPARTMENT_TABS.hr),
+  security: buildModulesFromTabs(DEPARTMENT_TABS.security),
+  transportation: buildModulesFromTabs(DEPARTMENT_TABS.transportation),
+  procurement: buildModulesFromTabs(DEPARTMENT_TABS.procurement),
+  sales: buildModulesFromTabs(DEPARTMENT_TABS.sales),
+  concierge: buildModulesFromTabs(DEPARTMENT_TABS.concierge),
+  "spa-wellness": buildModulesFromTabs(DEPARTMENT_TABS["spa-wellness"]),
+  executive: buildModulesFromTabs(DEPARTMENT_TABS.executive),
+  operations: buildModulesFromTabs(DEPARTMENT_TABS.operations),
+  "banquet-events": buildModulesFromTabs(DEPARTMENT_TABS["banquet-events"]),
+  revenue: buildModulesFromTabs(DEPARTMENT_TABS.revenue),
+  admin: ADMIN_MODULES_ACCESS,
+};
 
 export const GENERIC_MODULE_ACCESS = [
   { id: 'dashboard', label: 'Dashboard', icon: '📊', description: 'Main dashboard' },
@@ -712,25 +580,25 @@ export function getDynamicPermissionCategories(registry: ModuleRegistry | null):
   }));
 }
 
-// Build dynamic DEPARTMENT_MODULE_ACCESS from registry (falls back to static)
+// Build dynamic DEPARTMENT_MODULE_ACCESS using live DEPARTMENT_TABS as the
+// authoritative source for all 18 ERP portals, only adding DB-only departments.
 export function getDynamicDepartmentModuleAccess(
   registry: ModuleRegistry | null
 ): typeof DEPARTMENT_MODULE_ACCESS {
-  if (!registry?.modules?.length) return DEPARTMENT_MODULE_ACCESS;
-  const result: Record<string, Array<{ id: string; label: string; icon: string; description: string }>> = {};
-  for (const mod of registry.modules) {
-    if (!mod.is_active) continue;
-    if (!result[mod.department]) result[mod.department] = [];
-    result[mod.department].push({
-      id: mod.id,
-      label: mod.label,
-      icon: mod.icon,
-      description: mod.description,
-    });
-  }
-  // Merge with static for any departments not in DB
-  for (const [dept, mods] of Object.entries(DEPARTMENT_MODULE_ACCESS)) {
-    if (!result[dept]) result[dept] = mods;
+  const result: Record<string, ModuleAccessItem[]> = { ...DEPARTMENT_MODULE_ACCESS };
+  if (registry?.modules?.length) {
+    for (const mod of registry.modules) {
+      if (!mod.is_active) continue;
+      if (!DEPARTMENT_MODULE_ACCESS[mod.department]) {
+        if (!result[mod.department]) result[mod.department] = [];
+        result[mod.department].push({
+          id: mod.id,
+          label: mod.label,
+          icon: mod.icon,
+          description: mod.description,
+        });
+      }
+    }
   }
   return result;
 }

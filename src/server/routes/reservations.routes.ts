@@ -17,7 +17,7 @@ const router = Router();
 
 // ── Rooms ──────────────────────────────────────────────────────
 
-router.post('/rooms', authenticate, requirePermission('property:manage'), async (req, res) => {
+router.post('/rooms', authenticate, requireAnyPermission('property:manage', 'property:create', 'property:update', 'rooms:update', 'front_office:manage', 'front_office:edit', 'settings:update'), async (req, res) => {
   const body = req.body;
   const isArray = Array.isArray(body);
   const validation = isArray
@@ -35,7 +35,7 @@ router.post('/rooms', authenticate, requirePermission('property:manage'), async 
   res.json({ success: true });
 });
 
-router.patch('/rooms/:id/status', authenticate, requirePermission('property:manage'), async (req, res) => {
+router.patch('/rooms/:id/status', authenticate, requireAnyPermission('property:manage', 'property:update', 'rooms:update', 'front_office:manage', 'front_office:edit', 'settings:update', 'room:status:update'), async (req, res) => {
   const statusSchema = z.object({ status: z.enum(['Vacant Clean', 'Vacant Dirty', 'Occupied Clean', 'Occupied Dirty', 'Occupied', 'Out of Order', 'Maintenance']) });
   const validation = statusSchema.safeParse(req.body);
   if (!validation.success) {
@@ -57,7 +57,7 @@ router.patch('/rooms/:id/status', authenticate, requirePermission('property:mana
   res.json({ success: true });
 });
 
-router.delete('/rooms/:id', authenticate, requirePermission('property:manage'), async (req, res) => {
+router.delete('/rooms/:id', authenticate, requireAnyPermission('property:manage', 'property:delete', 'front_office:manage', 'front_office:edit', 'settings:update'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
   const { id } = req.params;
   const { error } = await supabaseAdmin.from('rooms').delete().eq('id', id);
@@ -275,20 +275,82 @@ router.delete('/rate-plans/:id', authenticate, requirePermission('property:manag
 
 // ── Room Types ─────────────────────────────────────────────────
 
-router.post('/room-types', authenticate, requireAnyPermission('property:manage', 'front_office:manage', 'front_office:edit', 'settings:update'), async (req, res) => {
+let cachedRoomTypeColumns: Set<string> | null = null;
+
+async function getRoomTypeColumns(): Promise<Set<string>> {
+  if (cachedRoomTypeColumns && cachedRoomTypeColumns.size > 0) return cachedRoomTypeColumns;
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return new Set();
+  try {
+    const { data, error } = await supabaseAdmin.rpc('get_table_columns', { p_table_name: 'room_types' });
+    if (!error && Array.isArray(data)) {
+      const cols = data.map((r: any) => r?.column_name).filter(Boolean);
+      if (cols.length > 0) cachedRoomTypeColumns = new Set(cols);
+    }
+  } catch {
+    // Fall back to runtime schema-cache error stripping below
+  }
+  return cachedRoomTypeColumns || new Set();
+}
+
+async function writeRoomTypeWithSchemaFallback(
+  mode: 'insert' | 'update',
+  rawPayload: Record<string, any>,
+  id?: string,
+) {
+  if (!supabaseAdmin) return { error: { message: 'Database not configured' } };
+  const cols = await getRoomTypeColumns();
+  const payload: Record<string, any> = { ...rawPayload };
+
+  if (cols.size > 0) {
+    if (!cols.has('base_price') && cols.has('base_rate') && payload.base_price !== undefined) {
+      payload.base_rate = payload.base_price;
+    }
+    if (!cols.has('max_occupancy') && cols.has('capacity') && payload.max_occupancy !== undefined) {
+      payload.capacity = payload.max_occupancy;
+    }
+    for (const k of Object.keys(payload)) {
+      if (!cols.has(k)) delete payload[k];
+    }
+  }
+
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const res = mode === 'insert'
+      ? await supabaseAdmin.from('room_types').insert(payload)
+      : await supabaseAdmin.from('room_types').update(payload).eq('id', id!);
+    if (!res.error) return res;
+
+    const msg = res.error.message || '';
+    const match = msg.match(/Could not find the '([^']+)' column of 'room_types'/);
+    if (!match) return res;
+
+    const missingCol = match[1];
+    if (missingCol === 'base_price' && payload.base_rate === undefined) {
+      payload.base_rate = payload.base_price;
+    }
+    if (missingCol === 'max_occupancy' && payload.capacity === undefined) {
+      payload.capacity = payload.max_occupancy;
+    }
+    delete payload[missingCol];
+    cachedRoomTypeColumns = null;
+  }
+
+  return { error: { message: 'Failed to match room_types schema' } };
+}
+
+router.post('/room-types', authenticate, requireAnyPermission('property:manage', 'property:create', 'front_office:manage', 'front_office:edit', 'settings:update'), async (req, res) => {
   const validation = roomTypeApiSchema.safeParse(req.body);
   if (!validation.success) {
     return res.status(400).json({ error: 'Validation failed', details: validation.error.flatten() });
   }
 
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
-  const { error } = await supabaseAdmin.from('room_types').insert(validation.data);
+  const { error } = await writeRoomTypeWithSchemaFallback('insert', validation.data);
   if (error) return res.status(500).json({ error: error.message });
   await writeAuditEvent({ req, user: req.user!, action: 'room_type.created', entityType: 'RoomType', entityId: validation.data.id, module: 'property' });
   res.json({ success: true });
 });
 
-router.patch('/room-types/:id', authenticate, requireAnyPermission('property:manage', 'front_office:manage', 'front_office:edit', 'settings:update'), async (req, res) => {
+router.patch('/room-types/:id', authenticate, requireAnyPermission('property:manage', 'property:update', 'front_office:manage', 'front_office:edit', 'settings:update'), async (req, res) => {
   const partialRoomTypeSchema = roomTypeApiSchema.partial();
   const validation = partialRoomTypeSchema.safeParse(req.body);
   if (!validation.success) {
@@ -297,13 +359,13 @@ router.patch('/room-types/:id', authenticate, requireAnyPermission('property:man
 
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
   const { id } = req.params;
-  const { error } = await supabaseAdmin.from('room_types').update(validation.data).eq('id', id);
+  const { error } = await writeRoomTypeWithSchemaFallback('update', validation.data, id);
   if (error) return res.status(500).json({ error: error.message });
   await writeAuditEvent({ req, user: req.user!, action: 'room_type.updated', entityType: 'RoomType', entityId: id, module: 'property' });
   res.json({ success: true });
 });
 
-router.delete('/room-types/:id', authenticate, requireAnyPermission('property:manage', 'front_office:manage', 'front_office:edit', 'settings:update'), async (req, res) => {
+router.delete('/room-types/:id', authenticate, requireAnyPermission('property:manage', 'property:delete', 'front_office:manage', 'front_office:edit', 'settings:update'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
   const { id } = req.params;
   const { error } = await supabaseAdmin.from('room_types').delete().eq('id', id);
