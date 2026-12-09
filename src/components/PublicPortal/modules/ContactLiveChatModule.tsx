@@ -30,7 +30,7 @@ const ContactLiveChatModule: React.FC = () => {
 
   return (
     <div className="[&>*+*]:mt-8">
-      <ModuleHeader image={HERO.contact} title="Contact Us" subtitle="We're here to help with your stay, events and special requests" gradient="from-teal-700 to-cyan-900" />
+      <ModuleHeader tab="contact" image={HERO.contact} title="Contact Us" subtitle="We're here to help with your stay, events and special requests" gradient="from-teal-700 to-cyan-900" />
 
       {methods.length > 0 && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">

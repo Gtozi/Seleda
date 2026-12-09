@@ -15,6 +15,7 @@ import { sendBookingConfirmationEmail, sendEmailResponse, sendSubscriptionReques
 import { getEffectiveEmailConfig } from '../services/emailConfigService';
 import { BASE_DOMAIN } from '../middleware/subdomain';
 import { RESERVED_SUBDOMAINS, isValidTenantCode } from '../middleware/tenant';
+import { sanitizeTabHeroes } from '../../config/publicTabHeroes';
 
 const router = Router();
 
@@ -237,7 +238,8 @@ router.get('/settings', async (req, res) => {
       bookingReadTermsText: data.booking_read_terms_text || 'Read terms',
       bookingConfirmButtonText: data.booking_confirm_button_text || 'Confirm booking',
       bookingSecureBookingText: data.booking_secure_booking_text || 'Secure booking · No card required',
-      landingConfig: data.landing_config || {}
+      landingConfig: data.landing_config || {},
+      tabHeroes: sanitizeTabHeroes(data.tab_heroes),
     }
   });
 });

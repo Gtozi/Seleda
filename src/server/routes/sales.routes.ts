@@ -11,6 +11,7 @@ import { isAdminSubdomain } from '../middleware/subdomain';
 import { invalidateTenantScopeCache } from '../services/tenantScope';
 import { writeAuditEvent } from '../services/sessionService';
 import { filterKnownColumns } from '../services/sharedServices';
+import { sanitizeTabHeroes } from '../../config/publicTabHeroes';
 
 const router = Router();
 
@@ -1779,6 +1780,7 @@ function formatPublicPageSettings(merged: Record<string, any>, tenantSettings?: 
     bookingHeroDescription: merged.booking_hero_description || 'Book directly with us for the best available rates, personalized service, and instant confirmation.',
     bookingHeaderSubtitle: merged.booking_header_subtitle || 'Direct Reservations',
     bookingTerms: merged.booking_terms || '',
+    tabHeroes: sanitizeTabHeroes(merged.tab_heroes),
   };
 }
 
@@ -1816,7 +1818,7 @@ router.patch('/public-page', authenticate, requirePublicProfileWrite, async (req
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
 
   const body = req.body || {};
-  const updates: Record<string, string> = {};
+  const updates: Record<string, any> = {};
 
   for (const [camelKey, snakeKey] of Object.entries(PUBLIC_PAGE_FIELD_MAP)) {
     if (body[camelKey] === undefined) continue;
@@ -1825,6 +1827,19 @@ router.patch('/public-page', authenticate, requirePublicProfileWrite, async (req
       return res.status(400).json({ error: `${camelKey} must be a valid http(s) URL or uploaded image` });
     }
     updates[snakeKey] = val;
+  }
+
+  if (body.tabHeroes !== undefined) {
+    if (!body.tabHeroes || typeof body.tabHeroes !== 'object' || Array.isArray(body.tabHeroes)) {
+      return res.status(400).json({ error: 'tabHeroes must be an object keyed by tab name' });
+    }
+    const cleanTabHeroes = sanitizeTabHeroes(body.tabHeroes);
+    for (const [tabKey, cfg] of Object.entries(cleanTabHeroes)) {
+      if (cfg?.imageUrl && !IMAGE_VALUE_RE.test(cfg.imageUrl)) {
+        return res.status(400).json({ error: `tabHeroes.${tabKey}.imageUrl must be a valid http(s) URL or uploaded image` });
+      }
+    }
+    updates.tab_heroes = cleanTabHeroes;
   }
 
   if (Object.keys(updates).length === 0) {

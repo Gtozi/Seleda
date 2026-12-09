@@ -31,7 +31,7 @@ const RestaurantReservationsModule: React.FC = () => {
 
   return (
     <div>
-      <ModuleHeader image={HERO.dining} title="Dining" subtitle="Reserve your table at our restaurants and lounges" gradient="from-rose-700 to-orange-900" eyebrow="Taste the place">
+      <ModuleHeader tab="dining" image={HERO.dining} title="Dining" subtitle="Reserve your table at our restaurants and lounges" gradient="from-rose-700 to-orange-900" eyebrow="Taste the place">
         {settings.contactPhone && (
           <a href={`tel:${settings.contactPhone}`} className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-amber-400 hover:bg-amber-300 text-stone-900 font-semibold transition-colors"><Phone size={16} /> Reserve a table</a>
         )}

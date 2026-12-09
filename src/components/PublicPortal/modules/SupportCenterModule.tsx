@@ -35,7 +35,7 @@ const SupportCenterModule: React.FC = () => {
 
   return (
     <div className="[&>*+*]:mt-8">
-      <ModuleHeader image={HERO.support} title="Help & Support" subtitle="Answers to common questions and our booking policies" gradient="from-stone-700 to-stone-950" />
+      <ModuleHeader tab="support" image={HERO.support} title="Help & Support" subtitle="Answers to common questions and our booking policies" gradient="from-stone-700 to-stone-950" />
 
       <div className="flex gap-2 flex-wrap" role="tablist">
         {sections.map(s => (

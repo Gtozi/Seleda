@@ -45,7 +45,7 @@ const SpecialOffersModule: React.FC = () => {
 
   return (
     <div>
-      <ModuleHeader image={HERO.offers} title="Special Offers" subtitle="Exclusive deals for guests who book direct" gradient="from-red-700 to-rose-900" eyebrow="Book direct & save" />
+      <ModuleHeader tab="offers" image={HERO.offers} title="Special Offers" subtitle="Exclusive deals for guests who book direct" gradient="from-red-700 to-rose-900" eyebrow="Book direct & save" />
 
       <SectionHead eyebrow="Offers" title="Current promotions" />
       {error && <ErrorState message={error} onRetry={retry} />}

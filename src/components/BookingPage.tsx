@@ -2646,7 +2646,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
 
       {/* Hero */}
       {embedded ? (
-        <ModuleHeader title={settings?.bookingHeroTitle || 'Find your perfect stay'} subtitle={settings?.bookingHeroDescription || 'Book directly with us for the best available rates and instant confirmation.'} gradient="from-amber-700 to-stone-900" eyebrow={settings?.bookingHeaderSubtitle || 'Direct reservations'} image={rooms.find(r => r.imageUrl)?.imageUrl || HERO.booking} />
+        <ModuleHeader tab="booking" title={settings?.bookingHeroTitle || 'Find your perfect stay'} subtitle={settings?.bookingHeroDescription || 'Book directly with us for the best available rates and instant confirmation.'} gradient="from-amber-700 to-stone-900" eyebrow={settings?.bookingHeaderSubtitle || 'Direct reservations'} image={rooms.find(r => r.imageUrl)?.imageUrl || HERO.booking} />
       ) : (
       <section
         role="banner"

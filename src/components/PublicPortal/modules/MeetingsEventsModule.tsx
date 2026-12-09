@@ -48,7 +48,7 @@ const MeetingsEventsModule: React.FC = () => {
 
   return (
     <div className="[&>*+*]:mt-8">
-      <ModuleHeader image={HERO.meetings} title="Meetings & Events" subtitle="Plan your event with our versatile venues and professional team" gradient="from-blue-700 to-indigo-900" />
+      <ModuleHeader tab="meetings" image={HERO.meetings} title="Meetings & Events" subtitle="Plan your event with our versatile venues and professional team" gradient="from-blue-700 to-indigo-900" />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white rounded-3xl p-6 md:p-8 shadow-sm border border-stone-200/70">

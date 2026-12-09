@@ -25,7 +25,7 @@ const PackagesPromotionsModule: React.FC = () => {
 
   return (
     <div>
-      <ModuleHeader image={HERO.packages} title="Stay Packages" subtitle="Enhance your stay — add a package when you book" gradient="from-purple-700 to-indigo-900" eyebrow="Add-ons" />
+      <ModuleHeader tab="packages" image={HERO.packages} title="Stay Packages" subtitle="Enhance your stay — add a package when you book" gradient="from-purple-700 to-indigo-900" eyebrow="Add-ons" />
 
       <SectionHead eyebrow="Packages" title="Make it your own" />
       {error && <ErrorState message={error} onRetry={retry} />}

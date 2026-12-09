@@ -39,7 +39,7 @@ const GalleryModule: React.FC = () => {
 
   return (
     <div className="[&>*+*]:mt-8">
-      <ModuleHeader image={photos[0]?.url || HERO.gallery} title="Photo Gallery" subtitle="A look at our rooms and properties" gradient="from-violet-700 to-purple-900" />
+      <ModuleHeader tab="gallery" image={photos[0]?.url || HERO.gallery} title="Photo Gallery" subtitle="A look at our rooms and properties" gradient="from-violet-700 to-purple-900" />
 
       {categories.length > 2 && (
         <div className="flex flex-wrap gap-2">

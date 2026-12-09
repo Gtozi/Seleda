@@ -33,7 +33,7 @@ const ExperiencesActivitiesModule: React.FC = () => {
 
   return (
     <div>
-      <ModuleHeader image={HERO.experiences} title="Experiences & Activities" subtitle="Discover local experiences and adventures — add them when you book your stay" gradient="from-emerald-700 to-teal-900" eyebrow="Beyond the stay" />
+      <ModuleHeader tab="experiences" image={HERO.experiences} title="Experiences & Activities" subtitle="Discover local experiences and adventures — add them when you book your stay" gradient="from-emerald-700 to-teal-900" eyebrow="Beyond the stay" />
 
       <SectionHead eyebrow="Experiences" title="Things to do" />
       {error && <ErrorState message={error} onRetry={retry} />}

@@ -71,7 +71,7 @@ const PropertyDirectoryModule: React.FC = () => {
 
   return (
     <div>
-      <ModuleHeader image={properties.find(p => p.imageUrl)?.imageUrl || HERO.properties} title="Our Properties" subtitle="Discover our hotels and where to find us" gradient="from-indigo-700 to-purple-900" eyebrow="Where to stay" />
+      <ModuleHeader tab="properties" image={properties.find(p => p.imageUrl)?.imageUrl || HERO.properties} title="Our Properties" subtitle="Discover our hotels and where to find us" gradient="from-indigo-700 to-purple-900" eyebrow="Where to stay" />
 
       <SectionHead
         eyebrow="Stay"

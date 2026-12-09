@@ -24,7 +24,7 @@ const WeddingBookingModule: React.FC = () => {
 
   return (
     <div className="[&>*+*]:mt-8">
-      <ModuleHeader image={HERO.weddings} title="Wedding Planning" subtitle="Tell us about your day — our events team will prepare a personalised proposal" gradient="from-pink-700 to-rose-900" />
+      <ModuleHeader tab="weddings" image={HERO.weddings} title="Wedding Planning" subtitle="Tell us about your day — our events team will prepare a personalised proposal" gradient="from-pink-700 to-rose-900" />
 
       <div className="bg-white rounded-3xl p-6 md:p-8 shadow-sm border border-stone-200/70 max-w-3xl">
         <h2 className="font-serif text-2xl font-bold text-stone-900 mb-5">Wedding Inquiry</h2>

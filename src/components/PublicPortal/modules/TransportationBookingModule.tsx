@@ -101,7 +101,7 @@ const TransportationBookingModule: React.FC = () => {
 
   return (
     <div className="[&>*+*]:mt-8">
-      <ModuleHeader image={HERO.transport} title="Transportation Services" subtitle="Book reliable transportation for your travel needs" gradient="from-amber-700 to-orange-900" />
+      <ModuleHeader tab="transport" image={HERO.transport} title="Transportation Services" subtitle="Book reliable transportation for your travel needs" gradient="from-amber-700 to-orange-900" />
 
       {error && (
         <div className="flex items-center gap-2 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 rounded-lg text-red-700 dark:text-red-400 text-sm">

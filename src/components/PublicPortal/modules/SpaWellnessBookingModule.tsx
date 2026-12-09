@@ -96,7 +96,7 @@ const SpaWellnessBookingModule: React.FC = () => {
 
   return (
     <div className="[&>*+*]:mt-8">
-      <ModuleHeader image={HERO.spa} title="Spa & Wellness" subtitle="Relax and rejuvenate with our premium spa treatments" gradient="from-purple-700 to-indigo-900" />
+      <ModuleHeader tab="spa" image={HERO.spa} title="Spa & Wellness" subtitle="Relax and rejuvenate with our premium spa treatments" gradient="from-purple-700 to-indigo-900" />
 
       {error && (
         <div className="flex items-center gap-2 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 rounded-lg text-red-700 dark:text-red-400 text-sm">

@@ -109,8 +109,11 @@ const HomeModule: React.FC<HomeModuleProps> = ({ onNavigate }) => {
   const { data: reviews } = usePublicData<Review[]>('/api/public/reviews', j => asArray(asObject(j).reviews ?? j).map(normReview).slice(0, 3), []);
 
   const hotelName = settings.customHotelName || 'Our Hotel';
-  const heroImage = settings.heroImageUrl || FALLBACK_HERO;
-  const customTitle = settings.bookingHeroTitle && settings.bookingHeroTitle !== 'Find your perfect stay';
+  const homeHero = settings.tabHeroes?.home;
+  const heroImage = homeHero?.imageUrl || settings.heroImageUrl || FALLBACK_HERO;
+  const customTitle = homeHero?.title || (settings.bookingHeroTitle && settings.bookingHeroTitle !== 'Find your perfect stay' ? settings.bookingHeroTitle : '');
+  const heroEyebrow = homeHero?.eyebrow || 'Direct reservations';
+  const heroSubtitle = homeHero?.subtitle || settings.publicTagline || settings.bookingHeroDescription || 'Book direct for the best available rates and personalised service.';
 
   const stats = useMemo(() => {
     const rated = properties.filter(p => p.rating != null);
@@ -159,13 +162,13 @@ const HomeModule: React.FC<HomeModuleProps> = ({ onNavigate }) => {
         <div className="relative flex-1 flex flex-col items-center justify-center text-center text-white px-4 sm:px-8 pt-28 pb-44">
           <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6 }} className="inline-flex items-center gap-2 px-4 py-1.5 mb-6 rounded-full bg-white/10 backdrop-blur-md border border-white/20 text-xs font-semibold tracking-[0.18em] uppercase">
             {settings.starRating && <span className="text-amber-300">{'★'.repeat(Math.min(5, parseInt(settings.starRating) || 0))}</span>}
-            <span>Direct reservations</span>
+            <span>{heroEyebrow}</span>
           </motion.div>
           <motion.h1 initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, delay: 0.1 }} className="font-serif text-5xl md:text-7xl font-bold tracking-tight max-w-4xl leading-[1.05] drop-shadow-lg">
-            {customTitle ? settings.bookingHeroTitle : <>Welcome to <span className="text-amber-300">{hotelName}</span></>}
+            {customTitle ? customTitle : <>Welcome to <span className="text-amber-300">{hotelName}</span></>}
           </motion.h1>
           <motion.p initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, delay: 0.2 }} className="mt-6 text-lg md:text-xl text-white/85 max-w-2xl leading-relaxed">
-            {settings.publicTagline || settings.bookingHeroDescription || 'Book direct for the best available rates and personalised service.'}
+            {heroSubtitle}
           </motion.p>
           <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, delay: 0.3 }} className="mt-8 flex flex-wrap items-center justify-center gap-3">
             <Link to="/public-portal?section=booking" className="inline-flex items-center gap-2 px-7 py-3.5 rounded-full bg-amber-400 hover:bg-amber-300 text-stone-900 font-semibold transition-colors shadow-lg shadow-amber-900/30">

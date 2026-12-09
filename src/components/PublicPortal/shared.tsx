@@ -2,7 +2,11 @@ import { createContext, useCallback, useContext, useEffect, useState } from 'rea
 import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { LandingConfig } from '../../config/landingConfig';
+import { HERO, sanitizeTabHeroes, type PublicTabHeroKey, type TabHeroesMap } from '../../config/publicTabHeroes';
 import { getApiBaseUrl } from '../../lib/subdomain';
+
+export { HERO };
+export type { PublicTabHeroKey, TabHeroesMap };
 
 // ── API response hardening ──────────────────────────────────────────────
 // Public endpoints are external input: lists may arrive wrapped in an
@@ -78,6 +82,7 @@ export interface PublicSettings {
   cancellationGraceHours?: number;
   cancellationPenaltyPercent?: number;
   landingConfig?: Partial<LandingConfig>;
+  tabHeroes?: TabHeroesMap;
   /** Resolved from the request subdomain by the server — the tenant this site belongs to. */
   tenant?: { id: string; name: string; code: string; logoUrl?: string | null } | null;
 }
@@ -114,6 +119,9 @@ const normalizeSettings = (raw: any): PublicSettings => {
   });
   if (s.landingConfig && typeof s.landingConfig === 'object' && !Array.isArray(s.landingConfig)) out.landingConfig = s.landingConfig;
   else delete out.landingConfig;
+  const cleanTabHeroes = sanitizeTabHeroes(s.tabHeroes);
+  if (Object.keys(cleanTabHeroes).length > 0) out.tabHeroes = cleanTabHeroes;
+  else delete out.tabHeroes;
   const t = asObject(s.tenant);
   if (Object.keys(t).length) {
     out.tenant = { id: toText(t.id), name: toText(t.name), code: toText(t.code), logoUrl: nullableText(t.logoUrl) };
@@ -305,31 +313,17 @@ export const RevealGrid: React.FC<{ children: React.ReactNode[] | React.ReactNod
 export interface SubTabsValue { tabs: { id: string; label: string }[]; active: string; onSelect: (id: string) => void }
 export const SubTabsContext = createContext<SubTabsValue | null>(null);
 
-/** Default hero photo per tab (falls back to the hotel's own hero image if one fails to load). */
-const unsplash = (id: string) => `https://images.unsplash.com/${id}?auto=format&fit=crop&q=80&w=1920`;
-export const HERO = {
-  booking: unsplash('photo-1631049307264-da0ec9d70304'),
-  properties: unsplash('photo-1542314831-068cd1dbfeeb'),
-  gallery: unsplash('photo-1582719508461-905c673771fd'),
-  reviews: unsplash('photo-1571896349842-33c89424de2d'),
-  dining: unsplash('photo-1517248135467-4c7edcad34c4'),
-  spa: unsplash('photo-1544161515-4ab6ce6db874'),
-  experiences: unsplash('photo-1520250497591-112f2f40a3f4'),
-  transport: unsplash('photo-1449965408869-eaa3f722e40d'),
-  weddings: unsplash('photo-1519741497674-611481863552'),
-  meetings: unsplash('photo-1431540015161-0bf868a2d407'),
-  offers: unsplash('photo-1414235077428-338989a2e8c0'),
-  packages: unsplash('photo-1540555700478-4be289fbecef'),
-  contact: unsplash('photo-1423666639041-f56000c27a9a'),
-  support: unsplash('photo-1551882547-ff40c63fe5fa'),
-} as const;
-
 /** Full-bleed image hero shared by every tab — same look as the home page. */
-export const ModuleHeader: React.FC<{ title: string; subtitle: string; gradient: string; eyebrow?: string; image?: string; children?: React.ReactNode }> = ({ title, subtitle, gradient, eyebrow, image, children }) => {
+export const ModuleHeader: React.FC<{ tab?: PublicTabHeroKey; title: string; subtitle: string; gradient: string; eyebrow?: string; image?: string; children?: React.ReactNode }> = ({ tab, title, subtitle, gradient, eyebrow, image, children }) => {
   const settings = usePublicSettings();
+  const override = tab ? settings.tabHeroes?.[tab] : undefined;
+  const resolvedTitle = override?.title || title;
+  const resolvedSubtitle = override?.subtitle || subtitle;
+  const resolvedEyebrow = override?.eyebrow || eyebrow || settings.customHotelName || 'Welcome';
+  const resolvedImage = override?.imageUrl || image;
   const [imageFailed, setImageFailed] = useState(false);
-  useEffect(() => setImageFailed(false), [image]);
-  const heroSrc = (!imageFailed && image) || settings.heroImageUrl;
+  useEffect(() => setImageFailed(false), [resolvedImage]);
+  const heroSrc = (!imageFailed && resolvedImage) || settings.heroImageUrl;
   const subTabs = useContext(SubTabsContext);
   return (
     <header className="relative left-1/2 -ml-[50vw] w-screen overflow-hidden bg-stone-950 text-white mb-10 md:mb-14">
@@ -339,10 +333,10 @@ export const ModuleHeader: React.FC<{ title: string; subtitle: string; gradient:
       <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-32 pb-10 md:pt-40 md:pb-14 min-h-[340px] md:min-h-[420px] flex flex-col justify-end">
         <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6 }}>
           <span className="inline-flex items-center gap-2 px-4 py-1.5 mb-5 rounded-full bg-white/10 backdrop-blur-md border border-white/20 text-xs font-semibold tracking-[0.18em] uppercase">
-            {eyebrow || settings.customHotelName || 'Welcome'}
+            {resolvedEyebrow}
           </span>
-          <h1 className="font-serif text-4xl md:text-6xl font-bold tracking-tight leading-[1.05] max-w-3xl drop-shadow-lg">{title}</h1>
-          <p className="mt-4 text-base md:text-xl text-white/85 max-w-2xl leading-relaxed">{subtitle}</p>
+          <h1 className="font-serif text-4xl md:text-6xl font-bold tracking-tight leading-[1.05] max-w-3xl drop-shadow-lg">{resolvedTitle}</h1>
+          <p className="mt-4 text-base md:text-xl text-white/85 max-w-2xl leading-relaxed">{resolvedSubtitle}</p>
           {children && <div className="mt-6 flex flex-wrap gap-3">{children}</div>}
         </motion.div>
         {subTabs && subTabs.tabs.length > 1 && (

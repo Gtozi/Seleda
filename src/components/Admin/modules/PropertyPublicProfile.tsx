@@ -6,12 +6,13 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Globe, Save, ExternalLink, Image as ImageIcon, Building2, Loader2, CheckCircle2, AlertTriangle, Phone, Mail, MapPin, Star, RefreshCw, Upload, LayoutTemplate } from 'lucide-react';
+import { Globe, Save, ExternalLink, Image as ImageIcon, Building2, Loader2, CheckCircle2, AlertTriangle, Phone, Mail, MapPin, Star, RefreshCw, Upload, LayoutTemplate, RotateCcw } from 'lucide-react';
 import StatCard from '../../FrontOffice/StatCard';
 import { PageHeader, SectionCard, Badge } from '../../FrontOffice/ui';
 import { card, button } from '../../FrontOffice/brandTheme';
 import { adminAuthHeaders } from '../shared/ResourceManager';
 import { asArray, asObject, toText, nullableText, toTextArray, num } from '../shared/apiSafety';
+import { PUBLIC_TAB_HERO_DEFAULTS, sanitizeTabHeroes, type PublicTabHeroKey, type TabHeroConfig, type TabHeroesMap } from '../../../config/publicTabHeroes';
 
 interface PropertyRow {
   id: string;
@@ -85,11 +86,13 @@ const normalizeProperty = (p: any, i: number): PropertyRow => {
 
 const normalizePublicPage = (s: any): PublicPageDraft => {
   const o = asObject(s);
-  const out: PublicPageDraft = { ...EMPTY_PUBLIC_PAGE };
+  const out: PublicPageDraft = { ...EMPTY_PUBLIC_PAGE, tabHeroes: {} };
   (Object.keys(EMPTY_PUBLIC_PAGE) as (keyof PublicPageDraft)[]).forEach(k => {
+    if (k === 'tabHeroes') return;
     const v = o[k];
     (out as any)[k] = v == null ? EMPTY_PUBLIC_PAGE[k] : toText(v);
   });
+  out.tabHeroes = sanitizeTabHeroes(o.tabHeroes);
   return out;
 };
 
@@ -113,6 +116,7 @@ interface PublicPageDraft {
   bookingHeroDescription: string;
   bookingHeaderSubtitle: string;
   bookingTerms: string;
+  tabHeroes: TabHeroesMap;
 }
 
 const EMPTY_PUBLIC_PAGE: PublicPageDraft = {
@@ -128,6 +132,7 @@ const EMPTY_PUBLIC_PAGE: PublicPageDraft = {
   bookingHeroDescription: '',
   bookingHeaderSubtitle: 'Direct Reservations',
   bookingTerms: '',
+  tabHeroes: {},
 };
 
 const IMAGE_VALUE_RE = /^(https?:\/\/|data:image\/[a-zA-Z0-9.+-]+;base64,)/i;
@@ -135,6 +140,7 @@ const IMAGE_VALUE_RE = /^(https?:\/\/|data:image\/[a-zA-Z0-9.+-]+;base64,)/i;
 const PropertyPublicProfile: React.FC<{ embedded?: boolean }> = ({ embedded }) => {
   const [pageInitial, setPageInitial] = useState<PublicPageDraft>(EMPTY_PUBLIC_PAGE);
   const [pageDraft, setPageDraft] = useState<PublicPageDraft>(EMPTY_PUBLIC_PAGE);
+  const [selectedHeroTab, setSelectedHeroTab] = useState<PublicTabHeroKey>('home');
   const [tenantInfo, setTenantInfo] = useState<{ id: string; name: string; code: string } | null>(null);
   const [savingPage, setSavingPage] = useState(false);
 
@@ -176,9 +182,46 @@ const PropertyPublicProfile: React.FC<{ embedded?: boolean }> = ({ embedded }) =
     setPageDraft(p => ({ ...p, [k]: e.target.value }));
 
   const pageDirty = JSON.stringify(pageInitial) !== JSON.stringify(pageDraft);
-  const heroOk = !pageDraft.heroImageUrl || IMAGE_VALUE_RE.test(pageDraft.heroImageUrl.trim());
+  const activeTabMeta = useMemo(
+    () => PUBLIC_TAB_HERO_DEFAULTS.find(t => t.key === selectedHeroTab) || PUBLIC_TAB_HERO_DEFAULTS[0],
+    [selectedHeroTab]
+  );
+  const activeTabHero: TabHeroConfig = pageDraft.tabHeroes[selectedHeroTab] || {};
+  const activeTabImage = activeTabHero.imageUrl || (selectedHeroTab === 'home' ? pageDraft.heroImageUrl : '');
+  const activeTabImageOk = !activeTabImage || IMAGE_VALUE_RE.test(activeTabImage.trim());
+  const allTabHeroesOk = Object.values(pageDraft.tabHeroes).every(
+    h => !h?.imageUrl || IMAGE_VALUE_RE.test(h.imageUrl.trim())
+  );
+  const heroOk = (!pageDraft.heroImageUrl || IMAGE_VALUE_RE.test(pageDraft.heroImageUrl.trim())) && allTabHeroesOk;
 
-  const handleImageUpload = (field: 'heroImageUrl' | 'hotelLogo' | 'publicFavicon') => (e: React.ChangeEvent<HTMLInputElement>) => {
+  const setTabHeroField = (tab: PublicTabHeroKey, field: keyof TabHeroConfig, value: string) => {
+    setPageDraft(p => {
+      const nextTab: TabHeroConfig = { ...(p.tabHeroes[tab] || {}), [field]: value };
+      if (!value.trim()) delete nextTab[field];
+      const nextHeroes: TabHeroesMap = { ...p.tabHeroes };
+      if (Object.keys(nextTab).length > 0) nextHeroes[tab] = nextTab;
+      else delete nextHeroes[tab];
+      return {
+        ...p,
+        ...(tab === 'home' && field === 'imageUrl' ? { heroImageUrl: value } : {}),
+        tabHeroes: nextHeroes,
+      };
+    });
+  };
+
+  const resetTabHero = (tab: PublicTabHeroKey) => {
+    setPageDraft(p => {
+      const nextHeroes: TabHeroesMap = { ...p.tabHeroes };
+      delete nextHeroes[tab];
+      return {
+        ...p,
+        ...(tab === 'home' ? { heroImageUrl: '' } : {}),
+        tabHeroes: nextHeroes,
+      };
+    });
+  };
+
+  const handleImageUpload = (field: 'tabHeroImage' | 'hotelLogo' | 'publicFavicon') => (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 3 * 1024 * 1024) {
@@ -188,7 +231,11 @@ const PropertyPublicProfile: React.FC<{ embedded?: boolean }> = ({ embedded }) =
     const reader = new FileReader();
     reader.onloadend = () => {
       if (typeof reader.result === 'string') {
-        setPageDraft(p => ({ ...p, [field]: reader.result as string }));
+        if (field === 'tabHeroImage') {
+          setTabHeroField(selectedHeroTab, 'imageUrl', reader.result);
+        } else {
+          setPageDraft(p => ({ ...p, [field]: reader.result as string }));
+        }
       }
     };
     reader.readAsDataURL(file);
@@ -326,36 +373,97 @@ const PropertyPublicProfile: React.FC<{ embedded?: boolean }> = ({ embedded }) =
         }
       >
         <form onSubmit={savePublicPage} className="space-y-6">
-          {/* Hero Image + Live Banner Preview */}
+          {/* Per-tab Hero Selector */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <label className={labelCls + ' !mb-0'}>Public Page Tab Heroes ({PUBLIC_TAB_HERO_DEFAULTS.length} tabs)</label>
+                <p className="text-xs text-gray-500 dark:text-gray-400">Select a tab on your subdomain public site to customize its hero banner, headline, eyebrow, and subtitle.</p>
+              </div>
+              <a
+                href={activeTabMeta.sectionParam ? `/public-portal?section=${activeTabMeta.sectionParam}` : '/public-portal'}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-1"
+              >
+                Preview {activeTabMeta.label} tab <ExternalLink size={12} />
+              </a>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {PUBLIC_TAB_HERO_DEFAULTS.map(tab => {
+                const isSelected = tab.key === selectedHeroTab;
+                const hasCustom = Boolean(pageDraft.tabHeroes[tab.key]) || (tab.key === 'home' && Boolean(pageDraft.heroImageUrl));
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setSelectedHeroTab(tab.key)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors inline-flex items-center gap-1.5 border cursor-pointer ${
+                      isSelected
+                        ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-900 dark:border-white shadow-sm'
+                        : 'bg-slate-50 dark:bg-slate-900/60 text-slate-700 dark:text-slate-300 border-gray-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    {hasCustom && (
+                      <span
+                        title="Custom hero configured"
+                        className={`w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-amber-400 dark:bg-emerald-600' : 'bg-emerald-500'}`}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Hero Image + Live Banner Preview for Selected Tab */}
           <div className="grid grid-cols-1 lg:grid-cols-[1.2fr_1fr] gap-6 items-start">
             <div className="space-y-2">
-              <label className={labelCls}>Hero Banner Preview</label>
-              <div className="relative aspect-[16/9] rounded-2xl overflow-hidden bg-stone-900 border border-gray-200 dark:border-slate-700">
-                {pageDraft.heroImageUrl && heroOk ? (
-                  <img
-                    src={pageDraft.heroImageUrl}
-                    alt="Hero banner preview"
-                    className="absolute inset-0 w-full h-full object-cover"
-                    onError={e => { (e.currentTarget as HTMLImageElement).style.visibility = 'hidden'; }}
-                  />
-                ) : (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center text-stone-400 gap-2">
-                    <ImageIcon size={32} />
-                    <span className="text-xs">Default hero image will be used</span>
-                  </div>
+              <div className="flex items-center justify-between">
+                <label className={labelCls + ' !mb-0'}>{activeTabMeta.label} — Hero Banner Preview</label>
+                {(Boolean(pageDraft.tabHeroes[selectedHeroTab]) || (selectedHeroTab === 'home' && Boolean(pageDraft.heroImageUrl))) && (
+                  <button
+                    type="button"
+                    onClick={() => resetTabHero(selectedHeroTab)}
+                    className="text-xs text-slate-500 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw size={12} /> Reset tab to default
+                  </button>
                 )}
-                <div className="absolute inset-0 bg-gradient-to-t from-stone-950/80 via-stone-950/35 to-stone-950/20" />
+              </div>
+              <div className="relative aspect-[16/9] rounded-2xl overflow-hidden bg-stone-900 border border-gray-200 dark:border-slate-700">
+                <img
+                  src={(activeTabImageOk && activeTabImage) || activeTabMeta.defaultImage}
+                  alt={`${activeTabMeta.label} hero preview`}
+                  className="absolute inset-0 w-full h-full object-cover opacity-80"
+                  onError={e => { (e.currentTarget as HTMLImageElement).src = activeTabMeta.defaultImage; }}
+                />
+                <div className={`absolute inset-0 bg-gradient-to-br ${activeTabMeta.gradient} opacity-50 mix-blend-multiply`} />
+                <div className="absolute inset-0 bg-gradient-to-t from-stone-950/85 via-stone-950/35 to-stone-950/20" />
                 <div className="relative h-full flex flex-col justify-end p-5 text-white">
                   <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-amber-300 mb-1">
-                    {pageDraft.bookingHeaderSubtitle || 'Direct Reservations'}
+                    {activeTabHero.eyebrow || (selectedHeroTab === 'booking' ? (pageDraft.bookingHeaderSubtitle || activeTabMeta.defaultEyebrow) : activeTabMeta.defaultEyebrow)}
                   </span>
                   <h3 className="text-lg sm:text-xl font-bold leading-tight line-clamp-2">
-                    {pageDraft.bookingHeroTitle && pageDraft.bookingHeroTitle !== 'Find your perfect stay'
-                      ? pageDraft.bookingHeroTitle
-                      : `Welcome to ${pageDraft.customHotelName || tenantInfo?.name || 'Our Hotel'}`}
+                    {activeTabHero.title || (
+                      selectedHeroTab === 'home'
+                        ? (pageDraft.bookingHeroTitle && pageDraft.bookingHeroTitle !== 'Find your perfect stay'
+                            ? pageDraft.bookingHeroTitle
+                            : `Welcome to ${pageDraft.customHotelName || tenantInfo?.name || 'Our Hotel'}`)
+                        : selectedHeroTab === 'booking'
+                          ? (pageDraft.bookingHeroTitle || activeTabMeta.defaultTitle)
+                          : activeTabMeta.defaultTitle
+                    )}
                   </h3>
                   <p className="text-xs text-white/85 mt-1 line-clamp-2">
-                    {pageDraft.publicTagline || pageDraft.bookingHeroDescription || 'Book direct for the best available rates and personalised service.'}
+                    {activeTabHero.subtitle || (
+                      selectedHeroTab === 'home'
+                        ? (pageDraft.publicTagline || pageDraft.bookingHeroDescription || activeTabMeta.defaultSubtitle)
+                        : selectedHeroTab === 'booking'
+                          ? (pageDraft.bookingHeroDescription || activeTabMeta.defaultSubtitle)
+                          : activeTabMeta.defaultSubtitle
+                    )}
                   </p>
                 </div>
               </div>
@@ -363,7 +471,7 @@ const PropertyPublicProfile: React.FC<{ embedded?: boolean }> = ({ embedded }) =
 
             <div className="space-y-4">
               <div>
-                <label className={labelCls}>Hero Image</label>
+                <label className={labelCls}>{activeTabMeta.label} Hero Image</label>
                 <div className="flex items-center gap-2 mb-2">
                   <label className="px-3 py-1.5 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 rounded-lg text-xs font-medium cursor-pointer hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors inline-flex items-center gap-1.5">
                     <Upload size={13} /> Upload Hero Image
@@ -371,13 +479,13 @@ const PropertyPublicProfile: React.FC<{ embedded?: boolean }> = ({ embedded }) =
                       type="file"
                       accept="image/*"
                       className="hidden"
-                      onChange={handleImageUpload('heroImageUrl')}
+                      onChange={handleImageUpload('tabHeroImage')}
                     />
                   </label>
-                  {pageDraft.heroImageUrl && (
+                  {activeTabImage && (
                     <button
                       type="button"
-                      onClick={() => setPageDraft(p => ({ ...p, heroImageUrl: '' }))}
+                      onClick={() => setTabHeroField(selectedHeroTab, 'imageUrl', '')}
                       className="px-2.5 py-1.5 text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-lg transition-colors cursor-pointer"
                     >
                       Remove
@@ -386,28 +494,38 @@ const PropertyPublicProfile: React.FC<{ embedded?: boolean }> = ({ embedded }) =
                 </div>
                 <input
                   type="url"
-                  value={pageDraft.heroImageUrl.startsWith('data:') ? '' : pageDraft.heroImageUrl}
-                  onChange={setPageField('heroImageUrl')}
-                  placeholder={pageDraft.heroImageUrl.startsWith('data:') ? 'Uploaded hero image (paste URL to replace)' : 'https://... or upload an image'}
+                  value={activeTabImage.startsWith('data:') ? '' : activeTabImage}
+                  onChange={e => setTabHeroField(selectedHeroTab, 'imageUrl', e.target.value)}
+                  placeholder={activeTabImage.startsWith('data:') ? 'Uploaded hero image (paste URL to replace)' : 'https://... or leave blank for default'}
                   className={inputCls}
                 />
-                {!heroOk && <span className="text-xs text-rose-600 mt-1 block">Must start with http:// or https://</span>}
+                {!activeTabImageOk && <span className="text-xs text-rose-600 mt-1 block">Must start with http:// or https://</span>}
               </div>
 
-              <Field label="Hero Headline">
+              <Field label={`${activeTabMeta.label} Hero Headline`}>
                 <input
-                  value={pageDraft.bookingHeroTitle}
-                  onChange={setPageField('bookingHeroTitle')}
-                  placeholder="Find your perfect stay"
+                  value={activeTabHero.title || ''}
+                  onChange={e => setTabHeroField(selectedHeroTab, 'title', e.target.value)}
+                  placeholder={activeTabMeta.defaultTitle}
                   className={inputCls}
                 />
               </Field>
 
-              <Field label="Hero Eyebrow / Badge">
+              <Field label={`${activeTabMeta.label} Hero Eyebrow / Badge`}>
                 <input
-                  value={pageDraft.bookingHeaderSubtitle}
-                  onChange={setPageField('bookingHeaderSubtitle')}
-                  placeholder="Direct Reservations"
+                  value={activeTabHero.eyebrow || ''}
+                  onChange={e => setTabHeroField(selectedHeroTab, 'eyebrow', e.target.value)}
+                  placeholder={activeTabMeta.defaultEyebrow}
+                  className={inputCls}
+                />
+              </Field>
+
+              <Field label={`${activeTabMeta.label} Hero Subtitle`}>
+                <textarea
+                  rows={2}
+                  value={activeTabHero.subtitle || ''}
+                  onChange={e => setTabHeroField(selectedHeroTab, 'subtitle', e.target.value)}
+                  placeholder={activeTabMeta.defaultSubtitle}
                   className={inputCls}
                 />
               </Field>
@@ -415,7 +533,7 @@ const PropertyPublicProfile: React.FC<{ embedded?: boolean }> = ({ embedded }) =
           </div>
 
           {/* Public Copy, Identity & Contacts */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-gray-200 dark:border-slate-700">
             <Field label="Public Hotel / Brand Name">
               <input
                 value={pageDraft.customHotelName}
@@ -429,6 +547,22 @@ const PropertyPublicProfile: React.FC<{ embedded?: boolean }> = ({ embedded }) =
                 value={pageDraft.publicTagline}
                 onChange={setPageField('publicTagline')}
                 placeholder="Short welcoming subtitle shown on the home hero"
+                className={inputCls}
+              />
+            </Field>
+            <Field label="Booking Engine Headline">
+              <input
+                value={pageDraft.bookingHeroTitle}
+                onChange={setPageField('bookingHeroTitle')}
+                placeholder="Find your perfect stay"
+                className={inputCls}
+              />
+            </Field>
+            <Field label="Booking Engine Eyebrow">
+              <input
+                value={pageDraft.bookingHeaderSubtitle}
+                onChange={setPageField('bookingHeaderSubtitle')}
+                placeholder="Direct Reservations"
                 className={inputCls}
               />
             </Field>

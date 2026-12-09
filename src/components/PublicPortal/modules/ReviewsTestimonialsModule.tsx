@@ -35,7 +35,7 @@ const ReviewsTestimonialsModule: React.FC = () => {
 
   return (
     <div>
-      <ModuleHeader image={HERO.reviews} title="Guest Reviews" subtitle="See what our guests have to say about their stay" gradient="from-amber-600 to-orange-800" eyebrow="Guest stories">
+      <ModuleHeader tab="reviews" image={HERO.reviews} title="Guest Reviews" subtitle="See what our guests have to say about their stay" gradient="from-amber-600 to-orange-800" eyebrow="Guest stories">
         {reviews.length > 0 && (
           <div className="inline-flex items-center gap-3 px-5 py-3 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20">
             <span className="font-serif text-3xl font-bold text-amber-300">{average.toFixed(1)}</span>
