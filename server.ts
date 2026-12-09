@@ -16,7 +16,7 @@ import {
   SESSION_COOKIE,
 } from './src/server/services/sessionService';
 import { setSessionContext } from './src/server/authHelpers';
-import { tenantSubdomainMiddleware, isAdminSubdomain, getTenantCodeFromSubdomain } from './src/server/middleware/subdomain';
+import { tenantSubdomainMiddleware, isAdminSubdomain, getTenantCodeFromSubdomain, BASE_DOMAIN } from './src/server/middleware/subdomain';
 import { requireActiveTenantSubdomain } from './src/server/middleware/tenant';
 import { globalErrorHandler } from './src/server/middleware/errorHandler';
 
@@ -51,11 +51,27 @@ async function startServer() {
 
   app.use(express.json({ limit: '10mb' }));
 
-  // Baseline HTTP security headers
-  app.use((_req, res, next) => {
+  // Baseline HTTP security headers & seledabet.com / subdomain CORS
+  const escapedDomain = BASE_DOMAIN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const allowedOriginRe = new RegExp(`^https:\\/\\/([a-z0-9-]+\\.)?${escapedDomain}$`, 'i');
+  const devOriginRe = /^http:\/\/([a-z0-9-]+\.)?(localhost|127\.0\.0\.1)(:\d+)?$/i;
+
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+    const origin = req.headers.origin;
+    if (origin && (allowedOriginRe.test(origin) || (!IS_PRODUCTION && devOriginRe.test(origin)))) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+    }
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
     next();
   });
 

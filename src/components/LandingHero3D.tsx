@@ -13,6 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { LandingConfig } from '../config/landingConfig';
+import { BASE_DOMAIN } from '../lib/subdomain';
 
 interface LandingHero3DProps {
   config: LandingConfig;
@@ -35,9 +36,8 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({ config }) => {
   const [tilt, setTilt] = useState({ rx: 0, ry: 0 });
   const [sceneIdx, setSceneIdx] = useState(0);
   const [playing, setPlaying] = useState(true);
-  const [pulseTick, setPulseTick] = useState(0);
 
-  // Auto-advance live product reel when playing
+  // Auto-advance product reel when playing
   useEffect(() => {
     if (!playing) return;
     const id = setInterval(() => {
@@ -45,14 +45,6 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({ config }) => {
     }, 4500);
     return () => clearInterval(id);
   }, [playing]);
-
-  // Subtle live telemetry ticker
-  useEffect(() => {
-    const id = setInterval(() => {
-      setPulseTick((t) => (t + 1) % 60);
-    }, 1800);
-    return () => clearInterval(id);
-  }, []);
 
   // Interactive 3D Canvas: architectural perspective grid + floating 3D nodes + orbital rings
   useEffect(() => {
@@ -203,7 +195,7 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({ config }) => {
   };
 
   const activeScene = SCENES[sceneIdx];
-  const occupancyPct = (84.2 + (pulseTick % 4) * 0.4).toFixed(1);
+  const occupancyPct = '84.6';
 
   return (
     <section
@@ -290,7 +282,7 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({ config }) => {
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-400/75" />
                 <div className="ml-2 px-2.5 py-1 rounded-md bg-black/40 border border-white/[0.08] text-[11px] font-mono text-slate-300 flex items-center gap-1.5">
                   <Lock size={10} className="text-emerald-400" />
-                  <span>yourhotel.seledabet.com</span>
+                  <span>yourhotel.{BASE_DOMAIN}</span>
                 </div>
               </div>
 

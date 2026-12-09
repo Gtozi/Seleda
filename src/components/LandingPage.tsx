@@ -39,6 +39,7 @@ import {
   type LandingPricingPlan,
 } from '../config/landingConfig';
 import { LandingHero3D } from './LandingHero3D';
+import { BASE_DOMAIN, getApiBaseUrl } from '../lib/subdomain';
 
 const MODULE_ICON_MAP: Record<LandingModuleIcon, LucideIcon> = {
   hotel: Hotel,
@@ -184,7 +185,7 @@ export default function LandingPage() {
 
   const handleCopySubdomain = () => {
     const slug = subdomain.trim() || 'yourhotel';
-    navigator.clipboard?.writeText(`https://${slug}.seledabet.com`).catch(() => {});
+    navigator.clipboard?.writeText(`https://${slug}.${BASE_DOMAIN}`).catch(() => {});
     setCopiedUrl(true);
     setTimeout(() => setCopiedUrl(false), 1800);
   };
@@ -194,7 +195,7 @@ export default function LandingPage() {
     setSubmitError(null);
     setSubmitting(true);
     try {
-      const res = await fetch('/api/public/erp-subscribe', {
+      const res = await fetch(`${getApiBaseUrl()}/api/public/erp-subscribe`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -611,12 +612,14 @@ export default function LandingPage() {
                   {config.contactEmail}
                 </a>
               </div>
-              <div className="flex items-center gap-3 text-slate-300">
-                <Phone size={16} className="text-amber-400 shrink-0" />
-                <a href={`tel:${config.contactPhone}`} className="hover:text-white transition">
-                  {config.contactPhone}
-                </a>
-              </div>
+              {config.contactPhone && (
+                <div className="flex items-center gap-3 text-slate-300">
+                  <Phone size={16} className="text-amber-400 shrink-0" />
+                  <a href={`tel:${config.contactPhone}`} className="hover:text-white transition">
+                    {config.contactPhone}
+                  </a>
+                </div>
+              )}
               <div className="flex items-center gap-3 text-slate-300">
                 <MapPin size={16} className="text-amber-400 shrink-0" />
                 <span>{config.contactAddress}</span>
@@ -760,7 +763,7 @@ export default function LandingPage() {
                         type="tel"
                         value={phone}
                         onChange={(e) => setPhone(e.target.value)}
-                        placeholder="+251 911 000 000"
+                        placeholder="e.g. +251 911 234 567"
                         className="w-full px-3.5 py-2.5 bg-[#090D16] border border-white/10 rounded-lg text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 transition"
                       />
                     </div>
@@ -784,7 +787,7 @@ export default function LandingPage() {
                           className="flex-1 min-w-0 px-3.5 py-2.5 bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
                         />
                         <span className="px-3 text-xs font-mono text-slate-400 bg-white/[0.03] py-2.5 border-l border-white/10">
-                          .seledabet.com
+                          .{BASE_DOMAIN}
                         </span>
                       </div>
                     </div>

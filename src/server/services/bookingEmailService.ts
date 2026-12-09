@@ -126,3 +126,115 @@ export async function sendEmailResponse(input: ResponseEmailInput): Promise<void
     console.warn('[ResponseEmail] Unexpected error:', err);
   }
 }
+
+export interface SubscriptionRequestEmailInput {
+  referenceId: string;
+  companyName: string;
+  contactName: string;
+  subscriberEmail: string;
+  phone?: string;
+  subdomain?: string;
+  plan: string;
+  billingCycle: string;
+  propertyCount?: string;
+  notes?: string;
+  adminRecipients: string[];
+  adminPortalUrl: string;
+  baseDomain: string;
+}
+
+export async function sendSubscriptionRequestEmails(
+  input: SubscriptionRequestEmailInput,
+): Promise<{ customerEmailSent: boolean; adminEmailSent: boolean; provider: string }> {
+  const company = escapeHtml(input.companyName);
+  const contact = escapeHtml(input.contactName);
+  const subscriberEmail = input.subscriberEmail.trim();
+  const safeSubdomain = input.subdomain ? `${escapeHtml(input.subdomain)}.${escapeHtml(input.baseDomain)}` : 'Not specified';
+  const planLine = `${escapeHtml(input.plan)} (${escapeHtml(input.billingCycle)})`;
+
+  let customerEmailSent = false;
+  let adminEmailSent = false;
+  let provider = 'log';
+
+  if (subscriberEmail) {
+    const customerHtml = `
+      <div style="font-family:system-ui,-apple-system,sans-serif;max-width:600px;margin:0 auto;padding:24px;color:#0f172a;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px">
+        <h2 style="margin:0 0 8px;font-size:20px">SELEDA ERP — Subscription Request Received</h2>
+        <p style="margin:12px 0;font-size:14px">Dear <strong>${contact}</strong>,</p>
+        <p style="margin:12px 0;font-size:14px;line-height:1.5;color:#334155">
+          Thank you for requesting a SELEDA Hospitality Cloud workspace for <strong>${company}</strong>. Our onboarding team has received your request and will contact you shortly to provision your environment.
+        </p>
+        <table style="width:100%;border-collapse:collapse;font-size:14px;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;margin:16px 0">
+          <tr><td style="padding:6px 0;color:#64748b">Reference ID</td><td style="padding:6px 0;font-weight:600;text-align:right;font-family:monospace">${escapeHtml(input.referenceId)}</td></tr>
+          <tr><td style="padding:6px 0;color:#64748b">Selected Plan</td><td style="padding:6px 0;font-weight:600;text-align:right">${planLine}</td></tr>
+          <tr><td style="padding:6px 0;color:#64748b">Preferred Workspace</td><td style="padding:6px 0;font-weight:600;text-align:right;font-family:monospace">${safeSubdomain}</td></tr>
+          ${input.propertyCount ? `<tr><td style="padding:6px 0;color:#64748b">Properties</td><td style="padding:6px 0;font-weight:600;text-align:right">${escapeHtml(input.propertyCount)}</td></tr>` : ''}
+        </table>
+        <p style="margin:0;color:#64748b;font-size:12px">
+          If you have any additional details to share, reply to this email and reference ${escapeHtml(input.referenceId)}.
+        </p>
+      </div>
+    `;
+    try {
+      const res = await dispatchEmail(
+        `SELEDA ERP Subscription Request Received — ${input.companyName}`,
+        customerHtml,
+        [subscriberEmail],
+        null,
+      );
+      provider = res.provider || provider;
+      customerEmailSent = res.delivered > 0 && !res.error;
+      if (res.error) {
+        console.warn(`[SubscriptionEmail] Customer confirmation failed (${res.provider}): ${res.error}`);
+      }
+    } catch (err) {
+      console.warn('[SubscriptionEmail] Unexpected error sending customer confirmation:', err);
+    }
+  }
+
+  const adminRecipients = Array.from(
+    new Set(input.adminRecipients.map((e) => e.trim()).filter(Boolean)),
+  );
+
+  if (adminRecipients.length > 0) {
+    const adminHtml = `
+      <div style="font-family:system-ui,-apple-system,sans-serif;max-width:620px;margin:0 auto;padding:24px;color:#0f172a;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px">
+        <h2 style="margin:0 0 8px;font-size:20px">New ERP Subscription Request</h2>
+        <p style="margin:0 0 16px;color:#475569;font-size:14px">
+          A new workspace subscription request was submitted on <strong>${escapeHtml(input.baseDomain)}</strong>.
+        </p>
+        <table style="width:100%;border-collapse:collapse;font-size:14px;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;margin-bottom:16px">
+          <tr><td style="padding:6px 0;color:#64748b">Reference ID</td><td style="padding:6px 0;font-weight:600;text-align:right;font-family:monospace">${escapeHtml(input.referenceId)}</td></tr>
+          <tr><td style="padding:6px 0;color:#64748b">Hotel / Company</td><td style="padding:6px 0;font-weight:600;text-align:right">${company}</td></tr>
+          <tr><td style="padding:6px 0;color:#64748b">Contact Name</td><td style="padding:6px 0;font-weight:600;text-align:right">${contact}</td></tr>
+          <tr><td style="padding:6px 0;color:#64748b">Email</td><td style="padding:6px 0;font-weight:600;text-align:right">${escapeHtml(subscriberEmail)}</td></tr>
+          ${input.phone ? `<tr><td style="padding:6px 0;color:#64748b">Phone</td><td style="padding:6px 0;font-weight:600;text-align:right">${escapeHtml(input.phone)}</td></tr>` : ''}
+          <tr><td style="padding:6px 0;color:#64748b">Plan &amp; Billing</td><td style="padding:6px 0;font-weight:600;text-align:right">${planLine}</td></tr>
+          <tr><td style="padding:6px 0;color:#64748b">Preferred Subdomain</td><td style="padding:6px 0;font-weight:600;text-align:right;font-family:monospace">${safeSubdomain}</td></tr>
+          ${input.propertyCount ? `<tr><td style="padding:6px 0;color:#64748b">Properties</td><td style="padding:6px 0;font-weight:600;text-align:right">${escapeHtml(input.propertyCount)}</td></tr>` : ''}
+        </table>
+        ${input.notes ? `<div style="padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;font-size:13px;color:#334155;margin-bottom:16px"><strong>Notes:</strong><br/>${escapeHtml(input.notes)}</div>` : ''}
+        <a href="${escapeHtml(input.adminPortalUrl)}" style="display:inline-block;padding:10px 16px;background:#4f46e5;color:#ffffff;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600">
+          Review &amp; Provision in Super Admin
+        </a>
+      </div>
+    `;
+    try {
+      const res = await dispatchEmail(
+        `[SELEDA Subscription Lead] ${input.companyName} (${input.plan})`,
+        adminHtml,
+        adminRecipients,
+        null,
+      );
+      provider = res.provider || provider;
+      adminEmailSent = res.delivered > 0 && !res.error;
+      if (res.error) {
+        console.warn(`[SubscriptionEmail] Admin notification failed (${res.provider}): ${res.error}`);
+      }
+    } catch (err) {
+      console.warn('[SubscriptionEmail] Unexpected error sending admin notification:', err);
+    }
+  }
+
+  return { customerEmailSent, adminEmailSent, provider };
+}

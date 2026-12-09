@@ -11,7 +11,10 @@ import { nextSpaId, timeToMin } from '../services/spaService';
 import { rateLimit } from '../middleware/rateLimit';
 import { getTaxRates, evaluateBusinessRules } from '../services/adminConfigService';
 import { startWorkflows } from '../services/workflowEngine';
-import { sendBookingConfirmationEmail, sendEmailResponse } from '../services/bookingEmailService';
+import { sendBookingConfirmationEmail, sendEmailResponse, sendSubscriptionRequestEmails } from '../services/bookingEmailService';
+import { getEffectiveEmailConfig } from '../services/emailConfigService';
+import { BASE_DOMAIN } from '../middleware/subdomain';
+import { RESERVED_SUBDOMAINS, isValidTenantCode } from '../middleware/tenant';
 
 const router = Router();
 
@@ -124,7 +127,7 @@ const avgNightlyBase = (roomTypeId: string, basePrice: number, checkIn: string, 
 
 // Website inquiries land in the Sales CRM pipeline (sales_leads, source 'Website')
 // so the sales team sees them — the legacy inquiry tables never existed.
-const createWebsiteLead = async (l: { leadName: string; company?: string; contactPerson?: string; contactEmail?: string; contactPhone?: string; expectedCloseDate?: string; notes?: string; priority?: string; tenantId?: string | null }): Promise<{ ok: true; id: string } | { ok: false }> => {
+const createWebsiteLead = async (l: { leadName: string; company?: string; contactPerson?: string; contactEmail?: string; contactPhone?: string; expectedCloseDate?: string; notes?: string; priority?: string; tenantId?: string | null; skipDefaultEmail?: boolean }): Promise<{ ok: true; id: string } | { ok: false }> => {
   const id = randomUUID();
   const { error } = await supabaseAdmin!.from('sales_leads').insert({
     id,
@@ -142,7 +145,7 @@ const createWebsiteLead = async (l: { leadName: string; company?: string; contac
     notes: l.notes || null,
   });
   if (error) { console.error('Website lead insert failed:', error.message); return { ok: false }; }
-  if (l.contactEmail) {
+  if (l.contactEmail && !l.skipDefaultEmail) {
     void sendEmailResponse({
       to: l.contactEmail,
       recipientName: l.contactPerson || l.leadName,
@@ -2882,6 +2885,15 @@ router.post('/erp-subscribe', publicInquiryLimiter, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) {
     return res.status(503).json({ error: 'Database not configured' });
   }
+
+  const globalSettings = await getGlobalSettings();
+  const landingConfig = (globalSettings?.landing_config && typeof globalSettings.landing_config === 'object')
+    ? globalSettings.landing_config
+    : {};
+  if (landingConfig.subscribeEnabled === false) {
+    return res.status(403).json({ error: 'Subscription requests are currently disabled.' });
+  }
+
   const {
     companyName, contactName, email, phone, subdomain,
     plan, billingCycle, propertyCount, notes,
@@ -2890,30 +2902,140 @@ router.post('/erp-subscribe', publicInquiryLimiter, async (req, res) => {
   if (!companyName || !contactName || !email) {
     return res.status(400).json({ error: 'companyName, contactName, and email are required' });
   }
-  if (!z.string().email().safeParse(email).success) {
+  const cleanEmail = String(email).trim().slice(0, 150);
+  if (!z.string().email().safeParse(cleanEmail).success) {
     return res.status(400).json({ error: 'Please enter a valid email address' });
   }
 
+  const cleanCompany = String(companyName).trim().slice(0, 150);
+  const cleanContact = String(contactName).trim().slice(0, 120);
+  const cleanPhone = phone ? String(phone).trim().slice(0, 40) : undefined;
+  const cleanPlan = String(plan || 'Growth').trim().slice(0, 60);
+  const cleanCycle = billingCycle === 'monthly' ? 'monthly' : 'annual';
+  const cleanProperties = propertyCount ? String(propertyCount).trim().slice(0, 20) : undefined;
+  const cleanNotes = notes ? String(notes).trim().slice(0, 500) : undefined;
+  const cleanSubdomain = subdomain
+    ? String(subdomain).toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 63)
+    : '';
+
+  let subdomainStatusNote: string | null = null;
+  if (cleanSubdomain) {
+    if (RESERVED_SUBDOMAINS.has(cleanSubdomain) || !isValidTenantCode(cleanSubdomain)) {
+      subdomainStatusNote = 'reserved/invalid';
+    } else {
+      const { data: existingTenant } = await supabaseAdmin
+        .from('tenants')
+        .select('id')
+        .ilike('code', cleanSubdomain.replace(/[%_\\]/g, '\\$&'))
+        .maybeSingle();
+      subdomainStatusNote = existingTenant ? 'already taken' : 'available';
+    }
+  }
+
   const summary = [
-    `Plan: ${plan || 'Growth'} (${billingCycle || 'annual'})`,
-    subdomain ? `Preferred subdomain: ${String(subdomain).toLowerCase().replace(/[^a-z0-9-]/g, '')}.seledabet.com` : null,
-    propertyCount ? `Properties: ${propertyCount}` : null,
-    notes ? `Notes: ${String(notes).slice(0, 500)}` : null,
+    `Plan: ${cleanPlan} (${cleanCycle})`,
+    cleanSubdomain
+      ? `Preferred subdomain: ${cleanSubdomain}.${BASE_DOMAIN}${subdomainStatusNote ? ` (${subdomainStatusNote})` : ''}`
+      : null,
+    cleanProperties ? `Properties: ${cleanProperties}` : null,
+    cleanNotes ? `Notes: ${cleanNotes}` : null,
   ].filter(Boolean).join(' | ');
 
   const lead = await createWebsiteLead({
-    leadName: `ERP Subscription — ${String(companyName).slice(0, 120)}`,
-    company: String(companyName).slice(0, 150),
-    contactPerson: String(contactName).slice(0, 120),
-    contactEmail: String(email).trim().slice(0, 150),
-    contactPhone: phone ? String(phone).slice(0, 40) : undefined,
+    leadName: `ERP Subscription — ${cleanCompany.slice(0, 120)}`,
+    company: cleanCompany,
+    contactPerson: cleanContact,
+    contactEmail: cleanEmail,
+    contactPhone: cleanPhone,
     notes: summary,
     priority: 'High',
     tenantId: null,
+    skipDefaultEmail: true,
   });
 
   if (!lead.ok) {
     return res.status(500).json({ error: 'Failed to submit subscription request. Please try again.' });
+  }
+
+  // Gather platform admin/sales recipients & notify super-admins in-app
+  const adminRecipientSet = new Set<string>();
+  const addIfEmail = (val: unknown) => {
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (trimmed && z.string().email().safeParse(trimmed).success) {
+        adminRecipientSet.add(trimmed);
+      }
+    }
+  };
+  addIfEmail(landingConfig.contactEmail);
+  addIfEmail(globalSettings?.contact_email);
+
+  try {
+    const { config: emailConfig } = await getEffectiveEmailConfig(null);
+    addIfEmail(emailConfig.supportEmail);
+    addIfEmail(emailConfig.replyTo);
+    addIfEmail(emailConfig.fromEmail);
+  } catch { /* ignore */ }
+
+  let superAdminUsers: Array<{ id: string; email?: string | null; property_id?: string | null }> = [];
+  try {
+    const { data: assignments } = await supabaseAdmin
+      .from('tenant_user_assignments')
+      .select('user_id')
+      .eq('is_super_admin', true);
+    const superAdminIds = [...new Set((assignments || []).map((a: any) => a.user_id).filter(Boolean))];
+    if (superAdminIds.length > 0) {
+      const { data: users } = await supabaseAdmin
+        .from('system_users')
+        .select('id, email, property_id')
+        .in('id', superAdminIds);
+      superAdminUsers = users || [];
+      for (const u of superAdminUsers) {
+        addIfEmail(u.email);
+      }
+    }
+  } catch { /* ignore */ }
+
+  // Best-effort in-app bell notification for super-admins
+  try {
+    const notifRows = superAdminUsers
+      .filter((u) => u.property_id)
+      .map((u) => ({
+        id: randomUUID(),
+        property_id: u.property_id,
+        message: `New ERP subscription request from ${cleanCompany} (${cleanContact}, ${cleanEmail}) — ${cleanPlan} (${cleanCycle}). Review in Super Admin → Website.`,
+        type: 'info',
+        department: 'Admin',
+        read: false,
+      }));
+    if (notifRows.length > 0) {
+      await supabaseAdmin.from('notifications').insert(notifRows);
+    }
+  } catch (err) {
+    console.warn('[erp-subscribe] Failed to insert super-admin notification:', err);
+  }
+
+  // Deliver confirmation email to subscriber and notification email to admin/sales team
+  const adminPortalUrl = `https://admin.${BASE_DOMAIN}`;
+  let emailResult = { customerEmailSent: false, adminEmailSent: false, provider: 'log' };
+  try {
+    emailResult = await sendSubscriptionRequestEmails({
+      referenceId: lead.id,
+      companyName: cleanCompany,
+      contactName: cleanContact,
+      subscriberEmail: cleanEmail,
+      phone: cleanPhone,
+      subdomain: cleanSubdomain || undefined,
+      plan: cleanPlan,
+      billingCycle: cleanCycle,
+      propertyCount: cleanProperties,
+      notes: cleanNotes,
+      adminRecipients: Array.from(adminRecipientSet),
+      adminPortalUrl,
+      baseDomain: BASE_DOMAIN,
+    });
+  } catch (err) {
+    console.warn('[erp-subscribe] Email delivery error:', err);
   }
 
   await writeAuditEvent({
@@ -2923,10 +3045,29 @@ router.post('/erp-subscribe', publicInquiryLimiter, async (req, res) => {
     entityId: lead.id,
     module: 'public_landing',
     outcome: 'success',
-    details: { companyName, email, plan, billingCycle, subdomain, propertyCount },
+    details: {
+      companyName: cleanCompany,
+      email: cleanEmail,
+      plan: cleanPlan,
+      billingCycle: cleanCycle,
+      subdomain: cleanSubdomain || null,
+      propertyCount: cleanProperties || null,
+      emailProvider: emailResult.provider,
+      adminEmailSent: emailResult.adminEmailSent,
+      customerEmailSent: emailResult.customerEmailSent,
+    },
   });
 
-  return res.status(201).json({ success: true, referenceId: lead.id });
+  return res.status(201).json({
+    success: true,
+    referenceId: lead.id,
+    delivered: {
+      crmLead: true,
+      adminNotified: emailResult.adminEmailSent || superAdminUsers.length > 0,
+      customerConfirmed: emailResult.customerEmailSent,
+      emailProvider: emailResult.provider,
+    },
+  });
 });
 
 export default router;

@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState } from 'rea
 import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { LandingConfig } from '../../config/landingConfig';
+import { getApiBaseUrl } from '../../lib/subdomain';
 
 // ── API response hardening ──────────────────────────────────────────────
 // Public endpoints are external input: lists may arrive wrapped in an
@@ -126,7 +127,7 @@ const normalizeSettings = (raw: any): PublicSettings => {
 let settingsPromise: Promise<PublicSettings> | null = null;
 const loadSettings = () => {
   if (!settingsPromise) {
-    settingsPromise = fetch('/api/public/settings', { cache: 'no-cache' })
+    settingsPromise = fetch(`${getApiBaseUrl()}/api/public/settings`, { cache: 'no-cache' })
       .then(r => (r.ok ? r.json() : { settings: {} }))
       .then(d => normalizeSettings(asObject(d).settings))
       .catch(() => {
@@ -179,7 +180,7 @@ const notifyLive = (urls: string[]) => {
 };
 const openLive = () => {
   if (liveSource || typeof EventSource === 'undefined' || document.hidden) return;
-  liveSource = new EventSource('/api/public/live');
+  liveSource = new EventSource(`${getApiBaseUrl()}/api/public/live`);
   liveSource.addEventListener('change', e => {
     try {
       const { topic } = JSON.parse((e as MessageEvent).data);

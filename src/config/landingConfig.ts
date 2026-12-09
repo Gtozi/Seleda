@@ -215,7 +215,7 @@ export const DEFAULT_LANDING_CONFIG: LandingConfig = {
   contactDescription:
     'Submit your subscription request and our onboarding team will provision your dedicated subdomain, configure your properties and tax rules, and activate Chapa / ArifPay / Telebirr.',
   contactEmail: 'info@seledabet.com',
-  contactPhone: '+251 911 000 000',
+  contactPhone: '',
   contactAddress: 'Addis Ababa, Ethiopia',
   slaNote: 'Includes free data migration assistance, staff training, and 99.9% uptime SLA.',
   subscribeEnabled: true,
@@ -301,7 +301,7 @@ export function mergeLandingConfig(raw: unknown): LandingConfig {
     contactTitle: str(r.contactTitle, DEFAULT_LANDING_CONFIG.contactTitle),
     contactDescription: str(r.contactDescription, DEFAULT_LANDING_CONFIG.contactDescription),
     contactEmail: str(r.contactEmail, DEFAULT_LANDING_CONFIG.contactEmail),
-    contactPhone: str(r.contactPhone, DEFAULT_LANDING_CONFIG.contactPhone),
+    contactPhone: typeof r.contactPhone === 'string' ? r.contactPhone.trim() : DEFAULT_LANDING_CONFIG.contactPhone,
     contactAddress: str(r.contactAddress, DEFAULT_LANDING_CONFIG.contactAddress),
     slaNote: str(r.slaNote, DEFAULT_LANDING_CONFIG.slaNote),
     subscribeEnabled: typeof r.subscribeEnabled === 'boolean' ? r.subscribeEnabled : DEFAULT_LANDING_CONFIG.subscribeEnabled,
