@@ -1597,18 +1597,22 @@ router.get('/users', authenticate, requirePermission('users:manage'), async (req
 });
 
 router.post('/users', authenticate, requirePermission('users:manage'), async (req, res) => {
-  const validation = userApiSchema.safeParse(req.body);
-  if (!validation.success) {
-    return res.status(400).json({ error: 'Validation failed', details: validation.error.flatten() });
-  }
+  try {
+    const validation = userApiSchema.safeParse(req.body);
+    if (!validation.success) {
+      return res.status(400).json({ error: 'Validation failed', details: validation.error.flatten() });
+    }
 
-  const body = validation.data;
-  if (body.password) {
-    const policy = await fetchPasswordPolicy();
-    const passwordValidation = validatePassword(body.password, policy);
-    if (!passwordValidation.valid) return res.status(400).json({ error: passwordValidation.errors.join('; ') });
-  }
-  if (hasSupabaseAdminConfig && supabaseAdmin) {
+    const body = validation.data;
+    if (body.password) {
+      const policy = await fetchPasswordPolicy();
+      const passwordValidation = validatePassword(body.password, policy);
+      if (!passwordValidation.valid) return res.status(400).json({ error: passwordValidation.errors.join('; ') });
+    }
+    if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+      return res.status(503).json({ error: 'Database not configured' });
+    }
+
     const newId = body.id || `U-${Date.now()}`;
     // No hardcoded fallback — generate a one-time password and return it so the
     // admin can share it; force_password_change makes the user replace it.
@@ -1618,8 +1622,10 @@ router.post('/users', authenticate, requirePermission('users:manage'), async (re
 
     // 1. Create auth user via Supabase Auth Admin API (proper password hashing for GoTrue)
     let authUserId: string | null = null;
+    let createdAuthUserId: string | null = null;
+    const normalizedEmail = String(body.email).toLowerCase();
     const { data: authData, error: authError } = await supabaseAdmin.auth.admin.createUser({
-      email: String(body.email).toLowerCase(),
+      email: normalizedEmail,
       password,
       email_confirm: true,
       user_metadata: { name: body.full_name, role: body.role },
@@ -1627,18 +1633,31 @@ router.post('/users', authenticate, requirePermission('users:manage'), async (re
 
     if (authError) {
       if (authError.message.includes('already') || authError.message.includes('registered')) {
-        const { data: existingAuth } = await supabaseAdmin
-          .from('auth.users').select('id').eq('email', String(body.email).toLowerCase()).maybeSingle();
-        authUserId = existingAuth?.id || null;
+        const { data: existingRow } = await supabaseAdmin
+          .from('system_users')
+          .select('auth_user_id')
+          .eq('email', normalizedEmail)
+          .maybeSingle();
+        authUserId = existingRow?.auth_user_id || null;
       } else {
         return res.status(400).json({ error: `Auth user creation failed: ${authError.message}` });
       }
     } else {
       authUserId = authData.user.id;
+      createdAuthUserId = authData.user.id;
     }
 
+    const rollbackCreatedAuthUser = async () => {
+      if (!createdAuthUserId || !supabaseAdmin) return;
+      try {
+        await supabaseAdmin.auth.admin.deleteUser(createdAuthUserId);
+      } catch {
+        // best-effort cleanup
+      }
+    };
+
     // 2. Create system_users record
-    let customRoleId = body.custom_role_id || null;
+    const customRoleId = body.custom_role_id || null;
     let roleDesc = body.role;
     if (customRoleId) {
       try {
@@ -1649,7 +1668,7 @@ router.post('/users', authenticate, requirePermission('users:manage'), async (re
     }
     const tenantId = resolveScopedTenantId(req);
     const userRow: Record<string, any> = {
-      id: newId, name: body.full_name, email: String(body.email).toLowerCase(),
+      id: newId, name: body.full_name, email: normalizedEmail,
       role: body.role, role_description: roleDesc,
       avatar_initials: body.full_name?.slice(0, 2).toUpperCase() || 'U',
       status: body.is_active ? 'Active' : 'Inactive',
@@ -1659,7 +1678,6 @@ router.post('/users', authenticate, requirePermission('users:manage'), async (re
       mobile_number: body.mobile_number || null, department: body.department || null,
       custom_role_id: customRoleId, security_settings: {}, data_restrictions: body.data_restrictions || {},
       allowed_tabs: body.allowed_tabs || [], allowed_settings: body.allowed_settings || {},
-      module_access: body.module_access || {},
       permission_matrix: body.permission_matrix || {}, password_hash: newHash,
       force_password_change: generatedPassword ? true : (body.force_password_change ?? true),
       auth_user_id: authUserId,
@@ -1672,7 +1690,16 @@ router.post('/users', authenticate, requirePermission('users:manage'), async (re
     if (error && tenantId && (error.code === '42703' || error.message?.includes('tenant_id'))) {
       ({ data, error } = await supabaseAdmin.from('system_users').upsert(userRow).select().single());
     }
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) {
+      await rollbackCreatedAuthUser();
+      if (error.code === '23505') {
+        return res.status(409).json({ error: 'A user with this email or username already exists.' });
+      }
+      if (error.code === '23503') {
+        return res.status(400).json({ error: `Invalid reference on user creation: ${error.message}` });
+      }
+      return res.status(500).json({ error: error.message });
+    }
 
     // Bind newly created user to the caller's tenant so they can sign in on this subdomain
     if (tenantId) {
@@ -1685,15 +1712,18 @@ router.post('/users', authenticate, requirePermission('users:manage'), async (re
       }, { onConflict: 'user_id,tenant_id' });
       if (assignErr) {
         await supabaseAdmin.from('system_users').delete().eq('id', newId);
+        await rollbackCreatedAuthUser();
         return res.status(500).json({ error: assignErr.message });
       }
     }
 
     await syncUserPrimaryRole(newId, body.role);
-    await writeAuditEvent({ req, user: req.user!, action: 'user.created', entityType: 'User', entityId: newId, module: 'admin', details: { name: body.full_name, email: body.email, role: body.role, tenantId } });
+    await writeAuditEvent({ req, user: req.user!, action: 'user.created', entityType: 'User', entityId: newId, module: 'admin', details: { name: body.full_name, email: normalizedEmail, role: body.role, tenantId } });
     return res.json({ success: true, user: mapSystemUserFromDb(data), temporaryPassword: generatedPassword ? password : undefined });
+  } catch (err: any) {
+    console.error('[admin] POST /users failed:', err);
+    return res.status(500).json({ error: err?.message || 'Failed to create user' });
   }
-  return res.status(503).json({ error: 'Database not configured' });
 });
 
 router.patch('/users/:id', authenticate, requirePermission('users:manage'), async (req, res) => {
@@ -1787,7 +1817,6 @@ router.patch('/users/:id', authenticate, requirePermission('users:manage'), asyn
     if (updates.allowed_tabs !== undefined) payload.allowed_tabs = updates.allowed_tabs;
     if (updates.allowed_settings !== undefined) payload.allowed_settings = updates.allowed_settings;
     if (updates.permission_matrix !== undefined) payload.permission_matrix = updates.permission_matrix;
-    if (updates.module_access !== undefined) payload.module_access = updates.module_access;
     if (updates.data_restrictions !== undefined) payload.data_restrictions = updates.data_restrictions;
     if (updates.password) {
       payload.password_hash = await bcrypt.hash(updates.password, 10);
