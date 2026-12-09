@@ -5,9 +5,13 @@ import { idSchema, dateSchema, emailSchema, phoneSchema } from './common';
 export const roomApiSchema = z.object({
   id: idSchema.optional(),
   number: z.string().min(1, 'Room number is required'),
-  room_type_id: idSchema,
-  status: z.enum(['Vacant Clean', 'Vacant Dirty', 'Occupied', 'Out of Order', 'Maintenance']).default('Vacant Clean'),
+  type: z.string().min(1, 'Room type is required').optional(),
+  room_type_id: idSchema.optional().nullable(),
+  status: z.enum(['Vacant Clean', 'Vacant Dirty', 'Occupied Clean', 'Occupied Dirty', 'Occupied', 'Out of Order', 'Maintenance']).default('Vacant Clean'),
   floor: z.coerce.number().int().optional(),
+  rate: z.coerce.number().min(0).optional(),
+  features: z.array(z.string()).optional(),
+  property_id: z.string().optional().nullable(),
   notes: z.string().optional(),
 });
 
