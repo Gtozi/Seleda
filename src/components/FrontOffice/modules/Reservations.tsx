@@ -53,22 +53,65 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
 
-// Helper to get the current user's name from the session
-async function getCurrentUserName(): Promise<string> {
+// Helper to get the current user's name and active tenant_id from the session
+async function getCurrentUserSessionContext(): Promise<{ userName: string; tenantId: string | null }> {
+  let userName = 'System';
+  let tenantId: string | null = null;
+
   try {
     const token = localStorage.getItem('hotel_erp_session') || localStorage.getItem('auth_token');
-    if (!token) return 'System';
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
     const response = await fetch('/api/auth/verify', {
-      headers: { Authorization: `Bearer ${token}` }
+      credentials: 'include',
+      headers
     });
     if (response.ok) {
       const data = await response.json();
-      return data.user?.name || data.user?.username || data.user?.id || 'Unknown User';
+      userName = data.user?.name || data.user?.username || data.user?.id || 'Unknown User';
+      tenantId = data.user?.activeTenantId || data.user?.availableTenants?.[0]?.id || null;
     }
-    return 'System';
   } catch {
-    return 'System';
+    // Fall through to property/tenant fallback below
   }
+
+  if (!tenantId && supabase) {
+    try {
+      const propertyId = localStorage.getItem('erp_property_id');
+      if (propertyId) {
+        const { data: prop } = await supabase
+          .from('properties')
+          .select('tenant_id')
+          .eq('id', propertyId)
+          .maybeSingle();
+        if (prop?.tenant_id) tenantId = prop.tenant_id;
+      }
+    } catch {
+      // Ignore fallback lookup error
+    }
+  }
+
+  if (!tenantId && supabase) {
+    try {
+      const { data: tenant } = await supabase
+        .from('tenants')
+        .select('id')
+        .eq('status', 'Active')
+        .order('created_at', { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      if (tenant?.id) tenantId = tenant.id;
+    } catch {
+      // Ignore fallback lookup error
+    }
+  }
+
+  return { userName, tenantId };
+}
+
+async function getCurrentUserName(): Promise<string> {
+  const { userName } = await getCurrentUserSessionContext();
+  return userName;
 }
 
 // Normalize status from DB format to kebab-case format expected by calendar
@@ -3722,8 +3765,9 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                       // Create new reservation(s)
                       const nights = Math.ceil((new Date(newReservationForm.checkOutDate).getTime() - new Date(newReservationForm.checkInDate).getTime()) / (1000 * 60 * 60 * 24)) || 1;
 
-                      // Get current user for created_by field
-                      const createdBy = await getCurrentUserName();
+                      // Get current user and tenant_id for created_by / tenant_id fields
+                      const { userName: createdBy, tenantId } = await getCurrentUserSessionContext();
+                      const tenantField = tenantId ? { tenant_id: tenantId } : {};
 
                       // ── Create guest / group profiles FIRST ──────────────────────────
                       // We create profiles before the reservation so we can include the
@@ -3772,7 +3816,8 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                               check_in_date: newReservationForm.checkInDate,
                               check_out_date: newReservationForm.checkOutDate,
                               discount_percent: 0,
-                              status: 'Confirmed'
+                              status: 'Confirmed',
+                              ...tenantField
                             });
 
                           // 2. Create group_profile record with all required fields
@@ -3821,7 +3866,8 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                                   average_daily_rate: 0,
                                   total_rooms_used: 0,
                                   preferences: {},
-                                  notes: `Travel agent profile auto-created from group booking — ${newReservationForm.groupName}`
+                                  notes: `Travel agent profile auto-created from group booking — ${newReservationForm.groupName}`,
+                                  ...tenantField
                                 });
                               createdTravelAgencyId = travelAgencyProfileId;
                             }
@@ -3863,7 +3909,8 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                                     unpaid_balance: 0,
                                     credit_limit: 0,
                                     credit_terms: 'Net 30',
-                                    notes: `Corporate account auto-created from group booking — ${newReservationForm.groupName}`
+                                    notes: `Corporate account auto-created from group booking — ${newReservationForm.groupName}`,
+                                    ...tenantField
                                   });
                               }
                               corporateAccountId = corporateProfileId;
@@ -3895,7 +3942,8 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                                   average_daily_rate: 0,
                                   total_rooms_used: 0,
                                   preferences: {},
-                                  notes: `Corporate account profile auto-created from group booking — ${newReservationForm.groupName}`
+                                  notes: `Corporate account profile auto-created from group booking — ${newReservationForm.groupName}`,
+                                  ...tenantField
                                 });
                               // Also create in corporate_accounts for Sales module
                               await supabase
@@ -3911,7 +3959,8 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                                   unpaid_balance: 0,
                                   credit_limit: 0,
                                   credit_terms: 'Net 30',
-                                  notes: `Corporate account auto-created from group booking — ${newReservationForm.groupName}`
+                                  notes: `Corporate account auto-created from group booking — ${newReservationForm.groupName}`,
+                                  ...tenantField
                                 });
                               createdCorporateAccountId = corporateProfileId;
                             }
@@ -3950,7 +3999,8 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                                 travelAgencyId: travelAgencyProfileId,
                                 corporateAccountId: corporateAccountId,
                               },
-                              notes: `Group booking created from FrontOffice — ${totalRooms} rooms`
+                              notes: `Group booking created from FrontOffice — ${totalRooms} rooms`,
+                              ...tenantField
                             });
 
                           // 3. Create ONE guest profile PER ROOM, each linked to the
@@ -3995,7 +4045,8 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                                   parent_group_id: groupId,
                                   is_primary_contact: isPrimary,
                                   preferences: {},
-                                  identification_doc: {}
+                                  identification_doc: {},
+                                  ...tenantField
                                 });
                               createdGuestIds.push(guestId);
                             } else {
@@ -4077,7 +4128,8 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                                 total_spend: 0,
                                 is_primary_contact: true,
                                 preferences: {},
-                                identification_doc: {}
+                                identification_doc: {},
+                                ...tenantField
                               });
                             roomGuestIds.push(guestId);
                             createdGuestIds.push(guestId);
@@ -4156,7 +4208,8 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                               booking_group_id: groupId,
                               group_booking_id: groupId,
                               corporate_account_id: corporateAccountId,
-                              is_group: true
+                              is_group: true,
+                              ...tenantField
                             });
 
                           if (insertError) {
@@ -4224,7 +4277,8 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                             deposit_amount: 0,
                             is_deposit_paid: false,
                             guest_id: primaryGuestId,
-                            is_group: false
+                            is_group: false,
+                            ...tenantField
                           });
 
                         if (insertError) {
