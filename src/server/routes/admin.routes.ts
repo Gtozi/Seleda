@@ -2487,65 +2487,92 @@ router.get('/users/:userId/effective-permissions', authenticate, requirePermissi
 });
 
 router.put('/users/:userId/permissions', authenticate, requirePermission('users:manage'), async (req, res) => {
-  if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
-  const { userId } = req.params;
-  if (req.user!.id === userId) {
-    return res.status(403).json({ error: 'Cannot modify your own permissions' });
+  try {
+    if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
+    const { userId } = req.params;
+    if (req.user!.id === userId) {
+      return res.status(403).json({ error: 'Cannot modify your own permissions' });
+    }
+    const tenantId = resolveScopedTenantId(req);
+    if (tenantId) {
+      const { data: membership } = await supabaseAdmin
+        .from('tenant_user_assignments')
+        .select('user_id')
+        .eq('tenant_id', tenantId)
+        .eq('user_id', userId)
+        .maybeSingle();
+      if (!membership) return res.status(404).json({ error: 'User not found in this tenant' });
+    }
+
+    const {
+      allowedTabs,
+      allowedSettings,
+      permissionMatrix,
+      moduleAccess,
+      dataRestrictions,
+      propertyId,
+      customRoleId,
+    } = req.body || {};
+
+    const payload: Record<string, any> = {};
+    if (Array.isArray(allowedTabs)) payload.allowed_tabs = allowedTabs;
+    if (allowedSettings && typeof allowedSettings === 'object') payload.allowed_settings = allowedSettings;
+    if (permissionMatrix && typeof permissionMatrix === 'object') payload.permission_matrix = permissionMatrix;
+    if (propertyId !== undefined) payload.property_id = propertyId || null;
+    if (customRoleId !== undefined) payload.custom_role_id = customRoleId || null;
+
+    // `system_users` does not have a top-level `module_access` column; persist
+    // per-user module overrides inside `data_restrictions.moduleAccess`.
+    if ((dataRestrictions && typeof dataRestrictions === 'object') || (moduleAccess && typeof moduleAccess === 'object')) {
+      let existingRestrictions: Record<string, any> = {};
+      if (!dataRestrictions || typeof dataRestrictions !== 'object') {
+        const { data: existingUser } = await supabaseAdmin
+          .from('system_users')
+          .select('data_restrictions')
+          .eq('id', userId)
+          .maybeSingle();
+        if (existingUser?.data_restrictions && typeof existingUser.data_restrictions === 'object') {
+          existingRestrictions = existingUser.data_restrictions;
+        }
+      }
+      const nextRestrictions: Record<string, any> = {
+        ...existingRestrictions,
+        ...(dataRestrictions && typeof dataRestrictions === 'object' ? dataRestrictions : {}),
+      };
+      if (moduleAccess && typeof moduleAccess === 'object') {
+        nextRestrictions.moduleAccess = moduleAccess;
+      }
+      payload.data_restrictions = nextRestrictions;
+    }
+
+    if (Object.keys(payload).length === 0) {
+      return res.status(400).json({ error: 'No permission fields provided' });
+    }
+
+    const { data, error } = await supabaseAdmin
+      .from('system_users')
+      .update(payload)
+      .eq('id', userId)
+      .select()
+      .single();
+    if (error) return res.status(500).json({ error: error.message });
+
+    await writeAuditEvent({
+      req,
+      user: req.user!,
+      action: 'user.permissions_updated',
+      entityType: 'User',
+      entityId: userId,
+      module: 'admin',
+      details: { updatedFields: Object.keys(payload) },
+    });
+
+    const enriched = await enrichUserWithDerivedPermissions(mapSystemUserFromDb(data));
+    return res.json({ success: true, user: enriched });
+  } catch (err: any) {
+    console.error('[admin] PUT /users/:userId/permissions failed:', err);
+    return res.status(500).json({ error: err?.message || 'Failed to update user permissions' });
   }
-  const tenantId = resolveScopedTenantId(req);
-  if (tenantId) {
-    const { data: membership } = await supabaseAdmin
-      .from('tenant_user_assignments')
-      .select('user_id')
-      .eq('tenant_id', tenantId)
-      .eq('user_id', userId)
-      .maybeSingle();
-    if (!membership) return res.status(404).json({ error: 'User not found in this tenant' });
-  }
-
-  const {
-    allowedTabs,
-    allowedSettings,
-    permissionMatrix,
-    moduleAccess,
-    dataRestrictions,
-    propertyId,
-    customRoleId,
-  } = req.body || {};
-
-  const payload: Record<string, any> = {};
-  if (Array.isArray(allowedTabs)) payload.allowed_tabs = allowedTabs;
-  if (allowedSettings && typeof allowedSettings === 'object') payload.allowed_settings = allowedSettings;
-  if (permissionMatrix && typeof permissionMatrix === 'object') payload.permission_matrix = permissionMatrix;
-  if (moduleAccess && typeof moduleAccess === 'object') payload.module_access = moduleAccess;
-  if (dataRestrictions && typeof dataRestrictions === 'object') payload.data_restrictions = dataRestrictions;
-  if (propertyId !== undefined) payload.property_id = propertyId || null;
-  if (customRoleId !== undefined) payload.custom_role_id = customRoleId || null;
-
-  if (Object.keys(payload).length === 0) {
-    return res.status(400).json({ error: 'No permission fields provided' });
-  }
-
-  const { data, error } = await supabaseAdmin
-    .from('system_users')
-    .update(payload)
-    .eq('id', userId)
-    .select()
-    .single();
-  if (error) return res.status(500).json({ error: error.message });
-
-  await writeAuditEvent({
-    req,
-    user: req.user!,
-    action: 'user.permissions_updated',
-    entityType: 'User',
-    entityId: userId,
-    module: 'admin',
-    details: { updatedFields: Object.keys(payload) },
-  });
-
-  const enriched = await enrichUserWithDerivedPermissions(mapSystemUserFromDb(data));
-  return res.json({ success: true, user: enriched });
 });
 
 router.post('/users/:userId/revoke-sessions', authenticate, requirePermission('users:manage'), async (req, res) => {

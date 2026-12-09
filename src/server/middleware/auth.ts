@@ -117,6 +117,33 @@ export const requirePermission = (action: string, context?: PermissionContext) =
 };
 
 /**
+ * Permission-based authorization middleware accepting any one of the listed permissions.
+ */
+export const requireAnyPermission = (...actions: string[]) => {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (!req.user) {
+        return res.status(401).json({ error: 'Not authenticated' });
+      }
+
+      for (const action of actions) {
+        if (await userCan(req.user, action)) {
+          return next();
+        }
+      }
+
+      return res.status(403).json({
+        error: 'Insufficient privileges',
+        required: actions,
+      });
+    } catch (error) {
+      console.error('Authorization middleware error:', error);
+      return res.status(500).json({ error: 'Authorization error' });
+    }
+  };
+};
+
+/**
  * Role-based authorization middleware
  * Use this for endpoints restricted to specific roles
  * @param roles - Array of allowed roles

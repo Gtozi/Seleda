@@ -602,7 +602,7 @@ export function mapSystemUserFromDb(db: any): User {
     mobileNumber: db.mobile_number,
     department: db.department,
     customRoleId: db.custom_role_id,
-    moduleAccess: db.module_access || undefined,
+    moduleAccess: db.module_access || (db.data_restrictions && typeof db.data_restrictions === 'object' ? db.data_restrictions.moduleAccess : undefined) || undefined,
     permissionMatrix: db.permission_matrix || undefined,
     securitySettings: db.security_settings || undefined,
     dataRestrictions: db.data_restrictions || undefined,

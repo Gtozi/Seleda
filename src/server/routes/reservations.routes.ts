@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import crypto from 'crypto';
-import { authenticate, requirePermission } from '../middleware/auth';
+import { authenticate, requirePermission, requireAnyPermission } from '../middleware/auth';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 import { writeAuditEvent } from '../services/sharedServices';
 import { getRequestUser } from '../services/sessionService';
@@ -275,7 +275,7 @@ router.delete('/rate-plans/:id', authenticate, requirePermission('property:manag
 
 // ── Room Types ─────────────────────────────────────────────────
 
-router.post('/room-types', authenticate, requirePermission('property:manage'), async (req, res) => {
+router.post('/room-types', authenticate, requireAnyPermission('property:manage', 'front_office:manage', 'front_office:edit', 'settings:update'), async (req, res) => {
   const validation = roomTypeApiSchema.safeParse(req.body);
   if (!validation.success) {
     return res.status(400).json({ error: 'Validation failed', details: validation.error.flatten() });
@@ -288,7 +288,7 @@ router.post('/room-types', authenticate, requirePermission('property:manage'), a
   res.json({ success: true });
 });
 
-router.patch('/room-types/:id', authenticate, requirePermission('property:manage'), async (req, res) => {
+router.patch('/room-types/:id', authenticate, requireAnyPermission('property:manage', 'front_office:manage', 'front_office:edit', 'settings:update'), async (req, res) => {
   const partialRoomTypeSchema = roomTypeApiSchema.partial();
   const validation = partialRoomTypeSchema.safeParse(req.body);
   if (!validation.success) {
@@ -303,7 +303,7 @@ router.patch('/room-types/:id', authenticate, requirePermission('property:manage
   res.json({ success: true });
 });
 
-router.delete('/room-types/:id', authenticate, requirePermission('property:manage'), async (req, res) => {
+router.delete('/room-types/:id', authenticate, requireAnyPermission('property:manage', 'front_office:manage', 'front_office:edit', 'settings:update'), async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
   const { id } = req.params;
   const { error } = await supabaseAdmin.from('room_types').delete().eq('id', id);
