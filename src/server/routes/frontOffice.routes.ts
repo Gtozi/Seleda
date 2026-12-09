@@ -1276,10 +1276,10 @@ router.get('/reservations/:id', authenticate, requirePermission('front_office:vi
       .from('reservations')
       .select(`
         *,
-        guests!inner(*),
-        room_types!inner(*),
-        rooms!inner(*),
-        folios!inner(*)
+        guests(*),
+        room_types(*),
+        rooms(*),
+        folios(*)
       `)
       .eq('id', id)
       .single();
@@ -1451,16 +1451,23 @@ router.get('/bi/dashboard', authenticate, requirePermission('front_office:view')
     // Fetch revenue data
     const { data: revenueData } = await supabaseAdmin
       .from('folios')
-      .select('created_at, total_amount, room_revenue, food_beverage_revenue, other_revenue')
+      .select('created_at, total_charges, total_payments, balance')
       .gte('created_at', startDate)
       .order('created_at');
 
-    // Fetch occupancy data
-    const { data: occupancyData } = await supabaseAdmin
-      .from('daily_occupancy')
-      .select('*')
-      .gte('date', startDate)
-      .order('date');
+    // Fetch occupancy data from rooms and reservations
+    const [{ data: allRooms }, { data: activeRes }] = await Promise.all([
+      supabaseAdmin.from('rooms').select('id, status'),
+      supabaseAdmin.from('reservations').select('id, status, check_in_date, check_out_date').gte('check_out_date', startDate),
+    ]);
+    const totalRoomsCount = allRooms?.length || 0;
+    const occupiedRoomsCount = (allRooms || []).filter((r: any) => String(r.status || '').toLowerCase().includes('occupied')).length;
+    const occupancyRateVal = totalRoomsCount > 0 ? (occupiedRoomsCount / totalRoomsCount) * 100 : 0;
+    const occupancyData = totalRoomsCount > 0 ? [{
+      occupancy_rate: occupancyRateVal,
+      occupied_rooms: occupiedRoomsCount,
+      total_rooms: totalRoomsCount,
+    }] : [];
 
     // Fetch channel performance
     const { data: channelData } = await supabaseAdmin
@@ -1516,7 +1523,7 @@ router.get('/bi/dashboard', authenticate, requirePermission('front_office:view')
     })) || [];
 
     // Calculate real KPIs from the data
-    const totalRevenueValue = revenueData?.reduce((sum: number, f: any) => sum + (f.total_amount || 0), 0) || 0;
+    const totalRevenueValue = revenueData?.reduce((sum: number, f: any) => sum + (Number(f.total_charges) || 0), 0) || 0;
     
     // Calculate occupancy rate from occupancy data
     const avgOccupancyRate = occupancyData && occupancyData.length > 0 

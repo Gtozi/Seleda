@@ -100,7 +100,7 @@ router.get('/service-quality', authenticate, async (req, res) => {
       roomInsp, fbStandards, fbAudits, engInsp, secAudits, secSafety,
     ] = await Promise.all([
       fetchRows(eqProp(supabaseAdmin!.from('guest_feedback').select('rating, submitted_at')), 'guest_feedback'),
-      fetchRows(eqProp(supabaseAdmin!.from('guest_feedbacks').select('rating, feedback_date')), 'guest_feedbacks'),
+      Promise.resolve([] as any[]),
       fetchRows(eqProp(supabaseAdmin!.from('fb_guest_feedback').select('rating, date')), 'fb_guest_feedback'),
       fetchRows(eqProp(supabaseAdmin!.from('banquet_event_feedback').select('rating, created_at')), 'banquet_event_feedback'),
       fetchRows(eqProp(supabaseAdmin!.from('guest_requests').select('rating, completed_at')), 'rated requests'),

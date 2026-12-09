@@ -123,10 +123,6 @@ router.post('/assets', authenticate, async (req, res) => {
       useful_life_years: usefulLifeYears || 10,
       depreciation_method: depreciationMethod || 'Straight Line',
       net_book_value: (purchaseCost || 0) - (salvageValue || 0),
-      serial_number: serialNumber, manufacturer, model_number: modelNumber,
-      warranty_start: warrantyStart, warranty_end: warrantyEnd,
-      warranty_provider: warrantyProvider,
-      criticality: criticality || 'Medium', parent_asset_id: parentAssetId,
       property_id: propertyId || null,
       status: 'Active',
     })
@@ -208,7 +204,6 @@ router.post('/pm-schedules', authenticate, async (req, res) => {
       interval_days: intervalDays || 30, next_due_date: nextDueDate,
       checklist_template: checklistTemplate || [], assigned_technician: assignedTechnician || null,
       priority: priority || 'Medium', status: 'Active',
-      property_id: propertyId || null,
     })
     .select().single();
   if (error) return res.status(500).json({ error: error.message });
@@ -5278,8 +5273,8 @@ async function regenerateEngAlerts(propertyId: string | undefined): Promise<void
   const getSlaForPriority = (priority: string): number => prioritySlaMap.get(priority) ?? defaultSlaHours;
 
   // ── Fetch live data ──
-  const woQ = supabaseAdmin.from('work_orders').select('id, status, priority, title, created_date, property_id');
-  const pmQ = supabaseAdmin.from('pm_schedules').select('id, schedule_name, next_due_date, status, property_id');
+  const woQ = supabaseAdmin.from('work_orders').select('id, status, priority, title, created_date');
+  const pmQ = supabaseAdmin.from('pm_schedules').select('id, schedule_name, next_due_date, status');
   const compQ = supabaseAdmin.from('eng_compliance_items').select('id, title, status, expiry_date, category, property_id');
   const genQ = supabaseAdmin.from('eng_generators').select('id, name, fuel_level_pct, status, property_id');
   const roomIssueQ = supabaseAdmin.from('eng_room_issues').select('id, room_number, status, priority, blocks_room, property_id');
@@ -5288,8 +5283,8 @@ async function regenerateEngAlerts(propertyId: string | undefined): Promise<void
   const [woR, pmR, compR, genR, roomIssueR, partsR] = await Promise.all([woQ, pmQ, compQ, genQ, roomIssueQ, partsQ]);
 
   // Non-fatal: if a table is missing, skip that alert type.
-  const wos = (woR.data || []).filter((w: any) => !propertyId || w.property_id === propertyId);
-  const pms = (pmR.data || []).filter((p: any) => !propertyId || p.property_id === propertyId);
+  const wos = woR.data || [];
+  const pms = pmR.data || [];
   const comps = (compR.data || []).filter((c: any) => !propertyId || c.property_id === propertyId);
   const gens = (genR.data || []).filter((g: any) => !propertyId || g.property_id === propertyId);
   const roomIssues = (roomIssueR.data || []).filter((r: any) => !propertyId || r.property_id === propertyId);

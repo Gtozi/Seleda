@@ -90,9 +90,9 @@ router.get('/vip-guests', authenticate, async (req, res) => {
   if (cached) return res.json(cached);
 
   try {
-    const guests = await fetchRows(eqProp(supabaseAdmin!.from('guests')
+    const guests = await fetchRows(supabaseAdmin!.from('guests')
       .select('id, name, email, phone, status, loyalty_points, special_requests, preferences, nationality, total_spend')
-      .in('status', ['VIP', 'Loyalty Member'])), 'guests');
+      .in('status', ['VIP', 'Loyalty Member']), 'guests');
     if (!guests.length) {
       return res.json({ generatedAt: new Date().toISOString(), guests: [], stats: { total: 0, arrived: 0, expected: 0, departed: 0 } });
     }
@@ -248,7 +248,6 @@ router.post('/vip-guests', authenticate, async (req, res) => {
     loyalty_points: 0,
     nationality: b.nationality || null,
     special_requests: b.specialRequests || null,
-    property_id: b.propertyId || null,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   });

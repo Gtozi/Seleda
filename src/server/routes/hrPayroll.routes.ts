@@ -384,7 +384,7 @@ router.get('/runs/:id/payslips', authenticate, async (req, res) => {
 router.get('/payslips/:id', authenticate, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
   const { data, error } = await supabaseAdmin.from('payslips')
-    .select('*, employees(name, email, phone, department, position, bank_account, pension_number), payroll_runs(period, status)')
+    .select('*, employees(name, email, phone, department, position), payroll_runs(period, status)')
     .eq('id', req.params.id).single();
   if (error) return res.status(500).json({ error: error.message });
   return res.json(data);
@@ -395,7 +395,7 @@ router.get('/employees/:propertyId', authenticate, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
   const { propertyId } = req.params;
   const { data, error } = await supabaseAdmin.from('employees')
-    .select('id, name, email, phone, department, position, status, hire_date, salary, basic_salary, allowance_amount, overtime_rate, bank_account, pension_number')
+    .select('id, name, email, phone, department, position, status, hire_date, salary')
     .eq('property_id', propertyId)
     .eq('status', 'Active')
     .order('name', { ascending: true });

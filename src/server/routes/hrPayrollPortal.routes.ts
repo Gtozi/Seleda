@@ -424,9 +424,9 @@ router.post('/employees/link-user', authenticate, requirePermission('hr:employee
   }
 
   const { data, error } = await supabaseAdmin
-    .from('employees')
-    .update({ user_id: userId })
-    .eq('id', employeeId)
+    .from('system_users')
+    .update({ linked_employee_id: employeeId })
+    .eq('id', userId)
     .select()
     .single();
 
@@ -950,7 +950,7 @@ router.get('/career/paths/:propertyId', authenticate, async (req, res) => {
   if (cached) return res.json(cached);
 
   const { data: careerPaths } = await supabaseAdmin
-    .from('career_paths')
+    .from('hr_career_paths')
     .select('*')
     .eq('property_id', req.params.propertyId);
 
@@ -972,6 +972,7 @@ router.get('/career/paths/:propertyId', authenticate, async (req, res) => {
   const result = {
     propertyId: req.params.propertyId,
     careerPaths: careerPaths || [],
+    paths: careerPaths || [],
     generatedAt: new Date().toISOString(),
   };
 
@@ -1052,10 +1053,10 @@ router.get('/ess/:employeeId', authenticate, async (req, res) => {
     .single();
 
   const { data: paySlips } = await supabaseAdmin
-    .from('pay_slips')
+    .from('payslips')
     .select('*')
     .eq('employee_id', req.params.employeeId)
-    .order('pay_period_end', { ascending: false })
+    .order('created_at', { ascending: false })
     .limit(12);
 
   const { data: benefits } = await supabaseAdmin
@@ -1081,15 +1082,15 @@ router.put('/ess/:employeeId/personal-info', authenticate, async (req, res) => {
   
   const { personalEmail, phoneNumber, address, emergencyContact } = req.body || {};
 
+  const updates: Record<string, any> = {
+    updated_at: new Date().toISOString(),
+  };
+  if (personalEmail !== undefined) updates.email = personalEmail;
+  if (phoneNumber !== undefined) updates.phone = phoneNumber;
+
   const { data, error } = await supabaseAdmin
     .from('employees')
-    .update({
-      personal_email: personalEmail,
-      phone_number: phoneNumber,
-      address,
-      emergency_contact: emergencyContact,
-      updated_at: new Date().toISOString(),
-    })
+    .update(updates)
     .eq('id', req.params.employeeId)
     .select()
     .single();

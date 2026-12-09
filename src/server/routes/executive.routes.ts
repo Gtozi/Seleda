@@ -7935,7 +7935,7 @@ router.get('/configuration', authenticate, execView, execCache('configuration', 
       kpiFetchRows(supabaseAdmin!.from('alert_rules').select('rule_id, metric_id, condition, threshold, severity, notify_roles, notify_channel, is_active, updated_at'), 'alert_rules'),
       kpiFetchRows(supabaseAdmin!.from('health_alert_rules').select('id, check_type, check_name, condition, threshold_value, alert_severity, is_active, updated_at'), 'health_alert_rules'),
       kpiFetchRows(supabaseAdmin!.from('reporting_snapshots').select('module, snapshot_date').order('snapshot_date', { ascending: false }).limit(100), 'reporting_snapshots'),
-      kpiFetchRows(supabaseAdmin!.from('properties').select('id, name').limit(20), 'properties'),
+      kpiFetchRows(supabaseAdmin!.from('properties').select('id, property_name').limit(20), 'properties'),
     ]);
 
     interface CfgItem {

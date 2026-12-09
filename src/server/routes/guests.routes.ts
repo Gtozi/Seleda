@@ -36,12 +36,22 @@ router.post('/', authenticate, requirePermission('reservation:create'), async (r
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
 
   try {
-    const payload = req.body;
+    const raw = req.body || {};
+    const { first_name, last_name, ...rest } = raw;
+    const resolvedName =
+      raw.name ||
+      [first_name, last_name].filter((v: unknown) => typeof v === 'string' && v.trim()).join(' ').trim();
 
     // Validate required fields
-    if (!payload.id || !payload.name || !payload.email) {
-      return res.status(400).json({ error: 'id, name, and email are required' });
+    if (!raw.id || !resolvedName || !raw.email) {
+      return res.status(400).json({ error: 'id, name (or first_name), and email are required' });
     }
+
+    const payload = {
+      ...rest,
+      name: resolvedName,
+      ...(last_name !== undefined && rest.last_name === undefined ? { last_name } : {}),
+    };
 
     const { error } = await supabaseAdmin
       .from('guests')

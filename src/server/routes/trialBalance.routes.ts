@@ -17,19 +17,19 @@ router.get('/', authenticate, async (req, res) => {
   const { data: accounts, error: accountsError } = await supabaseAdmin
     .from('chart_of_accounts')
     .select('*')
-    .order('account_code');
+    .order('code');
 
   if (accountsError) return res.status(500).json({ error: accountsError.message });
 
   // Get journal lines for the period
   let journalQuery = supabaseAdmin
     .from('journal_lines')
-    .select('*, journal_entries(posting_date)');
+    .select('*, journal_entries!inner(date)');
 
   if (periodStart && periodEnd) {
-    journalQuery = journalQuery.gte('journal_entries.posting_date', periodStart).lte('journal_entries.posting_date', periodEnd);
+    journalQuery = journalQuery.gte('journal_entries.date', periodStart).lte('journal_entries.date', periodEnd);
   } else if (asOfDate) {
-    journalQuery = journalQuery.lte('journal_entries.posting_date', asOfDate);
+    journalQuery = journalQuery.lte('journal_entries.date', asOfDate);
   }
 
   const { data: journalLines, error: journalError } = await journalQuery;
@@ -40,23 +40,26 @@ router.get('/', authenticate, async (req, res) => {
   const balances: Record<string, { debit: number; credit: number }> = {};
 
   (journalLines || []).forEach((line: any) => {
-    if (!balances[line.account_id]) {
-      balances[line.account_id] = { debit: 0, credit: 0 };
+    const key = line.account_code || line.account_id;
+    if (!key) return;
+    if (!balances[key]) {
+      balances[key] = { debit: 0, credit: 0 };
     }
-    balances[line.account_id].debit += Number(line.debit) || 0;
-    balances[line.account_id].credit += Number(line.credit) || 0;
+    balances[key].debit += Number(line.debit) || 0;
+    balances[key].credit += Number(line.credit) || 0;
   });
 
   // Build trial balance
   const trialBalance = (accounts || []).map((account: any) => {
-    const balance = balances[account.id] || { debit: 0, credit: 0 };
+    const code = account.code || account.account_code;
+    const balance = balances[code] || balances[account.id] || { debit: 0, credit: 0 };
     const netBalance = balance.debit - balance.credit;
 
     return {
-      account_id: account.id,
-      account_code: account.account_code,
-      account_name: account.account_name,
-      account_type: account.account_type,
+      account_id: account.id || code,
+      account_code: code,
+      account_name: account.name || account.account_name,
+      account_type: account.category || account.account_type,
       debit: balance.debit,
       credit: balance.credit,
       net_balance: netBalance,

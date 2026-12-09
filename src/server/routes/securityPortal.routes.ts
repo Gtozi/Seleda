@@ -3674,8 +3674,8 @@ router.get('/reports/:id/data', authenticate, async (req, res) => {
 
     // Operational / Executive: Incidents, Visitors, Access, Keys
     const [{ data: incidents }, { data: visitors }, { data: keys }] = await Promise.all([
-      scoped(supabaseAdmin.from('sec_incidents').select('id, title, category, priority, status, location, reported_at').order('reported_at', { ascending: false }).limit(100), propertyId),
-      scoped(supabaseAdmin.from('sec_visitors').select('name, company, purpose, host, status, check_in_time').order('check_in_time', { ascending: false }).limit(100), propertyId),
+      scoped(supabaseAdmin.from('sec_incidents').select('id, incident_type, description, category, priority, status, location, reported_at').order('reported_at', { ascending: false }).limit(100), propertyId),
+      scoped(supabaseAdmin.from('sec_visitors').select('name, company, purpose, host, status, check_in_at').order('check_in_at', { ascending: false }).limit(100), propertyId),
       scoped(supabaseAdmin.from('sec_keys').select('key_number, key_type, location, assigned_to, status').order('key_number'), propertyId),
     ]);
     return res.json({
@@ -3684,7 +3684,7 @@ router.get('/reports/:id/data', authenticate, async (req, res) => {
           title: 'Security Incidents',
           columns: ['ID', 'Title', 'Category', 'Priority', 'Status', 'Location', 'Reported'],
           rows: (incidents || []).map((i: any) => ({
-            ID: i.id, Title: i.title || '—', Category: i.category || '—', Priority: i.priority || '—',
+            ID: i.id, Title: i.incident_type || i.description || '—', Category: i.category || '—', Priority: i.priority || '—',
             Status: i.status || '—', Location: i.location || '—',
             Reported: i.reported_at ? String(i.reported_at).slice(0, 10) : '—',
           })),

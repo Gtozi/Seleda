@@ -105,16 +105,16 @@ async function computeMetrics(date: string, propertyId: string | undefined) {
     fetchRows(eqProp(supabaseAdmin!.from('reservations')
       .select('id, guest_name, room_number, room_type, check_in_date, check_out_date, status, adults, children, total_amount, rate, guest_id'))
       .gte('check_out_date', prevDate), 'reservations'),
-    fetchRows(eqProp(supabaseAdmin!.from('guests')
-      .select('id, name, status'))
+    fetchRows(supabaseAdmin!.from('guests')
+      .select('id, name, status')
       .eq('status', 'VIP'), 'guests'),
     fetchRows(eqProp(supabaseAdmin!.from('guest_feedback')
       .select('id, rating, submitted_at, created_at'))
       .gte('created_at', `${feedbackWindow}T00:00:00`), 'guest_feedback'),
     fetchRows(eqProp(supabaseAdmin!.from('guest_requests')
       .select('id, request_type, status, priority, room_number, guest_name')), 'guest_requests'),
-    fetchRows(eqProp(supabaseAdmin!.from('work_orders')
-      .select('id, status, priority')), 'work_orders'),
+    fetchRows(supabaseAdmin!.from('work_orders')
+      .select('id, status, priority'), 'work_orders'),
     fetchRows(eqProp(supabaseAdmin!.from('corrective_maintenance_tasks')
       .select('id, status, priority')), 'corrective_maintenance_tasks'),
     fetchRows(eqProp(supabaseAdmin!.from('housekeeping_task_mgmt')

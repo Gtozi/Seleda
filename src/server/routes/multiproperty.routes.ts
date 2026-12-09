@@ -65,7 +65,7 @@ router.get('/consolidation', authenticate, async (req, res) => {
 
     const propertyData = {
       propertyId: property.id,
-      propertyName: property.name,
+      propertyName: property.property_name || property.name,
       currency: propertyStatement?.currency || 'ETB',
       conversionRate,
       revenue: propertyStatement ? Number(propertyStatement.revenue) * conversionRate : 0,
@@ -151,7 +151,7 @@ router.get('/intercompany/transactions', authenticate, async (req, res) => {
   
   let q = supabaseAdmin
     .from('intercompany_transactions')
-    .select('*, from_properties(name), to_properties(name)')
+    .select('*, from_properties:properties!from_property_id(property_name), to_properties:properties!to_property_id(property_name)')
     .order('recorded_at', { ascending: false });
   
   if (period) q = q.eq('period', period);
@@ -391,7 +391,7 @@ async function getConsolidatedData(period?: string, organizationId?: string, bas
 
     const propertyData = {
       propertyId: property.id,
-      propertyName: property.name,
+      propertyName: property.property_name || property.name,
       currency: propertyStatement?.currency || 'ETB',
       conversionRate,
       revenue: propertyStatement ? Number(propertyStatement.revenue) * conversionRate : 0,

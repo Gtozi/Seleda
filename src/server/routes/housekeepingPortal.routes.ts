@@ -886,13 +886,13 @@ router.get('/quality/inspections/:propertyId', authenticate, async (req, res) =>
   const { roomId, inspectorId, startDate, endDate } = req.query as Record<string, string>;
   
   let q = supabaseAdmin
-    .from('quality_inspections')
-    .select('*, rooms(room_number), profiles(full_name)')
+    .from('room_inspections')
+    .select('*')
     .eq('property_id', req.params.propertyId)
     .order('inspection_date', { ascending: false });
 
-  if (roomId) q = q.eq('room_id', roomId);
-  if (inspectorId) q = q.eq('inspector_id', inspectorId);
+  if (roomId) q = q.eq('room_number', roomId);
+  if (inspectorId) q = q.eq('inspector', inspectorId);
   if (startDate) q = q.gte('inspection_date', startDate);
   if (endDate) q = q.lte('inspection_date', endDate);
 
@@ -921,7 +921,7 @@ router.get('/quality/scores/:propertyId', authenticate, async (req, res) => {
   startDate.setDate(startDate.getDate() - days);
 
   const { data: inspections } = await supabaseAdmin
-    .from('quality_inspections')
+    .from('room_inspections')
     .select('*')
     .eq('property_id', req.params.propertyId)
     .gte('inspection_date', startDate.toISOString());
@@ -986,7 +986,7 @@ router.get('/quality/trends/:propertyId', authenticate, async (req, res) => {
   startDate.setDate(startDate.getDate() - dayCount);
 
   const { data: inspections } = await supabaseAdmin
-    .from('quality_inspections')
+    .from('room_inspections')
     .select('*')
     .eq('property_id', req.params.propertyId)
     .gte('inspection_date', startDate.toISOString());
@@ -1094,7 +1094,7 @@ router.get('/inventory/linen/:propertyId', authenticate, async (req, res) => {
   if (cached) return res.json(cached);
 
   const { data, error } = await supabaseAdmin
-    .from('linen_inventory')
+    .from('hk_linen_stock')
     .select('*')
     .eq('property_id', req.params.propertyId);
 
@@ -1105,8 +1105,8 @@ router.get('/inventory/linen/:propertyId', authenticate, async (req, res) => {
     inventory: data || [],
     summary: {
       totalItems: (data || []).length,
-      lowStockItems: (data || []).filter(i => i.quantity <= i.reorder_level).length,
-      totalValue: (data || []).reduce((sum, i) => sum + (i.quantity * i.unit_cost), 0),
+      lowStockItems: (data || []).filter((i: any) => i.quantity <= (i.reorder_point ?? i.reorder_level ?? 0)).length,
+      totalValue: (data || []).reduce((sum: number, i: any) => sum + ((i.quantity || 0) * (i.unit_cost || 0)), 0),
     },
   };
 
@@ -1131,12 +1131,11 @@ router.post('/inventory/linen', authenticate, requirePermission('hk:inventory:ma
     return res.status(400).json({ error: 'propertyId, itemType, and quantity are required' });
   }
 
-  const { data, error } = await supabaseAdmin.from('linen_inventory').insert({
+  const { data, error } = await supabaseAdmin.from('hk_linen_stock').insert({
     property_id: propertyId,
-    item_type: itemType,
+    name: itemType,
     quantity,
-    unit_cost,
-    reorder_level: reorderLevel || 50,
+    reorder_point: reorderLevel || 50,
     notes,
     updated_at: new Date().toISOString(),
   }).select().single();
@@ -1152,13 +1151,13 @@ router.get('/inventory/linen/reorder-check/:propertyId', authenticate, async (re
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
   
   const { data, error } = await supabaseAdmin
-    .from('linen_inventory')
+    .from('hk_linen_stock')
     .select('*')
     .eq('property_id', req.params.propertyId);
 
   if (error) return res.status(500).json({ error: error.message });
 
-  const reorderItems = (data || []).filter(i => i.quantity <= i.reorder_level);
+  const reorderItems = (data || []).filter((i: any) => i.quantity <= (i.reorder_point ?? i.reorder_level ?? 0));
 
   const result = {
     propertyId: req.params.propertyId,
@@ -9002,7 +9001,7 @@ async function regenerateAlerts(propertyId: string | undefined): Promise<void> {
     .select('id, room_number, result, property_id');
   const linenQ = supabaseAdmin.from('hk_linen_stock')
     .select('id, name, quantity, reorder_point, property_id');
-  const minibarQ = supabaseAdmin.from('housekeeping_minibar')
+  const minibarQ = supabaseAdmin.from('hk_minibar_room')
     .select('id, status, room_number, property_id');
 
   const [roomsR, tasksR, maintR, inspR, linenR, minibarR] = await Promise.all([

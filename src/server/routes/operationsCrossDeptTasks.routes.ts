@@ -109,10 +109,10 @@ async function buildSuggestions(propertyId: string | undefined, adoptedRefs: Set
       .select('id, block_name, arrival_date, departure_date, total_rooms, blocked_rooms, status')
       .gte('arrival_date', today).lte('arrival_date', plus3)
       .not('status', 'in', '("Closed","Cancelled","Released")')), 'group_blocks'),
-    fetchRows(eqProp(supabaseAdmin!.from('work_orders')
+    fetchRows(supabaseAdmin!.from('work_orders')
       .select('id, wo_number, title, description, room_number, priority, status, created_date')
       .eq('priority', 'Emergency')
-      .not('status', 'in', '("Completed","Verified","Closed","Cancelled")')), 'emergency work orders'),
+      .not('status', 'in', '("Completed","Verified","Closed","Cancelled")'), 'emergency work orders'),
   ]);
 
   const vipIds = new Set(vipGuests.map((g: any) => g.id));

@@ -83,9 +83,9 @@ router.get('/escalations', authenticate, async (req, res) => {
   try {
     const [persisted, wos, grs, incs, hks, recs] = await Promise.all([
       fetchRows(eqProp(supabaseAdmin!.from('ops_escalations').select('*').order('created_at', { ascending: false })), 'ops_escalations'),
-      fetchRows(eqProp(supabaseAdmin!.from('work_orders')
+      fetchRows(supabaseAdmin!.from('work_orders')
         .select('id, wo_number, title, description, priority, status, assigned_to, room_number, created_date, scheduled_date')
-        .in('priority', ['Emergency', 'High']).in('status', OPEN_WO)), 'work_orders'),
+        .in('priority', ['Emergency', 'High']).in('status', OPEN_WO), 'work_orders'),
       fetchRows(eqProp(supabaseAdmin!.from('guest_requests')
         .select('id, request_type, description, priority, status, room_number, guest_name, created_at')
         .in('priority', ['Urgent', 'High']).in('status', OPEN_GR)), 'guest_requests'),

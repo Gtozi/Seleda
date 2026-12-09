@@ -351,10 +351,17 @@ export const supabaseService = {
   },
 
   upsertRooms: async (rooms: Room[]): Promise<void> => {
-    const payload = rooms.map(mapRoomToDb);
+    const storedPropId = typeof localStorage !== 'undefined' ? localStorage.getItem('erp_property_id') : null;
+    const payload = rooms.map((r) => {
+      const row = mapRoomToDb(r);
+      if (!row.property_id && storedPropId) row.property_id = storedPropId;
+      return row;
+    });
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (storedPropId) headers['x-property-id'] = storedPropId;
     const response = await fetch('/api/rooms', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       credentials: 'include',
       body: JSON.stringify(payload),
     });

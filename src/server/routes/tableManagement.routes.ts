@@ -77,15 +77,17 @@ router.put('/tables/:tableId/status', authenticate, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return dbNotConfigured(res);
   
   const { status, orderId, guestCount, serverId } = req.body || {};
+  const statusMap: Record<string, string> = { dirty: 'cleaning', out_of_service: 'maintenance' };
+  const normalizedStatus = statusMap[String(status || '')] || status;
   
-  if (!status || !['available', 'occupied', 'reserved', 'cleaning', 'maintenance'].includes(status)) {
+  if (!normalizedStatus || !['available', 'occupied', 'reserved', 'cleaning', 'maintenance'].includes(normalizedStatus)) {
     return res.status(400).json({ 
       error: 'status must be available, occupied, reserved, cleaning, or maintenance' 
     });
   }
 
   const updateData: any = {
-    status,
+    status: normalizedStatus,
     updated_at: new Date().toISOString(),
   };
 
@@ -275,26 +277,25 @@ router.post('/reservations/sync', authenticate, async (req, res) => {
 
   // Check if reservation already synced
   const { data: existing } = await supabaseAdmin
-    .from('fb_reservations')
+    .from('fb_table_reservations')
     .select('*')
-    .eq('reservation_id', reservationId)
-    .single();
+    .eq('id', reservationId)
+    .maybeSingle();
 
   if (existing) {
     return res.json({ success: true, message: 'Reservation already synced', reservation: existing });
   }
 
   // Create F&B reservation
-  const { data, error } = await supabaseAdmin.from('fb_reservations').insert({
-    reservation_id: reservationId,
+  const { data, error } = await supabaseAdmin.from('fb_table_reservations').insert({
+    id: reservationId,
     guest_name: guestName,
-    guest_count: guestCount,
-    date_time: dateTime,
-    notes,
-    table_preference: tablePreference,
+    party_size: guestCount,
+    reservation_date: String(dateTime).slice(0, 10),
+    reservation_time: String(dateTime).slice(11, 16) || '19:00',
+    special_requests: notes || null,
+    table_id: tablePreference || null,
     status: 'confirmed',
-    synced_from: 'front_office',
-    synced_at: new Date().toISOString(),
   }).select().single();
 
   if (error) return res.status(500).json({ error: error.message });
@@ -332,12 +333,12 @@ router.get('/reservations/:restaurantId', authenticate, async (req, res) => {
   }
 
   let q = supabaseAdmin
-    .from('fb_reservations')
+    .from('fb_table_reservations')
     .select('*')
-    .eq('restaurant_id', req.params.restaurantId)
-    .order('date_time', { ascending: true });
+    .eq('outlet_id', req.params.restaurantId)
+    .order('reservation_date', { ascending: true });
   
-  if (date) q = q.like('date_time', `${date}%`);
+  if (date) q = q.eq('reservation_date', date);
   if (status) q = q.eq('status', status);
   
   const { data, error } = await q;

@@ -1661,7 +1661,7 @@ router.post('/users', authenticate, requirePermission('users:manage'), async (re
     let roleDesc = body.role;
     if (customRoleId) {
       try {
-        const { data: roleData } = await supabaseAdmin.from('roles')
+        const { data: roleData } = await supabaseAdmin.from('custom_roles')
           .select('display_name, role_label, name').eq('id', customRoleId).maybeSingle();
         if (roleData) roleDesc = roleData.role_label || roleData.display_name || roleData.name;
       } catch (e) { console.error('Failed to fetch custom role:', e); }
@@ -1792,7 +1792,7 @@ router.patch('/users/:id', authenticate, requirePermission('users:manage'), asyn
       payload.custom_role_id = updates.custom_role_id || null;
       if (updates.custom_role_id) {
         try {
-          const { data: roleData } = await supabaseAdmin.from('roles')
+          const { data: roleData } = await supabaseAdmin.from('custom_roles')
             .select('display_name, role_label, name').eq('id', updates.custom_role_id).maybeSingle();
           if (roleData) payload.role_description = roleData.role_label || roleData.display_name || roleData.name;
         } catch (e) { console.error('Failed to fetch custom role for role_description:', e); }
@@ -2401,7 +2401,7 @@ router.get('/users/:userId/effective-permissions', authenticate, requirePermissi
   const [userRolesRes, sessionsRes, propertiesRes] = await Promise.all([
     supabaseAdmin
       .from('user_roles')
-      .select('role_id, roles (id, name, display_name, department, is_system, is_superuser, is_active, module_access, permissions, role_permissions (permissions (code)))')
+      .select('role_id, roles (id, name, description, is_system, is_superuser, role_permissions (permissions (code)))')
       .eq('user_id', userId),
     supabaseAdmin
       .from('user_sessions')
@@ -2416,8 +2416,8 @@ router.get('/users/:userId/effective-permissions', authenticate, requirePermissi
   let customRole: any = null;
   if (dbUser.custom_role_id) {
     const { data: cr } = await supabaseAdmin
-      .from('roles')
-      .select('id, name, display_name, department, is_system, is_superuser, is_active, module_access, permissions, role_permissions (permissions (code))')
+      .from('custom_roles')
+      .select('id, name, display_name, department, is_system_role, is_active, module_access, permissions')
       .eq('id', dbUser.custom_role_id)
       .maybeSingle();
     if (cr) customRole = cr;
@@ -2427,7 +2427,7 @@ router.get('/users/:userId/effective-permissions', authenticate, requirePermissi
   if (dbUser.role && dbUser.role !== 'custom' && dbUser.role !== 'member') {
     const { data: br } = await supabaseAdmin
       .from('roles')
-      .select('id, name, display_name, department, is_system, is_superuser, is_active, module_access, permissions, role_permissions (permissions (code))')
+      .select('id, name, description, is_system, is_superuser, role_permissions (permissions (code))')
       .ilike('name', dbUser.role)
       .maybeSingle();
     if (br) baseRole = br;

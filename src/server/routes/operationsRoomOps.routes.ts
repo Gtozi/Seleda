@@ -89,9 +89,9 @@ router.get('/room-operations', authenticate, async (req, res) => {
       fetchRows(eqProp(supabaseAdmin!.from('housekeeping_task_mgmt')
         .select('id, type, location, status, assigned_to, priority, due_date')
         .not('status', 'in', '("Completed","Cancelled")')), 'hk tasks'),
-      fetchRows(eqProp(supabaseAdmin!.from('work_orders')
+      fetchRows(supabaseAdmin!.from('work_orders')
         .select('id, title, room_number, status, priority, assigned_to')
-        .not('status', 'in', '("Completed","Closed","Cancelled","Verified")')), 'work orders'),
+        .not('status', 'in', '("Completed","Closed","Cancelled","Verified")'), 'work orders'),
       fetchRows(eqProp(supabaseAdmin!.from('room_inspections')
         .select('id, room_number, result, inspection_date, inspector')
         .order('inspection_date', { ascending: false })), 'inspections'),
@@ -248,7 +248,6 @@ router.post('/room-operations/rooms/:id/work-order', authenticate, async (req, r
     room_number: room.number,
     created_by: req.user?.name || 'manager',
     created_date: new Date().toISOString(),
-    property_id: b.propertyId || room.property_id || null,
   }).select().single();
   if (error) return res.status(500).json({ error: error.message });
   cacheService.invalidate('ops-rooms:*');

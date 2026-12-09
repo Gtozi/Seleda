@@ -2754,9 +2754,7 @@ router.post('/reports/:id/run', authenticate, async (req, res) => {
   if (rErr) return res.status(404).json({ error: rErr.message });
   const startedAt = Date.now();
   // Query live financial ledger snapshot to compute actual generated report size
-  let jeQ = supabaseAdmin!.from('fin_journal_entries').select('id, total_debit, total_credit, entry_date, status').limit(500);
-  if (propertyId || report.property_id) jeQ = jeQ.eq('property_id', propertyId || report.property_id);
-  const { data: jeRows } = await jeQ;
+  const { data: jeRows } = await supabaseAdmin!.from('journal_entries').select('id, total_debit, total_credit, date, status').limit(500);
   const payloadBytes = Buffer.byteLength(JSON.stringify({ report_key: report.report_key, rows: jeRows || [], parameters: parameters || null }), 'utf8');
 
   const { data: run, error } = await supabaseAdmin!.from('fin_report_runs').insert({

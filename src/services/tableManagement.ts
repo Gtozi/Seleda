@@ -8,7 +8,7 @@
  * Handles restaurant table operations, reservations, and waitlist management
  */
 
-const API_BASE = '/api/food-beverage';
+const API_BASE = '/api/fb/tables';
 
 async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${endpoint}`, {

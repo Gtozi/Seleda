@@ -100,16 +100,14 @@ router.get('/operational-calendar', authenticate, async (req, res) => {
         .select('id, guest_id, guest_name, check_in_date, room_type')
         .gte('check_in_date', from).lte('check_in_date', to)
         .not('status', 'in', '("Cancelled","NoShow","CheckedOut")')), 'vip reservations'),
-      fetchRows(eqProp(supabaseAdmin!.from('pm_schedules')
+      fetchRows(supabaseAdmin!.from('pm_schedules')
         .select('id, schedule_name, frequency, next_due_date, assigned_technician, priority, status')
         .eq('status', 'Active')
-        .gte('next_due_date', from).lte('next_due_date', to)), 'pm_schedules'),
+        .gte('next_due_date', from).lte('next_due_date', to), 'pm_schedules'),
       fetchRows(eqProp(supabaseAdmin!.from('hr_training_sessions')
         .select('id, title, type, staff_count, session_date, status')
         .gte('session_date', from).lte('session_date', to)), 'hr_training_sessions'),
-      fetchRows(supabaseAdmin!.from('fb_promotions')
-        .select('id, name, type, discount_description, start_date, end_date, status')
-        .lte('start_date', to).gte('end_date', from), 'fb_promotions'),
+      Promise.resolve([] as any[]),
       fetchRows(eqProp(supabaseAdmin!.from('rms_promotions')
         .select('id, name, code, promo_type, start_date, end_date, status')
         .lte('start_date', to).gte('end_date', from)), 'rms_promotions'),

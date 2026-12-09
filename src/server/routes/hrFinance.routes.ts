@@ -94,7 +94,6 @@ router.post('/post-payroll/:payrollRunId', authenticate, requirePermission('fina
 
   const { data: entry, error: entryError } = await supabaseAdmin.from('journal_entries').insert({
     id: jeId,
-    property_id: run.property_id,
     date: new Date().toISOString().split('T')[0],
     period: run.period,
     source: 'Payroll',
@@ -111,7 +110,6 @@ router.post('/post-payroll/:payrollRunId', authenticate, requirePermission('fina
 
   const lineRows = booked.map((l, idx) => ({
     journal_id: jeId,
-    property_id: run.property_id,
     account_code: accountFor(l.type)!.account_code,
     account_name: accountFor(l.type)!.account_name,
     description: l.desc,
@@ -169,7 +167,6 @@ router.post('/reverse-payroll/:payrollRunId', authenticate, requirePermission('f
 
   const { error: revErr } = await supabaseAdmin.from('journal_entries').insert({
     id: revId,
-    property_id: run.property_id,
     date: new Date().toISOString().split('T')[0],
     period: run.period,
     source: 'Payroll',
@@ -187,7 +184,6 @@ router.post('/reverse-payroll/:payrollRunId', authenticate, requirePermission('f
 
   const revLines = originalLines.map((l, idx) => ({
     journal_id: revId,
-    property_id: run.property_id,
     account_code: l.account_code,
     account_name: l.account_name,
     description: `Reversal: ${l.description || ''}`,

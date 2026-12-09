@@ -391,11 +391,9 @@ router.post('/guest-preferences', authenticate, async (req, res) => {
 
   const { data, error } = await supabaseAdmin.from('guest_preferences').insert({
     guest_id: guestId,
-    restaurant_id: restaurantId,
-    preferences,
-    notes,
-    recorded_by: req.user?.id,
-    recorded_at: new Date().toISOString(),
+    category: 'F&B',
+    preference: typeof preferences === 'string' ? preferences : JSON.stringify(preferences),
+    value: notes || restaurantId || null,
   }).select().single();
 
   if (error) return res.status(500).json({ error: error.message });
@@ -414,7 +412,7 @@ router.get('/guest-preferences/:guestId', authenticate, async (req, res) => {
     .from('guest_preferences')
     .select('*')
     .eq('guest_id', req.params.guestId)
-    .order('recorded_at', { ascending: false });
+    .order('created_at', { ascending: false });
 
   if (error) return res.status(500).json({ error: error.message });
 
@@ -432,17 +430,25 @@ router.post('/loyalty/enroll', authenticate, async (req, res) => {
     return res.status(400).json({ error: 'guestId and restaurantId are required' });
   }
 
-  const { data, error } = await supabaseAdmin.from('loyalty_members').insert({
+  const { data: guest, error: guestErr } = await supabaseAdmin
+    .from('guests')
+    .select('id, name, loyalty_points')
+    .eq('id', guestId)
+    .maybeSingle();
+
+  if (guestErr) return res.status(500).json({ error: guestErr.message });
+  if (!guest) return res.status(404).json({ error: 'Guest not found' });
+
+  const pointsBalance = Number(guest.loyalty_points || 0);
+  const tier = pointsBalance >= 10000 ? 'platinum' : pointsBalance >= 5000 ? 'gold' : pointsBalance >= 2500 ? 'silver' : 'bronze';
+  const data = {
     guest_id: guestId,
     restaurant_id: restaurantId,
     program_type: programType || 'points',
-    points_balance: 0,
-    tier: 'bronze',
-    enrollment_date: new Date().toISOString(),
+    points_balance: pointsBalance,
+    tier,
     is_active: true,
-  }).select().single();
-
-  if (error) return res.status(500).json({ error: error.message });
+  };
 
   // Invalidate cache
   cacheService.invalidatePattern('loyalty:*');
@@ -460,45 +466,35 @@ router.post('/loyalty/award-points', authenticate, async (req, res) => {
     return res.status(400).json({ error: 'guestId, restaurantId, and points are required' });
   }
 
-  // Update member balance
-  const { data: member } = await supabaseAdmin
-    .from('loyalty_members')
-    .select('*')
-    .eq('guest_id', guestId)
-    .eq('restaurant_id', restaurantId)
-    .single();
+  const { data: guest } = await supabaseAdmin
+    .from('guests')
+    .select('id, loyalty_points')
+    .eq('id', guestId)
+    .maybeSingle();
 
-  if (!member) {
-    return res.status(404).json({ error: 'Loyalty member not found' });
+  if (!guest) {
+    return res.status(404).json({ error: 'Guest not found' });
   }
 
-  const newBalance = member.points_balance + points;
-  
-  // Update tier based on balance
-  let newTier = member.tier;
+  const newBalance = Number(guest.loyalty_points || 0) + Number(points);
+  let newTier = 'bronze';
   if (newBalance >= 10000) newTier = 'platinum';
   else if (newBalance >= 5000) newTier = 'gold';
-  else if (newBalance >= 1000) newTier = 'silver';
+  else if (newBalance >= 2500) newTier = 'silver';
 
   await supabaseAdmin
-    .from('loyalty_members')
-    .update({
-      points_balance: newBalance,
-      tier: newTier,
-      last_activity: new Date().toISOString(),
-    })
-    .eq('id', member.id);
+    .from('guests')
+    .update({ loyalty_points: newBalance })
+    .eq('id', guestId);
 
   // Record transaction
   const { data, error } = await supabaseAdmin.from('loyalty_transactions').insert({
-    member_id: member.id,
     guest_id: guestId,
-    restaurant_id: restaurantId,
-    transaction_type: 'earned',
-    points,
-    order_id: orderId,
-    reason: reason || 'Purchase',
-    transaction_date: new Date().toISOString(),
+    transaction_type: 'accrual',
+    points: Number(points),
+    balance_after: newBalance,
+    description: reason || `F&B Purchase (${restaurantId})`,
+    reference_id: orderId || null,
   }).select().single();
 
   if (error) return res.status(500).json({ error: error.message });
@@ -536,13 +532,11 @@ router.post('/feedback', authenticate, async (req, res) => {
   const sentiment = analyzeSentiment(comment || '');
 
   const { data, error } = await supabaseAdmin.from('guest_feedback').insert({
-    guest_id: guestId,
-    restaurant_id: restaurantId,
-    order_id: orderId,
-    rating,
-    comment,
-    category,
-    sentiment,
+    guest_id: guestId || null,
+    property_id: restaurantId,
+    rating: Number(rating),
+    comments: comment || '',
+    category: category || 'Food',
     submitted_at: new Date().toISOString(),
   }).select().single();
 
@@ -551,7 +545,7 @@ router.post('/feedback', authenticate, async (req, res) => {
   // Invalidate cache
   cacheService.invalidatePattern('feedback:*');
 
-  return res.status(201).json(data);
+  return res.status(201).json({ ...data, sentiment });
 });
 
 // Get feedback summary
@@ -571,18 +565,19 @@ router.get('/feedback/summary', authenticate, async (req, res) => {
     .select('*')
     .order('submitted_at', { ascending: false });
   
-  if (restaurantId) q = q.eq('restaurant_id', restaurantId);
-  if (period) q = q.like('submitted_at', `${period}%`);
+  if (restaurantId) q = q.eq('property_id', restaurantId);
+  if (period) q = q.gte('submitted_at', `${period}-01`);
   
   const { data, error } = await q;
   if (error) return res.status(500).json({ error: error.message });
 
   const avgRating = (data || []).length > 0 
-    ? (data || []).reduce((sum, f) => sum + f.rating, 0) / (data || []).length 
+    ? (data || []).reduce((sum, f) => sum + Number(f.rating || 0), 0) / (data || []).length 
     : 0;
 
   const sentimentCounts = (data || []).reduce((acc: any, f: any) => {
-    acc[f.sentiment] = (acc[f.sentiment] || 0) + 1;
+    const s = analyzeSentiment(f.comments || '');
+    acc[s] = (acc[s] || 0) + 1;
     return acc;
   }, {});
 

@@ -29,7 +29,16 @@ router.post('/rooms', authenticate, requireAnyPermission('property:manage', 'pro
 
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
   const headerPropId = typeof req.headers['x-property-id'] === 'string' ? req.headers['x-property-id'].trim() : '';
-  const fallbackPropId = headerPropId || (req.user as any)?.propertyId || undefined;
+  let fallbackPropId: string | undefined = headerPropId || (req.user as any)?.propertyId || undefined;
+  if (!fallbackPropId) {
+    const { data: defaultProp } = await supabaseAdmin
+      .from('properties')
+      .select('id')
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    if (defaultProp?.id) fallbackPropId = String(defaultProp.id);
+  }
   const rawItems = (isArray ? (validation.data as any[]) : [validation.data]).map((item: any) => {
     const row = { ...item };
     if (!row.property_id && fallbackPropId) row.property_id = fallbackPropId;
@@ -175,12 +184,17 @@ router.post('/reservations', authenticate, requirePermission('reservation:create
       payment_status: 'Unpaid',
       deposit_amount: deposit_amount || 0,
       is_deposit_paid: deposit_amount > 0,
-      // Group fields
-      group_name: group_name || null,
-      primary_contact: primary_contact || null,
-      travel_agency: travel_agency || null,
-      corporation: corporation || null,
-      is_group: !!group_name
+      is_group: !!group_name,
+      ...(group_name || primary_contact || travel_agency || corporation
+        ? {
+            special_requests: [
+              group_name ? `Group: ${group_name}` : '',
+              primary_contact ? `Contact: ${primary_contact}` : '',
+              travel_agency ? `Agency: ${travel_agency}` : '',
+              corporation ? `Corp: ${corporation}` : '',
+            ].filter(Boolean).join(' | '),
+          }
+        : {}),
     };
 
     // Insert reservation
@@ -250,7 +264,10 @@ router.put('/reservations/:id', authenticate, requirePermission('reservation:upd
 
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
   const { id } = req.params;
-  const { error } = await supabaseAdmin.from('reservations').upsert(validation.data, { onConflict: 'id' });
+  const { adult_count, child_count, ...restData } = validation.data as Record<string, any>;
+  if (restData.adults === undefined && adult_count !== undefined) restData.adults = adult_count;
+  if (restData.children === undefined && child_count !== undefined) restData.children = child_count;
+  const { error } = await supabaseAdmin.from('reservations').upsert(restData, { onConflict: 'id' });
   if (error) return res.status(500).json({ error: error.message });
   await writeAuditEvent({ req, user: req.user!, action: 'reservation.updated', entityType: 'Reservation', entityId: id, module: 'reservations' });
   res.json({ success: true });
@@ -2432,17 +2449,17 @@ router.post('/:reservationId/charges/:chargeId/void', authenticate, async (req, 
     if (!reason) return res.status(400).json({ error: 'reason is required' });
 
     if (hasSupabaseAdminConfig && supabaseAdmin) {
-      const { data, error } = await supabaseAdmin.rpc('void_folio_line', {
+      const { data, error } = await supabaseAdmin.rpc('reverse_folio_line', {
         p_line_id: chargeId,
         p_reason: reason,
         p_user_id: req.user!.id,
-        p_approved_by: approvedBy || null,
+        p_user_name: req.user!.name || req.user!.username || null,
       });
 
       if (error) return res.status(500).json({ error: error.message });
       if (!data?.success) return res.status(409).json({ error: data?.error || 'Void failed' });
 
-      return res.json({ success: true, lineId: chargeId, amountReversed: data.amountReversed });
+      return res.json({ success: true, lineId: chargeId, reversalId: data.reversalId });
     }
 
     return res.status(503).json({ error: 'Database not configured' });
@@ -2581,24 +2598,29 @@ router.post('/:reservationId/payments/:paymentId/void', authenticate, async (req
     if (hasSupabaseAdminConfig && supabaseAdmin) {
       const { data: payment } = await supabaseAdmin
         .from('folio_payments')
-        .select('id')
+        .select('id, folio_id, amount')
         .eq('id', paymentId)
         .eq('is_voided', false)
         .maybeSingle();
 
       if (!payment) return res.status(404).json({ error: 'Payment not found or already voided' });
 
-      const { data, error } = await supabaseAdmin.rpc('void_folio_line', {
-        p_line_id: paymentId,
-        p_reason: reason,
-        p_user_id: req.user!.id,
-        p_approved_by: approvedBy || null,
-      });
+      const { error } = await supabaseAdmin
+        .from('folio_payments')
+        .update({
+          is_voided: true,
+          void_reason: reason,
+          voided_by: req.user!.id,
+          voided_at: new Date().toISOString(),
+        })
+        .eq('id', paymentId);
 
       if (error) return res.status(500).json({ error: error.message });
-      if (!data?.success) return res.status(409).json({ error: data?.error || 'Void failed' });
+      if (payment.folio_id) {
+        await supabaseAdmin.rpc('recompute_folio_totals', { p_folio_id: payment.folio_id });
+      }
 
-      return res.json({ success: true, paymentId, amountReversed: data.amountReversed });
+      return res.json({ success: true, paymentId, amountReversed: payment.amount });
     }
 
     return res.status(503).json({ error: 'Database not configured' });

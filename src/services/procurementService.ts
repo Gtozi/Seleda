@@ -1402,10 +1402,16 @@ export async function createGRN(data: {
       notes: [data.deliveryNote, data.invoiceNumber].filter(Boolean).join(' · '),
       total_value: totalValue,
       lines: data.items.map((it) => ({
+        itemId: (it as any).itemId || (it as any).id || undefined,
+        itemName: it.name,
         item_name: it.name,
+        acceptedQty: it.receivedQty,
         received_qty: it.receivedQty,
+        unitCost: it.unitCost,
         unit_cost: it.unitCost,
+        batchNumber: it.batchNumber,
         batch_number: it.batchNumber,
+        expiryDate: it.expiryDate,
         expiry_date: it.expiryDate,
       })),
     }),
@@ -1452,7 +1458,7 @@ export async function updateGRNDiscrepancy(
   notes: string
 ): Promise<{ grn: GRN }> {
   const updated = await apiRequest<any>(`/api/uinv-portal/receipts/${encodeURIComponent(grnId)}`, {
-    method: 'PUT',
+    method: 'PATCH',
     body: JSON.stringify({ status, notes, inspection_status: status }),
   });
   return {

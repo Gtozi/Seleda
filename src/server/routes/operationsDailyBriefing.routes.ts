@@ -106,8 +106,8 @@ async function computeBriefing(date: string, propertyId: string | undefined) {
     fetchRows(eqProp(supabaseAdmin!.from('reservations')
       .select('id, guest_name, room_number, room_type, check_in_date, check_out_date, status, adults, children, is_group, group_name, total_amount, notes, guest_id'))
       .gte('check_out_date', windowStart), 'reservations'),
-    fetchRows(eqProp(supabaseAdmin!.from('guests')
-      .select('id, name, status'))
+    fetchRows(supabaseAdmin!.from('guests')
+      .select('id, name, status')
       .eq('status', 'VIP'), 'guests'),
     fetchRows(eqProp(supabaseAdmin!.from('housekeeping_task_mgmt')
       .select('id, type, status, location, due_date'))
@@ -119,8 +119,8 @@ async function computeBriefing(date: string, propertyId: string | undefined) {
       .gte('event_date', windowStart), 'banquet_events'),
     fetchRows(eqProp(supabaseAdmin!.from('banquet_venues')
       .select('id, venue_name')), 'banquet_venues'),
-    fetchRows(eqProp(supabaseAdmin!.from('work_orders')
-      .select('id, wo_number, title, status, priority, room_number, assigned_to')), 'work_orders'),
+    fetchRows(supabaseAdmin!.from('work_orders')
+      .select('id, wo_number, title, status, priority, room_number, assigned_to'), 'work_orders'),
     fetchRows(eqProp(supabaseAdmin!.from('corrective_maintenance_tasks')
       .select('id, cm_number, type, description, status, priority, location, room_number')), 'corrective_maintenance_tasks'),
     fetchRows(eqProp(supabaseAdmin!.from('transport_airport_transfers')

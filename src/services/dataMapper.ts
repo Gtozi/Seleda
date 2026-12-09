@@ -406,6 +406,7 @@ export function mapReservationFromDb(row: Record<string, unknown>): MappedReserv
     operator_id: row.operator_id ? String(row.operator_id) : undefined,
     operatorId: row.operator_id ? String(row.operator_id) : undefined,
     allotment_id: row.allotment_id ? String(row.allotment_id) : undefined,
+    allotmentId: row.allotment_id ? String(row.allotment_id) : undefined,
     voucherCode: row.voucher_code ? String(row.voucher_code) : undefined,
     voucherDiscount: toNumber(row.voucher_discount),
     discountPercent: toNumber(row.discount_percent),
@@ -467,7 +468,7 @@ export function mapReservationToDb(reservation: Partial<MappedReservation>): Rec
   if (reservation.guestServiceIds !== undefined) row.guest_service_ids = reservation.guestServiceIds;
   if (reservation.additionalGuestIds !== undefined) row.additional_guest_ids = reservation.additionalGuestIds;
   if (reservation.operatorId !== undefined) row.operator_id = reservation.operatorId;
-  if (reservation.allotmentId !== undefined) row.allotment_id = reservation.allotmentId;
+  if ((reservation.allotmentId ?? reservation.allotment_id) !== undefined) row.allotment_id = reservation.allotmentId ?? reservation.allotment_id;
   if (reservation.voucherCode !== undefined) row.voucher_code = reservation.voucherCode;
   if (reservation.voucherDiscount !== undefined) row.voucher_discount = reservation.voucherDiscount;
   if (reservation.discountPercent !== undefined) row.discount_percent = reservation.discountPercent;

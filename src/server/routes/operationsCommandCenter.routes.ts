@@ -110,8 +110,8 @@ async function loadSources(propertyId: string | undefined): Promise<Sources> {
       .select('id, type, status, location, due_date, priority, property_id, updated_at')), 'housekeeping_task_mgmt'),
     fetchRows(eqProp(supabaseAdmin!.from('housekeeping_maintenance_issues')
       .select('id, type, stage, room, property_id, updated_at')), 'housekeeping_maintenance_issues'),
-    fetchRows(eqProp(supabaseAdmin!.from('work_orders')
-      .select('id, wo_number, title, status, priority, room_number, property_id, created_date')), 'work_orders'),
+    fetchRows(supabaseAdmin!.from('work_orders')
+      .select('id, wo_number, title, status, priority, room_number, created_date'), 'work_orders'),
     fetchRows(eqProp(supabaseAdmin!.from('corrective_maintenance_tasks')
       .select('id, cm_number, status, priority, location, property_id, updated_at')), 'corrective_maintenance_tasks'),
     fetchRows(supabaseAdmin!.from('orders')

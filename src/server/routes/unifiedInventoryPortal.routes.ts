@@ -851,17 +851,19 @@ router.post('/receipts', authenticate, async (req, res) => {
   const warnings: string[] = [];
   const lines = body.lines || [];
   try {
-    for (const line of lines) {
-      if (!line.itemId || !line.acceptedQty) continue;
-      const qty = Number(line.acceptedQty);
-      const unitCost = Number(line.unitCost || 0);
+    for (const rawLine of lines) {
+      const lineItemId = rawLine.itemId ?? rawLine.item_id;
+      const lineAcceptedQty = rawLine.acceptedQty ?? rawLine.received_qty;
+      if (!lineItemId || !lineAcceptedQty) continue;
+      const qty = Number(lineAcceptedQty);
+      const unitCost = Number(rawLine.unitCost ?? rawLine.unit_cost ?? 0);
       await applyStockMovement(client, {
         propertyId: body.property_id || body.propertyId || null,
-        itemId: line.itemId,
+        itemId: lineItemId,
         storeId,
         transactionType: 'Goods Receipt',
         qtyIn: qty,
-        locationId: line.locationId || null,
+        locationId: rawLine.locationId || rawLine.location_id || null,
         reference: data.grn_number,
         unitCost,
         performedBy,
@@ -869,21 +871,22 @@ router.post('/receipts', authenticate, async (req, res) => {
       });
 
       // Create batch record if batch-controlled/expiry
-      if (line.batchNumber) {
+      const batchNum = rawLine.batchNumber ?? rawLine.batch_number;
+      if (batchNum) {
         const { error: bErr } = await client.from('uinv_batches').insert({
-          item_id: line.itemId,
+          item_id: lineItemId,
           store_id: storeId,
-          batch_number: line.batchNumber,
-          lot_number: line.lotNumber || null,
-          manufacturing_date: line.manufacturingDate || null,
-          expiry_date: line.expiryDate || null,
+          batch_number: batchNum,
+          lot_number: rawLine.lotNumber || rawLine.lot_number || null,
+          manufacturing_date: rawLine.manufacturingDate || rawLine.manufacturing_date || null,
+          expiry_date: rawLine.expiryDate || rawLine.expiry_date || null,
           received_date: receivingDate || new Date().toISOString(),
           supplier: body.supplier || null,
           quantity: qty,
           unit_cost: unitCost,
           status: insertPayload.inspection_status === 'Accepted' ? 'Available' : 'Under Inspection',
         });
-        if (bErr) warnings.push(`Batch record for ${line.batchNumber} failed: ${bErr.message}`);
+        if (bErr) warnings.push(`Batch record for ${batchNum} failed: ${bErr.message}`);
       }
     }
   } catch (e: any) {
@@ -6109,20 +6112,20 @@ router.get('/procurement/purchase-orders', authenticate, async (req, res) => {
   const client = ensureDb(res); if (!client) return;
   const { propertyId, status } = req.query as Record<string, string>;
 
-  // Fetch from both proc_requisitions and purchase_orders
-  let poQ = client.from('purchase_orders')
-    .select('id, po_number, supplier_name, status, total_amount, order_date, expected_delivery_date, property_id')
+  // Fetch from both proc_requisitions and proc_purchase_orders
+  let poQ = client.from('proc_purchase_orders')
+    .select('id, po_number, supplier_id, status, total_amount, order_date, required_delivery_date, property_id')
     .order('order_date', { ascending: false });
   if (propertyId) poQ = poQ.eq('property_id', propertyId);
   if (status) poQ = poQ.eq('status', status);
-  else poQ = poQ.in('status', ['Approved', 'Sent', 'Partially Received']);
+  else poQ = poQ.in('status', ['Approved', 'Sent to Supplier', 'Supplier Acknowledged', 'Partially Received']);
 
   const { data: pos, error } = await poQ.limit(100);
   if (error) return res.status(500).json({ error: error.message });
 
   // Also fetch proc_requisitions that are approved (potential POs)
   let reqQ = client.from('proc_requisitions')
-    .select('id, requisition_number, source_system, status, total_estimated, property_id, created_at')
+    .select('id, pr_number, department, status, estimated_total, property_id, created_at')
     .eq('status', 'Approved')
     .order('created_at', { ascending: false });
   if (propertyId) reqQ = reqQ.eq('property_id', propertyId);
@@ -6148,11 +6151,11 @@ router.patch('/receipts/:id/link-po', authenticate, async (req, res) => {
   // Verify the PO exists
   let po: any = null;
   if (po_id) {
-    const { data, error } = await client.from('purchase_orders').select('id, po_number, supplier_name, status').eq('id', po_id).maybeSingle();
+    const { data, error } = await client.from('proc_purchase_orders').select('id, po_number, supplier_id, status').eq('id', po_id).maybeSingle();
     if (error) return res.status(500).json({ error: error.message });
     po = data;
   } else if (po_number) {
-    const { data, error } = await client.from('purchase_orders').select('id, po_number, supplier_name, status').eq('po_number', po_number).maybeSingle();
+    const { data, error } = await client.from('proc_purchase_orders').select('id, po_number, supplier_id, status').eq('po_number', po_number).maybeSingle();
     if (error) return res.status(500).json({ error: error.message });
     po = data;
   }

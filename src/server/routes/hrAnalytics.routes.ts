@@ -64,7 +64,7 @@ router.get('/data/:id', authenticate, async (req, res) => {
   try {
     if (type === 'attendance') {
       const [{ data: att }, { data: leaves }] = await Promise.all([
-        supabaseAdmin.from('staff_attendance').select('employee_name, department, attendance_date, status, hours_worked, overtime_hours').eq('property_id', propertyId).order('attendance_date', { ascending: false }).limit(100),
+        supabaseAdmin.from('staff_attendance').select('staff_name, department_scope, attendance_date, status, hours_worked, overtime_hours').eq('property_id', propertyId).order('attendance_date', { ascending: false }).limit(100),
         supabaseAdmin.from('hr_leave_requests').select('employee_name, leave_type, start_date, end_date, days, status').eq('property_id', propertyId).order('start_date', { ascending: false }).limit(100),
       ]);
       return res.json({
@@ -73,7 +73,7 @@ router.get('/data/:id', authenticate, async (req, res) => {
             title: 'Attendance Records',
             columns: ['Employee', 'Department', 'Date', 'Status', 'Hours', 'Overtime'],
             rows: (att || []).map((a: any) => ({
-              Employee: a.employee_name || '—', Department: a.department || '—', Date: a.attendance_date || '—',
+              Employee: a.staff_name || '—', Department: a.department_scope || '—', Date: a.attendance_date || '—',
               Status: a.status || '—', Hours: a.hours_worked ?? 0, Overtime: a.overtime_hours ?? 0,
             })),
           },
@@ -93,7 +93,7 @@ router.get('/data/:id', authenticate, async (req, res) => {
     if (type === 'payroll') {
       const [{ data: runs }, { data: slips }] = await Promise.all([
         supabaseAdmin.from('payroll_runs').select('period, run_date, status, employee_count, total_gross, total_net').eq('property_id', propertyId).order('run_date', { ascending: false }).limit(50),
-        supabaseAdmin.from('payslips').select('employee_name, department, period, gross_pay, deductions, net_pay, status').eq('property_id', propertyId).order('period', { ascending: false }).limit(100),
+        supabaseAdmin.from('payslips').select('employee_id, period, gross_pay, total_deductions, net_pay, status').eq('property_id', propertyId).order('period', { ascending: false }).limit(100),
       ]);
       return res.json({
         sections: [
@@ -109,8 +109,8 @@ router.get('/data/:id', authenticate, async (req, res) => {
             title: 'Payslips',
             columns: ['Employee', 'Department', 'Period', 'Gross', 'Deductions', 'Net Pay', 'Status'],
             rows: (slips || []).map((s: any) => ({
-              Employee: s.employee_name || '—', Department: s.department || '—', Period: s.period || '—',
-              Gross: s.gross_pay ?? 0, Deductions: s.deductions ?? 0, 'Net Pay': s.net_pay ?? 0, Status: s.status || '—',
+              Employee: s.employee_id || '—', Department: '—', Period: s.period || '—',
+              Gross: s.gross_pay ?? 0, Deductions: s.total_deductions ?? 0, 'Net Pay': s.net_pay ?? 0, Status: s.status || '—',
             })),
           },
         ],
@@ -120,8 +120,8 @@ router.get('/data/:id', authenticate, async (req, res) => {
 
     if (type === 'performance') {
       const [{ data: reviews }, { data: trainings }] = await Promise.all([
-        supabaseAdmin.from('hr_performance_reviews').select('employee_name, department, review_period, overall_rating, status').eq('property_id', propertyId).order('created_at', { ascending: false }).limit(100),
-        supabaseAdmin.from('hr_training_sessions').select('title, category, session_date, trainer, status, enrolled_count').eq('property_id', propertyId).order('session_date', { ascending: false }).limit(100),
+        supabaseAdmin.from('hr_performance_reviews').select('employee_name, period, score, status').eq('property_id', propertyId).order('created_at', { ascending: false }).limit(100),
+        supabaseAdmin.from('hr_training_sessions').select('title, type, session_date, status, staff_count').eq('property_id', propertyId).order('session_date', { ascending: false }).limit(100),
       ]);
       return res.json({
         sections: [
@@ -129,16 +129,16 @@ router.get('/data/:id', authenticate, async (req, res) => {
             title: 'Performance Reviews',
             columns: ['Employee', 'Department', 'Period', 'Rating', 'Status'],
             rows: (reviews || []).map((r: any) => ({
-              Employee: r.employee_name || '—', Department: r.department || '—', Period: r.review_period || '—',
-              Rating: r.overall_rating ?? '—', Status: r.status || '—',
+              Employee: r.employee_name || '—', Department: '—', Period: r.period || '—',
+              Rating: r.score ?? '—', Status: r.status || '—',
             })),
           },
           {
             title: 'Training Sessions',
             columns: ['Title', 'Category', 'Date', 'Trainer', 'Enrolled', 'Status'],
             rows: (trainings || []).map((t: any) => ({
-              Title: t.title || '—', Category: t.category || '—', Date: t.session_date || '—',
-              Trainer: t.trainer || '—', Enrolled: t.enrolled_count ?? 0, Status: t.status || '—',
+              Title: t.title || '—', Category: t.type || '—', Date: t.session_date || '—',
+              Trainer: '—', Enrolled: t.staff_count ?? 0, Status: t.status || '—',
             })),
           },
         ],
@@ -148,7 +148,7 @@ router.get('/data/:id', authenticate, async (req, res) => {
 
     // Default ('hr' | 'executive'): Employee Directory & Department Summary
     const { data: emps } = await supabaseAdmin.from('employees')
-      .select('employee_id, name, department, position, employment_type, status, hire_date')
+      .select('id, employee_number, name, department, position, employment_type, status, hire_date')
       .eq('property_id', propertyId).order('name').limit(200);
     const byDept = new Map<string, number>();
     for (const e of emps || []) byDept.set(e.department || 'Unassigned', (byDept.get(e.department || 'Unassigned') || 0) + 1);
@@ -163,7 +163,7 @@ router.get('/data/:id', authenticate, async (req, res) => {
           title: 'Employee Roster',
           columns: ['ID', 'Name', 'Department', 'Position', 'Type', 'Status', 'Hire Date'],
           rows: (emps || []).map((e: any) => ({
-            ID: e.employee_id || '—', Name: e.name || '—', Department: e.department || '—',
+            ID: e.employee_number || e.id || '—', Name: e.name || '—', Department: e.department || '—',
             Position: e.position || '—', Type: e.employment_type || '—', Status: e.status || '—',
             'Hire Date': e.hire_date || '—',
           })),
