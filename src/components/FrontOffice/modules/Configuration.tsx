@@ -91,6 +91,9 @@ const Configuration = () => {
     addRoom,
     updateRoom,
     deleteRoom,
+    addRoomType,
+    updateRoomType,
+    deleteRoomType,
     formatAmount,
     globalHotelSettings: ghsRaw,
     submitGlobalSettingsChange,
@@ -805,8 +808,10 @@ const Configuration = () => {
       {activeTab === 'attributes' && (
         <div className="space-y-6">
           <RoomTypeManager
-            roomTypes={safeRoomTypesDetailed}
-            onUpdate={(items) => submitGlobalSettingsChange('Room Types', 'Update room types configuration', 'global-setting', { roomTypesDetailed: items })}
+            roomTypes={safeRoomTypes}
+            onAdd={addRoomType}
+            onEdit={updateRoomType}
+            onDelete={deleteRoomType}
           />
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <AttributeManager

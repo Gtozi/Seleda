@@ -24,9 +24,9 @@ export interface PricingContextType {
   promotions: Promotion[];
   campaigns: MarketingCampaign[];
   guestServices: GuestService[];
-  addRoomType: (roomType: Omit<RoomTypeDetail, 'id' | 'createdAt' | 'updatedAt'>) => void;
-  updateRoomType: (id: string, updates: Partial<RoomTypeDetail>) => void;
-  deleteRoomType: (id: string) => void;
+  addRoomType: (roomType: Omit<RoomTypeDetail, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
+  updateRoomType: (id: string, updates: Partial<RoomTypeDetail>) => Promise<void>;
+  deleteRoomType: (id: string) => Promise<void>;
   addYieldPolicy: (policy: Omit<YieldPolicy, 'id'>) => void;
   updateYieldPolicy: (id: string, updates: Partial<YieldPolicy>) => void;
   deleteYieldPolicy: (id: string) => void;
@@ -214,7 +214,7 @@ export const PricingProvider: React.FC<{ enabled?: boolean; children: React.Reac
 
     if (hasSupabaseConfig) {
       try {
-        await fetch('/api/room-types', {
+        const res = await fetch('/api/room-types', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
@@ -222,71 +222,92 @@ export const PricingProvider: React.FC<{ enabled?: boolean; children: React.Reac
             id: newId,
             name: roomType.name,
             description: roomType.description,
-            base_price: roomType.basePrice,
-            max_occupancy: roomType.maxOccupancy,
+            base_price: Number(roomType.basePrice) || 0,
+            max_occupancy: Math.max(1, Math.round(Number(roomType.maxOccupancy) || 2)),
             bed_configuration: roomType.bedConfiguration,
-            room_size_sqm: roomType.roomSizeSqm,
+            room_size_sqm: roomType.roomSizeSqm != null ? Math.max(0, Math.round(Number(roomType.roomSizeSqm) || 0)) : undefined,
             amenities: roomType.amenities,
             image_url_1: roomType.imageUrl1,
             image_url_2: roomType.imageUrl2,
             image_url_3: roomType.imageUrl3,
             is_active: roomType.isActive,
-            display_order: roomType.displayOrder
+            display_order: Math.round(Number(roomType.displayOrder) || 0)
           })
         });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || `Failed to create room type (${res.status})`);
+        }
       } catch (error) {
+        setRoomTypes(prev => prev.filter(rt => rt.id !== newId));
         console.error('Error adding room type:', error);
+        throw error;
       }
     }
   }, []);
 
   const updateRoomType = useCallback(async (id: string, updates: Partial<RoomTypeDetail>) => {
-    setRoomTypes(prev => prev.map(rt => {
-      if (rt.id === id) {
-        return { ...rt, ...updates, updatedAt: new Date().toISOString() };
-      }
-      return rt;
-    }));
+    let previous: RoomTypeDetail[] = [];
+    setRoomTypes(prev => {
+      previous = prev;
+      return prev.map(rt => (rt.id === id ? { ...rt, ...updates, updatedAt: new Date().toISOString() } : rt));
+    });
 
     if (hasSupabaseConfig) {
       try {
-        await fetch(`/api/room-types/${id}`, {
+        const res = await fetch(`/api/room-types/${id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
           body: JSON.stringify({
             name: updates.name,
             description: updates.description,
-            base_price: updates.basePrice,
-            max_occupancy: updates.maxOccupancy,
+            base_price: updates.basePrice != null ? Number(updates.basePrice) : undefined,
+            max_occupancy: updates.maxOccupancy != null ? Math.max(1, Math.round(Number(updates.maxOccupancy))) : undefined,
             bed_configuration: updates.bedConfiguration,
-            room_size_sqm: updates.roomSizeSqm,
+            room_size_sqm: updates.roomSizeSqm != null ? Math.max(0, Math.round(Number(updates.roomSizeSqm))) : undefined,
             amenities: updates.amenities,
             image_url_1: updates.imageUrl1,
             image_url_2: updates.imageUrl2,
             image_url_3: updates.imageUrl3,
             is_active: updates.isActive,
-            display_order: updates.displayOrder,
+            display_order: updates.displayOrder != null ? Math.round(Number(updates.displayOrder)) : undefined,
             updated_at: new Date().toISOString()
           })
         });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || `Failed to update room type (${res.status})`);
+        }
       } catch (error) {
+        setRoomTypes(previous);
         console.error('Error updating room type:', error);
+        throw error;
       }
     }
   }, []);
 
   const deleteRoomType = useCallback(async (id: string) => {
-    setRoomTypes(prev => prev.filter(rt => rt.id !== id));
+    let previous: RoomTypeDetail[] = [];
+    setRoomTypes(prev => {
+      previous = prev;
+      return prev.filter(rt => rt.id !== id);
+    });
 
     if (hasSupabaseConfig) {
       try {
-        await fetch(`/api/room-types/${id}`, {
+        const res = await fetch(`/api/room-types/${id}`, {
           method: 'DELETE',
           credentials: 'include'
         });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || `Failed to delete room type (${res.status})`);
+        }
       } catch (error) {
+        setRoomTypes(previous);
         console.error('Error deleting room type:', error);
+        throw error;
       }
     }
   }, []);

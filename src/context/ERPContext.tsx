@@ -113,9 +113,9 @@ export interface ERPContextType {
   addRoom: (room: Omit<Room, 'id'>) => void;
   updateRoom: (id: string, updates: Partial<Room>) => void;
   deleteRoom: (id: string) => void;
-  addRoomType: (roomType: Omit<RoomTypeDetail, 'id' | 'createdAt' | 'updatedAt'>) => void;
-  updateRoomType: (id: string, updates: Partial<RoomTypeDetail>) => void;
-  deleteRoomType: (id: string) => void;
+  addRoomType: (roomType: Omit<RoomTypeDetail, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void>;
+  updateRoomType: (id: string, updates: Partial<RoomTypeDetail>) => Promise<void>;
+  deleteRoomType: (id: string) => Promise<void>;
   addNotification: (message: string, type: Notification['type'], department: Notification['department']) => void;
   markNotificationRead: (id: string) => void;
   clearNotification: (id: string) => void;

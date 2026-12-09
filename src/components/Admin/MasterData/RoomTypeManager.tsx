@@ -28,7 +28,10 @@ export interface RoomTypeData {
 
 interface RoomTypeManagerProps {
   roomTypes: RoomTypeData[];
-  onUpdate: (roomTypes: RoomTypeData[]) => void;
+  onUpdate?: (roomTypes: RoomTypeData[]) => void;
+  onAdd?: (roomType: Omit<RoomTypeData, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void> | void;
+  onEdit?: (id: string, updates: Partial<RoomTypeData>) => Promise<void> | void;
+  onDelete?: (id: string) => Promise<void> | void;
 }
 
 // ── Data hardening helpers ──────────────────────────────────────
@@ -95,13 +98,15 @@ const normalizeForm = (rt: RoomTypeData | null): Partial<RoomTypeData> => ({
 // --------------- ROOM TYPE MODAL ---------------
 interface RoomTypeModalProps {
   roomType: RoomTypeData | null;
-  onSave: (data: Partial<RoomTypeData>) => void;
+  onSave: (data: Partial<RoomTypeData>) => Promise<void> | void;
   onClose: () => void;
 }
 
 function RoomTypeModal({ roomType, onSave, onClose }: RoomTypeModalProps) {
   const [form, setForm] = useState<Partial<RoomTypeData>>(() => normalizeForm(roomType));
   const [amenityInput, setAmenityInput] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const fileInputRefs = [useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null)];
 
   const handleImageUpload = (index: number, file: File | null) => {
@@ -128,6 +133,23 @@ function RoomTypeModal({ roomType, onSave, onClose }: RoomTypeModalProps) {
     setForm({ ...form, amenities: formAmenities.filter(a => a !== amenity) });
   };
 
+  const handleSubmit = async () => {
+    const trimmedName = toText(form.name).trim();
+    if (!trimmedName) {
+      setError('Room type name is required.');
+      return;
+    }
+    setError(null);
+    setSaving(true);
+    try {
+      await onSave({ ...form, name: trimmedName });
+    } catch (err: any) {
+      setError(err?.message || 'Failed to save room type.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <ModalSystem
       isOpen={true}
@@ -139,21 +161,30 @@ function RoomTypeModal({ roomType, onSave, onClose }: RoomTypeModalProps) {
       footer={
         <div className="flex gap-2 justify-end">
           <button
+            type="button"
+            disabled={saving}
             onClick={onClose}
-            className="px-6 py-2.5 rounded-xl text-xs font-bold text-slate-500 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
+            className="px-6 py-2.5 rounded-xl text-xs font-bold text-slate-500 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 transition disabled:opacity-50"
           >
             Cancel
           </button>
           <button
-            onClick={() => onSave(form)}
-            className="px-6 py-2.5 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 transition shadow-lg shadow-indigo-500/20"
+            type="button"
+            disabled={saving}
+            onClick={handleSubmit}
+            className="px-6 py-2.5 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 transition shadow-lg shadow-indigo-500/20 disabled:opacity-50"
           >
-            {roomType ? 'Save Changes' : 'Create Room Type'}
+            {saving ? 'Saving...' : roomType ? 'Save Changes' : 'Create Room Type'}
           </button>
         </div>
       }
     >
         <div className="space-y-4">
+          {error && (
+            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-medium">
+              {error}
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <label className="text-[10px] font-mono uppercase text-slate-400 font-bold">Room Type Name</label>
@@ -298,10 +329,11 @@ function RoomTypeModal({ roomType, onSave, onClose }: RoomTypeModalProps) {
 }
 
 // --------------- ROOM TYPE MANAGER ---------------
-export default function RoomTypeManager({ roomTypes, onUpdate }: RoomTypeManagerProps) {
+export default function RoomTypeManager({ roomTypes, onUpdate, onAdd, onEdit, onDelete }: RoomTypeManagerProps) {
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingRoomType, setEditingRoomType] = useState<RoomTypeData | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const safeRoomTypes = asArray(roomTypes).map(normalizeRoomType);
   const q = searchQuery.toLowerCase();
@@ -310,41 +342,69 @@ export default function RoomTypeManager({ roomTypes, onUpdate }: RoomTypeManager
     toText(rt.description).toLowerCase().includes(q)
   );
 
-  const handleSave = (roomTypeData: Partial<RoomTypeData>) => {
+  const handleSave = async (roomTypeData: Partial<RoomTypeData>) => {
+    setActionError(null);
     if (editingRoomType) {
-      const updated = safeRoomTypes.map(rt =>
-        rt.id === editingRoomType.id
-          ? { ...rt, ...roomTypeData, updatedAt: new Date().toISOString() }
-          : rt
-      );
-      onUpdate(updated);
+      const updates: Partial<RoomTypeData> = {
+        ...roomTypeData,
+        basePrice: num(roomTypeData.basePrice, editingRoomType.basePrice),
+        maxOccupancy: Math.max(1, Math.round(num(roomTypeData.maxOccupancy, editingRoomType.maxOccupancy || 2))),
+        roomSizeSqm: Math.max(0, Math.round(num(roomTypeData.roomSizeSqm, editingRoomType.roomSizeSqm || 0))),
+        amenities: toTextArray(roomTypeData.amenities),
+      };
+      if (onEdit) {
+        await onEdit(editingRoomType.id, updates);
+      } else if (onUpdate) {
+        const updated = safeRoomTypes.map(rt =>
+          rt.id === editingRoomType.id
+            ? { ...rt, ...updates, updatedAt: new Date().toISOString() }
+            : rt
+        );
+        onUpdate(updated);
+      }
       setEditingRoomType(null);
     } else {
-      const newRoomType: RoomTypeData = {
-        id: `rt_${Date.now()}`,
-        name: toText(roomTypeData.name),
+      const payload: Omit<RoomTypeData, 'id' | 'createdAt' | 'updatedAt'> = {
+        name: toText(roomTypeData.name).trim(),
         description: toText(roomTypeData.description),
-        basePrice: num(roomTypeData.basePrice, 100) || 100,
-        maxOccupancy: num(roomTypeData.maxOccupancy, 2) || 2,
+        basePrice: Math.max(0, num(roomTypeData.basePrice, 100)),
+        maxOccupancy: Math.max(1, Math.round(num(roomTypeData.maxOccupancy, 2) || 2)),
         bedConfiguration: toText(roomTypeData.bedConfiguration) || '1 King Bed',
-        roomSizeSqm: num(roomTypeData.roomSizeSqm, 28) || 28,
+        roomSizeSqm: Math.max(0, Math.round(num(roomTypeData.roomSizeSqm, 28) || 28)),
         amenities: toTextArray(roomTypeData.amenities),
         imageUrl1: toText(roomTypeData.imageUrl1),
         imageUrl2: toText(roomTypeData.imageUrl2) || undefined,
         imageUrl3: toText(roomTypeData.imageUrl3) || undefined,
         isActive: true,
         displayOrder: safeRoomTypes.length + 1,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
       };
-      onUpdate([...safeRoomTypes, newRoomType]);
+      if (onAdd) {
+        await onAdd(payload);
+      } else if (onUpdate) {
+        const newRoomType: RoomTypeData = {
+          ...payload,
+          id: `rt_${Date.now()}`,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+        onUpdate([...safeRoomTypes, newRoomType]);
+      }
     }
     setShowAddModal(false);
   };
 
-  const handleDelete = (id: string) => {
-    const updated = safeRoomTypes.filter(rt => rt.id !== id);
-    onUpdate(updated);
+  const handleDelete = async (id: string) => {
+    setActionError(null);
+    try {
+      if (onDelete) {
+        await onDelete(id);
+      } else if (onUpdate) {
+        const updated = safeRoomTypes.filter(rt => rt.id !== id);
+        onUpdate(updated);
+      }
+    } catch (err: any) {
+      setActionError(err?.message || 'Failed to delete room type.');
+    }
   };
 
   return (
@@ -372,6 +432,12 @@ export default function RoomTypeManager({ roomTypes, onUpdate }: RoomTypeManager
           className="w-full pl-9 pr-4 py-2 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs outline-none focus:ring-2 focus:ring-indigo-500/20"
         />
       </div>
+
+      {actionError && (
+        <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-medium">
+          {actionError}
+        </div>
+      )}
 
       <div className="space-y-3 max-h-[400px] overflow-y-auto">
         {filteredRoomTypes.length === 0 ? (
