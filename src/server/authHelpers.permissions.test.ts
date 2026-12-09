@@ -75,6 +75,21 @@ describe('userCan (server-side permission evaluation)', () => {
     expect(await userCan(deptUser, 'reservation:update', { recordOwnerId: 'U-other' })).toBe(false);
     expect(await userCan(deptUser, 'reservation:update', { recordOwnerId: 'U-test-1' })).toBe(true);
   });
+
+  it('resolves sales:write for sales/operations base roles and moduleAccess edit grants while blocking read-only and explicit denies', async () => {
+    expect(await userCan(makeUser({ role: 'sales' }), 'sales:write')).toBe(true);
+    expect(await userCan(makeUser({ role: 'operations' }), 'sales:write')).toBe(true);
+    expect(await userCan(makeUser({ role: 'sales', allowedSettings: { 'sales:write': false } }), 'sales:write')).toBe(false);
+    expect(await userCan(makeUser({ role: 'sales', moduleAccess: { sales_reputation: { read: true, edit: false } } }), 'sales:write')).toBe(false);
+
+    const customWriter = makeUser({
+      role: 'custom',
+      customRoleId: 'ROLE-sales-editor',
+      moduleAccess: { sales_reputation: { read: true, edit: true } },
+    });
+    expect(await userCan(customWriter, 'sales:write')).toBe(true);
+    expect(await userCan(makeUser({ role: 'frontoffice', moduleAccess: { sales_reputation: { read: true, edit: false } } }), 'sales:write')).toBe(false);
+  });
 });
 
 describe('client permissions.ts (hasPermission & canAccessTab)', () => {

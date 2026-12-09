@@ -196,6 +196,53 @@ function evaluateUserOverride(user: User, action: string, permissionCode: string
   return null;
 }
 
+const SALES_BASE_WRITE_ROLES = new Set([
+  'sales',
+  'sales_manager',
+  'sales_director',
+  'operations',
+  'ops_manager',
+  'operations_manager',
+]);
+
+function hasModuleWriteAccess(moduleAccess: any, prefixes: string[]): boolean {
+  if (!moduleAccess || typeof moduleAccess !== 'object' || Array.isArray(moduleAccess)) return false;
+  for (const [key, val] of Object.entries(moduleAccess)) {
+    const k = key.toLowerCase();
+    if (!prefixes.some((p) => k === p || k.startsWith(`${p}_`) || k.startsWith(`${p}:`))) continue;
+    if (val && typeof val === 'object' && ((val as any).edit === true || (val as any).admin === true)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasExplicitReadOnlyModule(moduleAccess: any, prefixes: string[]): boolean {
+  if (!moduleAccess || typeof moduleAccess !== 'object' || Array.isArray(moduleAccess)) return false;
+  let sawMatchingKey = false;
+  for (const [key, val] of Object.entries(moduleAccess)) {
+    const k = key.toLowerCase();
+    if (!prefixes.some((p) => k === p || k.startsWith(`${p}_`) || k.startsWith(`${p}:`))) continue;
+    sawMatchingKey = true;
+    if (val && typeof val === 'object' && ((val as any).edit === true || (val as any).admin === true)) {
+      return false;
+    }
+  }
+  return sawMatchingKey;
+}
+
+function roleGrantsPermission(role: any, permissionCode: string): boolean {
+  if (!role || role.is_active === false) return false;
+  if (role.is_superuser) return true;
+  const codes = extractRolePermissionCodes(role);
+  if (codes.includes(permissionCode)) return true;
+  if (permissionCode.startsWith('sales:')) {
+    if (codes.includes('sales:write')) return true;
+    if (hasModuleWriteAccess(role.module_access, ['sales'])) return true;
+  }
+  return false;
+}
+
 /**
  * Check if user has permission for specific action with optional context
  * Supports module, department, record-owner, and field-level permissions
@@ -213,6 +260,9 @@ export async function userCan(user: User | null, action: string, context?: Permi
   // Explicit per-user deny always wins (before role or full-access fallback, except superAdmin above)
   const userOverride = evaluateUserOverride(user, action, permissionCode);
   if (userOverride === false) return false;
+  if (permissionCode.startsWith('sales:') && permissionCode !== 'sales:write' && userOverride !== true) {
+    if (evaluateUserOverride(user, 'sales:write', 'sales:write') === false) return false;
+  }
 
   // Context constraints apply uniformly to non-full-access users
   const isFullAccess = isFullAccessRole(user.role);
@@ -252,18 +302,25 @@ export async function userCan(user: User | null, action: string, context?: Permi
 
   if (isFullAccess) return true;
 
+  if (permissionCode.startsWith('sales:')) {
+    if (hasModuleWriteAccess(user.moduleAccess, ['sales'])) return true;
+    const roleKey = String(user.role || '').trim().toLowerCase();
+    if (!user.customRoleId && SALES_BASE_WRITE_ROLES.has(roleKey) && !hasExplicitReadOnlyModule(user.moduleAccess, ['sales'])) {
+      return true;
+    }
+  }
+
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return false;
 
   // 1. If user has a custom role, check it (respecting is_active!)
   if (user.customRoleId) {
     const { data: roleData, error: roleError } = await supabaseAdmin
       .from('roles')
-      .select('is_active, is_superuser, permissions, role_permissions ( permissions ( code ) )')
+      .select('is_active, is_superuser, module_access, permissions, role_permissions ( permissions ( code ) )')
       .eq('id', user.customRoleId)
       .maybeSingle();
-    if (!roleError && roleData && roleData.is_active !== false) {
-      if (roleData.is_superuser) return true;
-      if (extractRolePermissionCodes(roleData).includes(permissionCode)) return true;
+    if (!roleError && roleData && roleGrantsPermission(roleData, permissionCode)) {
+      return true;
     }
     // Also check custom_roles table if customRoleId references migration-144 custom_roles
     const { data: legacyCustomRole } = await supabaseAdmin
@@ -273,22 +330,21 @@ export async function userCan(user: User | null, action: string, context?: Permi
       .maybeSingle();
     if (legacyCustomRole && legacyCustomRole.is_active !== false) {
       if ((legacyCustomRole.permissions as any)?.all === true) return true;
-      if (extractRolePermissionCodes(legacyCustomRole).includes(permissionCode)) return true;
+      const codes = extractRolePermissionCodes(legacyCustomRole);
+      if (codes.includes(permissionCode) || (permissionCode.startsWith('sales:') && codes.includes('sales:write'))) return true;
     }
   }
 
   // 2. Check normalized user_roles table
   const { data: userRolesData, error: userRolesErr } = await supabaseAdmin
     .from('user_roles')
-    .select('roles (is_active, is_superuser, permissions, role_permissions (permissions (code)))')
+    .select('roles (is_active, is_superuser, module_access, permissions, role_permissions (permissions (code)))')
     .eq('user_id', user.id);
 
   if (!userRolesErr && Array.isArray(userRolesData)) {
     const matched = userRolesData.some((row: any) => {
       const role = Array.isArray(row.roles) ? row.roles[0] : row.roles;
-      if (!role || role.is_active === false) return false;
-      if (role.is_superuser) return true;
-      return extractRolePermissionCodes(role).includes(permissionCode);
+      return roleGrantsPermission(role, permissionCode);
     });
     if (matched) return true;
   }
@@ -310,20 +366,21 @@ export async function userCan(user: User | null, action: string, context?: Permi
       const [{ data: assignedRoles }, { data: assignedCustomRoles }] = await Promise.all([
         supabaseAdmin
           .from('roles')
-          .select('is_active, is_superuser, permissions, role_permissions (permissions (code))')
+          .select('is_active, is_superuser, module_access, permissions, role_permissions (permissions (code))')
           .in('id', activeRoleIds),
         supabaseAdmin
           .from('custom_roles')
           .select('is_active, permissions')
           .in('id', activeRoleIds),
       ]);
-      const matchedRoles = (assignedRoles || []).some((r: any) =>
-        r.is_active !== false && (r.is_superuser || extractRolePermissionCodes(r).includes(permissionCode))
-      );
+      const matchedRoles = (assignedRoles || []).some((r: any) => roleGrantsPermission(r, permissionCode));
       if (matchedRoles) return true;
-      const matchedCustom = (assignedCustomRoles || []).some((r: any) =>
-        r.is_active !== false && ((r.permissions as any)?.all === true || extractRolePermissionCodes(r).includes(permissionCode))
-      );
+      const matchedCustom = (assignedCustomRoles || []).some((r: any) => {
+        if (r.is_active === false) return false;
+        if ((r.permissions as any)?.all === true) return true;
+        const codes = extractRolePermissionCodes(r);
+        return codes.includes(permissionCode) || (permissionCode.startsWith('sales:') && codes.includes('sales:write'));
+      });
       if (matchedCustom) return true;
     }
   }
@@ -334,12 +391,11 @@ export async function userCan(user: User | null, action: string, context?: Permi
   if (roleName && roleName !== 'custom' && roleName !== 'member') {
     const { data: baseRole } = await supabaseAdmin
       .from('roles')
-      .select('is_active, is_superuser, permissions, role_permissions (permissions (code))')
+      .select('is_active, is_superuser, module_access, permissions, role_permissions (permissions (code))')
       .ilike('name', roleName)
       .maybeSingle();
-    if (baseRole && baseRole.is_active !== false) {
-      if (baseRole.is_superuser) return true;
-      if (extractRolePermissionCodes(baseRole).includes(permissionCode)) return true;
+    if (roleGrantsPermission(baseRole, permissionCode)) {
+      return true;
     }
   }
 

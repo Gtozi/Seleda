@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { randomUUID } from 'crypto';
 import { authenticate, requirePermission } from '../middleware/auth';
+import { userCan } from '../authHelpers';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 import { dispatchEmail, dispatchSMS } from '../services/salesMessageDispatch';
 import { getGlobalSettings, invalidateGlobalSettingsCache } from '../services/settingsService';
@@ -12,6 +13,34 @@ import { writeAuditEvent } from '../services/sessionService';
 import { filterKnownColumns } from '../services/sharedServices';
 
 const router = Router();
+
+/**
+ * Public Profile & Branding endpoints live under `/api/sales/*` and are exposed in
+ * both the Sales & Marketing portal (`/erp/sales/public-profile`) and Admin
+ * property branding configuration. Allow callers holding `sales:write`,
+ * `settings:update`, or `settings:manage`.
+ */
+const requirePublicProfileWrite = async (req: any, res: any, next: any) => {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ error: 'Not authenticated' });
+    }
+    const allowed =
+      (await userCan(req.user, 'sales:write')) ||
+      (await userCan(req.user, 'settings:update')) ||
+      (await userCan(req.user, 'settings:manage'));
+    if (!allowed) {
+      return res.status(403).json({
+        error: 'Insufficient privileges',
+        required: 'sales:write or settings:update',
+      });
+    }
+    next();
+  } catch (error) {
+    console.error('Authorization middleware error:', error);
+    return res.status(500).json({ error: 'Authorization error' });
+  }
+};
 
 // =====================
 // Validation helpers
@@ -1528,7 +1557,7 @@ router.get('/testimonials', authenticate, async (_req, res) => {
   return res.json(data || []);
 });
 
-router.post('/testimonials', authenticate, requirePermission('sales:write'), async (req, res) => {
+router.post('/testimonials', authenticate, requirePublicProfileWrite, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
   const row = pickTestimonial(req.body || {});
   if (!row.guest_name || !row.comment) return res.status(400).json({ error: 'guest_name and comment are required' });
@@ -1540,7 +1569,7 @@ router.post('/testimonials', authenticate, requirePermission('sales:write'), asy
   return res.status(201).json(data);
 });
 
-router.patch('/testimonials/:id', authenticate, requirePermission('sales:write'), async (req, res) => {
+router.patch('/testimonials/:id', authenticate, requirePublicProfileWrite, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
   const row = pickTestimonial(req.body || {});
   if (row.status && !TESTIMONIAL_STATUSES.includes(row.status)) return res.status(400).json({ error: `Invalid status: must be one of ${TESTIMONIAL_STATUSES.join(', ')}` });
@@ -1550,7 +1579,7 @@ router.patch('/testimonials/:id', authenticate, requirePermission('sales:write')
   return res.json(data);
 });
 
-router.delete('/testimonials/:id', authenticate, requirePermission('sales:write'), async (req, res) => {
+router.delete('/testimonials/:id', authenticate, requirePublicProfileWrite, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
   const { error } = await supabaseAdmin.from('public_testimonials').delete().eq('id', req.params.id);
   if (error) return res.status(500).json({ error: error.message });
@@ -1611,7 +1640,7 @@ router.get('/public-gallery', authenticate, async (_req, res) => {
   });
 });
 
-router.post('/public-gallery', authenticate, requirePermission('sales:write'), async (req, res) => {
+router.post('/public-gallery', authenticate, requirePublicProfileWrite, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
   const { url, caption, category, propertyId, isActive, displayOrder } = req.body || {};
   const cleanUrl = typeof url === 'string' ? url.trim() : '';
@@ -1648,7 +1677,7 @@ router.post('/public-gallery', authenticate, requirePermission('sales:write'), a
   return res.status(201).json({ item: { ...newItem, propertyId: prop.id, propertyName: prop.property_name } });
 });
 
-router.patch('/public-gallery/:id', authenticate, requirePermission('sales:write'), async (req, res) => {
+router.patch('/public-gallery/:id', authenticate, requirePublicProfileWrite, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
   const { id } = req.params;
   const { url, caption, category, isActive, displayOrder } = req.body || {};
@@ -1688,7 +1717,7 @@ router.patch('/public-gallery/:id', authenticate, requirePermission('sales:write
   return res.status(404).json({ error: 'Gallery item not found' });
 });
 
-router.delete('/public-gallery/:id', authenticate, requirePermission('sales:write'), async (req, res) => {
+router.delete('/public-gallery/:id', authenticate, requirePublicProfileWrite, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
   const { id } = req.params;
   const { data: props, error: fetchErr } = await supabaseAdmin.from('properties').select('id, metadata');
@@ -1783,7 +1812,7 @@ router.get('/public-page', authenticate, async (req, res) => {
   });
 });
 
-router.patch('/public-page', authenticate, requirePermission('sales:write'), async (req, res) => {
+router.patch('/public-page', authenticate, requirePublicProfileWrite, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
 
   const body = req.body || {};
@@ -1893,7 +1922,7 @@ router.patch('/public-page', authenticate, requirePermission('sales:write'), asy
   return res.json({ success: true, settings: formatPublicPageSettings(data || {}, null) });
 });
 
-router.patch('/public-profile/properties/:id', authenticate, requirePermission('sales:write'), async (req, res) => {
+router.patch('/public-profile/properties/:id', authenticate, requirePublicProfileWrite, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
 
   const { id } = req.params;
