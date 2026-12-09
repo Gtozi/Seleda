@@ -10,6 +10,7 @@
  */
 
 import { dispatchEmail } from './salesMessageDispatch';
+import { getNotificationTemplate, renderTemplate } from './adminConfigService';
 
 function escapeHtml(value: unknown): string {
   return String(value ?? '')
@@ -49,7 +50,7 @@ export async function sendBookingConfirmationEmail(input: BookingConfirmationEma
   const isWaitlisted = statusLower === 'waitlisted' || statusLower === 'waitlist';
   const isPaid = input.paymentStatus === 'Paid';
 
-  const subject = isWaitlisted
+  const defaultSubject = isWaitlisted
     ? `Waitlist Confirmation — ${hotelNameRaw} (${firstRef})`
     : input.isPromoted
       ? `Waitlist Promoted — Booking Confirmed — ${hotelNameRaw} (${firstRef})`
@@ -78,9 +79,9 @@ export async function sendBookingConfirmationEmail(input: BookingConfirmationEma
 
   const guestIdClean = (input.guestId || '').trim();
   const portalUrl = (input.guestPortalUrl || '/guest').trim();
-  const guestLoginBlock =
-    !isWaitlisted && guestIdClean && guestIdClean !== 'GUEST-TEMP'
-      ? `
+  const hasGuestLogin = !isWaitlisted && Boolean(guestIdClean) && guestIdClean !== 'GUEST-TEMP';
+  const guestLoginBlock = hasGuestLogin
+    ? `
       <div style="margin:16px 0;padding:14px 16px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;font-size:13px">
         <div style="font-weight:600;color:#0f172a;margin-bottom:8px">Guest Portal Login</div>
         <div style="color:#475569;margin-bottom:6px">
@@ -93,9 +94,10 @@ export async function sendBookingConfirmationEmail(input: BookingConfirmationEma
         </table>
         <div style="margin-top:6px;color:#64748b;font-size:12px">You will be prompted to set a new password on your first sign-in.</div>
       </div>`
-      : '';
+    : '';
 
-  const html = `
+  let subject = defaultSubject;
+  let html = `
     <div style="font-family:system-ui,-apple-system,sans-serif;max-width:600px;margin:0 auto;padding:24px;color:#0f172a;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px">
       <h2 style="margin:0 0 8px;font-size:20px">${hotel}</h2>
       <p style="margin:0 0 16px;color:#475569;font-size:14px">
@@ -117,6 +119,54 @@ export async function sendBookingConfirmationEmail(input: BookingConfirmationEma
       </p>
     </div>
   `;
+
+  try {
+    const customTemplate = isWaitlisted
+      ? await getNotificationTemplate('reservation_waitlisted', 'email')
+      : input.isPromoted
+        ? (await getNotificationTemplate('reservation_waitlist_promoted', 'email')) ??
+          (await getNotificationTemplate('reservation_confirmed', 'email'))
+        : await getNotificationTemplate('reservation_confirmed', 'email');
+
+    if (customTemplate?.body) {
+      const vars = {
+        hotelName: hotelNameRaw,
+        guestName: input.guestName || 'Guest',
+        reservationId: firstRef,
+        reservationIds: input.reservationIds.join(', '),
+        status: input.status,
+        paymentStatus: input.paymentStatus || 'Unpaid',
+        checkIn: input.checkIn,
+        checkOut: input.checkOut,
+        roomSummary: input.roomSummary || '',
+        totalAmount: typeof input.totalAmount === 'number' && Number.isFinite(input.totalAmount)
+          ? input.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+          : '',
+        guestId: hasGuestLogin ? guestIdClean : '',
+        guestPortalUrl: portalUrl,
+      };
+      if (customTemplate.subject) {
+        subject = renderTemplate(customTemplate.subject, vars);
+      }
+      const renderedBody = renderTemplate(customTemplate.body, vars);
+      const isHtml = /<[a-z][\s\S]*>/i.test(renderedBody);
+      const includesGuestId = hasGuestLogin && customTemplate.body.includes('guestId');
+      if (isHtml) {
+        html = includesGuestId ? renderedBody : `${renderedBody}${guestLoginBlock}`;
+      } else {
+        const formattedText = escapeHtml(renderedBody).replace(/\r?\n/g, '<br/>');
+        html = `
+          <div style="font-family:system-ui,-apple-system,sans-serif;max-width:600px;margin:0 auto;padding:24px;color:#0f172a;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px">
+            <h2 style="margin:0 0 12px;font-size:20px">${hotel}</h2>
+            <div style="font-size:14px;line-height:1.6;color:#334155">${formattedText}</div>
+            ${includesGuestId ? '' : guestLoginBlock}
+          </div>
+        `;
+      }
+    }
+  } catch (tplErr) {
+    console.warn('[BookingEmail] Failed to load notification template, using default:', tplErr);
+  }
 
   try {
     const res = await dispatchEmail(subject, html, [recipient], input.tenantId);
