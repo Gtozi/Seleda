@@ -221,24 +221,76 @@ const PropertyPublicProfile: React.FC<{ embedded?: boolean }> = ({ embedded }) =
     });
   };
 
-  const handleImageUpload = (field: 'tabHeroImage' | 'hotelLogo' | 'publicFavicon') => (e: React.ChangeEvent<HTMLInputElement>) => {
+  const compressImageFile = (file: File, maxW: number, maxH: number, keepAlpha: boolean): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const readRaw = () => {
+        const reader = new FileReader();
+        reader.onloadend = () => (typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Failed to read image')));
+        reader.onerror = () => reject(new Error('Failed to read image'));
+        reader.readAsDataURL(file);
+      };
+      if (file.type === 'image/svg+xml' || typeof document === 'undefined') {
+        if (file.size > 1024 * 1024) return reject(new Error('SVG image must be smaller than 1 MB.'));
+        return readRaw();
+      }
+      const objectUrl = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const scale = Math.min(1, maxW / img.width, maxH / img.height);
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            URL.revokeObjectURL(objectUrl);
+            return readRaw();
+          }
+          ctx.drawImage(img, 0, 0, w, h);
+          URL.revokeObjectURL(objectUrl);
+          const mime = keepAlpha && (file.type === 'image/png' || file.type === 'image/webp') ? 'image/webp' : 'image/jpeg';
+          let dataUrl = canvas.toDataURL(mime, 0.8);
+          if (dataUrl.length > 900_000) {
+            dataUrl = canvas.toDataURL('image/jpeg', 0.68);
+          }
+          resolve(dataUrl);
+        } catch {
+          URL.revokeObjectURL(objectUrl);
+          readRaw();
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        reject(new Error('Could not decode image file.'));
+      };
+      img.src = objectUrl;
+    });
+
+  const handleImageUpload = (field: 'tabHeroImage' | 'hotelLogo' | 'publicFavicon') => async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    if (file.size > 3 * 1024 * 1024) {
-      setMessage({ type: 'error', text: 'Image must be smaller than 3 MB (or paste an image URL instead).' });
+    if (file.size > 10 * 1024 * 1024) {
+      setMessage({ type: 'error', text: 'Image must be smaller than 10 MB (or paste an image URL instead).' });
       return;
     }
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      if (typeof reader.result === 'string') {
-        if (field === 'tabHeroImage') {
-          setTabHeroField(selectedHeroTab, 'imageUrl', reader.result);
-        } else {
-          setPageDraft(p => ({ ...p, [field]: reader.result as string }));
-        }
+    try {
+      const [maxW, maxH, keepAlpha] = field === 'publicFavicon'
+        ? [128, 128, true]
+        : field === 'hotelLogo'
+          ? [512, 512, true]
+          : [1600, 900, false];
+      const compressed = await compressImageFile(file, maxW, maxH, keepAlpha);
+      if (field === 'tabHeroImage') {
+        setTabHeroField(selectedHeroTab, 'imageUrl', compressed);
+      } else {
+        setPageDraft(p => ({ ...p, [field]: compressed }));
       }
-    };
-    reader.readAsDataURL(file);
+    } catch (err: any) {
+      setMessage({ type: 'error', text: err?.message || 'Failed to process image' });
+    }
   };
 
   const savePublicPage = async (e: React.FormEvent) => {
@@ -250,12 +302,33 @@ const PropertyPublicProfile: React.FC<{ embedded?: boolean }> = ({ embedded }) =
     setSavingPage(true);
     setMessage(null);
     try {
+      const payload: Record<string, any> = {};
+      (Object.keys(EMPTY_PUBLIC_PAGE) as (keyof PublicPageDraft)[]).forEach(k => {
+        if (k === 'tabHeroes') return;
+        if (pageDraft[k] !== pageInitial[k]) payload[k] = pageDraft[k];
+      });
+      const tabHeroesDiff: Record<string, TabHeroConfig | null> = {};
+      for (const tab of PUBLIC_TAB_HERO_DEFAULTS) {
+        const cur = pageDraft.tabHeroes[tab.key];
+        const prev = pageInitial.tabHeroes[tab.key];
+        if (JSON.stringify(cur || null) !== JSON.stringify(prev || null)) {
+          tabHeroesDiff[tab.key] = cur || null;
+        }
+      }
+      if (Object.keys(tabHeroesDiff).length > 0) {
+        payload.tabHeroes = tabHeroesDiff;
+        payload.tabHeroesMode = 'merge';
+      }
+
       const res = await fetch('/api/sales/public-page', {
         method: 'PATCH',
         credentials: 'include',
         headers: authHeaders(),
-        body: JSON.stringify(pageDraft),
+        body: JSON.stringify(payload),
       });
+      if (res.status === 413) {
+        throw new Error('Image payload is too large for the server. Try a smaller image or paste an external image URL.');
+      }
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(toText(asObject(json).error) || 'Failed to save public page');
       const saved = normalizePublicPage(asObject(json).settings && typeof asObject(json).settings === 'object' ? asObject(json).settings : pageDraft);

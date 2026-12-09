@@ -1829,6 +1829,9 @@ router.patch('/public-page', authenticate, requirePublicProfileWrite, async (req
     updates[snakeKey] = val;
   }
 
+  const tabHeroesMerge = body.tabHeroesMode === 'merge';
+  let tabHeroesPatch: Record<string, any> | null = null;
+
   if (body.tabHeroes !== undefined) {
     if (!body.tabHeroes || typeof body.tabHeroes !== 'object' || Array.isArray(body.tabHeroes)) {
       return res.status(400).json({ error: 'tabHeroes must be an object keyed by tab name' });
@@ -1839,7 +1842,17 @@ router.patch('/public-page', authenticate, requirePublicProfileWrite, async (req
         return res.status(400).json({ error: `tabHeroes.${tabKey}.imageUrl must be a valid http(s) URL or uploaded image` });
       }
     }
-    updates.tab_heroes = cleanTabHeroes;
+    if (tabHeroesMerge) {
+      tabHeroesPatch = { ...cleanTabHeroes };
+      for (const [tabKey, rawVal] of Object.entries(body.tabHeroes as Record<string, any>)) {
+        if (rawVal === null || (rawVal && typeof rawVal === 'object' && !Array.isArray(rawVal) && !cleanTabHeroes[tabKey as keyof typeof cleanTabHeroes])) {
+          tabHeroesPatch[tabKey] = null;
+        }
+      }
+      updates.tab_heroes = cleanTabHeroes;
+    } else {
+      updates.tab_heroes = cleanTabHeroes;
+    }
   }
 
   if (Object.keys(updates).length === 0) {
@@ -1857,9 +1870,14 @@ router.patch('/public-page', authenticate, requirePublicProfileWrite, async (req
     if (!tenantRow) return res.status(404).json({ error: 'Tenant not found' });
 
     const currentSettings: Record<string, any> = tenantRow.settings || {};
+    const existingTabHeroes = sanitizeTabHeroes(currentSettings.erpSettings?.tab_heroes);
+    const mergedTabHeroes = tabHeroesPatch
+      ? sanitizeTabHeroes({ ...existingTabHeroes, ...tabHeroesPatch })
+      : updates.tab_heroes;
     const nextErpSettings: Record<string, any> = {
       ...(currentSettings.erpSettings || {}),
       ...updates,
+      ...(mergedTabHeroes !== undefined ? { tab_heroes: mergedTabHeroes } : {}),
     };
     const updatedSettings = {
       ...currentSettings,
@@ -1894,12 +1912,17 @@ router.patch('/public-page', authenticate, requirePublicProfileWrite, async (req
     return res.status(400).json({ error: 'No valid public page columns provided' });
   }
 
-  const { data: existing } = await supabaseAdmin.from('global_settings').select('id').maybeSingle();
+  const { data: existing } = await supabaseAdmin.from('global_settings').select('id, tab_heroes').maybeSingle();
   const nowIso = new Date().toISOString();
   if (existing) {
+    const finalFiltered = { ...filtered };
+    if (tabHeroesPatch && 'tab_heroes' in finalFiltered) {
+      const existingTabHeroes = sanitizeTabHeroes((existing as any).tab_heroes);
+      finalFiltered.tab_heroes = sanitizeTabHeroes({ ...existingTabHeroes, ...tabHeroesPatch });
+    }
     const { data, error } = await supabaseAdmin
       .from('global_settings')
-      .update({ ...filtered, updated_at: nowIso, updated_by: req.user!.id })
+      .update({ ...finalFiltered, updated_at: nowIso, updated_by: req.user!.id })
       .eq('id', existing.id)
       .select('*')
       .single();
