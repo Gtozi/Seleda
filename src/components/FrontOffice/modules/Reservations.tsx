@@ -39,11 +39,14 @@ import {
   Tag,
   Clock,
   DollarSign,
-  Star
+  Star,
+  ArrowUpCircle
 } from 'lucide-react';
 import { createClient } from '@supabase/supabase-js';
 import CalendarMonthView from './CalendarMonthView';
 import { findAvailableRoomForType } from '../../../services/allocationService';
+import { checkCheckInChecklist, completeCheckIn } from '../../../services/checkInService';
+import { checkCheckOutChecklist, completeCheckOut } from '../../../services/checkOutService';
 import RecurringSeriesTab from '../../FrontDesk/RecurringSeriesTab';
 import ForecastTab from '../ForecastTab';
 import { FO_STAT_GRADIENTS } from '../brandTheme';
@@ -942,15 +945,29 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
   };
 
   const handleCheckIn = async (resId: string) => {
-    if (!supabase) return;
     try {
-      const { error } = await supabase
-        .from('reservations')
-        .update({ status: 'CheckedIn' })
-        .eq('id', resId);
-      if (error) throw error;
+      const checklist = await checkCheckInChecklist(resId);
+      if (!checklist.complete) {
+        alert(`Check-in checklist is incomplete:\n• ${checklist.missing.join('\n• ')}\n\nPlease complete all required checklist steps in Check-In before checking in.`);
+        onNavigateToCheckIn?.(resId);
+        return;
+      }
+
+      const res = reservations.find(r => r.id === resId);
+      const roomNumber = res?.rooms?.[0]?.roomNumber;
+      if (!roomNumber) {
+        alert('Please assign a room before completing check-in.');
+        onNavigateToCheckIn?.(resId);
+        return;
+      }
+
+      const result = await completeCheckIn(resId, roomNumber);
+      if (!result.success) {
+        alert(result.error || 'Failed to check in reservation. Please try again.');
+        return;
+      }
       setRefreshTrigger(prev => prev + 1);
-      onNavigateToCheckIn?.(resId);
+      alert('Check-in completed successfully!');
     } catch (err) {
       console.error('Check-in failed:', err);
       alert('Failed to check in reservation. Please try again.');
@@ -958,18 +975,51 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
   };
 
   const handleCheckOut = async (resId: string) => {
-    if (!supabase) return;
     try {
-      const { error } = await supabase
-        .from('reservations')
-        .update({ status: 'CheckedOut' })
-        .eq('id', resId);
-      if (error) throw error;
+      const checklist = await checkCheckOutChecklist(resId);
+      if (!checklist.complete) {
+        alert(`Check-out checklist is incomplete:\n• ${checklist.missing.join('\n• ')}\n\nPlease complete all checklist steps in Check-Out before completing.`);
+        onNavigateToCheckOut?.(resId);
+        return;
+      }
+
+      const ok = await completeCheckOut(resId);
+      if (!ok) {
+        alert('Failed to check out reservation. Please try again.');
+        return;
+      }
       setRefreshTrigger(prev => prev + 1);
-      onNavigateToCheckOut?.(resId);
+      alert('Check-out completed successfully!');
     } catch (err) {
       console.error('Check-out failed:', err);
       alert('Failed to check out reservation. Please try again.');
+    }
+  };
+
+  const handlePromoteWaitlist = async (resId: string) => {
+    if (!confirm('Promote this waitlisted reservation to Confirmed?')) return;
+    try {
+      const token = localStorage.getItem('auth_token') || localStorage.getItem('hotel_erp_session');
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+
+      const response = await fetch(`/api/${encodeURIComponent(resId)}/promote`, {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        alert(data.error || 'Failed to promote waitlisted reservation.');
+        return;
+      }
+
+      setRefreshTrigger(prev => prev + 1);
+      alert(`Reservation promoted to Confirmed${data.roomNumber ? ` (Room #${data.roomNumber} assigned)` : ''}!`);
+    } catch (err) {
+      console.error('Promote waitlist reservation failed:', err);
+      alert('Failed to promote waitlisted reservation. Please try again.');
     }
   };
 
@@ -1486,6 +1536,16 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                             >
                               <Eye className="w-4 h-4 text-gray-600 dark:text-gray-400" />
                             </button>
+                            {(res.status === 'waitlist' || (res.status as string).toLowerCase() === 'waitlisted') && (
+                              <button
+                                onClick={() => handlePromoteWaitlist(res.id)}
+                                className="px-2 py-1 bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium rounded-md transition-colors flex items-center gap-1"
+                                title="Promote Waitlisted Reservation to Confirmed"
+                              >
+                                <ArrowUpCircle className="w-3.5 h-3.5" />
+                                Promote
+                              </button>
+                            )}
                             {(res.status === 'confirmed') && (
                               <button
                                 onClick={() => handleCheckIn(res.id)}
@@ -1579,6 +1639,19 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                                     <Settings className="w-4 h-4" />
                                     Manage Rooms
                                   </button>
+                                  {(res.status === 'waitlist' || (res.status as string).toLowerCase() === 'waitlisted') && (
+                                  <button
+                                    onClick={() => {
+                                      handlePromoteWaitlist(res.id);
+                                      const dropdown = document.getElementById(`edit-dropdown-${res.id}`);
+                                      if (dropdown) dropdown.classList.add('hidden');
+                                    }}
+                                    className="w-full px-4 py-2 text-left text-sm text-blue-600 dark:text-blue-400 hover:bg-gray-100 dark:hover:bg-slate-700 flex items-center gap-2"
+                                  >
+                                    <ArrowUpCircle className="w-4 h-4" />
+                                    Promote to Confirmed
+                                  </button>
+                                  )}
                                   {res.status === 'confirmed' && (
                                   <button
                                     onClick={() => {
@@ -4234,12 +4307,14 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                       //   to the primary contact guest and to the group. Individual room
                       //   occupants can be linked later from the group profile detail.
                       // For INDIVIDUAL bookings: create a single reservation.
+                      const createdReservationIds: string[] = [];
                       try {
                       if (isGroupBooking && roomGuestIds.length > 0) {
                         // Create one reservation per room — each linked to its own
                         // member guest profile and to the group.
                         for (let i = 0; i < rooms.length; i++) {
                           const reservationId = Math.random().toString(36).substring(2, 10).toUpperCase();
+                          createdReservationIds.push(reservationId);
                           const room = rooms[i];
                           const roomTypeName = roomTypes.find(rt => rt.id === room.roomType)?.name || 'Standard';
                           const roomRate = room.amount / nights;
@@ -4331,6 +4406,7 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                       } else {
                         // Individual booking → single reservation
                         const reservationId = Math.random().toString(36).substring(2, 10).toUpperCase();
+                        createdReservationIds.push(reservationId);
                         const rate = totalAmount / nights;
                         const primaryGuestId = roomGuestIds[0] || null;
 
@@ -4428,6 +4504,28 @@ const Reservations = ({ onNavigateToCheckIn, onNavigateToCheckOut, onNavigateToG
                             console.warn('Auto group-link failed (non-fatal):', linkErr);
                           }
                         }
+                      }
+                      if (createdReservationIds.length > 0 && newReservationForm.guestEmail && newReservationForm.guestEmail.trim().toLowerCase() !== 'guest@example.com') {
+                        const token = localStorage.getItem('auth_token') || localStorage.getItem('hotel_erp_session');
+                        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+                        if (token) headers['Authorization'] = `Bearer ${token}`;
+                        void fetch('/api/reservations/send-status-email', {
+                          method: 'POST',
+                          credentials: 'include',
+                          headers,
+                          body: JSON.stringify({
+                            to: newReservationForm.guestEmail.trim(),
+                            guestName: isGroupBooking ? primaryContactName : newReservationForm.guestName,
+                            reservationIds: createdReservationIds,
+                            checkIn: newReservationForm.checkInDate,
+                            checkOut: newReservationForm.checkOutDate,
+                            totalAmount,
+                            status: 'Confirmed',
+                            paymentStatus: resolvedPaymentStatus,
+                            roomSummary: formatRoomsDisplay(rooms),
+                            guestId: roomGuestIds[0] || undefined,
+                          }),
+                        }).catch(() => {});
                       }
                       } catch (resError) {
                         // Cleanup orphaned profiles created above so a failed attempt

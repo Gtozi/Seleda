@@ -234,7 +234,10 @@ router.post('/reservations', authenticate, requirePermission('reservation:create
       details: { ...reservationData, rooms }
     });
 
-    if (reservationData.guest_email) {
+    if (reservationData.guest_email && ['Confirmed', 'Waitlisted'].includes(reservationData.status)) {
+      const origin = typeof req.headers.origin === 'string' && req.headers.origin
+        ? req.headers.origin
+        : (req.headers.host ? `${req.protocol}://${req.headers.host}` : '');
       void sendBookingConfirmationEmail({
         to: reservationData.guest_email,
         guestName: reservationData.guest_name || 'Guest',
@@ -246,6 +249,8 @@ router.post('/reservations', authenticate, requirePermission('reservation:create
         status: reservationData.status,
         roomSummary: reservationData.room_type,
         tenantId: req.tenant?.id || req.user?.activeTenantId || null,
+        guestId: reservationData.guest_id,
+        guestPortalUrl: origin ? `${origin}/guest` : '/guest',
       });
     }
 
@@ -254,6 +259,47 @@ router.post('/reservations', authenticate, requirePermission('reservation:create
     console.error('Reservation creation error:', error);
     res.status(500).json({ error: 'Failed to create reservation' });
   }
+});
+
+router.post('/reservations/send-status-email', authenticate, requireAnyPermission('reservation:create', 'reservation:update'), async (req, res) => {
+  const emailSchema = z.object({
+    to: z.string().email(),
+    guestName: z.string().min(1),
+    reservationIds: z.array(z.string().min(1)).min(1),
+    checkIn: z.string().min(1),
+    checkOut: z.string().min(1),
+    totalAmount: z.number().optional(),
+    status: z.enum(['Confirmed', 'Waitlisted']),
+    paymentStatus: z.string().optional(),
+    roomSummary: z.string().optional(),
+    isPromoted: z.boolean().optional(),
+    guestId: z.string().optional(),
+  });
+  const validation = emailSchema.safeParse(req.body);
+  if (!validation.success) {
+    return res.status(400).json({ error: 'Validation failed', details: validation.error.flatten() });
+  }
+  const d = validation.data;
+  const origin = typeof req.headers.origin === 'string' && req.headers.origin
+    ? req.headers.origin
+    : (req.headers.host ? `${req.protocol}://${req.headers.host}` : '');
+  void sendBookingConfirmationEmail({
+    to: d.to,
+    guestName: d.guestName,
+    hotelName: req.tenant?.name || undefined,
+    reservationIds: d.reservationIds,
+    checkIn: d.checkIn,
+    checkOut: d.checkOut,
+    totalAmount: d.totalAmount,
+    status: d.status,
+    paymentStatus: d.paymentStatus,
+    roomSummary: d.roomSummary,
+    tenantId: req.tenant?.id || req.user?.activeTenantId || null,
+    isPromoted: d.isPromoted,
+    guestId: d.guestId,
+    guestPortalUrl: origin ? `${origin}/guest` : '/guest',
+  });
+  res.json({ success: true });
 });
 
 router.put('/reservations/:id', authenticate, requirePermission('reservation:update'), async (req, res) => {
@@ -267,9 +313,41 @@ router.put('/reservations/:id', authenticate, requirePermission('reservation:upd
   const { adult_count, child_count, ...restData } = validation.data as Record<string, any>;
   if (restData.adults === undefined && adult_count !== undefined) restData.adults = adult_count;
   if (restData.children === undefined && child_count !== undefined) restData.children = child_count;
+
+  const { data: prevRes } = await supabaseAdmin
+    .from('reservations')
+    .select('status, guest_id')
+    .eq('id', id)
+    .maybeSingle();
+
   const { error } = await supabaseAdmin.from('reservations').upsert(restData, { onConflict: 'id' });
   if (error) return res.status(500).json({ error: error.message });
   await writeAuditEvent({ req, user: req.user!, action: 'reservation.updated', entityType: 'Reservation', entityId: id, module: 'reservations' });
+
+  const newStatus = String(restData.status || '');
+  const prevStatus = String(prevRes?.status || '');
+  if ((newStatus === 'Confirmed' || newStatus === 'Waitlisted') && newStatus !== prevStatus && restData.guest_email) {
+    const origin = typeof req.headers.origin === 'string' && req.headers.origin
+      ? req.headers.origin
+      : (req.headers.host ? `${req.protocol}://${req.headers.host}` : '');
+    void sendBookingConfirmationEmail({
+      to: restData.guest_email,
+      guestName: restData.guest_name || 'Guest',
+      hotelName: req.tenant?.name || undefined,
+      reservationIds: [id],
+      checkIn: restData.check_in_date || '',
+      checkOut: restData.check_out_date || '',
+      totalAmount: typeof restData.total_amount === 'number' ? restData.total_amount : undefined,
+      status: newStatus,
+      paymentStatus: restData.payment_status,
+      roomSummary: restData.room_type,
+      tenantId: req.tenant?.id || req.user?.activeTenantId || null,
+      isPromoted: prevStatus === 'Waitlisted' && newStatus === 'Confirmed',
+      guestId: restData.guest_id || prevRes?.guest_id || null,
+      guestPortalUrl: origin ? `${origin}/guest` : '/guest',
+    });
+  }
+
   res.json({ success: true });
 });
 
@@ -564,7 +642,7 @@ router.post('/:id/check-in', async (req, res) => {
         // Check-in is only permitted on the reservation's check-in date.
         const { data: existingReservation, error: fetchError } = await supabaseAdmin
           .from('reservations')
-          .select('id, check_in_date, status, guest_id, property_id')
+          .select('id, check_in_date, status, guest_id, property_id, notes')
           .eq('id', reservationId)
           .maybeSingle();
 
@@ -574,6 +652,24 @@ router.post('/:id/check-in', async (req, res) => {
         }
         if (!existingReservation) {
           return res.status(404).json({ error: 'Reservation not found' });
+        }
+
+        // Verify check-in checklist steps before completing check-in
+        let checkInSteps: Record<string, any> = {};
+        try {
+          const match = (existingReservation.notes || '').match(/CHECK_IN_DATA:({.*?})/);
+          if (match) checkInSteps = JSON.parse(match[1]);
+        } catch {
+          checkInSteps = {};
+        }
+        const missingCheckInSteps: string[] = [];
+        if (!checkInSteps.identityVerified) missingCheckInSteps.push('Identity Verification');
+        if (!checkInSteps.registrationSigned) missingCheckInSteps.push('Registration Card');
+        if (!checkInSteps.keyEncoded) missingCheckInSteps.push('Key Encoding');
+        if (missingCheckInSteps.length > 0) {
+          return res.status(400).json({
+            error: `Check-in checklist is incomplete. Missing: ${missingCheckInSteps.join(', ')}`
+          });
         }
 
         const today = new Date().toISOString().split('T')[0];
@@ -1089,10 +1185,10 @@ router.post('/:id/check-in', async (req, res) => {
 
     const reservationId = req.params.id;
     try {
-      // Fetch the reservation to get the assigned room number and current status.
+      // Fetch the reservation to get the assigned room number, current status, and checklist notes.
       const { data: reservation, error: fetchError } = await supabaseAdmin
         .from('reservations')
-        .select('id, status, room_number, property_id')
+        .select('id, status, room_number, property_id, notes, total_amount, deposit_amount')
         .eq('id', reservationId)
         .maybeSingle();
 
@@ -1100,6 +1196,45 @@ router.post('/:id/check-in', async (req, res) => {
       if (!reservation) return res.status(404).json({ error: 'Reservation not found' });
       if (reservation.status !== 'CheckedIn') {
         return res.status(400).json({ error: `Reservation is not CheckedIn (current status: ${reservation.status})` });
+      }
+
+      // Verify check-out checklist steps before completing check-out
+      let checkOutSteps: Record<string, any> = {};
+      try {
+        const match = (reservation.notes || '').match(/CHECK_OUT_DATA:({.*?})/);
+        if (match) checkOutSteps = JSON.parse(match[1]);
+      } catch {
+        checkOutSteps = {};
+      }
+      const { data: folio } = await supabaseAdmin
+        .from('folios')
+        .select('id, status, balance')
+        .eq('reservation_id', reservationId)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      const folioBalance = folio ? Number(folio.balance ?? 0) : 0;
+      const reservationBalance = Number(reservation.total_amount ?? 0) - Number(reservation.deposit_amount ?? 0);
+      const balance = folio ? folioBalance : Math.max(0, reservationBalance);
+
+      const invoiceReviewed = Boolean(checkOutSteps.invoiceReviewed) || balance === 0;
+      const settlementProcessed = Boolean(checkOutSteps.settlementProcessed) || balance === 0;
+      const refundProcessed = Boolean(checkOutSteps.refundProcessed) || balance >= 0;
+      const feedbackCollected = Boolean(checkOutSteps.feedbackCollected);
+      const folioClosed = Boolean(checkOutSteps.folioClosed) || folio?.status === 'Closed';
+
+      const missingCheckOutSteps: string[] = [];
+      if (!invoiceReviewed) missingCheckOutSteps.push('Invoice Review');
+      if (!settlementProcessed) missingCheckOutSteps.push('Settlement');
+      if (!refundProcessed) missingCheckOutSteps.push('Refund');
+      if (!feedbackCollected) missingCheckOutSteps.push('Guest Feedback');
+      if (!folioClosed) missingCheckOutSteps.push('Folio Closure');
+
+      if (missingCheckOutSteps.length > 0) {
+        return res.status(400).json({
+          error: `Check-out checklist is incomplete. Missing: ${missingCheckOutSteps.join(', ')}`
+        });
       }
 
       // Step 1: Mark reservation as CheckedOut.
@@ -1166,6 +1301,110 @@ router.post('/:id/check-in', async (req, res) => {
     } catch (error: any) {
       console.error('Check-out error:', error);
       return res.status(500).json({ error: error.message || 'Check-out failed' });
+    }
+  });
+
+  // Promote waitlisted reservation to Confirmed
+router.post('/:id/promote', authenticate, requirePermission('reservation:update'), async (req, res) => {
+    if (!hasSupabaseAdminConfig || !supabaseAdmin) return res.status(503).json({ error: 'Database not configured' });
+
+    const reservationId = req.params.id;
+    try {
+      const { data: reservation, error: fetchError } = await supabaseAdmin
+        .from('reservations')
+        .select('id, status, room_type, room_number, check_in_date, check_out_date, guest_id, guest_name, guest_email, total_amount, payment_status, property_id')
+        .eq('id', reservationId)
+        .maybeSingle();
+
+      if (fetchError) return res.status(500).json({ error: fetchError.message });
+      if (!reservation) return res.status(404).json({ error: 'Reservation not found' });
+
+      const statusNorm = String(reservation.status || '').toLowerCase();
+      if (statusNorm !== 'waitlisted' && statusNorm !== 'waitlist') {
+        return res.status(400).json({ error: `Only waitlisted reservations can be promoted (current status: ${reservation.status})` });
+      }
+
+      let assignedRoomNumber = reservation.room_number || null;
+      if (!assignedRoomNumber && reservation.room_type && reservation.check_in_date && reservation.check_out_date) {
+        const { data: candidateRooms } = await supabaseAdmin
+          .from('rooms')
+          .select('number, type, status')
+          .eq('type', reservation.room_type)
+          .neq('status', 'Out of Order')
+          .order('number', { ascending: true });
+
+        if (candidateRooms && candidateRooms.length > 0) {
+          const { data: overlapping } = await supabaseAdmin
+            .from('reservations')
+            .select('room_number')
+            .not('room_number', 'is', null)
+            .neq('id', reservationId)
+            .in('status', ['Confirmed', 'CheckedIn'])
+            .lt('check_in_date', reservation.check_out_date)
+            .gt('check_out_date', reservation.check_in_date);
+
+          const busyRooms = new Set((overlapping || []).map((r: any) => String(r.room_number)));
+          const available =
+            candidateRooms.find((r: any) => !busyRooms.has(String(r.number)) && r.status === 'Vacant Clean') ||
+            candidateRooms.find((r: any) => !busyRooms.has(String(r.number)));
+          if (available) {
+            assignedRoomNumber = String(available.number);
+          }
+        }
+      }
+
+      const { error: updateError } = await supabaseAdmin
+        .from('reservations')
+        .update({
+          status: 'Confirmed',
+          ...(assignedRoomNumber ? { room_number: assignedRoomNumber } : {}),
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', reservationId);
+
+      if (updateError) return res.status(500).json({ error: updateError.message });
+
+      await writeAuditEvent({
+        req,
+        user: req.user!,
+        action: 'reservation.waitlist_promoted',
+        entityType: 'Reservation',
+        entityId: reservationId,
+        module: 'reservations',
+        details: { previousStatus: reservation.status, newStatus: 'Confirmed', roomNumber: assignedRoomNumber }
+      });
+
+      if (reservation.guest_email) {
+        const origin = typeof req.headers.origin === 'string' && req.headers.origin
+          ? req.headers.origin
+          : (req.headers.host ? `${req.protocol}://${req.headers.host}` : '');
+        void sendBookingConfirmationEmail({
+          to: reservation.guest_email,
+          guestName: reservation.guest_name || 'Guest',
+          hotelName: req.tenant?.name || undefined,
+          reservationIds: [reservationId],
+          checkIn: reservation.check_in_date || '',
+          checkOut: reservation.check_out_date || '',
+          totalAmount: Number(reservation.total_amount) || 0,
+          status: 'Confirmed',
+          paymentStatus: reservation.payment_status || undefined,
+          roomSummary: assignedRoomNumber ? `${reservation.room_type || 'Room'} (#${assignedRoomNumber})` : (reservation.room_type || undefined),
+          tenantId: req.tenant?.id || req.user?.activeTenantId || null,
+          isPromoted: true,
+          guestId: reservation.guest_id || null,
+          guestPortalUrl: origin ? `${origin}/guest` : '/guest',
+        });
+      }
+
+      return res.json({
+        success: true,
+        reservationId,
+        status: 'Confirmed',
+        roomNumber: assignedRoomNumber,
+      });
+    } catch (error: any) {
+      console.error('Promote waitlist reservation error:', error);
+      return res.status(500).json({ error: error.message || 'Failed to promote reservation' });
     }
   });
 

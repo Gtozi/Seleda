@@ -498,6 +498,17 @@ const CheckIn = () => {
   };
 
   const handleCompleteCheckIn = async (reservationId: string, roomNumber: string) => {
+    const checkIn = checkIns.find(ci => ci.reservationId === reservationId);
+    if (checkIn) {
+      const missing: string[] = [];
+      if (!checkIn.identityVerified) missing.push('Identity Verification');
+      if (!checkIn.registrationSigned) missing.push('Registration Card');
+      if (!checkIn.keyEncoded) missing.push('Key Encoding');
+      if (missing.length > 0) {
+        alert(`Please complete the check-in checklist before completing check-in:\n• ${missing.join('\n• ')}`);
+        return;
+      }
+    }
     await runWithLoading(`${reservationId}:complete`, async () => {
       const result = await completeCheckIn(reservationId, roomNumber);
       if (result.success) {
@@ -508,7 +519,7 @@ const CheckIn = () => {
           alert('Check-in completed successfully!');
         }
       } else {
-        alert('Check-in failed. Please try again.');
+        alert(result.error || 'Check-in failed. Please try again.');
       }
     });
   };
@@ -522,6 +533,20 @@ const CheckIn = () => {
     );
     if (groupRes.length === 0) {
       alert('No confirmed reservations found for this group.');
+      return;
+    }
+    const incomplete = groupRes
+      .map(r => {
+        const s = groupMemberSteps[r.id];
+        const missing: string[] = [];
+        if (!s?.identityVerified) missing.push('Identity Verification');
+        if (!s?.registrationSigned) missing.push('Registration Card');
+        if (!s?.keyEncoded) missing.push('Key Encoding');
+        return missing.length > 0 ? `${r.guest_name || r.id}: ${missing.join(', ')}` : null;
+      })
+      .filter(Boolean);
+    if (incomplete.length > 0) {
+      alert(`Please complete the check-in checklist for all group members first:\n• ${incomplete.join('\n• ')}`);
       return;
     }
     // Open the routing policy modal — actual check-in happens in onConfirm
@@ -663,13 +688,24 @@ const CheckIn = () => {
 
   // Complete check-in for a single group member (same as individual completeCheckIn)
   const handleGroupMemberCompleteCheckIn = async (reservationId: string, roomNumber: string) => {
+    const steps = groupMemberSteps[reservationId];
+    if (steps) {
+      const missing: string[] = [];
+      if (!steps.identityVerified) missing.push('Identity Verification');
+      if (!steps.registrationSigned) missing.push('Registration Card');
+      if (!steps.keyEncoded) missing.push('Key Encoding');
+      if (missing.length > 0) {
+        alert(`Please complete the check-in checklist before completing check-in:\n• ${missing.join('\n• ')}`);
+        return;
+      }
+    }
     await runWithLoading(`${reservationId}:complete`, async () => {
       const result = await completeCheckIn(reservationId, roomNumber);
       if (result.success) {
         setRefreshTrigger(prev => prev + 1);
         alert(`Check-in completed successfully for reservation ${reservationId}!${result.folioId ? `\nFolio created: ${result.folioId}` : ''}`);
       } else {
-        alert('Check-in failed. Please try again.');
+        alert(result.error || 'Check-in failed. Please try again.');
       }
     });
   };

@@ -575,19 +575,74 @@ export async function closeFolio(reservationId: string): Promise<boolean> {
 }
 
 /**
- * Complete the check-out: mark reservation status as CheckedOut.
+ * Validate required check-out checklist steps for a reservation.
+ */
+export async function checkCheckOutChecklist(reservationId: string): Promise<{
+  complete: boolean;
+  missing: string[];
+  steps: CheckOutStep | null;
+}> {
+  const [{ data: reservation }, folio] = await Promise.all([
+    supabase
+      .from('reservations')
+      .select('id, guest_name, room_type, room_number, check_in_date, check_out_date, status, total_amount, deposit_amount, late_check_out_requested, group_booking_id, booking_group_id, notes')
+      .eq('id', reservationId)
+      .maybeSingle(),
+    getFolioForReservation(reservationId),
+  ]);
+
+  if (!reservation) {
+    return {
+      complete: false,
+      missing: ['Invoice Review', 'Settlement', 'Refund', 'Guest Feedback', 'Folio Closure'],
+      steps: null,
+    };
+  }
+
+  const parsedSteps = parseCheckOutData(reservation.notes || '');
+  const built = buildCheckOutRequest(reservation, folio, parsedSteps);
+  const missing: string[] = [];
+  if (!built.invoiceReviewed) missing.push('Invoice Review');
+  if (!built.settlementProcessed) missing.push('Settlement');
+  if (!built.refundProcessed) missing.push('Refund');
+  if (!built.feedbackCollected) missing.push('Guest Feedback');
+  if (!built.folioClosed) missing.push('Folio Closure');
+
+  return {
+    complete: missing.length === 0,
+    missing,
+    steps: {
+      invoiceReviewed: built.invoiceReviewed,
+      settlementProcessed: built.settlementProcessed,
+      refundProcessed: built.refundProcessed,
+      feedbackCollected: built.feedbackCollected,
+      folioClosed: built.folioClosed,
+    },
+  };
+}
+
+/**
+ * Complete the check-out: call backend /api/:id/check-out to validate checklist,
+ * mark reservation as CheckedOut, release room to Vacant Dirty, and create HK task.
  */
 export async function completeCheckOut(reservationId: string): Promise<boolean> {
   try {
-    const { error } = await supabase
-      .from('reservations')
-      .update({
-        status: 'CheckedOut',
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', reservationId);
+    const token = localStorage.getItem('auth_token') || localStorage.getItem('hotel_erp_session');
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
 
-    if (error) throw error;
+    const response = await fetch(`/api/${encodeURIComponent(reservationId)}/check-out`, {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+    });
+
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({ error: response.statusText }));
+      console.error('Check-out API error:', errData);
+      return false;
+    }
+
     return true;
   } catch (error) {
     console.error('Error completing check-out:', error);

@@ -244,13 +244,33 @@ export async function updateCheckInStep(
 }
 
 /**
+ * Validate required check-in checklist steps for a reservation.
+ */
+export async function checkCheckInChecklist(reservationId: string): Promise<{
+  complete: boolean;
+  missing: string[];
+  steps: CheckInStep | null;
+}> {
+  const steps = await getCheckInStatus(reservationId);
+  const missing: string[] = [];
+  if (!steps?.identityVerified) missing.push('Identity Verification');
+  if (!steps?.registrationSigned) missing.push('Registration Card');
+  if (!steps?.keyEncoded) missing.push('Key Encoding');
+  return {
+    complete: missing.length === 0,
+    missing,
+    steps,
+  };
+}
+
+/**
  * Complete check-in process
  */
 export async function completeCheckIn(
   reservationId: string,
   roomNumber: string,
   routingPolicy?: { entries: { category: string; target: string }[]; billingMode?: string; reason?: string }
-): Promise<{ success: boolean; folioId?: string }> {
+): Promise<{ success: boolean; folioId?: string; error?: string }> {
   try {
     // Get authentication token - most of the app uses auth_token
     const token = localStorage.getItem('auth_token') || 
@@ -270,8 +290,9 @@ export async function completeCheckIn(
     const body: Record<string, any> = { roomNumber };
     if (routingPolicy) body.routingPolicy = routingPolicy;
 
-    const response = await fetch(`/api/${reservationId}/check-in`, {
+    const response = await fetch(`/api/${encodeURIComponent(reservationId)}/check-in`, {
       method: 'POST',
+      credentials: 'include',
       headers,
       body: JSON.stringify(body)
     });
@@ -279,7 +300,7 @@ export async function completeCheckIn(
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({ error: response.statusText }));
       console.error('Check-in API error:', errorData);
-      return { success: false };
+      return { success: false, error: errorData.error || response.statusText };
     }
 
     const data = await response.json();
@@ -287,9 +308,9 @@ export async function completeCheckIn(
       success: data.success || false, 
       folioId: data.folioId 
     };
-  } catch (error) {
+  } catch (error: any) {
     console.error('Error completing check-in:', error);
-    return { success: false };
+    return { success: false, error: error?.message || 'Error completing check-in' };
   }
 }
 

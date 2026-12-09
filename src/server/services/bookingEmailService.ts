@@ -31,19 +31,41 @@ export interface BookingConfirmationEmailInput {
   paymentStatus?: string;
   roomSummary?: string;
   tenantId?: string | null;
+  isPromoted?: boolean;
+  guestId?: string | null;
+  guestPortalUrl?: string | null;
 }
 
 export async function sendBookingConfirmationEmail(input: BookingConfirmationEmailInput): Promise<void> {
   const recipient = (input.to || '').trim();
-  if (!recipient) return;
+  if (!recipient || recipient.toLowerCase() === 'guest@example.com') return;
 
-  const hotel = escapeHtml(input.hotelName || 'SELEDA Hotel');
+  const hotelNameRaw = input.hotelName || 'SELEDA Hotel';
+  const hotel = escapeHtml(hotelNameRaw);
   const guest = escapeHtml(input.guestName || 'Guest');
   const refs = input.reservationIds.map(escapeHtml).join(', ');
+  const firstRef = input.reservationIds[0] || '';
+  const statusLower = String(input.status || '').toLowerCase();
+  const isWaitlisted = statusLower === 'waitlisted' || statusLower === 'waitlist';
   const isPaid = input.paymentStatus === 'Paid';
-  const subject = isPaid
-    ? `Booking & Payment Confirmed — ${input.hotelName || 'SELEDA Hotel'} (${input.reservationIds[0] || ''})`
-    : `Booking Confirmation — ${input.hotelName || 'SELEDA Hotel'} (${input.reservationIds[0] || ''})`;
+
+  const subject = isWaitlisted
+    ? `Waitlist Confirmation — ${hotelNameRaw} (${firstRef})`
+    : input.isPromoted
+      ? `Waitlist Promoted — Booking Confirmed — ${hotelNameRaw} (${firstRef})`
+      : isPaid
+        ? `Booking & Payment Confirmed — ${hotelNameRaw} (${firstRef})`
+        : `Booking Confirmation — ${hotelNameRaw} (${firstRef})`;
+
+  const introText = isWaitlisted
+    ? 'Your reservation request has been added to our waitlist. We will notify you promptly if a room becomes available.'
+    : input.isPromoted
+      ? 'Great news! Your waitlisted reservation has been promoted and is now confirmed.'
+      : isPaid
+        ? 'Your payment has been received and your reservation is confirmed.'
+        : 'Thank you for your reservation. Here are your booking details:';
+
+  const refLabel = isWaitlisted ? 'Waitlist Ref' : 'Confirmation Ref';
 
   const totalLine =
     typeof input.totalAmount === 'number' && Number.isFinite(input.totalAmount)
@@ -54,15 +76,34 @@ export async function sendBookingConfirmationEmail(input: BookingConfirmationEma
     ? `<tr><td style="padding:6px 0;color:#64748b">Room(s)</td><td style="padding:6px 0;font-weight:600;text-align:right">${escapeHtml(input.roomSummary)}</td></tr>`
     : '';
 
+  const guestIdClean = (input.guestId || '').trim();
+  const portalUrl = (input.guestPortalUrl || '/guest').trim();
+  const guestLoginBlock =
+    !isWaitlisted && guestIdClean && guestIdClean !== 'GUEST-TEMP'
+      ? `
+      <div style="margin:16px 0;padding:14px 16px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;font-size:13px">
+        <div style="font-weight:600;color:#0f172a;margin-bottom:8px">Guest Portal Login</div>
+        <div style="color:#475569;margin-bottom:6px">
+          Access your reservation, digital check-in, and stay services at
+          ${portalUrl.startsWith('http') ? `<a href="${escapeHtml(portalUrl)}" style="color:#2563eb;text-decoration:none;font-weight:600">${escapeHtml(portalUrl)}</a>` : `<code style="font-family:monospace;color:#0f172a">${escapeHtml(portalUrl)}</code>`}.
+        </div>
+        <table style="width:100%;border-collapse:collapse;font-size:13px">
+          <tr><td style="padding:3px 0;color:#64748b">Full Name</td><td style="padding:3px 0;font-weight:600;text-align:right">${guest}</td></tr>
+          <tr><td style="padding:3px 0;color:#64748b">Temporary Password</td><td style="padding:3px 0;font-weight:600;text-align:right;font-family:monospace">${escapeHtml(guestIdClean)}</td></tr>
+        </table>
+        <div style="margin-top:6px;color:#64748b;font-size:12px">You will be prompted to set a new password on your first sign-in.</div>
+      </div>`
+      : '';
+
   const html = `
     <div style="font-family:system-ui,-apple-system,sans-serif;max-width:600px;margin:0 auto;padding:24px;color:#0f172a;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px">
       <h2 style="margin:0 0 8px;font-size:20px">${hotel}</h2>
       <p style="margin:0 0 16px;color:#475569;font-size:14px">
-        ${isPaid ? 'Your payment has been received and your reservation is confirmed.' : 'Thank you for your reservation. Here are your booking details:'}
+        ${introText}
       </p>
       <p style="margin:0 0 16px;font-size:14px">Dear <strong>${guest}</strong>,</p>
       <table style="width:100%;border-collapse:collapse;font-size:14px;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;margin-bottom:16px">
-        <tr><td style="padding:6px 0;color:#64748b">Confirmation Ref</td><td style="padding:6px 0;font-weight:600;text-align:right;font-family:monospace">${refs}</td></tr>
+        <tr><td style="padding:6px 0;color:#64748b">${refLabel}</td><td style="padding:6px 0;font-weight:600;text-align:right;font-family:monospace">${refs}</td></tr>
         <tr><td style="padding:6px 0;color:#64748b">Status</td><td style="padding:6px 0;font-weight:600;text-align:right">${escapeHtml(input.status)}</td></tr>
         ${isPaid ? '<tr><td style="padding:6px 0;color:#64748b">Payment</td><td style="padding:6px 0;font-weight:600;color:#059669;text-align:right">Paid</td></tr>' : ''}
         <tr><td style="padding:6px 0;color:#64748b">Check-in</td><td style="padding:6px 0;font-weight:600;text-align:right">${escapeHtml(input.checkIn)}</td></tr>
@@ -70,6 +111,7 @@ export async function sendBookingConfirmationEmail(input: BookingConfirmationEma
         ${roomLine}
         ${totalLine}
       </table>
+      ${guestLoginBlock}
       <p style="margin:0;color:#64748b;font-size:12px">
         If you need to modify your stay or have any questions, please reply to this email or contact ${hotel}.
       </p>
@@ -79,10 +121,10 @@ export async function sendBookingConfirmationEmail(input: BookingConfirmationEma
   try {
     const res = await dispatchEmail(subject, html, [recipient], input.tenantId);
     if (res.error) {
-      console.warn(`[BookingEmail] Failed to send confirmation to ${recipient} (${res.provider}): ${res.error}`);
+      console.warn(`[BookingEmail] Failed to send ${isWaitlisted ? 'waitlist' : 'confirmation'} email to ${recipient} (${res.provider}): ${res.error}`);
     }
   } catch (err) {
-    console.warn('[BookingEmail] Unexpected error sending confirmation:', err);
+    console.warn('[BookingEmail] Unexpected error sending booking email:', err);
   }
 }
 
