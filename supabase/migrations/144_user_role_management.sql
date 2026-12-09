@@ -5,7 +5,7 @@
 -- Drop existing objects if they exist for clean migration
 DROP TABLE IF EXISTS user_role_assignments CASCADE;
 DROP TABLE IF EXISTS custom_roles CASCADE;
-DROP TYPE IF EXISTS role_category;
+DROP TYPE IF EXISTS role_category CASCADE;
 
 -- Create enum for role categories
 CREATE TYPE role_category AS ENUM (
@@ -134,6 +134,7 @@ END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
 
 -- Function to get user's roles and permissions
+DROP FUNCTION IF EXISTS get_user_roles(UUID);
 CREATE OR REPLACE FUNCTION get_user_roles(p_user_id UUID)
 RETURNS TABLE (
   role_id UUID,
@@ -313,10 +314,10 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON user_role_assignments TO authenticated;
 GRANT SELECT ON custom_roles TO anon;
 GRANT SELECT ON user_role_assignments TO anon;
 
-GRANT EXECUTE ON FUNCTION create_custom_role TO authenticated;
-GRANT EXECUTE ON FUNCTION assign_role_to_user TO authenticated;
-GRANT EXECUTE ON FUNCTION get_user_roles TO authenticated;
-GRANT EXECUTE ON FUNCTION create_system_user TO authenticated;
+GRANT EXECUTE ON FUNCTION create_custom_role(TEXT, TEXT, TEXT, role_category, JSONB, BOOLEAN, UUID) TO authenticated;
+GRANT EXECUTE ON FUNCTION assign_role_to_user(UUID, UUID, UUID, UUID, UUID, TIMESTAMPTZ) TO authenticated;
+GRANT EXECUTE ON FUNCTION get_user_roles(UUID) TO authenticated;
+GRANT EXECUTE ON FUNCTION create_system_user(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, BOOLEAN) TO authenticated;
 
 -- RLS Policies
 ALTER TABLE custom_roles ENABLE ROW LEVEL SECURITY;
@@ -366,7 +367,7 @@ CREATE POLICY "Admins can write role assignments" ON user_role_assignments
 -- Add comment for documentation
 COMMENT ON TABLE custom_roles IS 'Custom roles with granular permissions for user management';
 COMMENT ON TABLE user_role_assignments IS 'Assigns custom roles to users with property/organization scope';
-COMMENT ON FUNCTION create_system_user IS 'Creates a new auth user and corresponding system_user record';
-COMMENT ON FUNCTION create_custom_role IS 'Creates a new custom role with specified permissions';
-COMMENT ON FUNCTION assign_role_to_user IS 'Assigns a custom role to a user with optional property/organization scope';
+COMMENT ON FUNCTION create_system_user(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, BOOLEAN) IS 'Creates a new auth user and corresponding system_user record';
+COMMENT ON FUNCTION create_custom_role(TEXT, TEXT, TEXT, role_category, JSONB, BOOLEAN, UUID) IS 'Creates a new custom role with specified permissions';
+COMMENT ON FUNCTION assign_role_to_user(UUID, UUID, UUID, UUID, UUID, TIMESTAMPTZ) IS 'Assigns a custom role to a user with optional property/organization scope';
 COMMENT ON FUNCTION get_user_roles IS 'Returns all active roles and permissions for a user';
