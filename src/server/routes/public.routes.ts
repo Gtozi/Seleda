@@ -2749,6 +2749,487 @@ router.post('/bookings/checkout/verify', publicBookingLimiter, async (req, res) 
   }
 });
 
+// ── Payment-first booking flow ─────────────────────────────────────────────
+// Initiate payment for a booking that doesn't exist yet (payment before booking)
+router.post('/bookings/checkout/initiate-with-amount', publicBookingLimiter, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return res.status(503).json({ error: 'Database not configured' });
+  }
+  const { amount, guestEmail, guestName, guestPhone, returnUrl, paymentChannel, guestType, currency: requestedCurrency, provider: requestedProvider, propertyId } = req.body || {};
+  if (typeof amount !== 'number' || amount <= 0) {
+    return res.status(400).json({ error: 'amount is required and must be a positive number' });
+  }
+  if (typeof guestEmail !== 'string' || !guestEmail.trim()) {
+    return res.status(400).json({ error: 'guestEmail is required' });
+  }
+
+  try {
+    const effectiveProviderHint = requestedProvider || (guestType === 'international' ? 'chapa' : undefined);
+    const { provider, chapaCfg, arifpayCfg } = await resolveActivePaymentGateway(req, propertyId, effectiveProviderHint);
+    if (!provider) {
+      return res.status(503).json({
+        error: 'Online payment gateway is not configured yet. Please configure Chapa or ArifPay in Admin → Payment Gateways, or use Manual Bank Transfer.',
+        code: 'GATEWAY_NOT_CONFIGURED',
+      });
+    }
+
+    const totalAmount = Math.round(amount * 100) / 100;
+    const apiOrigin = getPublicApiOrigin(req);
+    const safeReturnBase = (typeof returnUrl === 'string' && returnUrl.startsWith('http'))
+      ? returnUrl.split('?')[0]
+      : `${apiOrigin}/public-portal`;
+    const sep = safeReturnBase.includes('?') ? '&' : '?';
+
+    if (provider === 'chapa' && chapaCfg) {
+      const amountMinor = Math.round(totalAmount * 100);
+      const merchantReference = `CH-${randomUUID().replace(/-/g, '').slice(0, 16).toUpperCase()}`;
+      const fullName = String(guestName || 'Guest').trim();
+      const parts = fullName.split(/\s+/);
+      const firstName = parts[0] || 'Guest';
+      const lastName = parts.slice(1).join(' ') || 'Guest';
+
+      const customer: Record<string, string> = { email: guestEmail.trim(), first_name: firstName, last_name: lastName };
+      if (typeof guestPhone === 'string' && guestPhone.trim()) {
+        const digits = guestPhone.replace(/\D/g, '');
+        if (guestType === 'international') {
+          if (digits.length >= 7) customer.phone_number = digits;
+        } else {
+          customer.phone_number = digits.startsWith('251') ? digits : `251${digits.replace(/^0+/, '')}`;
+        }
+      }
+
+      const desiredCurrency = typeof requestedCurrency === 'string' ? requestedCurrency.trim().toUpperCase() : '';
+      const chapaCurrency = (desiredCurrency && chapaCfg.currencies.includes(desiredCurrency))
+        ? desiredCurrency
+        : (guestType === 'international' && chapaCfg.currencies.includes('USD') ? 'USD' : chapaCfg.currency);
+
+      const callbackUrl = `${apiOrigin}/api/public/bookings/chapa/webhook/`;
+      const returnUrlFull = `${safeReturnBase}${sep}chapa=success&ref=${encodeURIComponent(merchantReference)}`;
+      const endpoint = chapaCfg.version === 'v1' ? `${chapaCfg.baseUrl}/transaction/initialize` : `${chapaCfg.baseUrl}/payments/hosted`;
+      const v1Phone = customer.phone_number && guestType !== 'international'
+        ? `0${customer.phone_number.replace(/^251/, '').replace(/^0+/, '')}`
+        : undefined;
+
+      const payload = chapaCfg.version === 'v1'
+        ? {
+            amount: totalAmount.toFixed(2),
+            currency: chapaCurrency,
+            email: customer.email,
+            first_name: firstName,
+            last_name: lastName,
+            ...(v1Phone && v1Phone.length === 10 ? { phone_number: v1Phone } : {}),
+            tx_ref: merchantReference,
+            callback_url: callbackUrl,
+            return_url: returnUrlFull,
+          }
+        : {
+            amount: amountMinor,
+            currency: chapaCurrency,
+            email: customer.email,
+            first_name: firstName,
+            last_name: lastName,
+            phone_number: customer.phone_number,
+            tx_ref: merchantReference,
+            callback_url: callbackUrl,
+            return_url: returnUrlFull,
+          };
+
+      const headers: Record<string, string> = {
+        'Authorization': `Bearer ${chapaCfg.secretKey}`,
+        'Content-Type': 'application/json',
+      };
+      if (chapaCfg.version === 'v2') headers['chapa-version'] = '2024-05-16';
+
+      const chapaRes = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload) });
+      const chapaData = await chapaRes.json().catch(() => ({}));
+      if (!chapaRes.ok || chapaData?.status === 'failed') {
+        console.error('Chapa initiate upstream error:', JSON.stringify({ status: chapaRes.status, version: chapaCfg.version, endpoint, payload, data: chapaData }));
+        return res.status(502).json({ error: formatChapaError(chapaData, `Failed to create Chapa checkout session (${chapaRes.status})`) });
+      }
+      const checkoutUrl = chapaData?.data?.checkout_url || chapaData?.checkout_url || chapaData?.data?.payment_url || chapaData?.payment_url;
+      if (!checkoutUrl) {
+        console.error('Chapa initiate missing checkoutUrl:', chapaData);
+        return res.status(502).json({ error: 'Invalid response from Chapa checkout API' });
+      }
+      return res.json({ success: true, provider: 'chapa', checkoutUrl, reference: merchantReference });
+    }
+
+    if (provider === 'arifpay' && arifpayCfg) {
+      const amountMinor = Math.round(totalAmount * 100);
+      const sessionId = randomUUID();
+      const fullName = String(guestName || 'Guest').trim();
+      const parts = fullName.split(/\s+/);
+      const firstName = parts[0] || 'Guest';
+      const lastName = parts.slice(1).join(' ') || 'Guest';
+
+      const payload: Record<string, any> = {
+        amount: amountMinor,
+        currency: requestedCurrency || 'ETB',
+        email: guestEmail.trim(),
+        sessionId,
+        cancelUrl: `${safeReturnBase}${sep}arifpay=cancel`,
+        confirmUrl: `${safeReturnBase}${sep}arifpay=success&ref=${sessionId}`,
+        notifyUrl: `${apiOrigin}/api/public/bookings/arifpay/webhook`,
+        firstName,
+        lastName,
+      };
+      if (typeof guestPhone === 'string' && guestPhone.trim()) {
+        const digits = guestPhone.replace(/\D/g, '');
+        if (guestType === 'international') {
+          if (digits.length >= 7) payload.phone = digits;
+        } else {
+          payload.phone = digits.startsWith('251') ? digits : `251${digits.replace(/^0+/, '')}`;
+        }
+      }
+
+      const apRes = await fetch(`${arifpayCfg.baseUrl}/api/checkout/session`, {
+        method: 'POST',
+        headers: { 'x-arifpay-key': arifpayCfg.apiKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const apData = await apRes.json().catch(() => ({}));
+      if (!apRes.ok || apData?.error) {
+        const errMsg = (typeof apData?.error === 'string' ? apData.error : null) || apData?.msg || apData?.message || 'Failed to create ArifPay checkout session';
+        return res.status(502).json({ error: errMsg });
+      }
+      const session_id = apData?.data?.sessionId || apData?.sessionId;
+      const paymentUrl = apData?.data?.paymentUrl || apData?.paymentUrl;
+      if (!session_id || !paymentUrl) {
+        return res.status(502).json({ error: 'Invalid response from ArifPay checkout API' });
+      }
+      return res.json({ success: true, provider: 'arifpay', checkoutUrl: paymentUrl, reference: session_id });
+    }
+
+    return res.status(503).json({ error: 'Payment gateway unavailable' });
+  } catch (e: any) {
+    console.error('Initiate with amount error:', e);
+    return res.status(500).json({ error: e.message || 'Failed to initiate checkout' });
+  }
+});
+
+// Verify payment and create booking (payment-first flow)
+router.post('/bookings/checkout/verify-and-create', publicBookingLimiter, async (req, res) => {
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) {
+    return res.status(503).json({ error: 'Database not configured' });
+  }
+  const { provider, reference, guestEmail, bookingDetails } = req.body || {};
+  if ((provider !== 'chapa' && provider !== 'arifpay') || !reference || typeof guestEmail !== 'string' || !bookingDetails) {
+    return res.status(400).json({ error: 'provider, reference, guestEmail, and bookingDetails are required' });
+  }
+
+  try {
+    // Verify payment with the gateway
+    let paymentVerified = false;
+    let amountVerified = 0;
+    let propertyId = bookingDetails.propertyId || null;
+
+    if (provider === 'chapa') {
+      const cfg = await resolveChapaConfig(req, propertyId);
+      if (!cfg) return res.status(503).json({ error: 'Chapa is not configured' });
+      const verification = await fetchChapaVerification(cfg, String(reference));
+      if (!verification.paid) {
+        return res.status(402).json({ error: `Chapa payment status is ${verification.statusText}. Please complete payment and try again.` });
+      }
+      paymentVerified = true;
+      amountVerified = verification.amountMajor;
+    } else if (provider === 'arifpay') {
+      const cfg = await resolveArifpayConfig(req, propertyId);
+      if (!cfg) return res.status(503).json({ error: 'ArifPay is not configured' });
+      const session = await fetchArifpaySession(cfg.baseUrl, cfg.apiKey, String(reference));
+      if (!session.paid) {
+        return res.status(402).json({ error: `ArifPay payment status is ${session.statusText}. Please complete payment and try again.` });
+      }
+      paymentVerified = true;
+      amountVerified = session.raw?.amount ? Number(session.raw.amount) / 100 : 0;
+    }
+
+    if (!paymentVerified) {
+      return res.status(402).json({ error: 'Payment verification failed' });
+    }
+
+    // Now create the booking with the provided details
+    const {
+      checkIn, checkOut, guestName, guestPhone, guestNationality,
+      packageIds, guestServiceIds, specialRequests, items,
+      airportShuttleRequests, groupName, primaryContact,
+      operator_id, voucher_code, ratePlanId
+    } = bookingDetails;
+
+    const effectiveGuestName = guestName || primaryContact;
+    if (!checkIn || !checkOut || !effectiveGuestName || !guestEmail) {
+      return res.status(400).json({ error: 'Booking details incomplete' });
+    }
+
+    // Re-use the booking creation logic from the /bookings endpoint
+    const tid = getRequestTenantId(req);
+    const propIds = await getTenantPropertyIds(req);
+    const roomTypeIds = await getTenantRoomTypeIds(req);
+
+    const allotmentsQ = operator_id
+      ? supabaseAdmin.from('allotments').select('*').eq('operator_id', operator_id).gte('stay_date', checkIn).lt('stay_date', checkOut).eq('is_released', false)
+      : null;
+    if (allotmentsQ && roomTypeIds !== null) {
+      allotmentsQ.in('room_type_id', roomTypeIds.length ? roomTypeIds : ['00000000-0000-0000-0000-000000000000']);
+    }
+
+    const roomsQ = roomTypeIds !== null
+      ? supabaseAdmin.from('rooms').select('*').in('room_type_id', roomTypeIds.length ? roomTypeIds : ['00000000-0000-0000-0000-000000000000'])
+      : supabaseAdmin.from('rooms').select('*');
+    const reservationsQ = roomTypeIds !== null
+      ? supabaseAdmin.from('reservations').select('*').in('room_type_id', roomTypeIds.length ? roomTypeIds : ['00000000-0000-0000-0000-000000000000']).lt('check_in_date', checkOut).gt('check_out_date', checkIn)
+      : supabaseAdmin.from('reservations').select('*').lt('check_in_date', checkOut).gt('check_out_date', checkIn);
+
+    const [{ data: roomTypes }, { data: rooms }, { data: existingReservations }, { data: packages }, { data: guestServices }, { data: allotments }, { data: seasons }, { data: ratePlans }, { data: rateOverrideRows }] = await Promise.all([
+      scopeProperty(supabaseAdmin.from('room_types').select('*'), propIds),
+      roomsQ,
+      reservationsQ,
+      scopeTenant(supabaseAdmin.from('packages').select('*'), tid),
+      scopeTenant(supabaseAdmin.from('guest_services').select('*'), tid),
+      allotmentsQ ? allotmentsQ : Promise.resolve({ data: [] }),
+      scopeTenant(supabaseAdmin.from('seasons').select('*'), tid),
+      scopeTenant(supabaseAdmin.from('rate_plans').select('*'), tid),
+      scopeProperty(supabaseAdmin.from('rms_daily_rate_overrides').select('room_type_id, rate_date, rate, property_id').gte('rate_date', checkIn).lt('rate_date', checkOut), propIds, { allowNull: true }).then(r => r, () => ({ data: [] }))
+    ]);
+
+    const rateOverrides = buildRateOverrideMap(rateOverrideRows as RateOverrideRow[] | undefined);
+    const roomTypesList = roomTypes || [];
+    const roomsList = rooms || [];
+    const reservationsList = existingReservations || [];
+    const allotmentsList = allotments || [];
+    const settings = await getGlobalSettings();
+    const centralTax = await getTaxRates({ appliesTo: 'rooms' });
+    const taxPercent = centralTax.vat ?? ((settings as any)?.tax_percent || 0);
+    const serviceChargePercent = centralTax.serviceCharge ?? ((settings as any)?.service_charge_percent || 0);
+    const feeComponents = ((settings as any)?.fee_components || []) as FeeComponent[];
+    const nights = Math.max(1, Math.ceil((new Date(checkOut).getTime() - new Date(checkIn).getTime()) / (1000 * 60 * 60 * 24)));
+
+    const season = getSeasonMultiplier(checkIn, (seasons || []) as SeasonRow[]);
+    const ratePlan = getRatePlanModifier(ratePlanId, (ratePlans || []) as RatePlanRow[]);
+    const packageIdsList: string[] = Array.isArray(packageIds) ? packageIds : (packageIds ? [packageIds] : []);
+    const guestServiceIdsList: string[] = Array.isArray(guestServiceIds) ? guestServiceIds : (guestServiceIds ? [guestServiceIds] : []);
+
+    const allotmentAvailability = new Map<string, Map<string, number>>();
+    if (operator_id && allotmentsList.length > 0) {
+      for (const allotment of allotmentsList) {
+        const key = `${allotment.room_type_id}`;
+        if (!allotmentAvailability.has(key)) {
+          allotmentAvailability.set(key, new Map());
+        }
+        const available = (allotment.blocked_qty || 0) - (allotment.picked_up_qty || 0);
+        allotmentAvailability.get(key)!.set(allotment.stay_date, available);
+      }
+    }
+
+    const enrichedItems = [];
+    let roomSubtotal = 0;
+    for (const item of items) {
+      const roomTypeId = item.roomType;
+      const roomType = roomTypesList.find((rt: any) => rt.id === roomTypeId);
+      if (!roomType) {
+        return res.status(400).json({ error: `Room type ${roomTypeId} not found` });
+      }
+      const qty = Math.max(1, Number(item.quantity) || 1);
+      const stayBase = avgNightlyBase(roomTypeId, Number(roomType.base_price) || 0, checkIn, checkOut, rateOverrides);
+      const rate = getEffectiveNightlyRate(stayBase, season.multiplier, ratePlan.modifier);
+
+      if (operator_id && allotmentAvailability.has(roomTypeId)) {
+        const dateMap = allotmentAvailability.get(roomTypeId)!;
+        let minAllotmentAvailable = Infinity;
+        let currentDate = new Date(checkIn);
+        while (currentDate < new Date(checkOut)) {
+          const dateStr = currentDate.toISOString().split('T')[0];
+          const available = dateMap.get(dateStr) || 0;
+          minAllotmentAvailable = Math.min(minAllotmentAvailable, available);
+          currentDate.setDate(currentDate.getDate() + 1);
+        }
+        if (minAllotmentAvailable < qty) {
+          return res.status(409).json({ error: `Only ${minAllotmentAvailable} ${roomType.name} room${minAllotmentAvailable === 1 ? '' : 's'} available in operator allotment for selected dates` });
+        }
+      } else {
+        const availability = getTypeAvailability(roomTypeId, checkIn, checkOut, roomsList, reservationsList, undefined, qty);
+        if (!availability.can_book) {
+          return res.status(409).json({ error: `Only ${availability.available} ${roomType.name} room${availability.available === 1 ? '' : 's'} available for selected dates` });
+        }
+      }
+
+      const itemRoomTotal = rate * nights * qty;
+      roomSubtotal += itemRoomTotal;
+      const occupancies = Array.isArray(item.occupancies) && item.occupancies.length > 0
+        ? item.occupancies.map((o: any) => ({ adults: Number(o.adults) || 1, children: Number(o.children) || 0 }))
+        : Array.from({ length: qty }, () => ({ adults: Number(item.adults) || 1, children: Number(item.children) || 0 }));
+      enrichedItems.push({ roomTypeId, roomTypeName: roomType.name, propertyId: roomType.property_id || null, qty, rate, itemRoomTotal, adults: Number(item.adults) || 1, children: Number(item.children) || 0, occupancies });
+    }
+
+    const distinctProperties = new Set(enrichedItems.map(i => i.propertyId).filter(Boolean));
+    if (distinctProperties.size > 1) {
+      return res.status(400).json({ error: 'All rooms in a single booking must belong to the same property.' });
+    }
+
+    let packageTotal = 0;
+    for (const pid of packageIdsList) {
+      const pkg = (packages || []).find((p: any) => p.id === pid);
+      if (pkg) {
+        packageTotal += Number(pkg.price) * (pkg.charge_frequency === 'daily' ? nights : 1);
+      }
+    }
+
+    const shuttleRequestsList = Array.isArray(airportShuttleRequests) ? airportShuttleRequests : [];
+    const shuttleQuantity = shuttleRequestsList.reduce((sum, req) => sum + (Number(req.quantity) || 0), 0);
+
+    let guestServicesTotal = 0;
+    let shuttleServiceCounted = false;
+    for (const gsid of guestServiceIdsList) {
+      const gs = (guestServices || []).find((g: any) => g.id === gsid);
+      if (gs) {
+        const isShuttle = (gs.name || '').toLowerCase().includes('airport') || (gs.name || '').toLowerCase().includes('shuttle');
+        if (isShuttle) {
+          if (!shuttleServiceCounted) {
+            guestServicesTotal += Number(gs.price) * Math.max(1, shuttleQuantity);
+            shuttleServiceCounted = true;
+          }
+        } else {
+          guestServicesTotal += Number(gs.price);
+        }
+      }
+    }
+
+    const subtotal = roomSubtotal + packageTotal + guestServicesTotal;
+    const fees = computeFees(subtotal, feeComponents, taxPercent, serviceChargePercent);
+    const tax = fees.tax;
+    const serviceCharge = fees.serviceCharge;
+    const additionalFees = fees.additionalFees;
+
+    let voucherDiscountAmount = 0;
+    let voucherNo: string | null = null;
+    if (voucher_code) {
+      const vc = await checkVoucher(voucher_code);
+      if (!vc.ok) return res.status(vc.status).json({ error: vc.error });
+      voucherNo = vc.voucher.voucher_no;
+      voucherDiscountAmount = Math.min(vc.discount, subtotal + tax + serviceCharge + additionalFees);
+    }
+    const totalAmount = subtotal + tax + serviceCharge + additionalFees - voucherDiscountAmount;
+
+    // Verify the paid amount matches the computed total (with small tolerance)
+    if (amountVerified > 0 && Math.abs(amountVerified - totalAmount) > 5) {
+      return res.status(400).json({ error: `Paid amount (${amountVerified}) does not match booking total (${totalAmount})` });
+    }
+
+    const totalRoomCount = enrichedItems.reduce((sum, item) => sum + item.qty, 0);
+    const isGroupBooking = totalRoomCount > 1;
+
+    const bookingRules = await evaluateBusinessRules('booking', {
+      booking: { nights, total: totalAmount, rooms: totalRoomCount, channel: 'public', groupBooking: isGroupBooking, checkIn, checkOut },
+    });
+    if (bookingRules.blocked.length) return res.status(422).json({ error: bookingRules.blocked.join('; ') });
+
+    const idempotencyKey = `${guestEmail}::${checkIn}::${checkOut}::${enrichedItems.map(i => `${i.roomTypeName}x${i.qty}`).join(',')}::${Date.now()}`;
+
+    const rpcPayload = {
+      p_idempotency_key:   idempotencyKey,
+      p_guest_name:        effectiveGuestName,
+      p_guest_email:       guestEmail,
+      p_guest_phone:       guestPhone || '',
+      p_guest_nationality: guestNationality || '',
+      p_special_requests:  specialRequests || '',
+      p_check_in:          checkIn,
+      p_check_out:         checkOut,
+      p_items:             enrichedItems.map(i => ({
+        roomTypeName: i.roomTypeName,
+        roomTypeId:   i.roomTypeId,
+        propertyId:   i.propertyId,
+        qty:          i.qty,
+        rate:         i.rate,
+        adults:       i.adults,
+        children:     i.children,
+        occupancies:  i.occupancies,
+      })),
+      p_package_ids:       packageIdsList,
+      p_guest_service_ids: guestServiceIdsList,
+      p_package_total:     packageTotal,
+      p_guest_svc_total:   guestServicesTotal,
+      p_tax_percent:       taxPercent,
+      p_svc_charge_pct:    serviceChargePercent,
+      p_group_name:        groupName || null,
+      p_operator_id:       operator_id && typeof operator_id === 'string' ? operator_id : null,
+      p_tax_amount:        tax,
+      p_svc_amount:        serviceCharge,
+      p_addon_amount:      additionalFees,
+      p_channel:           'Direct Website',
+      p_status:            'Confirmed', // Direct to Confirmed since payment is verified
+      p_tenant_id:         tid || null,
+      p_property_id:       enrichedItems[0]?.propertyId || null,
+    };
+
+    let { data: rpcResult, error: rpcError } = await supabaseAdmin.rpc('create_booking_atomic', rpcPayload);
+
+    if (rpcError) {
+      const msg: string = rpcError.message || '';
+      const details: string = rpcError.details || '';
+      console.error('Atomic booking RPC error after payment:', { message: msg, details, payload: rpcPayload });
+      if (msg.includes('AVAILABILITY_ERROR:')) {
+        return res.status(409).json({ error: msg.replace('AVAILABILITY_ERROR:', '').trim() });
+      }
+      return res.status(500).json({ error: 'Booking failed after payment. Please contact support.', details: msg });
+    }
+
+    const result = rpcResult as any;
+    const reservationIds: string[] = result.reservationIds || [];
+    const guestIds: string[] = result.guestIds || [];
+    const guestId: string = guestIds[0] || result.guestId;
+    const groupBookingId: string | null = result.groupId || null;
+
+    // Update reservations with payment info
+    for (const rid of reservationIds) {
+      await supabaseAdmin.from('reservations').update({
+        payment_status: 'Paid',
+        payments: (provider === 'chapa') ? [{ gateway: 'Chapa', transactionRef: reference, merchantReference: reference, amount: totalAmount, paidAt: new Date().toISOString() }]
+                                        : [{ gateway: 'Arifpay', transactionRef: reference, amount: totalAmount, paidAt: new Date().toISOString() }],
+      }).eq('id', rid);
+    }
+
+    // Auto-assign rooms
+    const roomAssignments: Record<string, string> = {};
+    try {
+      const assigned = await autoAssignRoomsForPublicBookings(reservationIds, enrichedItems, checkIn, checkOut);
+      for (const a of assigned) {
+        roomAssignments[a.reservationId] = a.roomNumber;
+      }
+    } catch (assignErr) {
+      console.warn('Auto room assignment failed after payment:', assignErr);
+    }
+
+    // Send confirmation email
+    try {
+      await sendBookingConfirmationEmail({
+        reservationIds,
+        guestEmail,
+        guestName: effectiveGuestName,
+        checkIn,
+        checkOut,
+        totalAmount,
+        propertyId: enrichedItems[0]?.propertyId || null,
+      });
+    } catch (emailErr) {
+      console.warn('Booking confirmation email failed:', emailErr);
+    }
+
+    return res.json({
+      success: true,
+      status: 'Confirmed',
+      paymentStatus: 'Paid',
+      provider,
+      reservationIds,
+      totalAmount,
+      isGroupBooking,
+      groupBookingId,
+      roomAssignments,
+    });
+  } catch (e: any) {
+    console.error('Verify and create error:', e);
+    return res.status(500).json({ error: e.message || 'Payment verification and booking failed' });
+  }
+});
+
 // Public billing calculation endpoint (no auth required for public booking portal)
 router.get('/billing/calculate-breakdown', async (req, res) => {
     const { baseAmount, discountPercent, reservationId } = req.query;

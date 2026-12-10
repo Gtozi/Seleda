@@ -473,7 +473,9 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
 
     let pending: any = null;
     try { pending = JSON.parse(rawPending); } catch { return; }
-    if (!pending?.reservationIds?.length || !pending?.guestEmail) return;
+    // Check for either old format (reservationIds) or new format (bookingDetails)
+    if (!pending?.guestEmail) return;
+    const isNewFlow = !!pending?.bookingDetails;
 
     if (pending.guestEmail) setGuestEmail(pending.guestEmail);
     if (pending.guestName) setGuestName(pending.guestName);
@@ -489,13 +491,24 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
     if (pending.airportShuttleDetails) setAirportShuttleDetails(pending.airportShuttleDetails);
     if (typeof pending.voucherDiscount === 'number') setVoucherDiscount(pending.voucherDiscount);
 
-    setConfirmation({
-      reservationIds: pending.reservationIds,
-      totalAmount: pending.totalAmount || 0,
-      isGroupBooking: pending.isGroupBooking,
-      groupBookingId: pending.groupBookingId,
-      status: 'Waitlisted',
-    });
+    // For new flow, set pending confirmation; for old flow, set with reservationIds
+    if (isNewFlow) {
+      setConfirmation({
+        reservationIds: [],
+        totalAmount: pending.totalAmount || 0,
+        isGroupBooking: false,
+        groupBookingId: null,
+        status: 'Pending',
+      });
+    } else {
+      setConfirmation({
+        reservationIds: pending.reservationIds,
+        totalAmount: pending.totalAmount || 0,
+        isGroupBooking: pending.isGroupBooking,
+        groupBookingId: pending.groupBookingId,
+        status: 'Waitlisted',
+      });
+    }
 
     const label = gateway === 'arifpay' ? 'ArifPay' : 'Chapa';
     if (pending.paymentChannel) setPaymentChannel(pending.paymentChannel);
@@ -512,15 +525,16 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
     const refToken = gateway === 'arifpay' ? pending.sessionId : (params.get('ref') || pending.merchantReference);
     if (status === 'success' && refToken) {
       setPaying(true);
-      fetch('/api/public/bookings/checkout/verify', {
+      // Use new verify-and-create endpoint for new flow, old verify for old flow
+      const endpoint = isNewFlow ? '/api/public/bookings/checkout/verify-and-create' : '/api/public/bookings/checkout/verify';
+      const body = isNewFlow
+        ? { provider: gateway, reference: refToken, guestEmail: pending.guestEmail, bookingDetails: pending.bookingDetails }
+        : { provider: gateway, reservationIds: pending.reservationIds, guestEmail: pending.guestEmail, reference: refToken };
+
+      fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          provider: gateway,
-          reservationIds: pending.reservationIds,
-          guestEmail: pending.guestEmail,
-          reference: refToken,
-        }),
+        body: JSON.stringify(body),
       })
         .then(async (r) => ({ ok: r.ok, data: await r.json().catch(() => ({})) }))
         .then(({ ok, data }) => {
@@ -529,7 +543,20 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
             return;
           }
           sessionStorage.removeItem(storageKey);
-          setConfirmation((prev) => prev ? { ...prev, status: 'Confirmed' } : null);
+          if (isNewFlow) {
+            // New flow: update with actual reservation IDs from response
+            setConfirmation({
+              reservationIds: data.reservationIds || [],
+              totalAmount: data.totalAmount || pending.totalAmount,
+              isGroupBooking: data.isGroupBooking,
+              groupBookingId: data.groupBookingId,
+              status: 'Confirmed',
+            });
+          } else {
+            // Old flow: just update status
+            setConfirmation((prev) => prev ? { ...prev, status: 'Confirmed' } : null);
+          }
+          setShowWaitlistedReceipt(true);
         })
         .catch(() => {
           setPaymentError(`Network error while verifying ${label} payment.`);
@@ -550,14 +577,27 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
     }
     const label = provider === 'arifpay' ? 'ArifPay' : 'Chapa';
     try {
-      const res = await fetch('/api/public/bookings/checkout/verify', {
+      // Get booking details from sessionStorage
+      const storageKey = provider === 'arifpay' ? 'seleda_arifpay_pending' : 'seleda_chapa_pending';
+      const rawPending = sessionStorage.getItem(storageKey);
+      if (!rawPending) {
+        if (!silent) {
+          setPaymentError(`Booking details not found. Please start over.`);
+        }
+        return;
+      }
+      const pending = JSON.parse(rawPending);
+      const bookingDetails = pending.bookingDetails;
+
+      // Call the new verify-and-create endpoint
+      const res = await fetch('/api/public/bookings/checkout/verify-and-create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           provider,
-          reservationIds: confirmation.reservationIds,
-          guestEmail,
           reference,
+          guestEmail,
+          bookingDetails,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -567,9 +607,17 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
         }
         return;
       }
-      sessionStorage.removeItem(provider === 'arifpay' ? 'seleda_arifpay_pending' : 'seleda_chapa_pending');
+      sessionStorage.removeItem(storageKey);
       setPaymentModal(null);
-      setConfirmation(prev => prev ? { ...prev, status: 'Confirmed' } : null);
+      // Update confirmation with the actual reservation IDs
+      setConfirmation({
+        reservationIds: data.reservationIds || [],
+        totalAmount: data.totalAmount || pending.totalAmount,
+        isGroupBooking: data.isGroupBooking,
+        groupBookingId: data.groupBookingId,
+        status: 'Confirmed',
+      });
+      setShowWaitlistedReceipt(true);
     } catch {
       if (!silent) {
         setPaymentError(`Network error while verifying ${label} payment.`);
@@ -1172,7 +1220,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (selectedItems.length === 0 || nights === 0 || !agreed) return;
-    
+
     // Validate required fields
     const isGroup = selectedItems.reduce((sum, s) => sum + s.quantity, 0) > 1;
     if (!guestEmail.trim()) {
@@ -1194,7 +1242,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
         return;
       }
     }
-    
+
     setSubmitting(true);
     setError('');
     try {
@@ -1202,7 +1250,9 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
       const isGroup = selectedItems.reduce((sum, s) => sum + s.quantity, 0) > 1;
       // For group bookings, use primaryContact as guestName; for individual, use guestName
       const effectiveGuestName = isGroup ? (primaryContact || guestName) : guestName;
-      const requestBody: Record<string, any> = {
+
+      // Prepare booking details for storage
+      const bookingDetails: Record<string, any> = {
         checkIn,
         checkOut,
         guestName: effectiveGuestName,
@@ -1221,10 +1271,10 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
           children,
           occupancies: item.occupancies || Array.from({ length: item.quantity }, () => ({ adults, children }))
         })),
-        // B2B fields
         operator_id: selectedOperatorId || null,
         voucher_code: voucherDiscount > 0 ? voucherCode.trim() : null,
-        ratePlanId: selectedRatePlanId || null
+        ratePlanId: selectedRatePlanId || null,
+        propertyId: selectedItems[0]?.propertyId || null,
       };
       if (shuttleService) {
         const shuttleRequests: Array<{
@@ -1242,41 +1292,13 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
         if (airportShuttleDetails.dropOff.quantity > 0) {
           shuttleRequests.push({ shuttleType: 'Drop-off', ...airportShuttleDetails.dropOff, notes: airportShuttleDetails.notes });
         }
-        requestBody.airportShuttleRequests = shuttleRequests;
+        bookingDetails.airportShuttleRequests = shuttleRequests;
       }
-      if (!idempotencyKeyRef.current) idempotencyKeyRef.current = crypto.randomUUID();
-      const res = await fetch('/api/public/bookings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKeyRef.current },
-        body: JSON.stringify(requestBody)
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        idempotencyKeyRef.current = null;
-        if (res.status === 409) {
-          setCurrentStep(1);
-          fetch(`/api/public/rooms?checkIn=${encodeURIComponent(checkIn)}&checkOut=${encodeURIComponent(checkOut)}`)
-            .then(r => (r.ok ? r.json() : null))
-            .then(d => { if (d?.rooms) setRooms(d.rooms); })
-            .catch(() => {});
-        }
-        throw new Error(data.details ? `${data.error || 'Booking failed'} (${data.details})` : (data.error || 'Booking failed'));
-      }
-      
-      // Broadcast to admin dashboard tabs for immediate update
-      try {
-        const broadcastChannel = new BroadcastChannel('seleda-booking-updates');
-        broadcastChannel.postMessage({
-          type: 'NEW_BOOKING',
-          reservationIds: data.reservationIds,
-          timestamp: Date.now()
-        });
-        broadcastChannel.close();
-      } catch (e) {
-        console.log('BroadcastChannel not supported or error:', e);
-      }
-      
-      idempotencyKeyRef.current = null;
+
+      // Calculate total amount from finalPricing
+      const totalAmount = finalPricing.total - voucherDiscount;
+
+      // Initiate payment with amount (no booking created yet)
       const nat = guestNationality.trim().toLowerCase();
       const detectedRegion: 'local' | 'international' =
         nat && !nat.includes('ethiopia') && nat !== 'et' && nat !== 'eth' ? 'international' : 'local';
@@ -1284,25 +1306,67 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
       setGuestPaymentRegion(detectedRegion);
       setPaymentChannel(detectedChannel);
 
-      const newConfirmation = {
-        reservationIds: data.reservationIds,
-        totalAmount: data.totalAmount,
-        isGroupBooking: data.isGroupBooking,
-        groupBookingId: data.groupBookingId,
-        status: data.status,
-      };
-      setConfirmation(newConfirmation);
-
-      // Immediately open the Chapa / Payment Gateway popup when it's time to pay
-      try {
-        await openGatewayPopup(newConfirmation, detectedRegion, detectedChannel);
-        // Skip the payment checkout page and go directly to receipt
-        setShowWaitlistedReceipt(true);
-      } catch (payErr: any) {
-        setPaymentError(payErr?.message || 'Could not open payment gateway. Please retry below.');
+      const returnUrl = `${window.location.origin}${window.location.pathname}${embedded ? '?section=booking' : ''}`;
+      const initRes = await fetch('/api/public/bookings/checkout/initiate-with-amount', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          amount: totalAmount,
+          guestEmail,
+          guestName: effectiveGuestName,
+          guestPhone: paymentPhone || guestPhone,
+          paymentChannel: detectedChannel,
+          guestType: detectedRegion,
+          currency: detectedRegion === 'international' ? 'USD' : 'ETB',
+          returnUrl,
+          propertyId: bookingDetails.propertyId,
+        }),
+      });
+      const initData = await initRes.json().catch(() => ({}));
+      if (!initRes.ok) {
+        throw new Error(initData.error || 'Failed to start online checkout');
       }
+
+      // Store booking details in sessionStorage for post-payment creation
+      const storageKey = initData.provider === 'arifpay' ? 'seleda_arifpay_pending' : 'seleda_chapa_pending';
+      sessionStorage.setItem(storageKey, JSON.stringify({
+        bookingDetails,
+        totalAmount,
+        voucherDiscount,
+        merchantReference: initData.provider === 'chapa' ? initData.reference : undefined,
+        sessionId: initData.provider === 'arifpay' ? initData.reference : undefined,
+        paymentChannel: detectedChannel,
+        guestEmail,
+        guestName: effectiveGuestName,
+        primaryContact,
+        guestPhone,
+        guestNationality,
+        specialRequests,
+        checkIn,
+        checkOut,
+        selectedItems,
+        selectedPackageQuantities,
+        selectedGuestServiceQuantities,
+        airportShuttleDetails,
+      }));
+
+      // Open payment popup
+      setPaymentModal({
+        url: initData.checkoutUrl,
+        provider: initData.provider,
+        reference: initData.reference || '',
+      });
+
+      // Set confirmation state (pending)
+      setConfirmation({
+        reservationIds: [], // Will be filled after payment
+        totalAmount,
+        isGroupBooking: isGroup,
+        groupBookingId: null,
+        status: 'Pending',
+      });
     } catch (e: any) {
-      setError(e.message || 'Booking failed');
+      setError(e.message || 'Payment initiation failed');
     } finally {
       setSubmitting(false);
     }
