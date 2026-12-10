@@ -1858,6 +1858,7 @@ async function resolveGatewayRow(req: any, providerPattern: string, propertyId?:
 
     return (
       (propertyId && scoped.find((g: any) => g.property_id === propertyId)) ||
+      (propIds?.length && scoped.find((g: any) => g.property_id && propIds.includes(g.property_id))) ||
       (tid && scoped.find((g: any) => !g.property_id && g.tenant_id === tid)) ||
       scoped.find((g: any) => !g.property_id && !g.tenant_id) ||
       scoped[0] ||
@@ -1882,15 +1883,19 @@ async function resolveArifpayConfig(req: any, propertyId?: string | null): Promi
 }
 
 // Resolve Chapa API key + base URL per tenant/property from admin_payment_gateways or env
-// Supports both Chapa v2 (CHAPA_TEST_... -> api.chapa.global/v2) and Chapa v1 (CHASECK_... -> api.chapa.co/v1)
-async function resolveChapaConfig(req: any, propertyId?: string | null): Promise<{ apiKey: string; baseUrl: string; version: 'v1' | 'v2'; currency: string; currencies: string[]; webhookSecret: string } | null> {
+// Supports both Chapa v2 (CHAPA_TEST_... -> api.chapa.global/v2) and Chapa v1 (CHASECK_... / CHAPASK_... -> api.chapa.co/v1)
+async function resolveChapaConfig(req: any, propertyId?: string | null): Promise<{ apiKey: string; baseUrl: string; version: 'v1' | 'v2'; currency: string; currencies: string[]; webhookSecret: string; invalidKeyReason?: string } | null> {
   const gateway = await resolveGatewayRow(req, '%chapa%', propertyId);
   const secretRef = typeof gateway?.secret_ref === 'string' ? gateway.secret_ref.trim() : '';
   // Resolve secret: env var name > encrypted value > plain text
   const apiKey = resolvePaymentSecret(secretRef) || process.env.CHAPA_SECRET_KEY || '';
   if (!apiKey) return null;
 
-  const isV1 = apiKey.startsWith('CHASECK') || process.env.CHAPA_API_VERSION === 'v1';
+  const invalidKeyReason = /^CHAPA_(TEST|LIVE)_ENC_/i.test(apiKey)
+    ? 'Chapa Encryption Key (CHAPA_*_ENC_*) is configured instead of the Private/Secret Key. Update Secret Reference in Admin → Payment Gateways with your Chapa Private/Secret Key.'
+    : undefined;
+
+  const isV1 = apiKey.startsWith('CHASECK') || apiKey.startsWith('CHAPASK') || process.env.CHAPA_API_VERSION === 'v1';
   const version: 'v1' | 'v2' = isV1 ? 'v1' : 'v2';
   const defaultBase = isV1 ? 'https://api.chapa.co/v1' : 'https://api.chapa.global/v2';
   const baseUrl = (process.env.CHAPA_BASE_URL || defaultBase).replace(/\/$/, '');
@@ -1900,7 +1905,7 @@ async function resolveChapaConfig(req: any, propertyId?: string | null): Promise
   const currency = configuredCurrencies[0] || process.env.CHAPA_CURRENCY || 'ETB';
   const currencies = configuredCurrencies.length ? configuredCurrencies : [currency];
   const webhookSecret = process.env.CHAPA_WEBHOOK_SECRET || '';
-  return { apiKey, baseUrl, version, currency, currencies, webhookSecret };
+  return { apiKey, baseUrl, version, currency, currencies, webhookSecret, invalidKeyReason };
 }
 
 function formatChapaError(chapaData: any, fallback: string): string {
@@ -2140,8 +2145,11 @@ router.post('/bookings/arifpay/webhook', async (req, res) => {
   const resParam = typeof req.query.res === 'string' ? req.query.res : '';
   const reservationIds = resParam.split(',').map(s => s.trim()).filter(Boolean);
 
-  if (!sessionId || reservationIds.length === 0) {
-    return res.status(400).json({ error: 'Missing sessionId or reservation reference' });
+  if (!sessionId) {
+    return res.status(400).json({ error: 'Missing sessionId' });
+  }
+  if (reservationIds.length === 0) {
+    return res.json({ received: true, deferredToCheckoutVerify: true });
   }
 
   try {
@@ -2395,8 +2403,11 @@ router.post(['/bookings/chapa/webhook', '/bookings/chapa/webhook/:res'], async (
   const resParam = typeof req.params.res === 'string' ? req.params.res : (typeof req.query.res === 'string' ? req.query.res : '');
   const reservationIds = resParam.split(',').map(s => s.trim()).filter(Boolean);
 
-  if (!reference || reservationIds.length === 0) {
-    return res.status(400).json({ error: 'Missing payment reference or reservation reference' });
+  if (!reference) {
+    return res.status(400).json({ error: 'Missing payment reference' });
+  }
+  if (reservationIds.length === 0) {
+    return res.json({ received: true, deferredToCheckoutVerify: true });
   }
 
   try {
@@ -2745,37 +2756,255 @@ router.post('/bookings/checkout/verify', publicBookingLimiter, async (req, res) 
 });
 
 // ── Payment-first booking flow ─────────────────────────────────────────────
+async function validateAndPricePublicBooking(req: any, bookingDetails: any, fallbackEmail?: string) {
+  const {
+    checkIn, checkOut, guestName, guestPhone, guestNationality,
+    packageIds, guestServiceIds, specialRequests, items,
+    airportShuttleRequests, groupName, primaryContact,
+    operator_id, voucher_code, ratePlanId,
+  } = bookingDetails || {};
+
+  const effectiveGuestName = String(guestName || primaryContact || '').trim();
+  const effectiveEmail = String(bookingDetails?.guestEmail || fallbackEmail || '').trim();
+  if (!checkIn || !checkOut || !effectiveGuestName || !effectiveEmail || !Array.isArray(items) || items.length === 0) {
+    return { ok: false as const, status: 400, error: 'Booking details incomplete' };
+  }
+
+  const tid = getRequestTenantId(req);
+  const propIds = await getTenantPropertyIds(req);
+  const roomTypeIds = await getTenantRoomTypeIds(req);
+
+  const allotmentsQ = operator_id
+    ? supabaseAdmin!.from('allotments').select('*').eq('operator_id', operator_id).gte('stay_date', checkIn).lt('stay_date', checkOut).eq('is_released', false)
+    : null;
+  if (allotmentsQ && roomTypeIds !== null) {
+    allotmentsQ.in('room_type_id', roomTypeIds.length ? roomTypeIds : ['00000000-0000-0000-0000-000000000000']);
+  }
+
+  const roomsQ = roomTypeIds !== null
+    ? supabaseAdmin!.from('rooms').select('*').in('room_type_id', roomTypeIds.length ? roomTypeIds : ['00000000-0000-0000-0000-000000000000'])
+    : supabaseAdmin!.from('rooms').select('*');
+  const reservationsQ = roomTypeIds !== null
+    ? supabaseAdmin!.from('reservations').select('*').in('room_type_id', roomTypeIds.length ? roomTypeIds : ['00000000-0000-0000-0000-000000000000']).lt('check_in_date', checkOut).gt('check_out_date', checkIn)
+    : supabaseAdmin!.from('reservations').select('*').lt('check_in_date', checkOut).gt('check_out_date', checkIn);
+
+  const [{ data: roomTypes }, { data: rooms }, { data: existingReservations }, { data: packages }, { data: guestServices }, { data: allotments }, { data: seasons }, { data: ratePlans }, { data: rateOverrideRows }] = await Promise.all([
+    scopeProperty(supabaseAdmin!.from('room_types').select('*'), propIds),
+    roomsQ,
+    reservationsQ,
+    scopeTenant(supabaseAdmin!.from('packages').select('*'), tid),
+    scopeTenant(supabaseAdmin!.from('guest_services').select('*'), tid),
+    allotmentsQ ? allotmentsQ : Promise.resolve({ data: [] }),
+    scopeTenant(supabaseAdmin!.from('seasons').select('*'), tid),
+    scopeTenant(supabaseAdmin!.from('rate_plans').select('*'), tid),
+    scopeProperty(supabaseAdmin!.from('rms_daily_rate_overrides').select('room_type_id, rate_date, rate, property_id').gte('rate_date', checkIn).lt('rate_date', checkOut), propIds, { allowNull: true }).then(r => r, () => ({ data: [] })),
+  ]);
+
+  const rateOverrides = buildRateOverrideMap(rateOverrideRows as RateOverrideRow[] | undefined);
+  const roomTypesList = roomTypes || [];
+  const roomsList = rooms || [];
+  const reservationsList = existingReservations || [];
+  const allotmentsList = allotments || [];
+  const settings = await getGlobalSettings();
+  const centralTax = await getTaxRates({ appliesTo: 'rooms' });
+  const taxPercent = centralTax.vat ?? ((settings as any)?.tax_percent || 0);
+  const serviceChargePercent = centralTax.serviceCharge ?? ((settings as any)?.service_charge_percent || 0);
+  const feeComponents = ((settings as any)?.fee_components || []) as FeeComponent[];
+  const nights = Math.max(1, Math.ceil((new Date(checkOut).getTime() - new Date(checkIn).getTime()) / (1000 * 60 * 60 * 24)));
+
+  const season = getSeasonMultiplier(checkIn, (seasons || []) as SeasonRow[]);
+  const ratePlan = getRatePlanModifier(ratePlanId, (ratePlans || []) as RatePlanRow[]);
+  const packageIdsList: string[] = Array.isArray(packageIds) ? packageIds : (packageIds ? [packageIds] : []);
+  const guestServiceIdsList: string[] = Array.isArray(guestServiceIds) ? guestServiceIds : (guestServiceIds ? [guestServiceIds] : []);
+
+  const allotmentAvailability = new Map<string, Map<string, number>>();
+  if (operator_id && allotmentsList.length > 0) {
+    for (const allotment of allotmentsList) {
+      const key = `${allotment.room_type_id}`;
+      if (!allotmentAvailability.has(key)) allotmentAvailability.set(key, new Map());
+      const available = (allotment.blocked_qty || 0) - (allotment.picked_up_qty || 0);
+      allotmentAvailability.get(key)!.set(allotment.stay_date, available);
+    }
+  }
+
+  const enrichedItems = [];
+  let roomSubtotal = 0;
+  for (const item of items) {
+    const roomTypeId = item.roomType;
+    const roomType = roomTypesList.find((rt: any) => rt.id === roomTypeId);
+    if (!roomType) {
+      return { ok: false as const, status: 400, error: `Room type ${roomTypeId} not found` };
+    }
+    const qty = Math.max(1, Number(item.quantity) || 1);
+    const stayBase = avgNightlyBase(roomTypeId, Number(roomType.base_price) || 0, checkIn, checkOut, rateOverrides);
+    const rate = getEffectiveNightlyRate(stayBase, season.multiplier, ratePlan.modifier);
+
+    if (operator_id && allotmentAvailability.has(roomTypeId)) {
+      const dateMap = allotmentAvailability.get(roomTypeId)!;
+      let minAllotmentAvailable = Infinity;
+      const currentDate = new Date(checkIn);
+      while (currentDate < new Date(checkOut)) {
+        const dateStr = currentDate.toISOString().split('T')[0];
+        minAllotmentAvailable = Math.min(minAllotmentAvailable, dateMap.get(dateStr) || 0);
+        currentDate.setDate(currentDate.getDate() + 1);
+      }
+      if (minAllotmentAvailable < qty) {
+        return { ok: false as const, status: 409, error: `Only ${minAllotmentAvailable} ${roomType.name} room${minAllotmentAvailable === 1 ? '' : 's'} available in operator allotment for selected dates` };
+      }
+    } else {
+      const availability = getTypeAvailability(roomTypeId, checkIn, checkOut, roomsList, reservationsList, undefined, qty);
+      if (!availability.can_book) {
+        return { ok: false as const, status: 409, error: `Only ${availability.available} ${roomType.name} room${availability.available === 1 ? '' : 's'} available for selected dates` };
+      }
+    }
+
+    const itemRoomTotal = rate * nights * qty;
+    roomSubtotal += itemRoomTotal;
+    const occupancies = Array.isArray(item.occupancies) && item.occupancies.length > 0
+      ? item.occupancies.map((o: any) => ({ adults: Number(o.adults) || 1, children: Number(o.children) || 0 }))
+      : Array.from({ length: qty }, () => ({ adults: Number(item.adults) || 1, children: Number(item.children) || 0 }));
+    enrichedItems.push({ roomTypeId, roomTypeName: roomType.name, propertyId: roomType.property_id || null, qty, rate, itemRoomTotal, adults: Number(item.adults) || 1, children: Number(item.children) || 0, occupancies });
+  }
+
+  const distinctProperties = new Set(enrichedItems.map(i => i.propertyId).filter(Boolean));
+  if (distinctProperties.size > 1) {
+    return { ok: false as const, status: 400, error: 'All rooms in a single booking must belong to the same property.' };
+  }
+
+  let packageTotal = 0;
+  for (const pid of packageIdsList) {
+    const pkg = (packages || []).find((p: any) => p.id === pid);
+    if (pkg) packageTotal += Number(pkg.price) * (pkg.charge_frequency === 'daily' ? nights : 1);
+  }
+
+  const shuttleRequestsList = Array.isArray(airportShuttleRequests) ? airportShuttleRequests : [];
+  const shuttleQuantity = shuttleRequestsList.reduce((sum, r) => sum + (Number(r.quantity) || 0), 0);
+
+  let guestServicesTotal = 0;
+  let shuttleServiceCounted = false;
+  for (const gsid of guestServiceIdsList) {
+    const gs = (guestServices || []).find((g: any) => g.id === gsid);
+    if (gs) {
+      const isShuttle = (gs.name || '').toLowerCase().includes('airport') || (gs.name || '').toLowerCase().includes('shuttle');
+      if (isShuttle) {
+        if (!shuttleServiceCounted) {
+          guestServicesTotal += Number(gs.price) * Math.max(1, shuttleQuantity);
+          shuttleServiceCounted = true;
+        }
+      } else {
+        guestServicesTotal += Number(gs.price);
+      }
+    }
+  }
+
+  const subtotal = roomSubtotal + packageTotal + guestServicesTotal;
+  const fees = computeFees(subtotal, feeComponents, taxPercent, serviceChargePercent);
+  const tax = fees.tax;
+  const serviceCharge = fees.serviceCharge;
+  const additionalFees = fees.additionalFees;
+
+  let voucherDiscountAmount = 0;
+  let voucherNo: string | null = null;
+  if (voucher_code) {
+    const vc = await checkVoucher(voucher_code);
+    if (!vc.ok) return { ok: false as const, status: vc.status, error: vc.error };
+    voucherNo = vc.voucher.voucher_no;
+    voucherDiscountAmount = Math.min(vc.discount, subtotal + tax + serviceCharge + additionalFees);
+  }
+  const totalAmount = Math.round((subtotal + tax + serviceCharge + additionalFees - voucherDiscountAmount) * 100) / 100;
+
+  const totalRoomCount = enrichedItems.reduce((sum, item) => sum + item.qty, 0);
+  const isGroupBooking = totalRoomCount > 1;
+
+  const bookingRules = await evaluateBusinessRules('booking', {
+    booking: { nights, total: totalAmount, rooms: totalRoomCount, channel: 'public', groupBooking: isGroupBooking, checkIn, checkOut },
+  });
+  if (bookingRules.blocked.length) {
+    return { ok: false as const, status: 422, error: bookingRules.blocked.join('; ') };
+  }
+
+  return {
+    ok: true as const,
+    tid,
+    settings,
+    checkIn: String(checkIn),
+    checkOut: String(checkOut),
+    effectiveGuestName,
+    effectiveEmail,
+    guestPhone: String(guestPhone || ''),
+    guestNationality: String(guestNationality || ''),
+    specialRequests: String(specialRequests || ''),
+    groupName: groupName || null,
+    operator_id: operator_id && typeof operator_id === 'string' ? operator_id : null,
+    propertyId: enrichedItems[0]?.propertyId || null,
+    roomTypesList,
+    guestServices: guestServices || [],
+    allotmentsList,
+    allotmentAvailability,
+    enrichedItems,
+    packageIdsList,
+    guestServiceIdsList,
+    shuttleRequestsList,
+    packageTotal,
+    guestServicesTotal,
+    taxPercent,
+    serviceChargePercent,
+    tax,
+    serviceCharge,
+    additionalFees,
+    voucherNo,
+    voucherDiscountAmount,
+    totalAmount,
+    nights,
+    totalRoomCount,
+    isGroupBooking,
+  };
+}
+
 // Initiate payment for a booking that doesn't exist yet (payment before booking)
 router.post('/bookings/checkout/initiate-with-amount', publicBookingLimiter, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) {
     return res.status(503).json({ error: 'Database not configured' });
   }
-  const { amount, guestEmail, guestName, guestPhone, returnUrl, paymentChannel, guestType, currency: requestedCurrency, provider: requestedProvider, roomTypeId } = req.body || {};
-  if (typeof amount !== 'number' || amount <= 0) {
-    return res.status(400).json({ error: 'amount is required and must be a positive number' });
-  }
+  const { amount, guestEmail, guestName, guestPhone, returnUrl, paymentChannel, guestType, currency: requestedCurrency, provider: requestedProvider, roomTypeId, bookingDetails } = req.body || {};
   if (typeof guestEmail !== 'string' || !guestEmail.trim()) {
     return res.status(400).json({ error: 'guestEmail is required' });
   }
 
   try {
-    // Look up propertyId from roomTypeId if provided
-    let propertyId = req.body.propertyId || null;
-    if (!propertyId && roomTypeId) {
-      const { data: roomType } = await supabaseAdmin.from('room_types').select('property_id').eq('id', roomTypeId).single();
+    let propertyId: string | null = req.body?.propertyId || null;
+    let computedTotal = typeof amount === 'number' ? Math.round(amount * 100) / 100 : 0;
+
+    // When bookingDetails are supplied, verify availability & compute authoritative server total BEFORE charging
+    if (bookingDetails && Array.isArray(bookingDetails.items) && bookingDetails.items.length > 0) {
+      const priced = await validateAndPricePublicBooking(req, bookingDetails, guestEmail);
+      if (!priced.ok) {
+        return res.status(priced.status).json({ error: priced.error });
+      }
+      propertyId = propertyId || priced.propertyId;
+      computedTotal = priced.totalAmount;
+    } else if (!propertyId && roomTypeId) {
+      const { data: roomType } = await supabaseAdmin.from('room_types').select('property_id').eq('id', roomTypeId).maybeSingle();
       propertyId = roomType?.property_id || null;
     }
+
+    if (typeof computedTotal !== 'number' || computedTotal <= 0) {
+      return res.status(400).json({ error: 'Total booking amount must be greater than zero' });
+    }
+
     const effectiveProviderHint = requestedProvider || (guestType === 'international' ? 'chapa' : undefined);
     const { provider, chapaCfg, arifpayCfg } = await resolveActivePaymentGateway(req, propertyId, effectiveProviderHint);
-    console.log('Payment gateway resolved:', { provider, hasChapa: !!chapaCfg, hasArifpay: !!arifpayCfg, propertyId, guestType });
     if (!provider) {
       return res.status(503).json({
-        error: 'Online payment gateway is not configured yet. Please configure Chapa or ArifPay in Admin → Payment Gateways, or use Manual Bank Transfer.',
+        error: 'Online payment gateway is not configured yet. Please configure Chapa or ArifPay in Admin → Payment Gateways.',
         code: 'GATEWAY_NOT_CONFIGURED',
       });
     }
+    if (provider === 'chapa' && chapaCfg?.invalidKeyReason) {
+      return res.status(400).json({ error: chapaCfg.invalidKeyReason, code: 'INVALID_GATEWAY_KEY' });
+    }
 
-    const totalAmount = Math.round(amount * 100) / 100;
+    const totalAmount = computedTotal;
     const apiOrigin = getPublicApiOrigin(req);
     const safeReturnBase = (typeof returnUrl === 'string' && returnUrl.startsWith('http'))
       ? returnUrl.split('?')[0]
@@ -2839,7 +3068,6 @@ router.post('/bookings/checkout/initiate-with-amount', publicBookingLimiter, asy
       };
       if (chapaCfg.version === 'v2') headers['Idempotency-Key'] = randomUUID();
 
-      console.log('Chapa initiate request:', { endpoint, version: chapaCfg.version, payload: { ...payload, secretKey: '***' } });
       let chapaRes: Response;
       try {
         chapaRes = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload) });
@@ -2848,9 +3076,8 @@ router.post('/bookings/checkout/initiate-with-amount', publicBookingLimiter, asy
         return res.status(502).json({ error: `Failed to connect to Chapa: ${fetchErr.message}` });
       }
       const chapaData = await chapaRes.json().catch(() => ({}));
-      console.log('Chapa initiate response:', { status: chapaRes.status, data: chapaData });
       if (!chapaRes.ok || chapaData?.status === 'failed') {
-        console.error('Chapa initiate upstream error:', JSON.stringify({ status: chapaRes.status, version: chapaCfg.version, endpoint, payload, data: chapaData }));
+        console.error('Chapa initiate upstream error:', JSON.stringify({ status: chapaRes.status, version: chapaCfg.version, endpoint, data: chapaData }));
         return res.status(502).json({ error: formatChapaError(chapaData, `Failed to create Chapa checkout session (${chapaRes.status})`) });
       }
       const checkoutUrl = chapaData?.data?.checkout_url || chapaData?.checkout_url || chapaData?.data?.payment_url || chapaData?.payment_url;
@@ -2858,7 +3085,7 @@ router.post('/bookings/checkout/initiate-with-amount', publicBookingLimiter, asy
         console.error('Chapa initiate missing checkoutUrl:', chapaData);
         return res.status(502).json({ error: 'Invalid response from Chapa checkout API' });
       }
-      return res.json({ success: true, provider: 'chapa', checkoutUrl, reference: merchantReference });
+      return res.json({ success: true, provider: 'chapa', checkoutUrl, reference: merchantReference, amount: totalAmount, currency: chapaCurrency });
     }
 
     if (provider === 'arifpay' && arifpayCfg) {
@@ -2905,7 +3132,7 @@ router.post('/bookings/checkout/initiate-with-amount', publicBookingLimiter, asy
       if (!session_id || !paymentUrl) {
         return res.status(502).json({ error: 'Invalid response from ArifPay checkout API' });
       }
-      return res.json({ success: true, provider: 'arifpay', checkoutUrl: paymentUrl, reference: session_id });
+      return res.json({ success: true, provider: 'arifpay', checkoutUrl: paymentUrl, reference: session_id, amount: totalAmount });
     }
 
     return res.status(503).json({ error: 'Payment gateway unavailable' });
@@ -2926,225 +3153,109 @@ router.post('/bookings/checkout/verify-and-create', publicBookingLimiter, async 
   }
 
   try {
-    // Verify payment with the gateway
-    let paymentVerified = false;
-    let amountVerified = 0;
-    // Get propertyId from room type if not provided (items[0].roomType is the roomTypeId)
+    const refStr = String(reference).trim();
+    const idempotencyKey = `payment-first::${provider}::${refStr}`;
+
+    // Idempotency fast-path: if polling or redirect already created the reservation for this payment ref, return it immediately
+    const { data: existingByKey } = await scopeTenant(
+      supabaseAdmin
+        .from('reservations')
+        .select('id, total_amount, booking_group_id, room_number')
+        .eq('idempotency_key', idempotencyKey),
+      getRequestTenantId(req),
+    );
+    if (existingByKey && existingByKey.length > 0) {
+      const existingIds = existingByKey.map((r: any) => r.id);
+      const existingGroup = existingByKey[0]?.booking_group_id || null;
+      const existingTotal = Math.round(existingByKey.reduce((s: number, r: any) => s + (Number(r.total_amount) || 0), 0) * 100) / 100;
+      const existingRooms: Record<string, string> = {};
+      for (const r of existingByKey) {
+        if (r.room_number) existingRooms[r.id] = r.room_number;
+      }
+      return res.json({
+        success: true,
+        status: 'Confirmed',
+        paymentStatus: 'Paid',
+        provider,
+        reservationIds: existingIds,
+        totalAmount: existingTotal,
+        isGroupBooking: existingIds.length > 1 || Boolean(existingGroup),
+        groupBookingId: existingGroup,
+        roomAssignments: existingRooms,
+        idempotent: true,
+      });
+    }
+
+    // Resolve propertyId from bookingDetails or first room type
     let propertyId = bookingDetails.propertyId || null;
     if (!propertyId && bookingDetails.items?.length > 0) {
       const roomTypeId = bookingDetails.items[0].roomType;
-      const { data: roomType } = await supabaseAdmin.from('room_types').select('property_id').eq('id', roomTypeId).single();
+      const { data: roomType } = await supabaseAdmin.from('room_types').select('property_id').eq('id', roomTypeId).maybeSingle();
       propertyId = roomType?.property_id || null;
     }
+
+    // Verify payment with the gateway
+    let paymentVerified = false;
+    let amountVerified = 0;
+    let paymentDetails: Record<string, string> = {};
+    const paymentMethodLabel = provider === 'chapa' ? 'Chapa' : 'Arifpay';
 
     if (provider === 'chapa') {
       const cfg = await resolveChapaConfig(req, propertyId);
       if (!cfg) return res.status(503).json({ error: 'Chapa is not configured' });
-      const verification = await fetchChapaVerification(cfg, String(reference));
+      if (cfg.invalidKeyReason) return res.status(400).json({ error: cfg.invalidKeyReason });
+      const verification = await fetchChapaVerification(cfg, refStr);
       if (!verification.paid) {
         return res.status(402).json({ error: `Chapa payment status is ${verification.statusText}. Please complete payment and try again.` });
       }
       paymentVerified = true;
       amountVerified = verification.amountMajor;
+      paymentDetails = { gateway: 'Chapa', transactionRef: verification.chapaRef, merchantReference: refStr, currency: verification.currency };
     } else if (provider === 'arifpay') {
       const cfg = await resolveArifpayConfig(req, propertyId);
       if (!cfg) return res.status(503).json({ error: 'ArifPay is not configured' });
-      const session = await fetchArifpaySession(cfg.baseUrl, cfg.apiKey, String(reference));
+      const session = await fetchArifpaySession(cfg.baseUrl, cfg.apiKey, refStr);
       if (!session.paid) {
         return res.status(402).json({ error: `ArifPay payment status is ${session.statusText}. Please complete payment and try again.` });
       }
       paymentVerified = true;
-      amountVerified = session.raw?.amount ? Number(session.raw.amount) / 100 : 0;
+      const rawSessionAmt = Number(session.raw?.data?.transaction?.amount ?? session.raw?.data?.totalAmount ?? session.raw?.amount ?? 0);
+      amountVerified = rawSessionAmt > 0 ? rawSessionAmt : 0;
+      const txId = String(session.raw?.data?.transaction?.transactionId || session.raw?.transactionId || refStr);
+      paymentDetails = { gateway: 'Arifpay', sessionId: refStr, transactionRef: txId };
     }
 
     if (!paymentVerified) {
       return res.status(402).json({ error: 'Payment verification failed' });
     }
 
-    // Now create the booking with the provided details
+    const priced = await validateAndPricePublicBooking(req, bookingDetails, guestEmail);
+    if (!priced.ok) {
+      return res.status(priced.status).json({ error: priced.error });
+    }
+
     const {
-      checkIn, checkOut, guestName, guestPhone, guestNationality,
-      packageIds, guestServiceIds, specialRequests, items,
-      airportShuttleRequests, groupName, primaryContact,
-      operator_id, voucher_code, ratePlanId
-    } = bookingDetails;
+      tid, settings, checkIn, checkOut, effectiveGuestName, effectiveEmail,
+      guestPhone, guestNationality, specialRequests, groupName, operator_id,
+      roomTypesList, guestServices, allotmentsList, allotmentAvailability,
+      enrichedItems, packageIdsList, guestServiceIdsList, shuttleRequestsList,
+      packageTotal, guestServicesTotal, taxPercent, serviceChargePercent,
+      tax, serviceCharge, additionalFees, voucherNo, voucherDiscountAmount,
+      totalAmount, nights, totalRoomCount, isGroupBooking,
+    } = priced;
 
-    const effectiveGuestName = guestName || primaryContact;
-    if (!checkIn || !checkOut || !effectiveGuestName || !guestEmail) {
-      return res.status(400).json({ error: 'Booking details incomplete' });
-    }
-
-    // Re-use the booking creation logic from the /bookings endpoint
-    const tid = getRequestTenantId(req);
-    const propIds = await getTenantPropertyIds(req);
-    const roomTypeIds = await getTenantRoomTypeIds(req);
-
-    const allotmentsQ = operator_id
-      ? supabaseAdmin.from('allotments').select('*').eq('operator_id', operator_id).gte('stay_date', checkIn).lt('stay_date', checkOut).eq('is_released', false)
-      : null;
-    if (allotmentsQ && roomTypeIds !== null) {
-      allotmentsQ.in('room_type_id', roomTypeIds.length ? roomTypeIds : ['00000000-0000-0000-0000-000000000000']);
-    }
-
-    const roomsQ = roomTypeIds !== null
-      ? supabaseAdmin.from('rooms').select('*').in('room_type_id', roomTypeIds.length ? roomTypeIds : ['00000000-0000-0000-0000-000000000000'])
-      : supabaseAdmin.from('rooms').select('*');
-    const reservationsQ = roomTypeIds !== null
-      ? supabaseAdmin.from('reservations').select('*').in('room_type_id', roomTypeIds.length ? roomTypeIds : ['00000000-0000-0000-0000-000000000000']).lt('check_in_date', checkOut).gt('check_out_date', checkIn)
-      : supabaseAdmin.from('reservations').select('*').lt('check_in_date', checkOut).gt('check_out_date', checkIn);
-
-    const [{ data: roomTypes }, { data: rooms }, { data: existingReservations }, { data: packages }, { data: guestServices }, { data: allotments }, { data: seasons }, { data: ratePlans }, { data: rateOverrideRows }] = await Promise.all([
-      scopeProperty(supabaseAdmin.from('room_types').select('*'), propIds),
-      roomsQ,
-      reservationsQ,
-      scopeTenant(supabaseAdmin.from('packages').select('*'), tid),
-      scopeTenant(supabaseAdmin.from('guest_services').select('*'), tid),
-      allotmentsQ ? allotmentsQ : Promise.resolve({ data: [] }),
-      scopeTenant(supabaseAdmin.from('seasons').select('*'), tid),
-      scopeTenant(supabaseAdmin.from('rate_plans').select('*'), tid),
-      scopeProperty(supabaseAdmin.from('rms_daily_rate_overrides').select('room_type_id, rate_date, rate, property_id').gte('rate_date', checkIn).lt('rate_date', checkOut), propIds, { allowNull: true }).then(r => r, () => ({ data: [] }))
-    ]);
-
-    const rateOverrides = buildRateOverrideMap(rateOverrideRows as RateOverrideRow[] | undefined);
-    const roomTypesList = roomTypes || [];
-    const roomsList = rooms || [];
-    const reservationsList = existingReservations || [];
-    const allotmentsList = allotments || [];
-    const settings = await getGlobalSettings();
-    const centralTax = await getTaxRates({ appliesTo: 'rooms' });
-    const taxPercent = centralTax.vat ?? ((settings as any)?.tax_percent || 0);
-    const serviceChargePercent = centralTax.serviceCharge ?? ((settings as any)?.service_charge_percent || 0);
-    const feeComponents = ((settings as any)?.fee_components || []) as FeeComponent[];
-    const nights = Math.max(1, Math.ceil((new Date(checkOut).getTime() - new Date(checkIn).getTime()) / (1000 * 60 * 60 * 24)));
-
-    const season = getSeasonMultiplier(checkIn, (seasons || []) as SeasonRow[]);
-    const ratePlan = getRatePlanModifier(ratePlanId, (ratePlans || []) as RatePlanRow[]);
-    const packageIdsList: string[] = Array.isArray(packageIds) ? packageIds : (packageIds ? [packageIds] : []);
-    const guestServiceIdsList: string[] = Array.isArray(guestServiceIds) ? guestServiceIds : (guestServiceIds ? [guestServiceIds] : []);
-
-    const allotmentAvailability = new Map<string, Map<string, number>>();
-    if (operator_id && allotmentsList.length > 0) {
-      for (const allotment of allotmentsList) {
-        const key = `${allotment.room_type_id}`;
-        if (!allotmentAvailability.has(key)) {
-          allotmentAvailability.set(key, new Map());
-        }
-        const available = (allotment.blocked_qty || 0) - (allotment.picked_up_qty || 0);
-        allotmentAvailability.get(key)!.set(allotment.stay_date, available);
-      }
-    }
-
-    const enrichedItems = [];
-    let roomSubtotal = 0;
-    for (const item of items) {
-      const roomTypeId = item.roomType;
-      const roomType = roomTypesList.find((rt: any) => rt.id === roomTypeId);
-      if (!roomType) {
-        return res.status(400).json({ error: `Room type ${roomTypeId} not found` });
-      }
-      const qty = Math.max(1, Number(item.quantity) || 1);
-      const stayBase = avgNightlyBase(roomTypeId, Number(roomType.base_price) || 0, checkIn, checkOut, rateOverrides);
-      const rate = getEffectiveNightlyRate(stayBase, season.multiplier, ratePlan.modifier);
-
-      if (operator_id && allotmentAvailability.has(roomTypeId)) {
-        const dateMap = allotmentAvailability.get(roomTypeId)!;
-        let minAllotmentAvailable = Infinity;
-        let currentDate = new Date(checkIn);
-        while (currentDate < new Date(checkOut)) {
-          const dateStr = currentDate.toISOString().split('T')[0];
-          const available = dateMap.get(dateStr) || 0;
-          minAllotmentAvailable = Math.min(minAllotmentAvailable, available);
-          currentDate.setDate(currentDate.getDate() + 1);
-        }
-        if (minAllotmentAvailable < qty) {
-          return res.status(409).json({ error: `Only ${minAllotmentAvailable} ${roomType.name} room${minAllotmentAvailable === 1 ? '' : 's'} available in operator allotment for selected dates` });
-        }
-      } else {
-        const availability = getTypeAvailability(roomTypeId, checkIn, checkOut, roomsList, reservationsList, undefined, qty);
-        if (!availability.can_book) {
-          return res.status(409).json({ error: `Only ${availability.available} ${roomType.name} room${availability.available === 1 ? '' : 's'} available for selected dates` });
-        }
-      }
-
-      const itemRoomTotal = rate * nights * qty;
-      roomSubtotal += itemRoomTotal;
-      const occupancies = Array.isArray(item.occupancies) && item.occupancies.length > 0
-        ? item.occupancies.map((o: any) => ({ adults: Number(o.adults) || 1, children: Number(o.children) || 0 }))
-        : Array.from({ length: qty }, () => ({ adults: Number(item.adults) || 1, children: Number(item.children) || 0 }));
-      enrichedItems.push({ roomTypeId, roomTypeName: roomType.name, propertyId: roomType.property_id || null, qty, rate, itemRoomTotal, adults: Number(item.adults) || 1, children: Number(item.children) || 0, occupancies });
-    }
-
-    const distinctProperties = new Set(enrichedItems.map(i => i.propertyId).filter(Boolean));
-    if (distinctProperties.size > 1) {
-      return res.status(400).json({ error: 'All rooms in a single booking must belong to the same property.' });
-    }
-
-    let packageTotal = 0;
-    for (const pid of packageIdsList) {
-      const pkg = (packages || []).find((p: any) => p.id === pid);
-      if (pkg) {
-        packageTotal += Number(pkg.price) * (pkg.charge_frequency === 'daily' ? nights : 1);
-      }
-    }
-
-    const shuttleRequestsList = Array.isArray(airportShuttleRequests) ? airportShuttleRequests : [];
-    const shuttleQuantity = shuttleRequestsList.reduce((sum, req) => sum + (Number(req.quantity) || 0), 0);
-
-    let guestServicesTotal = 0;
-    let shuttleServiceCounted = false;
-    for (const gsid of guestServiceIdsList) {
-      const gs = (guestServices || []).find((g: any) => g.id === gsid);
-      if (gs) {
-        const isShuttle = (gs.name || '').toLowerCase().includes('airport') || (gs.name || '').toLowerCase().includes('shuttle');
-        if (isShuttle) {
-          if (!shuttleServiceCounted) {
-            guestServicesTotal += Number(gs.price) * Math.max(1, shuttleQuantity);
-            shuttleServiceCounted = true;
-          }
-        } else {
-          guestServicesTotal += Number(gs.price);
-        }
-      }
-    }
-
-    const subtotal = roomSubtotal + packageTotal + guestServicesTotal;
-    const fees = computeFees(subtotal, feeComponents, taxPercent, serviceChargePercent);
-    const tax = fees.tax;
-    const serviceCharge = fees.serviceCharge;
-    const additionalFees = fees.additionalFees;
-
-    let voucherDiscountAmount = 0;
-    let voucherNo: string | null = null;
-    if (voucher_code) {
-      const vc = await checkVoucher(voucher_code);
-      if (!vc.ok) return res.status(vc.status).json({ error: vc.error });
-      voucherNo = vc.voucher.voucher_no;
-      voucherDiscountAmount = Math.min(vc.discount, subtotal + tax + serviceCharge + additionalFees);
-    }
-    const totalAmount = subtotal + tax + serviceCharge + additionalFees - voucherDiscountAmount;
-
-    // Verify the paid amount matches the computed total (with small tolerance)
+    // Verify the paid amount matches the computed total (with small rounding tolerance)
     if (amountVerified > 0 && Math.abs(amountVerified - totalAmount) > 5) {
       return res.status(400).json({ error: `Paid amount (${amountVerified}) does not match booking total (${totalAmount})` });
     }
 
-    const totalRoomCount = enrichedItems.reduce((sum, item) => sum + item.qty, 0);
-    const isGroupBooking = totalRoomCount > 1;
-
-    const bookingRules = await evaluateBusinessRules('booking', {
-      booking: { nights, total: totalAmount, rooms: totalRoomCount, channel: 'public', groupBooking: isGroupBooking, checkIn, checkOut },
-    });
-    if (bookingRules.blocked.length) return res.status(422).json({ error: bookingRules.blocked.join('; ') });
-
-    const idempotencyKey = `${guestEmail}::${checkIn}::${checkOut}::${enrichedItems.map(i => `${i.roomTypeName}x${i.qty}`).join(',')}::${Date.now()}`;
-
     const rpcPayload = {
       p_idempotency_key:   idempotencyKey,
       p_guest_name:        effectiveGuestName,
-      p_guest_email:       guestEmail,
-      p_guest_phone:       guestPhone || '',
-      p_guest_nationality: guestNationality || '',
-      p_special_requests:  specialRequests || '',
+      p_guest_email:       effectiveEmail,
+      p_guest_phone:       guestPhone,
+      p_guest_nationality: guestNationality,
+      p_special_requests:  specialRequests,
       p_check_in:          checkIn,
       p_check_out:         checkOut,
       p_items:             enrichedItems.map(i => ({
@@ -3163,18 +3274,18 @@ router.post('/bookings/checkout/verify-and-create', publicBookingLimiter, async 
       p_guest_svc_total:   guestServicesTotal,
       p_tax_percent:       taxPercent,
       p_svc_charge_pct:    serviceChargePercent,
-      p_group_name:        groupName || null,
-      p_operator_id:       operator_id && typeof operator_id === 'string' ? operator_id : null,
+      p_group_name:        groupName,
+      p_operator_id:       operator_id,
       p_tax_amount:        tax,
       p_svc_amount:        serviceCharge,
       p_addon_amount:      additionalFees,
       p_channel:           'Direct Website',
-      p_status:            'Confirmed', // Direct to Confirmed since payment is verified
+      p_status:            'Confirmed',
       p_tenant_id:         tid || null,
       p_property_id:       enrichedItems[0]?.propertyId || null,
     };
 
-    let { data: rpcResult, error: rpcError } = await supabaseAdmin.rpc('create_booking_atomic', rpcPayload);
+    const { data: rpcResult, error: rpcError } = await supabaseAdmin.rpc('create_booking_atomic', rpcPayload);
 
     if (rpcError) {
       const msg: string = rpcError.message || '';
@@ -3183,7 +3294,7 @@ router.post('/bookings/checkout/verify-and-create', publicBookingLimiter, async 
       if (msg.includes('AVAILABILITY_ERROR:')) {
         return res.status(409).json({ error: msg.replace('AVAILABILITY_ERROR:', '').trim() });
       }
-      return res.status(500).json({ error: 'Booking failed after payment. Please contact support.', details: msg });
+      return res.status(500).json({ error: 'Booking failed after payment. Please contact support with your payment reference.', details: msg });
     }
 
     const result = rpcResult as any;
@@ -3192,13 +3303,132 @@ router.post('/bookings/checkout/verify-and-create', publicBookingLimiter, async 
     const guestId: string = guestIds[0] || result.guestId;
     const groupBookingId: string | null = result.groupId || null;
 
-    // Update reservations with payment info
-    for (const rid of reservationIds) {
-      await supabaseAdmin.from('reservations').update({
-        payment_status: 'Paid',
-        payments: (provider === 'chapa') ? [{ gateway: 'Chapa', transactionRef: reference, merchantReference: reference, amount: totalAmount, paidAt: new Date().toISOString() }]
-                                        : [{ gateway: 'Arifpay', transactionRef: reference, amount: totalAmount, paidAt: new Date().toISOString() }],
-      }).eq('id', rid);
+    if (!result.idempotent) {
+      // Trigger central workflows (non-blocking)
+      try {
+        for (const rid of reservationIds) {
+          await startWorkflows('reservation.created', { entityType: 'reservation', entityId: rid, context: { nights, total: totalAmount, channel: 'public', guestEmail: effectiveEmail } });
+        }
+      } catch (wfErr) {
+        console.error('Non-blocking workflow error on paid public booking:', wfErr);
+      }
+
+      // Stamp property_id + tenant_id & mark Paid with structured payment object
+      try {
+        const { data: created } = await supabaseAdmin.from('reservations').select('id, room_type_id, property_id, tenant_id, total_amount, payments, notes').in('id', reservationIds);
+        const nowIso = new Date().toISOString();
+        const paymentNote = `Website direct payment confirmed via ${paymentMethodLabel}. Details: ${JSON.stringify(paymentDetails)}`;
+        for (const r of created || []) {
+          const propId = r.property_id || roomTypesList.find((rt: any) => rt.id === r.room_type_id)?.property_id || null;
+          const paymentObj = {
+            description: `Direct Website Deposit Payment (${paymentMethodLabel})`,
+            amount: r.total_amount ?? totalAmount,
+            date: nowIso,
+            method: paymentMethodLabel,
+            details: paymentDetails,
+          };
+          const currentPayments = Array.isArray(r.payments) ? r.payments : [];
+          await supabaseAdmin.from('reservations').update({
+            status: 'Confirmed',
+            payment_status: 'Paid',
+            payments: [...currentPayments, paymentObj],
+            notes: r.notes ? `${r.notes}\n${paymentNote}` : paymentNote,
+            ...(!r.property_id && propId ? { property_id: propId } : {}),
+            ...(tid && !r.tenant_id ? { tenant_id: tid } : {}),
+          }).eq('id', r.id);
+        }
+        if (tid && guestIds.length) {
+          await supabaseAdmin.from('guests').update({ tenant_id: tid }).in('id', guestIds).is('tenant_id', null);
+        }
+        if (tid && groupBookingId) {
+          await supabaseAdmin.from('group_bookings').update({ tenant_id: tid }).eq('id', groupBookingId).is('tenant_id', null);
+        }
+      } catch (scopeErr) {
+        console.error('Failed to stamp paid public reservations:', scopeErr);
+      }
+
+      // Airport shuttle requests
+      const airportShuttleService = guestServices.find((gs: any) => {
+        const name = (gs.name || '').toLowerCase();
+        return name.includes('airport') || name.includes('shuttle');
+      });
+      if (airportShuttleService && guestServiceIdsList.includes(airportShuttleService.id) && shuttleRequestsList.length > 0 && reservationIds.length > 0) {
+        let shuttleIndex = 0;
+        for (const shuttleReq of shuttleRequestsList) {
+          const shuttleId = `shuttle_${Date.now()}_${shuttleIndex++}`;
+          const { error: shuttleError } = await supabaseAdmin.from('airport_shuttle_requests').insert({
+            id: shuttleId,
+            guest_id: guestId,
+            reservation_id: reservationIds[0],
+            room_number: null,
+            scheduled_date: shuttleReq.scheduledDate,
+            scheduled_time: shuttleReq.scheduledTime,
+            shuttle_type: shuttleReq.shuttleType,
+            flight_number: shuttleReq.flightNumber || null,
+            flight_time: shuttleReq.flightTime || null,
+            status: 'Pending',
+            notes: shuttleReq.notes || null,
+            quantity: Math.max(1, Number(shuttleReq.quantity) || 1),
+          });
+          if (shuttleError) console.error('Error creating airport shuttle request:', shuttleError);
+        }
+      }
+
+      // Redeem voucher if used
+      if (voucherNo && reservationIds[0]) {
+        try {
+          const { data: redeemData, error: redeemError } = await supabaseAdmin.rpc('redeem_voucher', {
+            p_voucher_no: voucherNo,
+            p_reservation_id: reservationIds[0],
+            p_redeemed_by: 'public-booking',
+          });
+          if (redeemError) throw redeemError;
+          const applied = Math.min(Number((redeemData as any)?.net_value) || 0, voucherDiscountAmount);
+          const { data: firstRes } = await supabaseAdmin.from('reservations').select('total_amount, charges').eq('id', reservationIds[0]).single();
+          if (firstRes && applied > 0) {
+            const newCharges = Array.isArray(firstRes.charges) ? [...firstRes.charges] : [];
+            newCharges.push({ description: `Voucher discount (${voucherNo})`, amount: -applied, date: new Date().toISOString() });
+            await supabaseAdmin.from('reservations')
+              .update({ total_amount: Math.max(0, Number(firstRes.total_amount) - applied), charges: newCharges })
+              .eq('id', reservationIds[0]);
+          }
+        } catch (voucherErr) {
+          console.error('Failed to redeem voucher after paid booking:', voucherErr);
+        }
+      }
+
+      // Update operator allotment pickup log
+      if (operator_id && allotmentAvailability.size > 0) {
+        try {
+          const currentDate = new Date(checkIn);
+          while (currentDate < new Date(checkOut)) {
+            const dateStr = currentDate.toISOString().split('T')[0];
+            for (const item of enrichedItems) {
+              const allotment = allotmentsList.find((a: any) =>
+                a.room_type_id === item.roomTypeId &&
+                a.stay_date === dateStr &&
+                a.operator_id === operator_id
+              );
+              if (allotment) {
+                await supabaseAdmin.from('allotment_pickup_log').insert({
+                  allotment_id: allotment.id,
+                  reservation_id: reservationIds[0] || groupBookingId,
+                  pickup_date: dateStr,
+                  quantity: item.qty,
+                  picked_up_by: 'system',
+                  notes: 'Auto-pickup from paid public booking',
+                });
+                await supabaseAdmin.from('allotments')
+                  .update({ picked_up_qty: (allotment.picked_up_qty || 0) + item.qty })
+                  .eq('id', allotment.id);
+              }
+            }
+            currentDate.setDate(currentDate.getDate() + 1);
+          }
+        } catch (allotmentErr) {
+          console.error('Failed to update allotment pickup log:', allotmentErr);
+        }
+      }
     }
 
     // Auto-assign rooms
@@ -3210,25 +3440,33 @@ router.post('/bookings/checkout/verify-and-create', publicBookingLimiter, async 
       console.warn('Auto room assignment failed after payment:', assignErr);
     }
 
-    // Send confirmation email
-    try {
-      const settings = await getGlobalSettings();
-      const hotelName = settings?.tenant?.name || settings?.customHotelName || 'Hotel';
-      await sendBookingConfirmationEmail({
-        to: guestEmail,
+    if (!result.idempotent) {
+      await writeAuditEvent({
+        req,
+        action: isGroupBooking ? 'public_group_booking.created' : 'public_booking.created',
+        entityType: isGroupBooking ? 'GroupBooking' : 'Reservation',
+        entityId: groupBookingId || reservationIds[0] || guestId,
+        module: 'public_booking',
+        outcome: 'success',
+        details: { guestEmail: effectiveEmail, reservationIds, groupBookingId, checkIn, checkOut, totalAmount, roomCount: totalRoomCount, isGroupBooking, paymentMethod: paymentMethodLabel, reference: refStr, roomAssignments },
+      });
+
+      const hotelDisplayName = req.tenant?.name || (settings as any)?.custom_hotel_name || (settings as any)?.erp_name || 'SELEDA Hotel';
+      void sendBookingConfirmationEmail({
+        to: effectiveEmail,
         guestName: effectiveGuestName,
-        hotelName,
+        hotelName: hotelDisplayName,
         reservationIds,
         checkIn,
         checkOut,
         totalAmount,
         status: 'Confirmed',
         paymentStatus: 'Paid',
-        roomSummary: enrichedItems.map(i => `${i.roomTypeName} ×${i.qty}`).join(', '),
+        roomSummary: enrichedItems.map(i => `${i.qty}x ${i.roomTypeName}`).join(', '),
+        tenantId: tid,
         guestId,
+        guestPortalUrl: `${getPublicApiOrigin(req)}/guest`,
       });
-    } catch (emailErr) {
-      console.warn('Booking confirmation email failed:', emailErr);
     }
 
     return res.json({

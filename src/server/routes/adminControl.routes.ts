@@ -6,6 +6,7 @@ import { getFeatureFlags, getEnabledLocales, invalidateAdminConfigCache, getTaxR
 import { validateAction, parseCondition, resolveEffects, evaluateCondition } from '../services/ruleEngine';
 import { validateSteps, advanceWorkflow } from '../services/workflowEngine';
 import { getTenantPropertyIds, tenantOwnsProperty } from '../services/tenantScope';
+import { encryptPaymentSecret, isEncrypted, resolvePaymentSecret } from '../utils/paymentEncryption';
 
 const router = Router();
 
@@ -174,7 +175,7 @@ router.post('/identity-providers/:id/test', ...guard, async (req, res) => {
   }
 });
 
-/** Verify Payment Gateway secret env var & webhook configuration without exposing secrets. */
+/** Verify Payment Gateway secret (env var or encrypted DB key) & webhook configuration without exposing secrets. */
 router.post('/payment-gateways/:id/verify', ...guard, async (req, res) => {
   if (!dbReady(res)) return;
   const { data: gw, error } = await supabaseAdmin!.from('admin_payment_gateways').select('*').eq('id', req.params.id).maybeSingle();
@@ -182,7 +183,12 @@ router.post('/payment-gateways/:id/verify', ...guard, async (req, res) => {
   if (!gw) return res.status(404).json({ error: 'Payment gateway not found' });
 
   const secretRef = String(gw.secret_ref || '').trim();
-  const secretConfigured = secretRef ? Boolean(process.env[secretRef]) : false;
+  const resolved = resolvePaymentSecret(secretRef);
+  const isEnvVar = secretRef ? Boolean(process.env[secretRef]) : false;
+  const isEncryptedValue = secretRef ? isEncrypted(secretRef) : false;
+  const isChapaEncKey = /^CHAPA_(TEST|LIVE)_ENC_/i.test(resolved);
+  const looksLikeEnvVarName = /^[A-Z][A-Z0-9_]+$/.test(secretRef) && !/^CHASECK/i.test(secretRef) && !/^CHAPASK/i.test(secretRef) && !/^CHAPA_(TEST|LIVE)_/i.test(secretRef);
+  const secretConfigured = Boolean(resolved) && !isChapaEncKey && (!looksLikeEnvVarName || isEnvVar);
   const webhookUrl = String(gw.webhook_url || '').trim();
   const webhookValid = !webhookUrl || /^https?:\/\/.+/i.test(webhookUrl);
   const ok = secretConfigured && webhookValid;
@@ -193,12 +199,14 @@ router.post('/payment-gateways/:id/verify', ...guard, async (req, res) => {
     secretConfigured,
     webhookValid,
     message: ok
-      ? `Verified (${gw.mode}): secret "${secretRef}" is configured${webhookUrl ? ' and webhook URL is valid' : ''}`
+      ? `Verified (${gw.mode}): ${isEncryptedValue ? 'encrypted secret key' : isEnvVar ? `env "${secretRef}"` : 'secret key'} is configured${webhookUrl ? ' and webhook URL is valid' : ''}`
       : !secretRef
-        ? 'No secret reference configured'
-        : !secretConfigured
-          ? `Environment variable "${secretRef}" is not set on server`
-          : 'Webhook URL is invalid',
+        ? 'No secret key or reference configured'
+        : isChapaEncKey
+          ? 'Configured key is a Chapa Encryption Key (CHAPA_*_ENC_*). Replace it with your Chapa Private/Secret Key.'
+          : !secretConfigured
+            ? `Environment variable "${secretRef}" is not set on server`
+            : 'Webhook URL is invalid',
   });
 });
 
@@ -361,14 +369,52 @@ router.get('/:resource', ...guard, async (req, res) => {
       return res.json({ items: (seeded || []).map(camelRow) });
     }
   }
-  return res.json({ items: (data || []).map(camelRow) });
+  return res.json({
+    items: (data || []).map(r => {
+      const mapped = camelRow(r);
+      if (req.params.resource === 'payment-gateways' && mapped.secretRef) {
+        mapped.hasSecret = true;
+        mapped.secretRef = '';
+      }
+      return mapped;
+    }),
+  });
 });
+
+async function normalizePaymentGatewayWrite(req: any, row: Record<string, any>, isCreate: boolean): Promise<string | null> {
+  if (req.params.resource !== 'payment-gateways') return null;
+  if (!row.property_id) {
+    const propIds = await getTenantPropertyIds(req);
+    if (propIds && propIds.length === 1) {
+      row.property_id = propIds[0];
+    }
+  }
+  if (row.secret_ref !== undefined) {
+    const trimmed = typeof row.secret_ref === 'string' ? row.secret_ref.trim() : '';
+    if (!trimmed || trimmed === '••••••••') {
+      if (!isCreate) delete row.secret_ref;
+      else row.secret_ref = null;
+      return null;
+    }
+    if (/^CHAPA_(TEST|LIVE)_ENC_/i.test(trimmed)) {
+      return 'That is a Chapa Encryption Key (CHAPA_*_ENC_*). Please enter your Chapa Private/Secret Key instead.';
+    }
+    if (!process.env[trimmed] && !isEncrypted(trimmed)) {
+      row.secret_ref = encryptPaymentSecret(trimmed);
+    } else {
+      row.secret_ref = trimmed;
+    }
+  }
+  return null;
+}
 
 router.post('/:resource', ...guard, async (req, res) => {
   const def = resolve(req, res); if (!def || !dbReady(res)) return;
   if (def.readOnly) return res.status(405).json({ error: 'Read-only resource' });
   if (!(await assertResourceAccess(req, res, def))) return;
   const row = pickWritable(def, req.body);
+  const gwErr = await normalizePaymentGatewayWrite(req, row, true);
+  if (gwErr) return res.status(400).json({ error: gwErr });
   if (def.columns.includes('property_id') && row.property_id && !(await tenantOwnsProperty(req, row.property_id))) {
     return res.status(403).json({ error: 'Property does not belong to your tenant' });
   }
@@ -380,7 +426,12 @@ router.post('/:resource', ...guard, async (req, res) => {
   if (error) return res.status(error.code === '23505' ? 409 : 500).json({ error: error.message });
   invalidateAdminConfigCache();
   await writeAuditEvent({ req, user: req.user!, action: `${req.params.resource}.created`, entityType: def.table, entityId: data.id, module: 'admin' });
-  return res.status(201).json({ item: camelRow(data) });
+  const createdItem = camelRow(data);
+  if (req.params.resource === 'payment-gateways' && createdItem.secretRef) {
+    createdItem.hasSecret = true;
+    createdItem.secretRef = '';
+  }
+  return res.status(201).json({ item: createdItem });
 });
 
 router.patch('/:resource/:id', ...guard, async (req, res) => {
@@ -388,6 +439,8 @@ router.patch('/:resource/:id', ...guard, async (req, res) => {
   if (def.readOnly) return res.status(405).json({ error: 'Read-only resource' });
   if (!(await assertResourceAccess(req, res, def, req.params.id))) return;
   const row = pickWritable(def, req.body);
+  const gwErr = await normalizePaymentGatewayWrite(req, row, false);
+  if (gwErr) return res.status(400).json({ error: gwErr });
   if (def.columns.includes('property_id') && row.property_id && !(await tenantOwnsProperty(req, row.property_id))) {
     return res.status(403).json({ error: 'Property does not belong to your tenant' });
   }
@@ -398,7 +451,12 @@ router.patch('/:resource/:id', ...guard, async (req, res) => {
   if (error) return res.status(error.code === '23505' ? 409 : 500).json({ error: error.message });
   invalidateAdminConfigCache();
   await writeAuditEvent({ req, user: req.user!, action: `${req.params.resource}.updated`, entityType: def.table, entityId: req.params.id, module: 'admin', details: { fields: Object.keys(row) } });
-  return res.json({ item: camelRow(data) });
+  const updatedItem = camelRow(data);
+  if (req.params.resource === 'payment-gateways' && updatedItem.secretRef) {
+    updatedItem.hasSecret = true;
+    updatedItem.secretRef = '';
+  }
+  return res.json({ item: updatedItem });
 });
 
 router.delete('/:resource/:id', ...guard, async (req, res) => {

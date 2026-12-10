@@ -708,7 +708,7 @@ export const PaymentGatewayModule: React.FC<{ embedded?: boolean }> = ({ embedde
           { key: 'feePercent', label: 'Fee %', type: 'number', default: 0 },
           yesNo('enabled', 'Enabled', false),
           { key: 'publicKey', label: 'Public key', table: false },
-          { key: 'secretRef', label: 'Secret reference', table: false, placeholder: 'STRIPE_SECRET_KEY' },
+          { key: 'secretRef', label: 'Private / Secret Key', type: 'password', table: false, placeholder: 'CHASECK_... or CHAPA_TEST_... (encrypted automatically)' },
           { key: 'webhookUrl', label: 'Webhook URL', table: false },
         ]}
         stats={items => [{ label: 'Gateways', value: items.length }, { label: 'Enabled', value: count(items, i => i.enabled) }, { label: 'Live', value: count(items, i => i.mode === 'live') }]}
