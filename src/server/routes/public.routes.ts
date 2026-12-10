@@ -2755,7 +2755,7 @@ router.post('/bookings/checkout/initiate-with-amount', publicBookingLimiter, asy
   if (!hasSupabaseAdminConfig || !supabaseAdmin) {
     return res.status(503).json({ error: 'Database not configured' });
   }
-  const { amount, guestEmail, guestName, guestPhone, returnUrl, paymentChannel, guestType, currency: requestedCurrency, provider: requestedProvider, propertyId } = req.body || {};
+  const { amount, guestEmail, guestName, guestPhone, returnUrl, paymentChannel, guestType, currency: requestedCurrency, provider: requestedProvider, roomTypeId } = req.body || {};
   if (typeof amount !== 'number' || amount <= 0) {
     return res.status(400).json({ error: 'amount is required and must be a positive number' });
   }
@@ -2764,6 +2764,12 @@ router.post('/bookings/checkout/initiate-with-amount', publicBookingLimiter, asy
   }
 
   try {
+    // Look up propertyId from roomTypeId if provided
+    let propertyId = req.body.propertyId || null;
+    if (!propertyId && roomTypeId) {
+      const { data: roomType } = await supabaseAdmin.from('room_types').select('property_id').eq('id', roomTypeId).single();
+      propertyId = roomType?.property_id || null;
+    }
     const effectiveProviderHint = requestedProvider || (guestType === 'international' ? 'chapa' : undefined);
     const { provider, chapaCfg, arifpayCfg } = await resolveActivePaymentGateway(req, propertyId, effectiveProviderHint);
     console.log('Payment gateway resolved:', { provider, hasChapa: !!chapaCfg, hasArifpay: !!arifpayCfg, propertyId, guestType });
@@ -2933,7 +2939,13 @@ router.post('/bookings/checkout/verify-and-create', publicBookingLimiter, async 
     // Verify payment with the gateway
     let paymentVerified = false;
     let amountVerified = 0;
+    // Get propertyId from room type if not provided (items[0].roomType is the roomTypeId)
     let propertyId = bookingDetails.propertyId || null;
+    if (!propertyId && bookingDetails.items?.length > 0) {
+      const roomTypeId = bookingDetails.items[0].roomType;
+      const { data: roomType } = await supabaseAdmin.from('room_types').select('property_id').eq('id', roomTypeId).single();
+      propertyId = roomType?.property_id || null;
+    }
 
     if (provider === 'chapa') {
       const cfg = await resolveChapaConfig(req, propertyId);

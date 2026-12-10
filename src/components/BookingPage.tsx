@@ -1274,7 +1274,6 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
         operator_id: selectedOperatorId || null,
         voucher_code: voucherDiscount > 0 ? voucherCode.trim() : null,
         ratePlanId: selectedRatePlanId || null,
-        propertyId: selectedItems[0]?.propertyId || null,
       };
       if (shuttleService) {
         const shuttleRequests: Array<{
@@ -1319,7 +1318,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
           guestType: detectedRegion,
           currency: detectedRegion === 'international' ? 'USD' : 'ETB',
           returnUrl,
-          propertyId: bookingDetails.propertyId,
+          roomTypeId: selectedItems[0]?.roomType, // Backend will look up propertyId from room type
         }),
       });
       const initData = await initRes.json().catch(() => ({}));
