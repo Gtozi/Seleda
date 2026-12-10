@@ -1296,6 +1296,8 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
       // Immediately open the Chapa / Payment Gateway popup when it's time to pay
       try {
         await openGatewayPopup(newConfirmation, detectedRegion, detectedChannel);
+        // Skip the payment checkout page and go directly to receipt
+        setShowWaitlistedReceipt(true);
       } catch (payErr: any) {
         setPaymentError(payErr?.message || 'Could not open payment gateway. Please retry below.');
       }
@@ -3822,6 +3824,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                       <ScrollText size={14} /> View Terms & Conditions
                     </button>
                     <button
+                      type="submit"
                       disabled={submitting || !agreed}
                       className="w-full py-3.5 bg-stone-900 disabled:bg-stone-300 text-white rounded-full font-semibold text-sm hover:bg-stone-800 transition flex items-center justify-center gap-2"
                     >

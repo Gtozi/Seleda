@@ -267,13 +267,13 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
 
   // Routes that render without the ERP chrome (side nav + hover header).
   // Trailing-slash tolerant so `/login/` doesn't leak the nav.
-  // Also chromeless on admin subdomain regardless of path.
-  const isChromelessRoute = isAdminSubdomain || ['/login', '/demo', '/pos', '/booking', '/public-portal', '/guest', '/guest-portal', '/kds', '/admin', '/kds-management']
+  // Also chromeless on `/` (public landing / subdomain redirect) and admin subdomain.
+  const isChromelessRoute = isAdminSubdomain || location.pathname === '/' || ['/login', '/demo', '/pos', '/booking', '/public-portal', '/guest', '/guest-portal', '/kds', '/admin', '/kds-management']
     .some(p => location.pathname === p || location.pathname.startsWith(`${p}/`));
   // Hide chrome until the session check resolves — otherwise an unauthenticated
   // user landing on /erp sees the nav flash during "Verifying secure session..."
   // before being redirected to /login. Also hidden during forced password change.
-  const showAppChrome = sessionChecked && !mustChangePassword && !isChromelessRoute;
+  const showAppChrome = sessionChecked && !mustChangePassword && isErpRoute && !isChromelessRoute;
 
   // Side navigation collapsed state
   const [navCollapsed, setNavCollapsed] = useState(false);
@@ -1270,7 +1270,7 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
       <div className={`flex-1 flex flex-col min-w-0 ${isErpRoute ? activeAccentClass : ''}`}>
         {/* Demo-mode banner: explains the sandbox and offers the department
             switcher so prospects can jump between portals. */}
-        {isDemoMode() && currentUser && (
+        {isDemoMode() && currentUser && isErpRoute && (
           <div className="sticky top-0 z-40 flex items-center gap-3 px-4 py-2 bg-amber-400 text-slate-950 text-xs font-sans font-semibold border-b border-amber-500 shadow-sm">
             <Sparkles size={14} className="shrink-0" />
             <span className="truncate">Interactive demo — sample data only, nothing is saved.</span>
