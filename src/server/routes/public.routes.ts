@@ -25,6 +25,11 @@ const router = Router();
 // rates. Inquiry-style writes get a looser bucket than actual bookings.
 const publicInquiryLimiter = rateLimit({ windowMs: 10 * 60 * 1000, max: 20 });
 const publicBookingLimiter = rateLimit({ windowMs: 10 * 60 * 1000, max: 10 });
+// Payment initiation is lightweight (creates a hosted session upstream) — allow
+// more retries than booking creation. Verification is polled ~every 4s by the
+// checkout popup while a payment is in flight, so it needs a much larger budget.
+const publicPaymentInitiateLimiter = rateLimit({ windowMs: 10 * 60 * 1000, max: 60 });
+const publicPaymentVerifyLimiter = rateLimit({ windowMs: 10 * 60 * 1000, max: 240 });
 
 // Read-only catalogue endpoints change rarely — let browsers/CDNs reuse them briefly.
 // Availability (/rooms) and anything guest-specific are deliberately excluded.
@@ -2983,7 +2988,7 @@ async function validateAndPricePublicBooking(req: any, bookingDetails: any, fall
 }
 
 // Initiate payment for a booking that doesn't exist yet (payment before booking)
-router.post('/bookings/checkout/initiate-with-amount', publicBookingLimiter, async (req, res) => {
+router.post('/bookings/checkout/initiate-with-amount', publicPaymentInitiateLimiter, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) {
     return res.status(503).json({ error: 'Database not configured' });
   }
@@ -3178,7 +3183,7 @@ router.post('/bookings/checkout/initiate-with-amount', publicBookingLimiter, asy
 });
 
 // Verify payment and create booking (payment-first flow)
-router.post('/bookings/checkout/verify-and-create', publicBookingLimiter, async (req, res) => {
+router.post('/bookings/checkout/verify-and-create', publicPaymentVerifyLimiter, async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) {
     return res.status(503).json({ error: 'Database not configured' });
   }
