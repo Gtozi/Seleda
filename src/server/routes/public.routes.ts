@@ -2294,6 +2294,13 @@ router.post('/bookings/chapa/initiate', publicBookingLimiter, async (req, res) =
           customer,
           callback_url: callbackUrl,
           return_url: returnUrlFull,
+          customization: {
+            title: String(req.tenant?.name || 'Hotel').slice(0, 16),
+            description: 'Room booking payment',
+          },
+          meta: {
+            payment_reason: 'Hotel room booking',
+          },
         };
 
     const headers: Record<string, string> = {
@@ -2620,6 +2627,13 @@ router.post('/bookings/checkout/initiate', publicBookingLimiter, async (req, res
             customer,
             callback_url: callbackUrl,
             return_url: returnUrlFull,
+            customization: {
+              title: String(req.tenant?.name || 'Hotel').slice(0, 16),
+              description: 'Room booking payment',
+            },
+            meta: {
+              payment_reason: 'Hotel room booking',
+            },
           };
 
       const headers: Record<string, string> = {
@@ -3074,6 +3088,13 @@ router.post('/bookings/checkout/initiate-with-amount', publicBookingLimiter, asy
             customer,
             callback_url: callbackUrl,
             return_url: returnUrlFull,
+            customization: {
+              title: String(req.tenant?.name || 'Hotel').slice(0, 16),
+              description: 'Room booking payment',
+            },
+            meta: {
+              payment_reason: 'Hotel room booking',
+            },
           };
 
       const headers: Record<string, string> = {
