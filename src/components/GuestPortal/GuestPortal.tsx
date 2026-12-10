@@ -364,6 +364,7 @@ const GuestPortal: React.FC<GuestPortalProps> = ({
   const [authState, setAuthState] = useState<'checking' | 'login' | 'changePassword' | 'ready'>('checking');
   const [sessionGuest, setSessionGuest] = useState<GuestIdentity | null>(null);
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
 
   const hasBearerContext = !!(guestIdProp || searchParams.get('guestId') || sessionStorage.getItem('guest_portal_guest_id'));
 
@@ -442,6 +443,26 @@ const GuestPortal: React.FC<GuestPortalProps> = ({
     if (guestId) sessionStorage.setItem('guest_portal_guest_id', guestId);
     if (reservationId) sessionStorage.setItem('guest_portal_reservation_id', reservationId);
   }, [guestId, reservationId]);
+
+  useEffect(() => {
+    if (authState !== 'ready' || !guestId) return;
+    let cancelled = false;
+    const qs = reservationId ? `?reservationId=${encodeURIComponent(reservationId)}` : '';
+    const token = typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null;
+    fetch(`/api/guest-portal/notifications/${encodeURIComponent(guestId)}${qs}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      credentials: 'include',
+    })
+      .then(r => (r.ok ? r.json() : null))
+      .then(data => {
+        if (cancelled || !data) return;
+        const rows = Array.isArray(data.notifications) ? data.notifications : [];
+        const unread = rows.filter((n: any) => !(n.read ?? n.is_read ?? n.isRead ?? n.read_at)).length;
+        setUnreadNotifications(unread);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [authState, guestId, reservationId, tab]);
 
   // Lock body scroll while the mobile drawer is open.
   useEffect(() => {
@@ -655,13 +676,18 @@ const GuestPortal: React.FC<GuestPortalProps> = ({
           <button
             onClick={() => setActiveModule('notifications')}
             aria-label="Notifications"
-            className={`p-2.5 min-w-[44px] min-h-[44px] flex items-center justify-center shrink-0 rounded-lg active:scale-95 transition ${
+            className={`relative p-2.5 min-w-[44px] min-h-[44px] flex items-center justify-center shrink-0 rounded-lg active:scale-95 transition ${
               activeModule === 'notifications'
                 ? 'bg-indigo-100 dark:bg-indigo-900/20 text-indigo-600 dark:text-indigo-400'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
             }`}
           >
             <Bell size={20} />
+            {unreadNotifications > 0 && (
+              <span className="absolute top-1.5 right-1.5 min-w-[16px] h-[16px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center leading-none">
+                {unreadNotifications > 9 ? '9+' : unreadNotifications}
+              </span>
+            )}
           </button>
         </div>
       </header>
