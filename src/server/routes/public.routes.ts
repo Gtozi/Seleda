@@ -2827,23 +2827,17 @@ router.post('/bookings/checkout/initiate-with-amount', publicBookingLimiter, asy
         : {
             amount: amountMinor,
             currency: chapaCurrency,
-            email: customer.email,
-            first_name: firstName,
-            last_name: lastName,
-            tx_ref: merchantReference,
+            merchant_reference: merchantReference,
+            customer,
             callback_url: callbackUrl,
             return_url: returnUrlFull,
           };
-      // Only include phone_number in v2 if it exists
-      if (customer.phone_number) {
-        payload.phone_number = customer.phone_number;
-      }
 
       const headers: Record<string, string> = {
-        'Authorization': `Bearer ${chapaCfg.secretKey}`,
+        Authorization: `Bearer ${chapaCfg.apiKey}`,
         'Content-Type': 'application/json',
       };
-      if (chapaCfg.version === 'v2') headers['chapa-version'] = '2024-05-16';
+      if (chapaCfg.version === 'v2') headers['Idempotency-Key'] = randomUUID();
 
       console.log('Chapa initiate request:', { endpoint, version: chapaCfg.version, payload: { ...payload, secretKey: '***' } });
       let chapaRes: Response;
@@ -2868,31 +2862,32 @@ router.post('/bookings/checkout/initiate-with-amount', publicBookingLimiter, asy
     }
 
     if (provider === 'arifpay' && arifpayCfg) {
-      const amountMinor = Math.round(totalAmount * 100);
-      const sessionId = randomUUID();
-      const fullName = String(guestName || 'Guest').trim();
-      const parts = fullName.split(/\s+/);
-      const firstName = parts[0] || 'Guest';
-      const lastName = parts.slice(1).join(' ') || 'Guest';
-
+      const channelHint: PaymentChannelHint | undefined =
+        paymentChannel === 'card' || paymentChannel === 'wallet' || paymentChannel === 'bank' ? paymentChannel : undefined;
+      const methodsByChannel: Record<PaymentChannelHint, string[]> = {
+        card: ['CARD'],
+        wallet: ['TELEBIRR'],
+        bank: ['CBE', 'AWASH'],
+      };
       const payload: Record<string, any> = {
-        amount: amountMinor,
-        currency: requestedCurrency || 'ETB',
-        email: guestEmail.trim(),
-        sessionId,
         cancelUrl: `${safeReturnBase}${sep}arifpay=cancel`,
-        confirmUrl: `${safeReturnBase}${sep}arifpay=success&ref=${sessionId}`,
+        errorUrl: `${safeReturnBase}${sep}arifpay=error`,
+        successUrl: `${safeReturnBase}${sep}arifpay=success&ref=${encodeURIComponent(`PENDING-${randomUUID()}`)}`,
         notifyUrl: `${apiOrigin}/api/public/bookings/arifpay/webhook`,
-        firstName,
-        lastName,
+        expireDate: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+        nonce: randomUUID(),
+        paymentMethods: channelHint ? methodsByChannel[channelHint] : ['TELEBIRR', 'CBE', 'AWASH', 'CARD'],
+        items: [
+          {
+            name: `Hotel Reservation (${guestName || 'Guest'})`,
+            price: totalAmount,
+            quantity: 1,
+          },
+        ],
+        email: guestEmail.trim(),
       };
       if (typeof guestPhone === 'string' && guestPhone.trim()) {
-        const digits = guestPhone.replace(/\D/g, '');
-        if (guestType === 'international') {
-          if (digits.length >= 7) payload.phone = digits;
-        } else {
-          payload.phone = digits.startsWith('251') ? digits : `251${digits.replace(/^0+/, '')}`;
-        }
+        payload.phone = guestPhone.trim();
       }
 
       const apRes = await fetch(`${arifpayCfg.baseUrl}/api/checkout/session`, {
