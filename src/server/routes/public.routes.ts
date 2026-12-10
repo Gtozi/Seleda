@@ -17,6 +17,7 @@ import { BASE_DOMAIN } from '../middleware/subdomain';
 import { RESERVED_SUBDOMAINS, isValidTenantCode } from '../middleware/tenant';
 import { sanitizeTabHeroes } from '../../config/publicTabHeroes';
 import { mergeGuestPortalConfig } from '../../config/guestPortalConfig';
+import { resolvePaymentSecret } from '../utils/paymentEncryption';
 
 const router = Router();
 
@@ -1871,11 +1872,8 @@ async function resolveGatewayRow(req: any, providerPattern: string, propertyId?:
 async function resolveArifpayConfig(req: any, propertyId?: string | null): Promise<{ apiKey: string; baseUrl: string; mode: string } | null> {
   const gateway = await resolveGatewayRow(req, '%arifpay%', propertyId);
   const secretRef = typeof gateway?.secret_ref === 'string' ? gateway.secret_ref.trim() : '';
-  const apiKey =
-    (secretRef && process.env[secretRef]) ||
-    secretRef ||
-    process.env.ARIFPAY_API_KEY ||
-    '';
+  // Resolve secret: env var name > encrypted value > plain text
+  const apiKey = resolvePaymentSecret(secretRef) || process.env.ARIFPAY_API_KEY || '';
   if (!apiKey) return null;
 
   const mode = gateway?.mode === 'live' || (!gateway && process.env.ARIFPAY_MODE === 'live') ? 'live' : 'sandbox';
@@ -1888,11 +1886,8 @@ async function resolveArifpayConfig(req: any, propertyId?: string | null): Promi
 async function resolveChapaConfig(req: any, propertyId?: string | null): Promise<{ apiKey: string; baseUrl: string; version: 'v1' | 'v2'; currency: string; currencies: string[]; webhookSecret: string } | null> {
   const gateway = await resolveGatewayRow(req, '%chapa%', propertyId);
   const secretRef = typeof gateway?.secret_ref === 'string' ? gateway.secret_ref.trim() : '';
-  const apiKey =
-    (secretRef && process.env[secretRef]) ||
-    secretRef ||
-    process.env.CHAPA_SECRET_KEY ||
-    '';
+  // Resolve secret: env var name > encrypted value > plain text
+  const apiKey = resolvePaymentSecret(secretRef) || process.env.CHAPA_SECRET_KEY || '';
   if (!apiKey) return null;
 
   const isV1 = apiKey.startsWith('CHASECK') || process.env.CHAPA_API_VERSION === 'v1';
@@ -3214,24 +3209,28 @@ router.post('/bookings/checkout/verify-and-create', publicBookingLimiter, async 
     // Auto-assign rooms
     const roomAssignments: Record<string, string> = {};
     try {
-      const assigned = await autoAssignRoomsForPublicBookings(reservationIds, enrichedItems, checkIn, checkOut);
-      for (const a of assigned) {
-        roomAssignments[a.reservationId] = a.roomNumber;
-      }
+      const assigned = await autoAssignRoomsForPublicBookings(reservationIds, supabaseAdmin, checkIn, checkOut);
+      Object.assign(roomAssignments, assigned);
     } catch (assignErr) {
       console.warn('Auto room assignment failed after payment:', assignErr);
     }
 
     // Send confirmation email
     try {
+      const settings = await getGlobalSettings();
+      const hotelName = settings?.tenant?.name || settings?.customHotelName || 'Hotel';
       await sendBookingConfirmationEmail({
-        reservationIds,
-        guestEmail,
+        to: guestEmail,
         guestName: effectiveGuestName,
+        hotelName,
+        reservationIds,
         checkIn,
         checkOut,
         totalAmount,
-        propertyId: enrichedItems[0]?.propertyId || null,
+        status: 'Confirmed',
+        paymentStatus: 'Paid',
+        roomSummary: enrichedItems.map(i => `${i.roomTypeName} ×${i.qty}`).join(', '),
+        guestId,
       });
     } catch (emailErr) {
       console.warn('Booking confirmation email failed:', emailErr);
