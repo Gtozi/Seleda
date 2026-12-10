@@ -3,6 +3,7 @@ import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { LandingConfig } from '../../config/landingConfig';
 import { HERO, sanitizeTabHeroes, type PublicTabHeroKey, type TabHeroesMap } from '../../config/publicTabHeroes';
+import { mergeGuestPortalConfig, type GuestPortalConfig } from '../../config/guestPortalConfig';
 import { getApiBaseUrl } from '../../lib/subdomain';
 
 export { HERO };
@@ -83,6 +84,7 @@ export interface PublicSettings {
   cancellationPenaltyPercent?: number;
   landingConfig?: Partial<LandingConfig>;
   tabHeroes?: TabHeroesMap;
+  guestPortalConfig?: GuestPortalConfig;
   /** Resolved from the request subdomain by the server — the tenant this site belongs to. */
   tenant?: { id: string; name: string; code: string; logoUrl?: string | null } | null;
 }
@@ -118,6 +120,9 @@ const normalizeSettings = (raw: any): PublicSettings => {
     return { id: toText(o.id) || `policy-${i}`, title: toText(o.title), content: toText(o.content) };
   });
   if (s.landingConfig && typeof s.landingConfig === 'object' && !Array.isArray(s.landingConfig)) out.landingConfig = s.landingConfig;
+  if (s.guestPortalConfig && typeof s.guestPortalConfig === 'object' && !Array.isArray(s.guestPortalConfig)) {
+    out.guestPortalConfig = mergeGuestPortalConfig(s.guestPortalConfig);
+  }
   else delete out.landingConfig;
   const cleanTabHeroes = sanitizeTabHeroes(s.tabHeroes);
   if (Object.keys(cleanTabHeroes).length > 0) out.tabHeroes = cleanTabHeroes;

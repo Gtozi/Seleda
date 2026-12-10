@@ -363,7 +363,7 @@ const ConciergeServicesModule: React.FC<ConciergeServicesModuleProps> = ({
   return (
     <div className="p-4 sm:p-6 space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Concierge Services</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
@@ -373,7 +373,7 @@ const ConciergeServicesModule: React.FC<ConciergeServicesModuleProps> = ({
         <button
           onClick={() => setShowNewRequestModal(true)}
           disabled={!guestId}
-          className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+          className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
         >
           <Send size={16} />
           New Request
@@ -503,8 +503,8 @@ const ConciergeServicesModule: React.FC<ConciergeServicesModuleProps> = ({
 
       {/* New Request Modal */}
       {showNewRequestModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white dark:bg-slate-800 rounded-xl p-4 sm:p-6 max-w-lg w-full mx-4">
+        <div className="fixed inset-0 bg-black/50 flex items-end sm:items-center justify-center z-50">
+          <div className="bg-white dark:bg-slate-800 rounded-t-2xl sm:rounded-xl p-4 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-6 max-w-lg w-full sm:mx-4 max-h-[85dvh] overflow-y-auto">
             <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-4">New Concierge Request</h3>
             <div className="space-y-4">
               <div>

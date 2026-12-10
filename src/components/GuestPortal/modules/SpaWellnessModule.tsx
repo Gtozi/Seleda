@@ -450,12 +450,12 @@ const SpaWellnessModule: React.FC<SpaWellnessModuleProps> = ({ reservationId, gu
               />
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <Filter size={18} className="text-slate-400" />
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <Filter size={18} className="text-slate-400 shrink-0" />
             <select
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
-              className="px-4 py-2 border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="flex-1 sm:flex-initial min-w-0 px-3 sm:px-4 py-2 border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
             >
               {categories.map(cat => (
                 <option key={cat} value={cat}>{cat}</option>
@@ -588,8 +588,8 @@ const SpaWellnessModule: React.FC<SpaWellnessModuleProps> = ({ reservationId, gu
 
       {/* Booking Modal */}
       {showBookingModal && selectedTreatment && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white dark:bg-slate-800 rounded-xl p-4 sm:p-6 max-w-md w-full mx-4 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 bg-black/50 flex items-end sm:items-center justify-center z-50">
+          <div className="bg-white dark:bg-slate-800 rounded-t-2xl sm:rounded-xl p-4 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-6 max-w-md w-full sm:mx-4 max-h-[85dvh] overflow-y-auto">
             <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-4">
               Book {selectedTreatment.name}
             </h3>

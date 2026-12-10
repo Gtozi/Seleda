@@ -257,7 +257,7 @@ const LoyaltyProgramModule: React.FC<LoyaltyProgramModuleProps> = ({
   return (
     <div className="p-4 sm:p-6 space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Loyalty Program</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
@@ -267,7 +267,7 @@ const LoyaltyProgramModule: React.FC<LoyaltyProgramModuleProps> = ({
         {data.balance > 0 && (
           <button
             onClick={() => { setModalError(null); setShowRedeemModal(true); }}
-            className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition text-sm font-medium"
+            className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition text-sm font-medium shrink-0"
           >
             <Gift size={16} />
             Redeem Points
@@ -284,36 +284,36 @@ const LoyaltyProgramModule: React.FC<LoyaltyProgramModuleProps> = ({
 
       {/* Membership Card */}
       <div className={`bg-gradient-to-br ${getTierColor(data.tier)} rounded-xl p-4 sm:p-6 text-white`}>
-        <div className="flex items-start justify-between mb-6">
+        <div className="flex flex-wrap items-start justify-between gap-3 mb-6">
           <div>
             <div className="text-sm font-medium opacity-90 mb-1">Membership Tier</div>
             <div className="flex items-center gap-3">
               {getTierIcon(data.tier)}
-              <h2 className="text-3xl font-bold">{tierName}</h2>
+              <h2 className="text-2xl sm:text-3xl font-bold">{tierName}</h2>
             </div>
           </div>
           {data.memberSince && (
-            <div className="text-right">
+            <div className="sm:text-right">
               <div className="text-sm font-medium opacity-90 mb-1">Member Since</div>
-              <div className="text-lg font-semibold">
+              <div className="text-base sm:text-lg font-semibold">
                 {fmtDate(data.memberSince)}
               </div>
             </div>
           )}
         </div>
 
-        <div className="grid grid-cols-3 gap-4 mb-6">
-          <div className="bg-white/10 rounded-lg p-3 backdrop-blur">
-            <div className="text-xs opacity-75 mb-1">Points Balance</div>
-            <div className="text-2xl font-bold">{data.balance.toLocaleString()}</div>
+        <div className="grid grid-cols-3 gap-2 sm:gap-4 mb-6">
+          <div className="bg-white/10 rounded-lg p-2.5 sm:p-3 backdrop-blur">
+            <div className="text-[11px] sm:text-xs opacity-75 mb-1">Points Balance</div>
+            <div className="text-lg sm:text-2xl font-bold">{data.balance.toLocaleString()}</div>
           </div>
-          <div className="bg-white/10 rounded-lg p-3 backdrop-blur">
-            <div className="text-xs opacity-75 mb-1">Points Earned</div>
-            <div className="text-2xl font-bold">{data.pointsEarned.toLocaleString()}</div>
+          <div className="bg-white/10 rounded-lg p-2.5 sm:p-3 backdrop-blur">
+            <div className="text-[11px] sm:text-xs opacity-75 mb-1">Points Earned</div>
+            <div className="text-lg sm:text-2xl font-bold">{data.pointsEarned.toLocaleString()}</div>
           </div>
-          <div className="bg-white/10 rounded-lg p-3 backdrop-blur">
-            <div className="text-xs opacity-75 mb-1">Points Redeemed</div>
-            <div className="text-2xl font-bold">{data.pointsRedeemed.toLocaleString()}</div>
+          <div className="bg-white/10 rounded-lg p-2.5 sm:p-3 backdrop-blur">
+            <div className="text-[11px] sm:text-xs opacity-75 mb-1">Redeemed</div>
+            <div className="text-lg sm:text-2xl font-bold">{data.pointsRedeemed.toLocaleString()}</div>
           </div>
         </div>
 
@@ -394,8 +394,8 @@ const LoyaltyProgramModule: React.FC<LoyaltyProgramModuleProps> = ({
 
       {/* Redeem Modal */}
       {showRedeemModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white dark:bg-slate-800 rounded-xl p-4 sm:p-6 max-w-md w-full mx-4">
+        <div className="fixed inset-0 bg-black/50 flex items-end sm:items-center justify-center z-50">
+          <div className="bg-white dark:bg-slate-800 rounded-t-2xl sm:rounded-xl p-4 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-6 max-w-md w-full sm:mx-4 max-h-[85dvh] overflow-y-auto">
             <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-4">
               Request Points Redemption
             </h3>

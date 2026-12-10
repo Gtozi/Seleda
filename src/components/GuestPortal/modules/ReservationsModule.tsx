@@ -260,7 +260,7 @@ const ReservationsModule: React.FC<ReservationsModuleProps> = ({
   return (
     <div className="p-4 sm:p-6 space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Reservations</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
@@ -269,7 +269,7 @@ const ReservationsModule: React.FC<ReservationsModuleProps> = ({
         </div>
         <button
           onClick={() => navigate('/public-portal?section=booking')}
-          className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition text-sm font-medium"
+          className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition text-sm font-medium shrink-0"
         >
           <Plus size={16} />
           New Reservation
@@ -284,7 +284,7 @@ const ReservationsModule: React.FC<ReservationsModuleProps> = ({
       )}
 
       {/* Tabs */}
-      <div className="flex gap-2 border-b border-slate-200 dark:border-slate-700">
+      <div className="flex gap-2 border-b border-slate-200 dark:border-slate-700 overflow-x-auto">
         <button
           onClick={() => setActiveTab('bookings')}
           className={`flex items-center gap-2 px-4 py-3 text-sm font-medium transition ${
@@ -340,9 +340,9 @@ const ReservationsModule: React.FC<ReservationsModuleProps> = ({
             )}
             {filteredReservations.map((reservation) => (
               <div key={reservation.id} className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-4 sm:p-6">
-                <div className="flex items-start justify-between">
-                  <div className="flex-1">
-                    <div className="flex items-center gap-3 mb-3">
+                <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+                  <div className="flex-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 mb-3">
                       <h3 className="text-lg font-semibold text-slate-900 dark:text-white">
                         {reservation.hotelName}
                       </h3>
@@ -405,12 +405,12 @@ const ReservationsModule: React.FC<ReservationsModuleProps> = ({
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 ml-4">
+                  <div className="flex items-center gap-2 pt-3 border-t border-slate-100 dark:border-slate-700/60 sm:pt-0 sm:border-t-0 sm:ml-4 shrink-0">
                     {isMutable(reservation.status) && (
                       <>
                         <button
                           onClick={() => handleModify(reservation)}
-                          className="flex items-center gap-2 px-3 py-2 text-sm border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-900/20 transition"
+                          className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-3 py-2 text-sm border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-900/20 transition"
                         >
                           <Edit size={16} />
                           Modify
@@ -418,7 +418,7 @@ const ReservationsModule: React.FC<ReservationsModuleProps> = ({
                         <button
                           onClick={() => handleCancel(reservation)}
                           disabled={cancellingId === reservation.id}
-                          className="flex items-center gap-2 px-3 py-2 text-sm border border-red-200 dark:border-red-700/50 text-red-700 dark:text-red-400 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 transition disabled:opacity-50"
+                          className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-3 py-2 text-sm border border-red-200 dark:border-red-700/50 text-red-700 dark:text-red-400 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 transition disabled:opacity-50"
                         >
                           {cancellingId === reservation.id ? <Loader2 size={16} className="animate-spin" /> : <X size={16} />}
                           Cancel
@@ -462,8 +462,8 @@ const ReservationsModule: React.FC<ReservationsModuleProps> = ({
 
       {/* Modify Modal */}
       {showModifyModal && selectedReservation && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white dark:bg-slate-800 rounded-xl p-4 sm:p-6 max-w-md w-full mx-4">
+        <div className="fixed inset-0 bg-black/50 flex items-end sm:items-center justify-center z-50">
+          <div className="bg-white dark:bg-slate-800 rounded-t-2xl sm:rounded-xl p-4 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-6 max-w-md w-full sm:mx-4 max-h-[85dvh] overflow-y-auto">
             <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-4">
               Modify Reservation {selectedReservation.confirmationNumber}
             </h3>

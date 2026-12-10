@@ -25,6 +25,8 @@ import {
   Loader2,
   AlertCircle
 } from 'lucide-react';
+import { usePublicSettings } from '../../PublicPortal/shared';
+import { DEFAULT_GUEST_PORTAL_CONFIG } from '../../../config/guestPortalConfig';
 
 interface MaintenanceRequestsModuleProps {
   reservationId?: string;
@@ -118,16 +120,26 @@ const MaintenanceRequestsModule: React.FC<MaintenanceRequestsModuleProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<string | null>(null);
 
-  const issueTypes = [
-    { id: 'ac', name: 'Air Conditioning', icon: <Thermometer size={20} /> },
-    { id: 'tv', name: 'Television', icon: <Tv size={20} /> },
-    { id: 'lighting', name: 'Lighting', icon: <Lightbulb size={20} /> },
-    { id: 'plumbing', name: 'Plumbing', icon: <Droplets size={20} /> },
-    { id: 'wifi', name: 'Wi-Fi', icon: <Wifi size={20} /> },
-    { id: 'safe', name: 'Safe', icon: <Lock size={20} /> },
-    { id: 'electrical', name: 'Electrical Problems', icon: <Zap size={20} /> },
-    { id: 'furniture', name: 'Furniture Damage', icon: <Armchair size={20} /> }
-  ];
+  const publicSettings = usePublicSettings();
+  const maintIconFor = (key: string) => {
+    switch (key) {
+      case 'thermometer': return <Thermometer size={20} />;
+      case 'tv': return <Tv size={20} />;
+      case 'lightbulb': return <Lightbulb size={20} />;
+      case 'droplets': return <Droplets size={20} />;
+      case 'wifi': return <Wifi size={20} />;
+      case 'lock': return <Lock size={20} />;
+      case 'zap': return <Zap size={20} />;
+      case 'armchair': return <Armchair size={20} />;
+      default: return <Wrench size={20} />;
+    }
+  };
+  const maintConfig = publicSettings.guestPortalConfig?.maintenanceTypes || DEFAULT_GUEST_PORTAL_CONFIG.maintenanceTypes;
+  const issueTypes = maintConfig.map(t => ({
+    id: t.id,
+    name: t.name,
+    icon: maintIconFor(t.iconKey),
+  }));
 
   const loadRequests = useCallback(async (resvId: string) => {
     const res = await fetch(
@@ -283,7 +295,7 @@ const MaintenanceRequestsModule: React.FC<MaintenanceRequestsModuleProps> = ({
   return (
     <div className="p-4 sm:p-6 space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Maintenance Requests</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
@@ -293,7 +305,7 @@ const MaintenanceRequestsModule: React.FC<MaintenanceRequestsModuleProps> = ({
         <button
           onClick={() => setShowNewRequestModal(true)}
           disabled={!resolvedReservationId}
-          className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+          className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
         >
           <Plus size={16} />
           Report Issue
@@ -391,8 +403,8 @@ const MaintenanceRequestsModule: React.FC<MaintenanceRequestsModuleProps> = ({
 
       {/* New Request Modal */}
       {showNewRequestModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white dark:bg-slate-800 rounded-xl p-4 sm:p-6 max-w-lg w-full mx-4">
+        <div className="fixed inset-0 bg-black/50 flex items-end sm:items-center justify-center z-50">
+          <div className="bg-white dark:bg-slate-800 rounded-t-2xl sm:rounded-xl p-4 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-6 max-w-lg w-full sm:mx-4 max-h-[85dvh] overflow-y-auto">
             <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-4">Report Maintenance Issue</h3>
             <div className="space-y-4">
               <div>

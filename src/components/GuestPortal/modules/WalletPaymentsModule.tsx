@@ -22,6 +22,8 @@ import {
   AlertCircle,
   Send
 } from 'lucide-react';
+import { usePublicSettings } from '../../PublicPortal/shared';
+import { DEFAULT_GUEST_PORTAL_CONFIG } from '../../../config/guestPortalConfig';
 
 interface WalletPaymentsModuleProps {
   guestId?: string;
@@ -322,13 +324,13 @@ const WalletPaymentsModule: React.FC<WalletPaymentsModuleProps> = ({
         </p>
         <div className="space-y-3">
           {paymentMethods.map((method) => (
-            <div key={method.id} className="flex items-center justify-between p-4 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900/20">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-indigo-100 dark:bg-indigo-900/20 rounded-lg flex items-center justify-center text-indigo-600 dark:text-indigo-400">
+            <div key={method.id} className="flex flex-wrap items-center justify-between gap-3 p-4 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900/20">
+              <div className="flex items-center gap-3 min-w-0 flex-1">
+                <div className="w-10 h-10 bg-indigo-100 dark:bg-indigo-900/20 rounded-lg flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
                   {getPaymentMethodIcon(method.type)}
                 </div>
-                <div>
-                  <div className="font-medium text-slate-900 dark:text-white">{method.name}</div>
+                <div className="min-w-0">
+                  <div className="font-medium text-slate-900 dark:text-white truncate">{method.name}</div>
                   <div className="text-sm text-slate-600 dark:text-slate-400">
                     {method.lastFour ? `•••• ${method.lastFour}` : ''}
                     {method.lastFour && method.expiryDate ? ' · ' : ''}
@@ -336,7 +338,7 @@ const WalletPaymentsModule: React.FC<WalletPaymentsModuleProps> = ({
                   </div>
                 </div>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3 shrink-0">
                 {method.isDefault ? (
                   <div className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 text-sm">
                     <CheckCircle2 size={16} />
@@ -374,20 +376,20 @@ const WalletPaymentsModule: React.FC<WalletPaymentsModuleProps> = ({
         <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-4">Payment History</h3>
         <div className="space-y-3">
           {payments.map((payment) => (
-            <div key={payment.id} className="flex items-center justify-between p-4 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900/20">
-              <div className="flex items-center gap-4">
-                <div className="w-10 h-10 bg-emerald-100 dark:bg-emerald-900/20 rounded-lg flex items-center justify-center">
+            <div key={payment.id} className="flex flex-wrap items-center justify-between gap-3 p-4 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900/20">
+              <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
+                <div className="w-10 h-10 bg-emerald-100 dark:bg-emerald-900/20 rounded-lg flex items-center justify-center shrink-0">
                   <DollarSign size={20} className="text-emerald-600 dark:text-emerald-400" />
                 </div>
-                <div>
-                  <div className="font-medium text-slate-900 dark:text-white">{payment.description}</div>
-                  <div className="text-sm text-slate-600 dark:text-slate-400">
+                <div className="min-w-0">
+                  <div className="font-medium text-slate-900 dark:text-white break-words">{payment.description}</div>
+                  <div className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 break-words">
                     {[payment.method, formatPaymentDate(payment.date), payment.reference]
                       .filter(Boolean).join(' • ')}
                   </div>
                 </div>
               </div>
-              <div className="text-right">
+              <div className="text-right shrink-0">
                 <div className={`px-2 py-1 rounded-full text-xs font-medium border ${getStatusColor(payment.status)}`}>
                   {payment.status}
                 </div>
@@ -407,8 +409,8 @@ const WalletPaymentsModule: React.FC<WalletPaymentsModuleProps> = ({
 
       {/* Add Payment Method Modal */}
       {showAddPaymentModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white dark:bg-slate-800 rounded-xl p-4 sm:p-6 max-w-md w-full mx-4">
+        <div className="fixed inset-0 bg-black/50 flex items-end sm:items-center justify-center z-50">
+          <div className="bg-white dark:bg-slate-800 rounded-t-2xl sm:rounded-xl p-4 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-6 max-w-md w-full sm:mx-4 max-h-[85dvh] overflow-y-auto">
             <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-4">Add Payment Method</h3>
             {modalError && (
               <div className="flex items-center gap-2 p-3 mb-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-red-700 dark:text-red-400 text-sm">
@@ -425,12 +427,9 @@ const WalletPaymentsModule: React.FC<WalletPaymentsModuleProps> = ({
                   onChange={(e) => setNewPaymentMethod({ ...newPaymentMethod, type: e.target.value })}
                   className="w-full px-4 py-2 border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 >
-                  <option value="CreditCard">Credit Card</option>
-                  <option value="DebitCard">Debit Card</option>
-                  <option value="MobileWallet">Mobile Wallet</option>
-                  <option value="BankTransfer">Bank Transfer</option>
-                  <option value="CorporateAccount">Corporate Account</option>
-                  <option value="GiftCard">Gift Card</option>
+                  {(usePublicSettings().guestPortalConfig?.walletMethodTypes || DEFAULT_GUEST_PORTAL_CONFIG.walletMethodTypes).map(opt => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
                 </select>
               </div>
               <div>

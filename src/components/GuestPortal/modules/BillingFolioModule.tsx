@@ -27,21 +27,13 @@ import {
   PaymentSplit,
 } from '../../../services/folioService';
 import { MappedFolio, MappedFolioLine, MappedFolioPayment } from '../../../services/dataMapper';
+import { usePublicSettings } from '../../PublicPortal/shared';
+import { DEFAULT_GUEST_PORTAL_CONFIG } from '../../../config/guestPortalConfig';
 
 interface BillingFolioModuleProps {
   reservationId?: string;
   guestId?: string;
 }
-
-const PAYMENT_METHODS = [
-  'Cash',
-  'Credit Card',
-  'Debit Card',
-  'Mobile Money',
-  'Bank Transfer',
-  'Cheque',
-  'Voucher',
-];
 
 const getCategoryColor = (lineType: string): string => {
   const colors: Record<string, string> = {
@@ -144,6 +136,9 @@ function authHeaders(): Record<string, string> {
 }
 
 const BillingFolioModule: React.FC<BillingFolioModuleProps> = ({ reservationId, guestId }) => {
+  const publicSettings = usePublicSettings();
+  const paymentMethods = publicSettings.guestPortalConfig?.paymentMethods || DEFAULT_GUEST_PORTAL_CONFIG.paymentMethods;
+
   const [resolvedReservationId, setResolvedReservationId] = useState<string | undefined>();
   const [folios, setFolios] = useState<MappedFolio[]>([]);
   const [lines, setLines] = useState<MappedFolioLine[]>([]);
@@ -159,12 +154,12 @@ const BillingFolioModule: React.FC<BillingFolioModuleProps> = ({ reservationId, 
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [showSplitBillModal, setShowSplitBillModal] = useState(false);
   const [paymentAmount, setPaymentAmount] = useState(0);
-  const [paymentMethod, setPaymentMethod] = useState(PAYMENT_METHODS[0]);
+  const [paymentMethod, setPaymentMethod] = useState(paymentMethods[0] || 'Cash');
   const [paymentReference, setPaymentReference] = useState('');
   const [submittingPayment, setSubmittingPayment] = useState(false);
 
   const [splitWays, setSplitWays] = useState(2);
-  const [splitMethods, setSplitMethods] = useState<string[]>([PAYMENT_METHODS[0], PAYMENT_METHODS[0]]);
+  const [splitMethods, setSplitMethods] = useState<string[]>([paymentMethods[0] || 'Cash', paymentMethods[0] || 'Cash']);
   const [submittingSplit, setSubmittingSplit] = useState(false);
 
   const [invoiceInFlight, setInvoiceInFlight] = useState(false);
@@ -397,7 +392,7 @@ const BillingFolioModule: React.FC<BillingFolioModuleProps> = ({ reservationId, 
   return (
     <div className="p-4 sm:p-6 space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Billing & Folio</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
@@ -407,7 +402,7 @@ const BillingFolioModule: React.FC<BillingFolioModuleProps> = ({ reservationId, 
         <button
           onClick={handleDownloadStatement}
           disabled={invoiceInFlight || !primaryFolio}
-          className="flex items-center gap-2 px-4 py-2 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-900/20 transition text-sm font-medium disabled:opacity-50"
+          className="flex items-center gap-2 px-4 py-2.5 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-900/20 transition text-sm font-medium disabled:opacity-50 shrink-0"
         >
           {invoiceInFlight ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download size={16} />}
           Download Statement
@@ -450,17 +445,17 @@ const BillingFolioModule: React.FC<BillingFolioModuleProps> = ({ reservationId, 
         <>
           {/* Folio Summary */}
           <div className="bg-gradient-to-br from-indigo-500 to-purple-600 rounded-xl p-4 sm:p-6 text-white">
-            <div className="flex items-center justify-between mb-6">
+            <div className="flex flex-wrap items-start justify-between gap-3 mb-6">
               <div>
                 <div className="text-sm font-medium opacity-90 mb-1">Folio Status</div>
                 <div className="flex items-center gap-2">
-                  <Receipt size={24} />
-                  <span className="text-2xl font-bold">{folioStatus}</span>
+                  <Receipt size={22} />
+                  <span className="text-xl sm:text-2xl font-bold">{folioStatus}</span>
                 </div>
               </div>
-              <div className="text-right">
+              <div className="sm:text-right">
                 <div className="text-sm font-medium opacity-90 mb-1">Outstanding Balance</div>
-                <div className="text-3xl font-bold">
+                <div className="text-2xl sm:text-3xl font-bold">
                   {currency} {consolidatedBalance.toFixed(2)}
                 </div>
               </div>
@@ -524,17 +519,17 @@ const BillingFolioModule: React.FC<BillingFolioModuleProps> = ({ reservationId, 
                 {lines.map((line) => (
                   <div
                     key={line.id}
-                    className="flex items-center justify-between p-4 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900/20"
+                    className="flex items-start sm:items-center justify-between gap-3 p-3.5 sm:p-4 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900/20"
                   >
-                    <div className="flex items-center gap-4">
-                      <div className="flex items-center gap-2">
-                        <Calendar size={18} className="text-slate-400" />
-                        <span className="text-sm text-slate-600 dark:text-slate-400">
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-4 min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Calendar size={14} className="text-slate-400" />
+                        <span className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
                           {fmtDate(line.transactionDate)}
                         </span>
                       </div>
-                      <div>
-                        <div className="font-medium text-slate-900 dark:text-white">{line.description}</div>
+                      <div className="min-w-0">
+                        <div className="font-medium text-slate-900 dark:text-white break-words">{line.description}</div>
                         <div
                           className={`px-2 py-0.5 rounded-full text-xs font-medium border ${getCategoryColor(
                             line.lineType
@@ -544,7 +539,7 @@ const BillingFolioModule: React.FC<BillingFolioModuleProps> = ({ reservationId, 
                         </div>
                       </div>
                     </div>
-                    <div className="font-semibold text-slate-900 dark:text-white">
+                    <div className="font-semibold text-slate-900 dark:text-white shrink-0">
                       {currency} {line.amount.toFixed(2)}
                     </div>
                   </div>
@@ -622,8 +617,8 @@ const BillingFolioModule: React.FC<BillingFolioModuleProps> = ({ reservationId, 
 
       {/* Payment Modal */}
       {showPaymentModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white dark:bg-slate-800 rounded-xl p-4 sm:p-6 max-w-md w-full mx-4">
+        <div className="fixed inset-0 bg-black/50 flex items-end sm:items-center justify-center z-50">
+          <div className="bg-white dark:bg-slate-800 rounded-t-2xl sm:rounded-xl p-4 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-6 max-w-md w-full sm:mx-4 max-h-[85dvh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Make Payment</h3>
               <button
@@ -659,7 +654,7 @@ const BillingFolioModule: React.FC<BillingFolioModuleProps> = ({ reservationId, 
                   onChange={(e) => setPaymentMethod(e.target.value)}
                   className="w-full px-4 py-2 border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 >
-                  {PAYMENT_METHODS.map((m) => (
+                  {paymentMethods.map((m) => (
                     <option key={m} value={m}>
                       {m}
                     </option>
@@ -713,8 +708,8 @@ const BillingFolioModule: React.FC<BillingFolioModuleProps> = ({ reservationId, 
 
       {/* Split Bill Modal */}
       {showSplitBillModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white dark:bg-slate-800 rounded-xl p-4 sm:p-6 max-w-md w-full mx-4">
+        <div className="fixed inset-0 bg-black/50 flex items-end sm:items-center justify-center z-50">
+          <div className="bg-white dark:bg-slate-800 rounded-t-2xl sm:rounded-xl p-4 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-6 max-w-md w-full sm:mx-4 max-h-[85dvh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Split Bill</h3>
               <button
@@ -738,7 +733,7 @@ const BillingFolioModule: React.FC<BillingFolioModuleProps> = ({ reservationId, 
                     const n = Math.max(2, Math.min(10, parseInt(e.target.value, 10) || 2));
                     setSplitWays(n);
                     setSplitMethods((prev) =>
-                      Array.from({ length: n }, (_, i) => prev[i] || PAYMENT_METHODS[0])
+                      Array.from({ length: n }, (_, i) => prev[i] || paymentMethods[0] || 'Cash')
                     );
                   }}
                   className="w-full px-4 py-2 border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -749,11 +744,11 @@ const BillingFolioModule: React.FC<BillingFolioModuleProps> = ({ reservationId, 
                   <div key={i} className="flex items-center gap-3">
                     <span className="text-sm text-slate-500 w-6">#{i + 1}</span>
                     <select
-                      value={splitMethods[i] || PAYMENT_METHODS[0]}
+                      value={splitMethods[i] || paymentMethods[0] || 'Cash'}
                       onChange={(e) => updateSplitMethod(i, e.target.value)}
                       className="flex-1 px-3 py-2 border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     >
-                      {PAYMENT_METHODS.map((m) => (
+                      {paymentMethods.map((m) => (
                         <option key={m} value={m}>
                           {m}
                         </option>

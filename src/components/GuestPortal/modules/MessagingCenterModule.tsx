@@ -240,7 +240,7 @@ const MessagingCenterModule: React.FC<MessagingCenterModuleProps> = ({
       )}
 
       {/* Chat area */}
-      <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 flex flex-col" style={{ minHeight: '28rem' }}>
+      <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 flex flex-col h-[calc(100dvh-14.5rem)] min-h-[22rem] sm:h-auto sm:min-h-[28rem]">
         {/* Chat header */}
         <div className="p-4 border-b border-slate-200 dark:border-slate-700">
           <div className="flex items-center gap-3">
@@ -285,7 +285,7 @@ const MessagingCenterModule: React.FC<MessagingCenterModuleProps> = ({
                   key={message.id}
                   className={`flex ${message.sender === 'Guest' ? 'justify-end' : 'justify-start'}`}
                 >
-                  <div className={`max-w-[70%] p-3 rounded-lg ${
+                  <div className={`max-w-[85%] sm:max-w-[70%] p-3 rounded-lg break-words ${
                     message.sender === 'Guest'
                       ? 'bg-indigo-600 text-white'
                       : 'bg-slate-100 dark:bg-slate-700 text-slate-900 dark:text-white'
@@ -309,7 +309,7 @@ const MessagingCenterModule: React.FC<MessagingCenterModuleProps> = ({
         </div>
 
         {/* Message input */}
-        <div className="p-4 border-t border-slate-200 dark:border-slate-700">
+        <div className="p-3 sm:p-4 border-t border-slate-200 dark:border-slate-700">
           <div className="flex gap-2">
             <input
               type="text"
@@ -318,12 +318,12 @@ const MessagingCenterModule: React.FC<MessagingCenterModuleProps> = ({
               onKeyPress={(e) => e.key === 'Enter' && handleSendMessage()}
               placeholder={resolvedReservationId ? 'Type your message...' : 'Link a reservation to send messages'}
               disabled={!resolvedReservationId || sending}
-              className="flex-1 px-4 py-2 border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
+              className="flex-1 min-w-0 px-3.5 sm:px-4 py-2.5 border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
             />
             <button
               onClick={handleSendMessage}
               disabled={!newMessage.trim() || !resolvedReservationId || sending}
-              className="p-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition disabled:opacity-50 disabled:cursor-not-allowed"
+              className="p-2.5 min-w-[44px] min-h-[44px] flex items-center justify-center shrink-0 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {sending ? <Loader2 size={20} className="animate-spin" /> : <Send size={20} />}
             </button>

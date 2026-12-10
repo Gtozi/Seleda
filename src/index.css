@@ -1557,3 +1557,17 @@
 .dark .concierge-fo-scope .dark\:bg-blue-900\/30 { background-color: rgb(49 46 129 / 0.3); }
 .dark .concierge-fo-scope .dark\:text-blue-300 { color: #a5b4fc; }
 .dark .concierge-fo-scope .dark\:text-blue-400 { color: #818cf8; }
+
+/* ── Guest Portal mobile 9:16 ergonomics ──────────────────────────────── */
+.guest-portal-shell {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+@media (max-width: 639px) {
+  .guest-portal-shell input:not([type="checkbox"]):not([type="radio"]),
+  .guest-portal-shell select,
+  .guest-portal-shell textarea {
+    font-size: 16px;
+  }
+}

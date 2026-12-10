@@ -20,6 +20,8 @@ import {
   Loader2,
   X
 } from 'lucide-react';
+import { usePublicSettings } from '../../PublicPortal/shared';
+import { DEFAULT_GUEST_PORTAL_CONFIG } from '../../../config/guestPortalConfig';
 
 interface FeedbackReviewsModuleProps {
   reservationId?: string;
@@ -217,11 +219,27 @@ const FeedbackReviewsModule: React.FC<FeedbackReviewsModuleProps> = ({
     );
   };
 
+  const publicSettings = usePublicSettings();
+  const configuredCategories = publicSettings.guestPortalConfig?.feedbackCategories || DEFAULT_GUEST_PORTAL_CONFIG.feedbackCategories;
+  const categoryIconFor = (id: string) => {
+    const found = FEEDBACK_TYPES.find(t => t.id === id);
+    return found ? found.icon : <Star size={20} />;
+  };
+  const categoryCards = configuredCategories.map(c => ({
+    id: c.id,
+    name: c.name,
+    icon: categoryIconFor(c.id),
+  }));
+  const allModalCategories = [
+    ...categoryCards,
+    ...FEEDBACK_TYPES.filter(t => !categoryCards.some(c => c.id === t.id)),
+  ];
+
   const iconFor = (category: string) =>
     FEEDBACK_TYPES.find(t => t.id === category)?.icon || <MessageSquare size={20} />;
 
   const nameFor = (category: string) =>
-    FEEDBACK_TYPES.find(t => t.id === category)?.name || category;
+    allModalCategories.find(t => t.id === category)?.name || category;
 
   if (!guestId) {
     return (
@@ -242,7 +260,7 @@ const FeedbackReviewsModule: React.FC<FeedbackReviewsModuleProps> = ({
   return (
     <div className="p-4 sm:p-6 space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Feedback & Reviews</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
@@ -252,7 +270,7 @@ const FeedbackReviewsModule: React.FC<FeedbackReviewsModuleProps> = ({
         <button
           onClick={() => openModal('Stay')}
           disabled={!canSubmit}
-          className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+          className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
         >
           <Send size={16} />
           Submit Feedback
@@ -277,7 +295,7 @@ const FeedbackReviewsModule: React.FC<FeedbackReviewsModuleProps> = ({
 
       {/* Feedback Categories */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-        {FEEDBACK_TYPES.slice(0, 6).map((type) => (
+        {categoryCards.map((type) => (
           <button
             key={type.id}
             onClick={() => openModal(type.id)}
@@ -307,7 +325,7 @@ const FeedbackReviewsModule: React.FC<FeedbackReviewsModuleProps> = ({
           <div className="space-y-4">
             {reviews.map((review) => (
               <div key={review.id} className="p-4 border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900/20">
-                <div className="flex items-start justify-between mb-2">
+                <div className="flex flex-wrap items-start justify-between gap-2 mb-2">
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 bg-indigo-100 dark:bg-indigo-900/20 rounded-lg flex items-center justify-center text-indigo-600 dark:text-indigo-400">
                       {iconFor(review.category)}
@@ -377,8 +395,8 @@ const FeedbackReviewsModule: React.FC<FeedbackReviewsModuleProps> = ({
 
       {/* New Feedback Modal */}
       {showNewFeedbackModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white dark:bg-slate-800 rounded-xl p-4 sm:p-6 max-w-lg w-full mx-4">
+        <div className="fixed inset-0 bg-black/50 flex items-end sm:items-center justify-center z-50">
+          <div className="bg-white dark:bg-slate-800 rounded-t-2xl sm:rounded-xl p-4 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-6 max-w-lg w-full sm:mx-4 max-h-[85dvh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Submit Feedback</h3>
               <button
@@ -398,7 +416,7 @@ const FeedbackReviewsModule: React.FC<FeedbackReviewsModuleProps> = ({
                   onChange={(e) => setSelectedType(e.target.value)}
                   className="w-full px-4 py-2 border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 >
-                  {FEEDBACK_TYPES.map(type => (
+                  {allModalCategories.map(type => (
                     <option key={type.id} value={type.id}>{type.name}</option>
                   ))}
                 </select>

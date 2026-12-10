@@ -460,8 +460,8 @@ const RoomServiceModule: React.FC<RoomServiceModuleProps> = ({
   return (
     <div className="p-4 sm:p-6 space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Room Service</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
             {reservation?.roomNumber
@@ -471,7 +471,7 @@ const RoomServiceModule: React.FC<RoomServiceModuleProps> = ({
         </div>
         <button
           onClick={() => setShowCart(true)}
-          className="relative flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition text-sm font-medium"
+          className="relative flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition text-sm font-medium shrink-0"
         >
           <ShoppingCart size={18} />
           Cart
@@ -516,12 +516,12 @@ const RoomServiceModule: React.FC<RoomServiceModuleProps> = ({
               />
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <Filter size={18} className="text-slate-400" />
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <Filter size={18} className="text-slate-400 shrink-0" />
             <select
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
-              className="px-4 py-2 border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="flex-1 sm:flex-initial min-w-0 px-3 sm:px-4 py-2 border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
             >
               {categories.map(cat => (
                 <option key={cat} value={cat}>{cat}</option>
@@ -531,7 +531,7 @@ const RoomServiceModule: React.FC<RoomServiceModuleProps> = ({
               <select
                 value={dietaryFilter}
                 onChange={(e) => setDietaryFilter(e.target.value)}
-                className="px-4 py-2 border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="flex-1 sm:flex-initial min-w-0 px-3 sm:px-4 py-2 border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
                 {dietaryOptions.map(opt => (
                   <option key={opt} value={opt}>{opt}</option>
@@ -679,10 +679,26 @@ const RoomServiceModule: React.FC<RoomServiceModuleProps> = ({
         )}
       </div>
 
+      {/* Sticky mobile floating cart bar above bottom nav */}
+      {cart.length > 0 && !showCart && (
+        <div className="lg:hidden fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom))] inset-x-4 z-20">
+          <button
+            onClick={() => setShowCart(true)}
+            className="w-full flex items-center justify-between px-4 py-3 bg-indigo-600 text-white rounded-xl shadow-lg hover:bg-indigo-700 active:scale-[0.99] transition text-sm font-semibold"
+          >
+            <span className="flex items-center gap-2">
+              <ShoppingCart size={18} />
+              <span>View Order ({cart.reduce((s, i) => s + i.quantity, 0)})</span>
+            </span>
+            <span>${cartTotal.toFixed(2)}</span>
+          </button>
+        </div>
+      )}
+
       {/* Cart Modal */}
       {showCart && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white dark:bg-slate-800 rounded-xl p-4 sm:p-6 max-w-lg w-full mx-4 max-h-[80vh] overflow-y-auto">
+        <div className="fixed inset-0 bg-black/50 flex items-end sm:items-center justify-center z-50">
+          <div className="bg-white dark:bg-slate-800 rounded-t-2xl sm:rounded-xl p-4 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-6 max-w-lg w-full sm:mx-4 max-h-[85dvh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Your Order</h3>
               <button
@@ -702,9 +718,9 @@ const RoomServiceModule: React.FC<RoomServiceModuleProps> = ({
               <>
                 <div className="space-y-4 mb-4">
                   {cart.map((item) => (
-                    <div key={item.menuItem.id} className="flex items-start gap-3 p-3 bg-slate-50 dark:bg-slate-900/20 rounded-lg">
-                      <div className="flex-1">
-                        <div className="font-medium text-slate-900 dark:text-white">{item.menuItem.name}</div>
+                    <div key={item.menuItem.id} className="flex items-center gap-2 sm:gap-3 p-3 bg-slate-50 dark:bg-slate-900/20 rounded-lg">
+                      <div className="flex-1 min-w-0">
+                        <div className="font-medium text-slate-900 dark:text-white truncate">{item.menuItem.name}</div>
                         <div className="text-sm text-slate-600 dark:text-slate-400">
                           ${item.menuItem.price.toFixed(2)} each
                         </div>

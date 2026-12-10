@@ -24,6 +24,8 @@ import {
   AlertTriangle,
   Loader2
 } from 'lucide-react';
+import { usePublicSettings } from '../../PublicPortal/shared';
+import { DEFAULT_GUEST_PORTAL_CONFIG } from '../../../config/guestPortalConfig';
 
 interface ProfilePreferencesModuleProps {
   reservationId?: string;
@@ -265,9 +267,11 @@ const ProfilePreferencesModule: React.FC<ProfilePreferencesModuleProps> = ({
     }
   };
 
-  const dietaryOptions = ['Vegetarian', 'Vegan', 'Gluten-Free', 'Dairy-Free', 'Kosher', 'Halal'];
-  const allergyOptions = ['Peanuts', 'Tree Nuts', 'Shellfish', 'Dairy', 'Eggs', 'Soy', 'Wheat'];
-  const accessibilityOptions = ['Wheelchair Access', 'Hearing Assistance', 'Visual Assistance', 'Service Animal'];
+  const publicSettings = usePublicSettings();
+  const portalCfg = publicSettings.guestPortalConfig || DEFAULT_GUEST_PORTAL_CONFIG;
+  const dietaryOptions = portalCfg.dietaryOptions;
+  const allergyOptions = portalCfg.allergyOptions;
+  const accessibilityOptions = portalCfg.accessibilityOptions;
 
   if (!guestId) {
     return (
@@ -289,14 +293,14 @@ const ProfilePreferencesModule: React.FC<ProfilePreferencesModuleProps> = ({
   return (
     <div className="p-4 sm:p-6 space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Profile & Preferences</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
             Manage your personal information and stay preferences
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           {saveSuccess && (
             <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400">
               <CheckCircle2 size={18} />

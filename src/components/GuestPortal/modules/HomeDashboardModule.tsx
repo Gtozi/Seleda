@@ -34,6 +34,7 @@ import {
   Receipt
 } from 'lucide-react';
 import { fetchReservationFolio } from '../../../services/folioService';
+import { usePublicSettings } from '../../PublicPortal/shared';
 
 interface HomeDashboardModuleProps {
   reservationId?: string;
@@ -285,6 +286,9 @@ const HomeDashboardModule: React.FC<HomeDashboardModuleProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [guestId, reservationId]);
 
+  const publicSettings = usePublicSettings();
+  const welcomeSubtitle = publicSettings.guestPortalConfig?.welcomeSubtitle || 'Your home away from home';
+
   const unreadCount = notifications.filter(n => !n.read).length;
 
   const stayTiming = useMemo(() => {
@@ -365,7 +369,7 @@ const HomeDashboardModule: React.FC<HomeDashboardModuleProps> = ({
             Welcome{guestName ? `, ${guestName.split(' ')[0]}` : ' Back'}
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Your home away from home
+            {welcomeSubtitle}
           </p>
         </div>
         <button
@@ -411,9 +415,9 @@ const HomeDashboardModule: React.FC<HomeDashboardModuleProps> = ({
                   </div>
                   <h2 className="text-2xl sm:text-3xl font-bold mb-1 truncate">{featured.confirmationNumber}</h2>
                   <p className="text-sm opacity-90 mb-1">{featured.hotelName}</p>
-                  <div className="flex items-center gap-4 text-sm opacity-90">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm opacity-90">
                     <span>{fmtDate(featured.checkInDate)}</span>
-                    <ArrowRight size={16} />
+                    <ArrowRight size={16} className="shrink-0" />
                     <span>{fmtDate(featured.checkOutDate)}</span>
                   </div>
                 </div>
@@ -435,7 +439,7 @@ const HomeDashboardModule: React.FC<HomeDashboardModuleProps> = ({
                     <Home size={16} />
                     <span className="text-xs opacity-75">Room</span>
                   </div>
-                  <div className="text-lg font-bold">
+                  <div className="text-base sm:text-lg font-bold truncate">
                     {featured.roomNumber || featured.roomType || 'Assigned at check-in'}
                   </div>
                 </div>
@@ -486,7 +490,7 @@ const HomeDashboardModule: React.FC<HomeDashboardModuleProps> = ({
                 </div>
               </div>
               <div className="mb-2">
-                <div className="flex justify-between text-sm mb-1">
+                <div className="flex flex-wrap justify-between gap-1 text-sm mb-1">
                   <span className="text-slate-600 dark:text-slate-400">
                     {loyalty.nextTier ? `Progress to ${loyalty.nextTier.name}` : 'Top tier reached'}
                   </span>

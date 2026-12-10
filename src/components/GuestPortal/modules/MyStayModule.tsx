@@ -18,6 +18,8 @@ import {
   UtensilsCrossed,
   Sparkles
 } from 'lucide-react';
+import { usePublicSettings } from '../../PublicPortal/shared';
+import { DEFAULT_GUEST_PORTAL_CONFIG } from '../../../config/guestPortalConfig';
 
 interface MyStayModuleProps {
   reservationId?: string;
@@ -236,16 +238,12 @@ function formatAddress(address: StayProperty['address']): string {
     .join(', ') || '—';
 }
 
-const EMERGENCY_DIRECTORY = [
-  { name: 'Housekeeping', phone: '1', description: 'Room service and cleaning' },
-  { name: 'Security', phone: '2', description: 'Emergency security' },
-  { name: 'Medical Emergency', phone: '911', description: 'External emergency services' }
-];
-
 const MyStayModule: React.FC<MyStayModuleProps> = ({
   reservationId: reservationIdProp,
   guestId
 }) => {
+  const publicSettings = usePublicSettings();
+  const emergencyDirectory = publicSettings.guestPortalConfig?.emergencyDirectory || DEFAULT_GUEST_PORTAL_CONFIG.emergencyDirectory;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [noContext, setNoContext] = useState(false);
@@ -398,18 +396,18 @@ const MyStayModule: React.FC<MyStayModuleProps> = ({
   return (
     <div className="p-4 sm:p-6 space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
           <h1 className="text-2xl font-bold text-slate-900 dark:text-white">My Stay</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 break-words">
             {reservation
               ? `${reservation.guestName || 'Guest'} · ${formatDate(reservation.checkInDate)} → ${formatDate(reservation.checkOutDate)} · ${reservation.status || ''}`
               : 'Your room details and hotel information'}
           </p>
         </div>
-        <div className="text-right">
-          <div className="text-2xl font-bold text-slate-900 dark:text-white">{currentTime.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div>
-          <div className="text-sm text-slate-500 dark:text-slate-400">Local Time</div>
+        <div className="text-right shrink-0">
+          <div className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">{currentTime.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div>
+          <div className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">Local Time</div>
         </div>
       </div>
 
@@ -657,25 +655,17 @@ const MyStayModule: React.FC<MyStayModuleProps> = ({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="flex items-center justify-between p-4 bg-red-50 dark:bg-red-900/20 rounded-lg border border-red-200 dark:border-red-700/50">
-            <div>
-              <div className="font-medium text-slate-900 dark:text-white">Front Desk</div>
-              <div className="text-sm text-slate-600 dark:text-slate-400">24/7 reception</div>
-            </div>
-            <div className="flex items-center gap-2">
-              <Phone size={18} className="text-red-600 dark:text-red-400" />
-              <span className="font-bold text-slate-900 dark:text-white">{property?.phone || '0'}</span>
-            </div>
-          </div>
-          {EMERGENCY_DIRECTORY.map((contact) => (
-            <div key={contact.name} className="flex items-center justify-between p-4 bg-red-50 dark:bg-red-900/20 rounded-lg border border-red-200 dark:border-red-700/50">
+          {emergencyDirectory.map((contact) => (
+            <div key={contact.id || contact.name} className="flex items-center justify-between p-4 bg-red-50 dark:bg-red-900/20 rounded-lg border border-red-200 dark:border-red-700/50">
               <div>
                 <div className="font-medium text-slate-900 dark:text-white">{contact.name}</div>
                 <div className="text-sm text-slate-600 dark:text-slate-400">{contact.description}</div>
               </div>
               <div className="flex items-center gap-2">
                 <Phone size={18} className="text-red-600 dark:text-red-400" />
-                <span className="font-bold text-slate-900 dark:text-white">{contact.phone}</span>
+                <span className="font-bold text-slate-900 dark:text-white">
+                  {contact.id === 'front_desk' && property?.phone ? property.phone : contact.phone}
+                </span>
               </div>
             </div>
           ))}

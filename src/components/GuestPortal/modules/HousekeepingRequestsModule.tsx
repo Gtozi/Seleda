@@ -19,6 +19,8 @@ import {
   Loader2,
   Calendar
 } from 'lucide-react';
+import { usePublicSettings } from '../../PublicPortal/shared';
+import { DEFAULT_GUEST_PORTAL_CONFIG } from '../../../config/guestPortalConfig';
 
 interface HousekeepingRequestsModuleProps {
   reservationId?: string;
@@ -111,16 +113,13 @@ const HousekeepingRequestsModule: React.FC<HousekeepingRequestsModuleProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<string | null>(null);
 
-  const requestTypes = [
-    { id: 'cleaning', name: 'Room Cleaning', icon: <Sparkles size={20} /> },
-    { id: 'towels', name: 'Extra Towels', icon: <Bed size={20} /> },
-    { id: 'pillows', name: 'Extra Pillows', icon: <Bed size={20} /> },
-    { id: 'cot', name: 'Baby Cot', icon: <Bed size={20} /> },
-    { id: 'iron', name: 'Iron & Ironing Board', icon: <Sparkles size={20} /> },
-    { id: 'laundry', name: 'Laundry Pickup', icon: <Bed size={20} /> },
-    { id: 'linen', name: 'Linen Change', icon: <Bed size={20} /> },
-    { id: 'turndown', name: 'Turndown Service', icon: <Sparkles size={20} /> }
-  ];
+  const publicSettings = usePublicSettings();
+  const hkConfig = publicSettings.guestPortalConfig?.housekeepingTypes || DEFAULT_GUEST_PORTAL_CONFIG.housekeepingTypes;
+  const requestTypes = hkConfig.map(t => ({
+    id: t.id,
+    name: t.name,
+    icon: t.iconKey === 'bed' ? <Bed size={20} /> : <Sparkles size={20} />,
+  }));
 
   const loadRequests = useCallback(async (resvId: string) => {
     const res = await fetch(
@@ -283,7 +282,7 @@ const HousekeepingRequestsModule: React.FC<HousekeepingRequestsModuleProps> = ({
   return (
     <div className="p-4 sm:p-6 space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Housekeeping Requests</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
@@ -293,7 +292,7 @@ const HousekeepingRequestsModule: React.FC<HousekeepingRequestsModuleProps> = ({
         <button
           onClick={() => setShowNewRequestModal(true)}
           disabled={!resolvedReservationId}
-          className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+          className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
         >
           <Plus size={16} />
           New Request
@@ -397,8 +396,8 @@ const HousekeepingRequestsModule: React.FC<HousekeepingRequestsModuleProps> = ({
 
       {/* New Request Modal */}
       {showNewRequestModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white dark:bg-slate-800 rounded-xl p-4 sm:p-6 max-w-lg w-full mx-4">
+        <div className="fixed inset-0 bg-black/50 flex items-end sm:items-center justify-center z-50">
+          <div className="bg-white dark:bg-slate-800 rounded-t-2xl sm:rounded-xl p-4 sm:p-6 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-6 max-w-lg w-full sm:mx-4 max-h-[85dvh] overflow-y-auto">
             <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-4">New Housekeeping Request</h3>
             <div className="space-y-4">
               <div>

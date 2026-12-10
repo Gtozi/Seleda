@@ -16,6 +16,7 @@ import { getEffectiveEmailConfig } from '../services/emailConfigService';
 import { BASE_DOMAIN } from '../middleware/subdomain';
 import { RESERVED_SUBDOMAINS, isValidTenantCode } from '../middleware/tenant';
 import { sanitizeTabHeroes } from '../../config/publicTabHeroes';
+import { mergeGuestPortalConfig } from '../../config/guestPortalConfig';
 
 const router = Router();
 
@@ -240,6 +241,7 @@ router.get('/settings', async (req, res) => {
       bookingSecureBookingText: data.booking_secure_booking_text || 'Secure booking · No card required',
       landingConfig: data.landing_config || {},
       tabHeroes: sanitizeTabHeroes(data.tab_heroes),
+      guestPortalConfig: mergeGuestPortalConfig(data.guest_portal_config),
     }
   });
 });

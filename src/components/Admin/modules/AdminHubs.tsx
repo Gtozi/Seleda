@@ -12,6 +12,7 @@ import { adminAuthHeaders } from '../shared/ResourceManager';
 import PropertyManager from '../PropertyManager';
 import OrganizationHierarchyManager from '../OrganizationHierarchyManager';
 import PortalManagementLive from './PortalManagementLive';
+import GuestPortalConfigManager from './GuestPortalConfigManager';
 import SystemHealthDashboard from '../SystemHealthDashboard';
 import SchedulerManager from '../SchedulerManager';
 import DataManagementBackups from '../DataManagementBackups';
@@ -120,23 +121,25 @@ export const TenantPropertyHub: React.FC<{ activeModule?: string }> = ({ activeM
 };
 
 export const PortalFeatureHub: React.FC<{ activeModule?: string }> = ({ activeModule }) => {
-  const [tab, setTab] = useSyncedTab<'portals' | 'flags'>(activeModule, m => (m === 'feature_flag' ? 'flags' : 'portals'));
+  const [tab, setTab] = useSyncedTab<'portals' | 'flags' | 'guest_content'>(activeModule, m => (m === 'feature_flag' ? 'flags' : 'portals'));
   return (
     <div className={`${layout.sectionStack} animate-fade-in`}>
       <PageHeader
         title="Portals & Features"
-        subtitle="Configure portal availability, governance approvals, and feature rollouts"
+        subtitle="Configure portal availability, governance approvals, guest portal content, and feature rollouts"
         icon={ShieldCheck}
       />
       <AdminSubTabBar
         tabs={[
           { id: 'portals', label: 'Portal Management', icon: <ShieldCheck size={14} /> },
+          { id: 'guest_content', label: 'Guest Portal Content', icon: <Layers size={14} /> },
           { id: 'flags', label: 'Feature Flags', icon: <ToggleRight size={14} /> },
         ]}
         activeTab={tab}
         onChange={setTab}
       />
       {tab === 'portals' && <PortalManagementLive embedded />}
+      {tab === 'guest_content' && <GuestPortalConfigManager />}
       {tab === 'flags' && <FeatureFlagsModule embedded />}
     </div>
   );

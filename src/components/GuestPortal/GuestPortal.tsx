@@ -199,7 +199,7 @@ const GuestLoginScreen: React.FC<{
   };
 
   return (
-    <div className="min-h-screen bg-slate-100 dark:bg-slate-900 flex items-center justify-center p-4">
+    <div className="guest-portal-shell min-h-[100dvh] bg-slate-100 dark:bg-slate-900 flex items-center justify-center p-4">
       <form onSubmit={submit} className="w-full max-w-sm bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-lg p-6 sm:p-8">
         <div className="flex items-center gap-3 mb-4">
           {hotelLogo ? (
@@ -303,7 +303,7 @@ const GuestPasswordChangeScreen: React.FC<{ guestName?: string; onDone: () => vo
   };
 
   return (
-    <div className="min-h-screen bg-slate-100 dark:bg-slate-900 flex items-center justify-center p-4">
+    <div className="guest-portal-shell min-h-[100dvh] bg-slate-100 dark:bg-slate-900 flex items-center justify-center p-4">
       <form onSubmit={submit} className="w-full max-w-sm bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-lg p-6 sm:p-8">
         <div className="w-12 h-12 rounded-xl bg-amber-100 dark:bg-amber-900/30 flex items-center justify-center mb-4">
           <Lock className="w-6 h-6 text-amber-600 dark:text-amber-400" />
@@ -497,31 +497,35 @@ const GuestPortal: React.FC<GuestPortalProps> = ({
     });
   };
 
-  const navigationItems = [
-    { id: 'dashboard' as ModuleType, label: 'Home', icon: <Home size={20} /> },
-    { id: 'profile' as ModuleType, label: 'Profile', icon: <User size={20} /> },
-    { id: 'reservations' as ModuleType, label: 'Reservations', icon: <Calendar size={20} /> },
-    { id: 'checkin' as ModuleType, label: 'Check-in', icon: <LogIn size={20} /> },
-    { id: 'digitalKey' as ModuleType, label: 'Digital Key', icon: <Key size={20} /> },
-    { id: 'myStay' as ModuleType, label: 'My Stay', icon: <Bed size={20} /> },
-    { id: 'roomService' as ModuleType, label: 'Room Service', icon: <UtensilsCrossed size={20} /> },
-    { id: 'restaurant' as ModuleType, label: 'Restaurant', icon: <ChefHat size={20} /> },
-    { id: 'spa' as ModuleType, label: 'Spa & Wellness', icon: <Sparkles size={20} /> },
-    { id: 'concierge' as ModuleType, label: 'Concierge', icon: <ConciergeBell size={20} /> },
-    { id: 'transportation' as ModuleType, label: 'Transportation', icon: <Car size={20} /> },
-    { id: 'housekeeping' as ModuleType, label: 'Housekeeping', icon: <Bed size={20} /> },
-    { id: 'maintenance' as ModuleType, label: 'Maintenance', icon: <Wrench size={20} /> },
-    { id: 'events' as ModuleType, label: 'Events', icon: <Star size={20} /> },
-    { id: 'meetings' as ModuleType, label: 'Meetings', icon: <Building size={20} /> },
-    { id: 'loyalty' as ModuleType, label: 'Loyalty', icon: <Award size={20} /> },
-    { id: 'wallet' as ModuleType, label: 'Wallet', icon: <CreditCard size={20} /> },
-    { id: 'billing' as ModuleType, label: 'Billing', icon: <Receipt size={20} /> },
-    { id: 'messaging' as ModuleType, label: 'Messages', icon: <MessageSquare size={20} /> },
-    { id: 'notifications' as ModuleType, label: 'Notifications', icon: <Bell size={20} /> },
-    { id: 'feedback' as ModuleType, label: 'Feedback', icon: <Star size={20} /> },
-    { id: 'help' as ModuleType, label: 'Help', icon: <HelpCircle size={20} /> },
-    { id: 'settings' as ModuleType, label: 'Settings', icon: <Settings size={20} /> }
+  const navigationItems: Array<{ id: ModuleType; label: string; group: string; icon: React.ReactNode }> = [
+    { id: 'dashboard' as ModuleType, label: 'Home', group: 'Stay & Room', icon: <Home size={20} /> },
+    { id: 'myStay' as ModuleType, label: 'My Stay', group: 'Stay & Room', icon: <Bed size={20} /> },
+    { id: 'reservations' as ModuleType, label: 'Reservations', group: 'Stay & Room', icon: <Calendar size={20} /> },
+    { id: 'checkin' as ModuleType, label: 'Check-in', group: 'Stay & Room', icon: <LogIn size={20} /> },
+    { id: 'digitalKey' as ModuleType, label: 'Digital Key', group: 'Stay & Room', icon: <Key size={20} /> },
+    { id: 'roomService' as ModuleType, label: 'Room Service', group: 'Dining & Wellness', icon: <UtensilsCrossed size={20} /> },
+    { id: 'restaurant' as ModuleType, label: 'Restaurant', group: 'Dining & Wellness', icon: <ChefHat size={20} /> },
+    { id: 'spa' as ModuleType, label: 'Spa & Wellness', group: 'Dining & Wellness', icon: <Sparkles size={20} /> },
+    { id: 'events' as ModuleType, label: 'Events', group: 'Dining & Wellness', icon: <Star size={20} /> },
+    { id: 'concierge' as ModuleType, label: 'Concierge', group: 'Services & Requests', icon: <ConciergeBell size={20} /> },
+    { id: 'transportation' as ModuleType, label: 'Transportation', group: 'Services & Requests', icon: <Car size={20} /> },
+    { id: 'housekeeping' as ModuleType, label: 'Housekeeping', group: 'Services & Requests', icon: <Bed size={20} /> },
+    { id: 'maintenance' as ModuleType, label: 'Maintenance', group: 'Services & Requests', icon: <Wrench size={20} /> },
+    { id: 'meetings' as ModuleType, label: 'Meetings', group: 'Services & Requests', icon: <Building size={20} /> },
+    { id: 'messaging' as ModuleType, label: 'Messages', group: 'Account & Support', icon: <MessageSquare size={20} /> },
+    { id: 'notifications' as ModuleType, label: 'Notifications', group: 'Account & Support', icon: <Bell size={20} /> },
+    { id: 'loyalty' as ModuleType, label: 'Loyalty', group: 'Account & Support', icon: <Award size={20} /> },
+    { id: 'wallet' as ModuleType, label: 'Wallet', group: 'Account & Support', icon: <CreditCard size={20} /> },
+    { id: 'billing' as ModuleType, label: 'Billing', group: 'Account & Support', icon: <Receipt size={20} /> },
+    { id: 'profile' as ModuleType, label: 'Profile', group: 'Account & Support', icon: <User size={20} /> },
+    { id: 'feedback' as ModuleType, label: 'Feedback', group: 'Account & Support', icon: <Star size={20} /> },
+    { id: 'help' as ModuleType, label: 'Help', group: 'Account & Support', icon: <HelpCircle size={20} /> },
+    { id: 'settings' as ModuleType, label: 'Settings', group: 'Account & Support', icon: <Settings size={20} /> }
   ].filter(item => moduleOn(item.id));
+
+  const navGroups = ['Stay & Room', 'Dining & Wellness', 'Services & Requests', 'Account & Support']
+    .map(group => ({ group, items: navigationItems.filter(i => i.group === group) }))
+    .filter(g => g.items.length > 0);
 
   const activeNavItem = navigationItems.find((item) => item.id === activeModule);
 
@@ -591,7 +595,7 @@ const GuestPortal: React.FC<GuestPortalProps> = ({
 
   if (authState === 'checking') {
     return (
-      <div className="min-h-screen bg-slate-100 dark:bg-slate-900 flex flex-col items-center justify-center text-slate-500">
+      <div className="guest-portal-shell min-h-[100dvh] bg-slate-100 dark:bg-slate-900 flex flex-col items-center justify-center text-slate-500">
         <Loader2 className="w-8 h-8 animate-spin mb-3" />
         <p className="text-sm">Loading guest portal…</p>
       </div>
@@ -624,17 +628,17 @@ const GuestPortal: React.FC<GuestPortalProps> = ({
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 dark:bg-slate-900">
+    <div className="guest-portal-shell min-h-[100dvh] overflow-x-hidden bg-slate-100 dark:bg-slate-900">
       {/* Mobile Header — sticky, shows the current section */}
       <header className="lg:hidden sticky top-0 z-40 bg-white/95 dark:bg-slate-800/95 backdrop-blur border-b border-slate-200 dark:border-slate-700 pt-[env(safe-area-inset-top)]">
-        <div className="px-4 py-3 flex items-center justify-between gap-3">
+        <div className="px-4 py-2.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
             <button
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
               aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
-              className="p-2 -ml-2 shrink-0 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg"
+              className="p-2.5 -ml-2 min-w-[44px] min-h-[44px] flex items-center justify-center shrink-0 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg active:scale-95 transition"
             >
-              {mobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
+              {mobileMenuOpen ? <X size={22} /> : <Menu size={22} />}
             </button>
             {publicSettings.hotelLogo && (
               <img
@@ -644,16 +648,14 @@ const GuestPortal: React.FC<GuestPortalProps> = ({
               />
             )}
             <div className="min-w-0">
-              <h1 className="text-base font-bold text-slate-900 dark:text-white truncate">Guest Portal</h1>
-              {activeNavItem && (
-                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{activeNavItem.label}</p>
-              )}
+              <h1 className="text-sm font-bold text-slate-900 dark:text-white truncate">{activeNavItem?.label || 'Guest Portal'}</h1>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{portalName}</p>
             </div>
           </div>
           <button
             onClick={() => setActiveModule('notifications')}
             aria-label="Notifications"
-            className={`p-2 shrink-0 rounded-lg ${
+            className={`p-2.5 min-w-[44px] min-h-[44px] flex items-center justify-center shrink-0 rounded-lg active:scale-95 transition ${
               activeModule === 'notifications'
                 ? 'bg-indigo-100 dark:bg-indigo-900/20 text-indigo-600 dark:text-indigo-400'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
@@ -692,27 +694,34 @@ const GuestPortal: React.FC<GuestPortalProps> = ({
             </button>
           </div>
 
-          <nav className="flex-1 overflow-y-auto p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] lg:pb-4">
-            <ul className="space-y-1">
-              {navigationItems.map((item) => (
-                <li key={item.id}>
-                  <button
-                    onClick={() => {
-                      setActiveModule(item.id);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium transition ${
-                      activeModule === item.id
-                        ? 'bg-indigo-100 dark:bg-indigo-900/20 text-indigo-600 dark:text-indigo-400'
-                        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
-                    }`}
-                  >
-                    {item.icon}
-                    {item.label}
-                  </button>
-                </li>
-              ))}
-            </ul>
+          <nav className="flex-1 overflow-y-auto p-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] lg:pb-4 space-y-5">
+            {navGroups.map(({ group, items }) => (
+              <div key={group}>
+                <div className="px-4 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                  {group}
+                </div>
+                <ul className="space-y-1">
+                  {items.map((item) => (
+                    <li key={item.id}>
+                      <button
+                        onClick={() => {
+                          setActiveModule(item.id);
+                          setMobileMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center gap-3 px-4 py-2.5 min-h-[44px] rounded-lg text-sm font-medium transition active:scale-[0.98] ${
+                          activeModule === item.id
+                            ? 'bg-indigo-100 dark:bg-indigo-900/20 text-indigo-600 dark:text-indigo-400'
+                            : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        {item.icon}
+                        {item.label}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
           </nav>
         </aside>
 
@@ -725,8 +734,8 @@ const GuestPortal: React.FC<GuestPortalProps> = ({
         )}
 
         {/* Main Content Area — bottom padding clears the mobile tab bar */}
-        <main className="flex-1 min-w-0 lg:ml-0 pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-0">
-          <div className="min-h-screen">
+        <main className="flex-1 min-w-0 lg:ml-0 pb-[calc(5rem+env(safe-area-inset-bottom))] lg:pb-0">
+          <div className="min-h-[100dvh]">
             {renderModule()}
           </div>
         </main>
@@ -735,28 +744,37 @@ const GuestPortal: React.FC<GuestPortalProps> = ({
       {/* Bottom tab bar — primary sections on phones, "More" opens the drawer */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-800/95 backdrop-blur border-t border-slate-200 dark:border-slate-700 pb-[env(safe-area-inset-bottom)]">
         <div className="grid grid-cols-5">
-          {bottomNavItems.map((item) => (
-            <button
-              key={item.id}
-              onClick={() => setActiveModule(item.id)}
-              className={`flex flex-col items-center gap-0.5 py-2 text-[10px] font-medium whitespace-nowrap transition ${
-                activeModule === item.id
-                  ? 'text-indigo-600 dark:text-indigo-400'
-                  : 'text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              {item.icon}
-              {item.label}
-            </button>
-          ))}
+          {bottomNavItems.map((item) => {
+            const active = activeModule === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setActiveModule(item.id)}
+                className={`relative flex flex-col items-center justify-center gap-0.5 py-2 min-h-[54px] text-[10px] font-medium whitespace-nowrap transition active:scale-95 ${
+                  active
+                    ? 'text-indigo-600 dark:text-indigo-400'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                {active && (
+                  <span className="absolute top-0 w-8 h-0.5 rounded-full bg-indigo-600 dark:bg-indigo-400" />
+                )}
+                {item.icon}
+                {item.label}
+              </button>
+            );
+          })}
           <button
             onClick={() => setMobileMenuOpen(true)}
-            className={`flex flex-col items-center gap-0.5 py-2 text-[10px] font-medium whitespace-nowrap transition ${
+            className={`relative flex flex-col items-center justify-center gap-0.5 py-2 min-h-[54px] text-[10px] font-medium whitespace-nowrap transition active:scale-95 ${
               mobileMenuOpen || !isPinnedTab
                 ? 'text-indigo-600 dark:text-indigo-400'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
+            {(mobileMenuOpen || !isPinnedTab) && (
+              <span className="absolute top-0 w-8 h-0.5 rounded-full bg-indigo-600 dark:bg-indigo-400" />
+            )}
             <Menu size={22} />
             More
           </button>
@@ -767,7 +785,7 @@ const GuestPortal: React.FC<GuestPortalProps> = ({
 };
 
 const GuestPortalUnavailable: React.FC = () => (
-  <div className="min-h-screen bg-slate-100 dark:bg-slate-900 flex items-center justify-center p-6">
+  <div className="guest-portal-shell min-h-[100dvh] bg-slate-100 dark:bg-slate-900 flex items-center justify-center p-6">
     <div className="text-center max-w-md">
       <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Guest Portal</h1>
       <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">

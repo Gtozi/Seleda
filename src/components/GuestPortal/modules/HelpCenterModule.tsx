@@ -23,6 +23,8 @@ import {
   Car,
   ConciergeBell
 } from 'lucide-react';
+import { usePublicSettings } from '../../PublicPortal/shared';
+import { DEFAULT_GUEST_PORTAL_CONFIG } from '../../../config/guestPortalConfig';
 
 interface HelpCenterModuleProps {
   reservationId?: string;
@@ -179,14 +181,15 @@ const HelpCenterModule: React.FC<HelpCenterModuleProps> = ({
     setExpandedFAQ(expandedFAQ === faqId ? null : faqId);
   };
 
-  // Emergency contacts: property metadata wins, else sensible ET defaults.
+  const publicSettings = usePublicSettings();
+  const configuredEmergency = publicSettings.guestPortalConfig?.emergencyDirectory || DEFAULT_GUEST_PORTAL_CONFIG.emergencyDirectory;
+  // Property metadata overrides matching keys, otherwise use Admin-configured directory.
   const emergency = property?.emergencyContacts || {};
-  const emergencyContacts = [
-    { label: 'Front Desk', sub: '24/7 Reception', number: toText(emergency.front_desk) || '0' },
-    { label: 'Security', sub: 'Emergency Security', number: toText(emergency.security) || '911' },
-    { label: 'Medical', sub: 'Ambulance', number: toText(emergency.medical) || '907' },
-    { label: 'Fire', sub: 'Fire Department', number: toText(emergency.fire) || '939' },
-  ];
+  const emergencyContacts = configuredEmergency.map(c => ({
+    label: c.name,
+    sub: c.description,
+    number: toText((emergency as any)[c.id]) || c.phone,
+  }));
 
   if (!guestId) {
     return (
