@@ -303,7 +303,7 @@ router.get('/rooms', async (req, res) => {
     scopeProperty(supabaseAdmin.from('room_types').select('*').eq('is_active', true), propIds),
     roomsQ,
     reservationsQ,
-    scopeTenant(supabaseAdmin.from('seasons').select('*'), tid),
+    scopeTenant(supabaseAdmin.from('seasons').select('*') as any, tid), // 'as any' — PostgrestFilterBuilder generic trips TS instantiation-depth limit inside Promise.all
     allotmentsQ,
     // RMS daily rate overrides — tolerate error on older schemas. NULL
     // property_id rows are global defaults and stay visible to all tenants.
