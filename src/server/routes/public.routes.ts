@@ -3068,7 +3068,7 @@ router.post('/bookings/checkout/initiate-with-amount', publicBookingLimiter, asy
       };
       if (chapaCfg.version === 'v2') headers['Idempotency-Key'] = randomUUID();
 
-      let chapaRes: Response;
+      let chapaRes: Awaited<ReturnType<typeof fetch>>;
       try {
         chapaRes = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload) });
       } catch (fetchErr: any) {
