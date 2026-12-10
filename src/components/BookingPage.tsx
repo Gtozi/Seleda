@@ -1362,7 +1362,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
         url: initData.checkoutUrl,
         provider: initData.provider,
         reference: initData.reference || '',
-        amount: totalAmount,
+        amount: typeof initData.amount === 'number' ? initData.amount : totalAmount,
         currency: initData.currency || (detectedRegion === 'international' ? 'USD' : 'ETB'),
       });
     } catch (e: any) {
