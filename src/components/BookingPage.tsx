@@ -1218,6 +1218,15 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
     if (error) document.getElementById('booking-error')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }, [error]);
 
+  // Default the payment region from nationality — user can still override via the selector
+  useEffect(() => {
+    const nat = guestNationality.trim().toLowerCase();
+    if (!nat) return;
+    const international = !nat.includes('ethiopia') && nat !== 'et' && nat !== 'eth';
+    setGuestPaymentRegion(international ? 'international' : 'local');
+    if (international) setPaymentChannel('card');
+  }, [guestNationality]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (selectedItems.length === 0 || nights === 0 || !agreed) return;
@@ -1299,12 +1308,8 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
       const totalAmount = finalPricing.total - voucherDiscount;
 
       // Initiate payment with amount (no booking created yet)
-      const nat = guestNationality.trim().toLowerCase();
-      const detectedRegion: 'local' | 'international' =
-        nat && !nat.includes('ethiopia') && nat !== 'et' && nat !== 'eth' ? 'international' : 'local';
-      const detectedChannel: 'card' | 'wallet' | 'bank' = detectedRegion === 'international' ? 'card' : paymentChannel;
-      setGuestPaymentRegion(detectedRegion);
-      setPaymentChannel(detectedChannel);
+      const detectedRegion: 'local' | 'international' = guestPaymentRegion;
+      const detectedChannel: 'card' | 'wallet' | 'bank' = paymentChannel;
 
       const returnUrl = `${window.location.origin}${window.location.pathname}${embedded ? '?section=booking' : ''}`;
       const initRes = await fetch('/api/public/bookings/checkout/initiate-with-amount', {
@@ -3797,6 +3802,99 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                           </p>
                         </div>
                       </div>
+                    </div>
+
+                    {/* Payment Method Selection — picking an option here opens its hosted checkout on Confirm */}
+                    <div className="pt-4 border-t border-stone-200 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 text-stone-900 font-bold uppercase tracking-wider text-[10px] font-mono">
+                          <CreditCard size={14} className="text-emerald-600" /> Payment Method
+                        </div>
+                        {gatewayStatus?.provider && (
+                          <span className="text-[10px] font-semibold text-stone-400">
+                            Powered by {guestPaymentRegion === 'international' ? 'Chapa Global' : (gatewayStatus.provider === 'arifpay' ? 'ArifPay' : 'Chapa')}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Guest & Currency */}
+                      <div className="grid grid-cols-2 gap-2 p-1 bg-stone-100 rounded-2xl border border-stone-200/70">
+                        <button
+                          type="button"
+                          onClick={() => { setGuestPaymentRegion('local'); setPaymentError(''); }}
+                          className={`py-2 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                            guestPaymentRegion === 'local' ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-500 hover:text-stone-800'
+                          }`}
+                        >
+                          <span>🇪🇹</span> Local (ETB)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setGuestPaymentRegion('international'); setPaymentChannel('card'); setPaymentError(''); }}
+                          className={`py-2 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                            guestPaymentRegion === 'international' ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-500 hover:text-stone-800'
+                          }`}
+                        >
+                          <Globe size={13} className="text-amber-600" /> International (USD)
+                        </button>
+                      </div>
+
+                      {/* Channel Options */}
+                      <div className="grid grid-cols-3 gap-2">
+                        {(guestPaymentRegion === 'international'
+                          ? [
+                              { id: 'card' as const, label: 'Intl Card', sub: 'Visa · MC · Amex', icon: CreditCard },
+                              { id: 'wallet' as const, label: 'Wallet', sub: 'Apple / Global Pay', icon: Smartphone },
+                              { id: 'bank' as const, label: 'Bank / Wire', sub: 'Online Transfer', icon: Landmark },
+                            ]
+                          : [
+                              { id: 'wallet' as const, label: 'Mobile Wallet', sub: 'Telebirr · CBE Birr', icon: Smartphone },
+                              { id: 'bank' as const, label: 'Local Bank', sub: 'CBE · Awash', icon: Landmark },
+                              { id: 'card' as const, label: 'Card', sub: 'Visa · Mastercard', icon: CreditCard },
+                            ]
+                        ).map(ch => {
+                          const Icon = ch.icon;
+                          const active = paymentChannel === ch.id;
+                          return (
+                            <button
+                              key={ch.id}
+                              type="button"
+                              onClick={() => { setPaymentChannel(ch.id); setPaymentError(''); }}
+                              className={`p-2.5 border rounded-xl flex flex-col items-start gap-1 transition-all cursor-pointer text-left ${
+                                active
+                                  ? 'border-amber-500 bg-amber-50/60 text-stone-900 shadow-sm ring-1 ring-amber-500'
+                                  : 'border-stone-200 bg-white text-stone-600 hover:border-amber-300 hover:bg-stone-50/60'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between w-full">
+                                <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${active ? 'bg-amber-500 text-white' : 'bg-stone-100 text-stone-500'}`}>
+                                  <Icon size={14} />
+                                </div>
+                                {active && <CheckCircle2 size={13} className="text-amber-600" />}
+                              </div>
+                              <span className="block text-[11px] font-bold text-stone-900 leading-tight">{ch.label}</span>
+                              <span className="block text-[9px] text-stone-400 leading-tight">{ch.sub}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Optional wallet phone prefill */}
+                      {guestPaymentRegion === 'local' && paymentChannel === 'wallet' && (
+                        <div className="space-y-1">
+                          <label className="text-[10px] font-bold uppercase tracking-widest text-stone-400">Mobile Number (for wallet prompt)</label>
+                          <div className="flex gap-2">
+                            <span className="px-3 py-2.5 bg-stone-200/80 border border-stone-300/70 rounded-xl text-xs font-bold text-stone-700 flex items-center shrink-0">+251</span>
+                            <input
+                              type="tel"
+                              value={paymentPhone}
+                              onChange={e => setPaymentPhone(e.target.value.replace(/\D/g, ''))}
+                              placeholder={guestPhone ? guestPhone.replace(/^\+?251/, '') : '911223344'}
+                              className="w-full px-3 py-2.5 bg-stone-50 border border-stone-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-amber-400 focus:border-amber-400 transition font-semibold text-stone-800"
+                            />
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     <label className="flex items-start gap-2.5 text-xs text-stone-500 cursor-pointer pt-1">
