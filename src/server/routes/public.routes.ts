@@ -2845,7 +2845,13 @@ router.post('/bookings/checkout/initiate-with-amount', publicBookingLimiter, asy
       if (chapaCfg.version === 'v2') headers['chapa-version'] = '2024-05-16';
 
       console.log('Chapa initiate request:', { endpoint, version: chapaCfg.version, payload: { ...payload, secretKey: '***' } });
-      const chapaRes = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload) });
+      let chapaRes: Response;
+      try {
+        chapaRes = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload) });
+      } catch (fetchErr: any) {
+        console.error('Chapa fetch error:', fetchErr);
+        return res.status(502).json({ error: `Failed to connect to Chapa: ${fetchErr.message}` });
+      }
       const chapaData = await chapaRes.json().catch(() => ({}));
       console.log('Chapa initiate response:', { status: chapaRes.status, data: chapaData });
       if (!chapaRes.ok || chapaData?.status === 'failed') {
