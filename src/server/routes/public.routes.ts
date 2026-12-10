@@ -2766,6 +2766,7 @@ router.post('/bookings/checkout/initiate-with-amount', publicBookingLimiter, asy
   try {
     const effectiveProviderHint = requestedProvider || (guestType === 'international' ? 'chapa' : undefined);
     const { provider, chapaCfg, arifpayCfg } = await resolveActivePaymentGateway(req, propertyId, effectiveProviderHint);
+    console.log('Payment gateway resolved:', { provider, hasChapa: !!chapaCfg, hasArifpay: !!arifpayCfg, propertyId, guestType });
     if (!provider) {
       return res.status(503).json({
         error: 'Online payment gateway is not configured yet. Please configure Chapa or ArifPay in Admin → Payment Gateways, or use Manual Bank Transfer.',
@@ -2810,7 +2811,7 @@ router.post('/bookings/checkout/initiate-with-amount', publicBookingLimiter, asy
         ? `0${customer.phone_number.replace(/^251/, '').replace(/^0+/, '')}`
         : undefined;
 
-      const payload = chapaCfg.version === 'v1'
+      const payload: Record<string, any> = chapaCfg.version === 'v1'
         ? {
             amount: totalAmount.toFixed(2),
             currency: chapaCurrency,
@@ -2828,11 +2829,14 @@ router.post('/bookings/checkout/initiate-with-amount', publicBookingLimiter, asy
             email: customer.email,
             first_name: firstName,
             last_name: lastName,
-            phone_number: customer.phone_number,
             tx_ref: merchantReference,
             callback_url: callbackUrl,
             return_url: returnUrlFull,
           };
+      // Only include phone_number in v2 if it exists
+      if (customer.phone_number) {
+        payload.phone_number = customer.phone_number;
+      }
 
       const headers: Record<string, string> = {
         'Authorization': `Bearer ${chapaCfg.secretKey}`,
@@ -2840,8 +2844,10 @@ router.post('/bookings/checkout/initiate-with-amount', publicBookingLimiter, asy
       };
       if (chapaCfg.version === 'v2') headers['chapa-version'] = '2024-05-16';
 
+      console.log('Chapa initiate request:', { endpoint, version: chapaCfg.version, payload: { ...payload, secretKey: '***' } });
       const chapaRes = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload) });
       const chapaData = await chapaRes.json().catch(() => ({}));
+      console.log('Chapa initiate response:', { status: chapaRes.status, data: chapaData });
       if (!chapaRes.ok || chapaData?.status === 'failed') {
         console.error('Chapa initiate upstream error:', JSON.stringify({ status: chapaRes.status, version: chapaCfg.version, endpoint, payload, data: chapaData }));
         return res.status(502).json({ error: formatChapaError(chapaData, `Failed to create Chapa checkout session (${chapaRes.status})`) });
