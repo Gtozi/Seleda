@@ -1950,6 +1950,22 @@ async function fetchChapaVerification(cfg: { baseUrl: string; apiKey: string; ve
   return { paid, amountMajor, currency, chapaRef, statusText: statusText || 'PENDING' };
 }
 
+/**
+ * Convert an internal booking total (stored in global_settings.base_currency,
+ * default USD) into the currency the gateway actually charges.
+ * global_settings.exchange_rate is ETB per 1 unit of base currency — the only
+ * conversion pair the system knows, so any other target falls back unchanged.
+ */
+async function toGatewayAmount(baseTotal: number, currency: string | undefined): Promise<number> {
+  const settings = await getGlobalSettings();
+  const base = String(settings?.base_currency || 'USD').toUpperCase();
+  const target = String(currency || base).toUpperCase();
+  if (target === base) return baseTotal;
+  const rate = Number(settings?.exchange_rate) || 0;
+  const converted = target === 'ETB' && rate > 0 ? baseTotal * rate : baseTotal;
+  return Math.round(converted * 100) / 100;
+}
+
 function getPublicApiOrigin(req: any): string {
   const host = String(req.get('host') || 'seledabet.com').trim();
   const fwdProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
@@ -2241,7 +2257,8 @@ router.post('/bookings/chapa/initiate', publicBookingLimiter, async (req, res) =
     }
 
     const totalAmount = Math.round(reservations.reduce((s: number, r: any) => s + (Number(r.total_amount) || 0), 0) * 100) / 100;
-    const amountMinor = Math.round(totalAmount * 100);
+    const chargeAmount = await toGatewayAmount(totalAmount, cfg.currency);
+    const amountMinor = Math.round(chargeAmount * 100);
     if (amountMinor <= 0) {
       return res.status(400).json({ error: 'Invalid reservation total amount' });
     }
@@ -2282,7 +2299,7 @@ router.post('/bookings/chapa/initiate', publicBookingLimiter, async (req, res) =
 
     const payload = cfg.version === 'v1'
       ? {
-          amount: totalAmount.toFixed(2),
+          amount: chargeAmount.toFixed(2),
           currency: cfg.currency,
           email: customer.email,
           first_name: firstName,
@@ -2380,7 +2397,10 @@ router.post('/bookings/chapa/verify', publicBookingLimiter, async (req, res) => 
       return res.status(402).json({ error: `Chapa payment status is ${verification.statusText}. Please complete payment and try again.` });
     }
 
-    const expectedMajor = Math.round(reservations.reduce((s: number, r: any) => s + (Number(r.total_amount) || 0), 0) * 100) / 100;
+    const expectedMajor = await toGatewayAmount(
+      Math.round(reservations.reduce((s: number, r: any) => s + (Number(r.total_amount) || 0), 0) * 100) / 100,
+      verification.currency,
+    );
     if (verification.amountMajor > 0 && verification.amountMajor + 0.02 < expectedMajor) {
       return res.status(400).json({ error: 'Verified Chapa amount does not match reservation total' });
     }
@@ -2577,7 +2597,6 @@ router.post('/bookings/checkout/initiate', publicBookingLimiter, async (req, res
     const resQuery = encodeURIComponent(reservationIds.join(','));
 
     if (provider === 'chapa' && chapaCfg) {
-      const amountMinor = Math.round(totalAmount * 100);
       const merchantReference = `CH-${randomUUID().replace(/-/g, '').slice(0, 16).toUpperCase()}`;
       const fullName = String(guestName || reservations[0]?.guest_name || 'Guest').trim();
       const parts = fullName.split(/\s+/);
@@ -2598,6 +2617,8 @@ router.post('/bookings/checkout/initiate', publicBookingLimiter, async (req, res
       const chapaCurrency = (desiredCurrency && chapaCfg.currencies.includes(desiredCurrency))
         ? desiredCurrency
         : (guestType === 'international' && chapaCfg.currencies.includes('USD') ? 'USD' : chapaCfg.currency);
+      const chargeAmount = await toGatewayAmount(totalAmount, chapaCurrency);
+      const amountMinor = Math.round(chargeAmount * 100);
 
       const callbackUrl = `${apiOrigin}/api/public/bookings/chapa/webhook/${resQuery}`;
       const returnUrlFull = `${safeReturnBase}${sep}chapa=success&ref=${encodeURIComponent(merchantReference)}`;
@@ -2608,7 +2629,7 @@ router.post('/bookings/checkout/initiate', publicBookingLimiter, async (req, res
 
       const payload = chapaCfg.version === 'v1'
         ? {
-            amount: totalAmount.toFixed(2),
+            amount: chargeAmount.toFixed(2),
             currency: chapaCurrency,
             email: customer.email,
             first_name: firstName,
@@ -2678,7 +2699,7 @@ router.post('/bookings/checkout/initiate', publicBookingLimiter, async (req, res
         items: [
           {
             name: `Hotel Reservation (${reservationIds[0]}${reservationIds.length > 1 ? ` +${reservationIds.length - 1}` : ''})`,
-            price: totalAmount,
+            price: await toGatewayAmount(totalAmount, 'ETB'),
             quantity: 1,
           },
         ],
@@ -2749,7 +2770,10 @@ router.post('/bookings/checkout/verify', publicBookingLimiter, async (req, res) 
       if (!verification.paid) {
         return res.status(402).json({ error: `Chapa payment status is ${verification.statusText}. Please complete payment and try again.` });
       }
-      const expectedMajor = Math.round(reservations.reduce((s: number, r: any) => s + (Number(r.total_amount) || 0), 0) * 100) / 100;
+      const expectedMajor = await toGatewayAmount(
+        Math.round(reservations.reduce((s: number, r: any) => s + (Number(r.total_amount) || 0), 0) * 100) / 100,
+        verification.currency,
+      );
       if (verification.amountMajor > 0 && verification.amountMajor + 0.02 < expectedMajor) {
         return res.status(400).json({ error: 'Verified Chapa amount does not match reservation total' });
       }
@@ -3038,7 +3062,6 @@ router.post('/bookings/checkout/initiate-with-amount', publicPaymentInitiateLimi
     const sep = safeReturnBase.includes('?') ? '&' : '?';
 
     if (provider === 'chapa' && chapaCfg) {
-      const amountMinor = Math.round(totalAmount * 100);
       const merchantReference = `CH-${randomUUID().replace(/-/g, '').slice(0, 16).toUpperCase()}`;
       const fullName = String(guestName || 'Guest').trim();
       const parts = fullName.split(/\s+/);
@@ -3059,6 +3082,8 @@ router.post('/bookings/checkout/initiate-with-amount', publicPaymentInitiateLimi
       const chapaCurrency = (desiredCurrency && chapaCfg.currencies.includes(desiredCurrency))
         ? desiredCurrency
         : (guestType === 'international' && chapaCfg.currencies.includes('USD') ? 'USD' : chapaCfg.currency);
+      const chargeAmount = await toGatewayAmount(totalAmount, chapaCurrency);
+      const amountMinor = Math.round(chargeAmount * 100);
 
       const callbackUrl = `${apiOrigin}/api/public/bookings/chapa/webhook/`;
       const returnUrlFull = `${safeReturnBase}${sep}chapa=success&ref=${encodeURIComponent(merchantReference)}`;
@@ -3069,7 +3094,7 @@ router.post('/bookings/checkout/initiate-with-amount', publicPaymentInitiateLimi
 
       const payload: Record<string, any> = chapaCfg.version === 'v1'
         ? {
-            amount: totalAmount.toFixed(2),
+            amount: chargeAmount.toFixed(2),
             currency: chapaCurrency,
             email: customer.email,
             first_name: firstName,
@@ -3125,7 +3150,7 @@ router.post('/bookings/checkout/initiate-with-amount', publicPaymentInitiateLimi
         console.error('Chapa initiate missing checkoutUrl:', chapaData);
         return res.status(502).json({ error: 'Invalid response from Chapa checkout API' });
       }
-      return res.json({ success: true, provider: 'chapa', checkoutUrl, reference: merchantReference, amount: totalAmount, currency: chapaCurrency });
+      return res.json({ success: true, provider: 'chapa', checkoutUrl, reference: merchantReference, amount: chargeAmount, currency: chapaCurrency });
     }
 
     if (provider === 'arifpay' && arifpayCfg) {
@@ -3147,7 +3172,7 @@ router.post('/bookings/checkout/initiate-with-amount', publicPaymentInitiateLimi
         items: [
           {
             name: `Hotel Reservation (${guestName || 'Guest'})`,
-            price: totalAmount,
+            price: await toGatewayAmount(totalAmount, 'ETB'),
             quantity: 1,
           },
         ],
@@ -3172,7 +3197,7 @@ router.post('/bookings/checkout/initiate-with-amount', publicPaymentInitiateLimi
       if (!session_id || !paymentUrl) {
         return res.status(502).json({ error: 'Invalid response from ArifPay checkout API' });
       }
-      return res.json({ success: true, provider: 'arifpay', checkoutUrl: paymentUrl, reference: session_id, amount: totalAmount });
+      return res.json({ success: true, provider: 'arifpay', checkoutUrl: paymentUrl, reference: session_id, amount: payload.items[0].price, currency: 'ETB' });
     }
 
     return res.status(503).json({ error: 'Payment gateway unavailable' });
