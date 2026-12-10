@@ -2605,6 +2605,13 @@ router.post('/bookings/checkout/initiate', publicBookingLimiter, async (req, res
             tx_ref: merchantReference,
             callback_url: callbackUrl,
             return_url: returnUrlFull,
+            customization: {
+              title: String(req.tenant?.name || 'Hotel').slice(0, 16),
+              description: 'Room booking payment',
+            },
+            meta: {
+              payment_reason: 'Hotel room booking',
+            },
           }
         : {
             amount: amountMinor,
@@ -3052,6 +3059,13 @@ router.post('/bookings/checkout/initiate-with-amount', publicBookingLimiter, asy
             tx_ref: merchantReference,
             callback_url: callbackUrl,
             return_url: returnUrlFull,
+            customization: {
+              title: String(req.tenant?.name || 'Hotel').slice(0, 16),
+              description: 'Room booking payment',
+            },
+            meta: {
+              payment_reason: 'Hotel room booking',
+            },
           }
         : {
             amount: amountMinor,
