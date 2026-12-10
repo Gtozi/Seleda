@@ -2385,7 +2385,8 @@ router.post('/bookings/chapa/verify', publicBookingLimiter, async (req, res) => 
 });
 
 // Chapa server-to-server webhook — validates signature (when secret set) & re-verifies via /verify
-router.post(['/bookings/chapa/webhook', '/bookings/chapa/webhook/:res'], async (req, res) => {
+// Aliases: /webhooks/chapa and /webhooks/chapa/:res for backward compatibility with existing Chapa configs
+router.post(['/bookings/chapa/webhook', '/bookings/chapa/webhook/:res', '/webhooks/chapa', '/webhooks/chapa/:res'], async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) {
     return res.status(503).json({ error: 'Database not configured' });
   }
