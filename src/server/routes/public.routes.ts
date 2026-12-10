@@ -2766,7 +2766,7 @@ router.post('/bookings/checkout/initiate-with-amount', publicBookingLimiter, asy
   try {
     const effectiveProviderHint = requestedProvider || (guestType === 'international' ? 'chapa' : undefined);
     const { provider, chapaCfg, arifpayCfg } = await resolveActivePaymentGateway(req, propertyId, effectiveProviderHint);
-    console.log('Payment gateway resolved:', { provider, hasChapa: !!chapaCfg, hasArifpay: !!arifpayCfg, propertyId, guestType });
+    console.log('Payment gateway resolved:', { provider, hasChapa: !!chapaCfg, hasArifpay: !!arifpayCfg, propertyId, guestType, chapaCfgKeys: chapaCfg ? Object.keys(chapaCfg) : null });
     if (!provider) {
       return res.status(503).json({
         error: 'Online payment gateway is not configured yet. Please configure Chapa or ArifPay in Admin → Payment Gateways, or use Manual Bank Transfer.',
@@ -2804,7 +2804,7 @@ router.post('/bookings/checkout/initiate-with-amount', publicBookingLimiter, asy
         ? desiredCurrency
         : (guestType === 'international' && chapaCfg.currencies.includes('USD') ? 'USD' : chapaCfg.currency);
 
-      const callbackUrl = `${apiOrigin}/api/public/bookings/chapa/webhook/`;
+      const callbackUrl = `${apiOrigin}/api/public/bookings/chapa/webhook/${merchantReference}`;
       const returnUrlFull = `${safeReturnBase}${sep}chapa=success&ref=${encodeURIComponent(merchantReference)}`;
       const endpoint = chapaCfg.version === 'v1' ? `${chapaCfg.baseUrl}/transaction/initialize` : `${chapaCfg.baseUrl}/payments/hosted`;
       const v1Phone = customer.phone_number && guestType !== 'international'
@@ -2844,8 +2844,14 @@ router.post('/bookings/checkout/initiate-with-amount', publicBookingLimiter, asy
       };
       if (chapaCfg.version === 'v2') headers['chapa-version'] = '2024-05-16';
 
-      console.log('Chapa initiate request:', { endpoint, version: chapaCfg.version, payload: { ...payload, secretKey: '***' } });
-      const chapaRes = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload) });
+      console.log('Chapa initiate request:', { endpoint, version: chapaCfg.version, hasSecretKey: !!chapaCfg.secretKey, payload: { ...payload, secretKey: '***' } });
+      let chapaRes: Response;
+      try {
+        chapaRes = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload) });
+      } catch (fetchErr: any) {
+        console.error('Chapa fetch error:', fetchErr);
+        return res.status(502).json({ error: `Failed to connect to Chapa: ${fetchErr.message}` });
+      }
       const chapaData = await chapaRes.json().catch(() => ({}));
       console.log('Chapa initiate response:', { status: chapaRes.status, data: chapaData });
       if (!chapaRes.ok || chapaData?.status === 'failed') {
