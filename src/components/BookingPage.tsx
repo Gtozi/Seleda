@@ -1324,7 +1324,10 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
       });
       const initData = await initRes.json().catch(() => ({}));
       if (!initRes.ok) {
-        throw new Error(initData.error || 'Failed to start online checkout');
+        // If payment gateway fails, fall back to creating booking first (old flow)
+        console.warn('Payment gateway initiate failed, falling back to booking-first flow:', initData.error);
+        await fallbackToBookingFirst(bookingDetails, isGroup, effectiveGuestName, totalAmount);
+        return;
       }
 
       // Store booking details in sessionStorage for post-payment creation
@@ -1369,6 +1372,66 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
       setError(e.message || 'Payment initiation failed');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  // Fallback to old flow: create booking first, then pay
+  const fallbackToBookingFirst = async (bookingDetails: any, isGroup: boolean, effectiveGuestName: string, totalAmount: number) => {
+    if (!idempotencyKeyRef.current) idempotencyKeyRef.current = crypto.randomUUID();
+    const res = await fetch('/api/public/bookings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKeyRef.current },
+      body: JSON.stringify(bookingDetails)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      idempotencyKeyRef.current = null;
+      if (res.status === 409) {
+        setCurrentStep(1);
+        fetch(`/api/public/rooms?checkIn=${encodeURIComponent(bookingDetails.checkIn)}&checkOut=${encodeURIComponent(bookingDetails.checkOut)}`)
+          .then(r => (r.ok ? r.json() : null))
+          .then(d => { if (d?.rooms) setRooms(d.rooms); })
+          .catch(() => {});
+      }
+      throw new Error(data.details ? `${data.error || 'Booking failed'} (${data.details})` : (data.error || 'Booking failed'));
+    }
+
+    // Broadcast to admin dashboard tabs for immediate update
+    try {
+      const broadcastChannel = new BroadcastChannel('seleda-booking-updates');
+      broadcastChannel.postMessage({
+        type: 'NEW_BOOKING',
+        reservationIds: data.reservationIds,
+        timestamp: Date.now()
+      });
+      broadcastChannel.close();
+    } catch (e) {
+      console.log('BroadcastChannel not supported or error:', e);
+    }
+
+    idempotencyKeyRef.current = null;
+    const nat = bookingDetails.guestNationality?.trim().toLowerCase() || '';
+    const detectedRegion: 'local' | 'international' =
+      nat && !nat.includes('ethiopia') && nat !== 'et' && nat !== 'eth' ? 'international' : 'local';
+    const detectedChannel: 'card' | 'wallet' | 'bank' = detectedRegion === 'international' ? 'card' : paymentChannel;
+    setGuestPaymentRegion(detectedRegion);
+    setPaymentChannel(detectedChannel);
+
+    const newConfirmation = {
+      reservationIds: data.reservationIds,
+      totalAmount: data.totalAmount,
+      isGroupBooking: data.isGroupBooking,
+      groupBookingId: data.groupBookingId,
+      status: data.status,
+    };
+    setConfirmation(newConfirmation);
+
+    // Immediately open the Chapa / Payment Gateway popup when it's time to pay
+    try {
+      await openGatewayPopup(newConfirmation, detectedRegion, detectedChannel);
+      setShowWaitlistedReceipt(true);
+    } catch (payErr: any) {
+      setPaymentError(payErr?.message || 'Could not open payment gateway. Please retry below.');
     }
   };
 
