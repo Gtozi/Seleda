@@ -401,6 +401,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
     provider: 'chapa' | 'arifpay';
     reference: string;
     amount: number;
+    currency: string;
   } | null>(null);
   const [verifyingModal, setVerifyingModal] = useState(false);
 
@@ -1362,6 +1363,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
         provider: initData.provider,
         reference: initData.reference || '',
         amount: totalAmount,
+        currency: initData.currency || (detectedRegion === 'international' ? 'USD' : 'ETB'),
       });
     } catch (e: any) {
       setError(e.message || 'Payment initiation failed');
@@ -1427,6 +1429,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
         provider: initData.provider,
         reference: initData.reference || '',
         amount: targetConfirmation.totalAmount,
+        currency: initData.currency || (region === 'international' ? 'USD' : 'ETB'),
       });
       return;
     }
@@ -4127,7 +4130,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                 <div className="flex items-center gap-2 text-stone-200 font-semibold">
                   <ShieldCheck size={15} className="text-emerald-400" />
                   <span>{paymentModal.provider === 'arifpay' ? 'ArifPay Checkout' : 'Chapa Checkout'}</span>
-                  <span className="text-stone-400 font-normal">· {formatPrice(paymentModal.amount)}</span>
+                  <span className="text-stone-400 font-normal">· {paymentModal.currency === 'USD' ? formatPrice(paymentModal.amount) : `${paymentModal.currency} ${paymentModal.amount.toLocaleString()}`}</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
