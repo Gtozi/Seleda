@@ -28,7 +28,6 @@ import {
   Minus,
   Plus,
   ShieldCheck,
-  Trash2,
   ShoppingBag,
   ScrollText,
   Maximize,
@@ -40,8 +39,6 @@ import {
   Shirt,
   GlassWater,
   Heart,
-  Percent,
-  ClipboardCheck,
   CheckCircle2,
   AlertCircle,
   Printer,
@@ -401,7 +398,8 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
   const [showTermsModal, setShowTermsModal] = useState(false);
   const [showShuttleModal, setShowShuttleModal] = useState(false);
   const wasShuttleSelectedRef = useRef(false);
-  const idempotencyKeyRef = useRef<string | null>(null);
+
+
 
   // Add-ons page filters and search states
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -413,7 +411,8 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
   const [gatewayStatus, setGatewayStatus] = useState<{ configured: boolean; provider: 'chapa' | 'arifpay' | null } | null>(null);
   const [paymentPhone, setPaymentPhone] = useState('');
   const [paymentError, setPaymentError] = useState('');
-  const [showWaitlistedReceipt, setShowWaitlistedReceipt] = useState(false);
+
+
   const [paymentModal, setPaymentModal] = useState<{
     url: string;
     provider: 'chapa' | 'arifpay';
@@ -575,7 +574,6 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
             // Old flow: just update status
             setConfirmation((prev) => prev ? { ...prev, status: 'Confirmed' } : null);
           }
-          setShowWaitlistedReceipt(true);
         })
         .catch(() => {
           setPaymentError(`Network error while verifying ${label} payment.`);
@@ -653,7 +651,6 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
           status: 'Confirmed',
         });
       }
-      setShowWaitlistedReceipt(true);
     } catch {
       if (!silent) {
         setPaymentError(`Network error while verifying ${label} payment.`);
