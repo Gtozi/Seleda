@@ -95,6 +95,33 @@ const normalizeForm = (rt: RoomTypeData | null): Partial<RoomTypeData> => ({
   displayOrder: num(rt?.displayOrder, 0),
 });
 
+// Downscale photos before base64-encoding — keeps PATCH payloads small enough
+// for proxy body limits and avoids storing multi-MB data URLs in the DB.
+const MAX_IMAGE_DIMENSION = 1200;
+const IMAGE_JPEG_QUALITY = 0.8;
+
+const resizeImageToDataUrl = (file: File): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, MAX_IMAGE_DIMENSION / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return resolve(reader.result as string);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', IMAGE_JPEG_QUALITY));
+      };
+      img.onerror = () => reject(new Error('Could not read image'));
+      img.src = reader.result as string;
+    };
+    reader.onerror = () => reject(new Error('Could not read file'));
+    reader.readAsDataURL(file);
+  });
+
 // --------------- ROOM TYPE MODAL ---------------
 interface RoomTypeModalProps {
   roomType: RoomTypeData | null;
@@ -111,13 +138,10 @@ function RoomTypeModal({ roomType, onSave, onClose }: RoomTypeModalProps) {
 
   const handleImageUpload = (index: number, file: File | null) => {
     if (!file) return;
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const base64String = reader.result as string;
-      const keys = ['imageUrl1', 'imageUrl2', 'imageUrl3'] as const;
-      setForm({ ...form, [keys[index]]: base64String });
-    };
-    reader.readAsDataURL(file);
+    const keys = ['imageUrl1', 'imageUrl2', 'imageUrl3'] as const;
+    resizeImageToDataUrl(file)
+      .then(dataUrl => setForm(prev => ({ ...prev, [keys[index]]: dataUrl })))
+      .catch(() => setError('Failed to process image.'));
   };
 
   const formAmenities = toTextArray(form.amenities);
