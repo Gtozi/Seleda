@@ -345,8 +345,16 @@ function RoomTypeModal({ roomType, onSave, onClose }: RoomTypeModalProps) {
                       placeholder="Image URL or upload"
                     />
                     {imageUrl && (
-                      <div className="w-full h-20 rounded-lg overflow-hidden bg-slate-100">
-                        <img src={imageUrl} alt={`Preview ${index + 1}`} className="w-full h-full object-cover" />
+                      <div className="w-full h-20 rounded-lg overflow-hidden bg-slate-100 relative">
+                        <img
+                          src={normalizePublicImageUrl(imageUrl)}
+                          alt={`Preview ${index + 1}`}
+                          className="w-full h-full object-cover"
+                          onError={(e) => { e.currentTarget.style.display = 'none'; const p = e.currentTarget.parentElement?.querySelector('[data-img-error]') as HTMLElement | null; if (p) p.style.display = 'flex'; }}
+                        />
+                        <span data-img-error className="hidden absolute inset-0 items-center justify-center text-[9px] text-rose-500 font-semibold px-2 text-center">
+                          Link not reachable — share file as "Anyone with the link"
+                        </span>
                       </div>
                     )}
                   </div>

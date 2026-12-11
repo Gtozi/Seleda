@@ -232,10 +232,20 @@ const FeatureBadge = ({ text }: { text: string; key?: string | number }) => {
 const RoomGallery = ({ photos, children }: { photos: string[]; children?: React.ReactNode }) => {
   const unique = Array.from(new Set(photos.filter(Boolean))).slice(0, 3);
   const [active, setActive] = useState(0);
-  const current = unique[Math.min(active, unique.length - 1)] || photos[0];
+  const [broken, setBroken] = useState<number[]>([]);
+  const usable = unique.map((u, i) => ({ u, i })).filter(x => !broken.includes(x.i));
+  const currentEntry = usable.length > 0 ? usable[Math.min(active, usable.length - 1)] : null;
+  const current = currentEntry?.u || unique[0];
+  const currentIdx = currentEntry?.i ?? 0;
   return (
     <div className="relative w-full h-52 shrink-0">
-      <img src={current} alt="Room" loading="lazy" onError={e => { e.currentTarget.style.visibility = 'hidden'; }} className="w-full h-full object-cover bg-stone-100 group-hover:scale-[1.03] transition-transform duration-500" />
+      <img
+        src={current}
+        alt="Room"
+        loading="lazy"
+        onError={() => setBroken(prev => (prev.includes(currentIdx) ? prev : [...prev, currentIdx]))}
+        className="w-full h-full object-cover bg-stone-100 group-hover:scale-[1.03] transition-transform duration-500"
+      />
       {unique.length > 1 && (
         <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex items-center gap-1.5">
           {unique.map((p, i) => (
@@ -244,8 +254,8 @@ const RoomGallery = ({ photos, children }: { photos: string[]; children?: React.
               type="button"
               onClick={(e) => { e.stopPropagation(); setActive(i); }}
               className={`w-11 h-8 rounded-lg overflow-hidden border-2 transition-all cursor-pointer ${
-                i === Math.min(active, unique.length - 1) ? 'border-amber-400 ring-1 ring-amber-400/50' : 'border-white/60 hover:border-white'
-              }`}
+                i === currentIdx ? 'border-amber-400 ring-1 ring-amber-400/50' : 'border-white/60 hover:border-white'
+              } ${broken.includes(i) ? 'opacity-40' : ''}`}
             >
               <img src={p} alt="" loading="lazy" className="w-full h-full object-cover" />
             </button>
