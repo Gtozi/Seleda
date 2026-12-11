@@ -2613,10 +2613,13 @@ router.post('/bookings/checkout/initiate', publicBookingLimiter, async (req, res
         }
       }
 
+      // Public bookings always settle in ETB — base-currency (USD) totals are
+      // converted via the system exchange rate in toGatewayAmount. USD is only
+      // used when this gateway has no ETB configured.
       const desiredCurrency = typeof requestedCurrency === 'string' ? requestedCurrency.trim().toUpperCase() : '';
-      const chapaCurrency = (desiredCurrency && chapaCfg.currencies.includes(desiredCurrency))
-        ? desiredCurrency
-        : (guestType === 'international' && chapaCfg.currencies.includes('USD') ? 'USD' : chapaCfg.currency);
+      const chapaCurrency = chapaCfg.currencies.includes('ETB')
+        ? 'ETB'
+        : (desiredCurrency && chapaCfg.currencies.includes(desiredCurrency) ? desiredCurrency : chapaCfg.currency);
       const chargeAmount = await toGatewayAmount(totalAmount, chapaCurrency);
       const amountMinor = Math.round(chargeAmount * 100);
 
@@ -3078,10 +3081,13 @@ router.post('/bookings/checkout/initiate-with-amount', publicPaymentInitiateLimi
         }
       }
 
+      // Public bookings always settle in ETB — base-currency (USD) totals are
+      // converted via the system exchange rate in toGatewayAmount. USD is only
+      // used when this gateway has no ETB configured.
       const desiredCurrency = typeof requestedCurrency === 'string' ? requestedCurrency.trim().toUpperCase() : '';
-      const chapaCurrency = (desiredCurrency && chapaCfg.currencies.includes(desiredCurrency))
-        ? desiredCurrency
-        : (guestType === 'international' && chapaCfg.currencies.includes('USD') ? 'USD' : chapaCfg.currency);
+      const chapaCurrency = chapaCfg.currencies.includes('ETB')
+        ? 'ETB'
+        : (desiredCurrency && chapaCfg.currencies.includes(desiredCurrency) ? desiredCurrency : chapaCfg.currency);
       const chargeAmount = await toGatewayAmount(totalAmount, chapaCurrency);
       const amountMinor = Math.round(chargeAmount * 100);
 

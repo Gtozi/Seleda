@@ -3493,7 +3493,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                             guestPaymentRegion === 'international' ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-500 hover:text-stone-800'
                           }`}
                         >
-                          <Globe size={13} className="text-amber-600" /> International (USD)
+                          <Globe size={13} className="text-amber-600" /> International (ETB)
                         </button>
                       </div>
 
