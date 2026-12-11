@@ -294,6 +294,8 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
   const { systemUsers, syncUserProfile } = useERP();
   const sessionVerifiedRef = useRef(false);
   const demoUserSetRef = useRef(false);
+  // Deep link to restore after a forced password change completes.
+  const pendingPostPasswordRedirect = useRef<string | null>(null);
 
   const applyDemoUser = React.useCallback(() => {
     const demoUser = createDemoUser();
@@ -492,16 +494,17 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
       status: user.status,
     });
 
-    if (forcePasswordChange) {
-      setMustChangePassword(true);
-      navigate('/erp'); // Navigate to trigger the forced password screen
-      return;
-    }
+    const redirectParam = new URLSearchParams(location.search).get('redirect');
+    const redirect = redirectParam
+      && redirectParam.startsWith('/')
+      && !redirectParam.startsWith('//')
+      && !redirectParam.startsWith('/login')
+      && !redirectParam.startsWith('/admin/login')
+      && !redirectParam.startsWith('/pos/login')
+      ? redirectParam
+      : null;
 
-    const redirect = new URLSearchParams(location.search).get('redirect');
-    if (redirect && redirect.startsWith('/') && !redirect.startsWith('//')) {
-      navigate(redirect);
-    } else if (tenantCode) {
+    if (tenantCode) {
       // On tenant subdomain - super-admins may enter any tenant (backend pins
       // their scope to it); regular users must be assigned to this tenant.
       const hasAccess = user.isSuperAdmin ||
@@ -511,6 +514,18 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
         window.location.href = `https://${window.location.hostname.split('.').slice(-2).join('.')}`;
         return;
       }
+    }
+
+    if (forcePasswordChange) {
+      setMustChangePassword(true);
+      pendingPostPasswordRedirect.current = redirect;
+      navigate('/erp'); // Navigate to trigger the forced password screen
+      return;
+    }
+
+    if (redirect) {
+      navigate(redirect, { replace: true });
+    } else if (tenantCode) {
       navigate(getDefaultErpPath(user));
     } else if (user.isSuperAdmin && isAdminSubdomain) {
       // Already on admin subdomain, stay there
@@ -565,6 +580,8 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
     broadcastSessionLogout('staff');
     await logout('manual');
     sessionVerifiedRef.current = false;
+    pendingPostPasswordRedirect.current = null;
+    navigate('/login', { state: { sessionUnauthenticated: true }, replace: true });
     setMustChangePassword(false);
     setPosUser(null);
     setCurrentUser(null);
@@ -623,7 +640,9 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
   ]);
 
   const handleSessionTimeout = React.useCallback(async (reason: SessionLogoutReason) => {
+    const returnPath = `${location.pathname}${location.search}${location.hash}`;
     const isPosRoute = location.pathname === '/pos' || location.pathname.startsWith('/pos/');
+    const isPosLoginRoute = location.pathname === '/pos/login' || location.pathname.startsWith('/pos/login/');
     const hadPosUser = Boolean(posUser);
     if (reason !== 'cross_tab_logout') {
       await logout('timeout');
@@ -632,12 +651,25 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
       await supabase.auth.signOut().catch(() => {});
     }
     sessionVerifiedRef.current = false;
-    const targetLogin = isPosRoute ? '/pos/login?reason=session_expired' : '/login?reason=session_expired';
+    const isAppPath = ['/erp', '/kds', '/kds-management', '/admin']
+      .some(p => location.pathname === p || location.pathname.startsWith(`${p}/`));
+    const isAuthPath = ['/login', '/admin/login', '/pos/login']
+      .some(p => location.pathname === p || location.pathname.startsWith(`${p}/`));
+    let targetLogin: string;
+    if (isPosRoute) {
+      const posRedirect = !isPosLoginRoute ? `&redirect=${encodeURIComponent(returnPath)}` : '';
+      targetLogin = `/pos/login?reason=session_expired${posRedirect}`;
+    } else {
+      const redirectParam = isAppPath && !isAuthPath
+        ? `&redirect=${encodeURIComponent(returnPath)}`
+        : '';
+      targetLogin = `/login?reason=session_expired${redirectParam}`;
+    }
     navigate(targetLogin, { state: { sessionUnauthenticated: true }, replace: true });
     setMustChangePassword(false);
     setPosUser(null);
     setCurrentUser(null);
-  }, [location.pathname, navigate, posUser]);
+  }, [location.pathname, location.search, location.hash, navigate, posUser]);
 
   useSessionTimeout({
     enabled: Boolean(currentUser || posUser) && !isDemoMode(),
@@ -1343,7 +1375,7 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
                   <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-500" />
                 </div>
               ) : !posUser ? (
-                <Navigate to="/pos/login" replace />
+                <Navigate to={`/pos/login?redirect=${encodeURIComponent(`${location.pathname}${location.search}${location.hash}`)}`} replace />
               ) : (
                 <POSPortal user={posUser} onLogout={handlePOSLogout} />
               )
@@ -1355,7 +1387,12 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
               sessionChecked={sessionChecked}
               currentUser={currentUser}
               mustChangePassword={mustChangePassword}
-              onPasswordChanged={() => setMustChangePassword(false)}
+              onPasswordChanged={() => {
+                const pending = pendingPostPasswordRedirect.current;
+                pendingPostPasswordRedirect.current = null;
+                setMustChangePassword(false);
+                if (pending) navigate(pending, { replace: true });
+              }}
             />
           }>
             <Route index element={<ErpIndexRedirect currentUser={currentUser} />} />
@@ -1394,7 +1431,7 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
               ) : !sessionChecked ? (
                 <div className="flex-1 flex items-center justify-center bg-slate-950 text-slate-300 text-sm">Verifying secure session...</div>
               ) : !currentUser ? (
-                <Navigate to="/login?redirect=/kds" replace />
+                <Navigate to={`/login?redirect=${encodeURIComponent(`${location.pathname}${location.search}${location.hash}`)}`} replace />
               ) : (
                 <div className="min-h-screen bg-slate-950">
                   <KitchenDisplayModule standalone userName={currentUser.name} onExit={() => navigate(getDefaultErpPath(currentUser))} />
@@ -1413,7 +1450,7 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
               ) : !sessionChecked ? (
                 <div className="flex-1 flex items-center justify-center bg-slate-950 text-slate-300 text-sm">Verifying secure session...</div>
               ) : !currentUser ? (
-                <Navigate to="/login?redirect=/kds-management" replace />
+                <Navigate to={`/login?redirect=${encodeURIComponent(`${location.pathname}${location.search}${location.hash}`)}`} replace />
               ) : (
                 <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
                   <KDSInstanceManagement />
@@ -1428,7 +1465,7 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
               !sessionChecked ? (
                 <div className="flex-1 flex items-center justify-center bg-slate-950 text-slate-300 text-sm">Verifying secure session...</div>
               ) : !currentUser ? (
-                <Navigate to="/login?redirect=/admin" replace />
+                <Navigate to={`/login?redirect=${encodeURIComponent(`${location.pathname}${location.search}${location.hash}`)}`} replace />
               ) : !currentUser.isSuperAdmin ? (
                 <Navigate to="/erp" replace />
               ) : (
@@ -1444,10 +1481,18 @@ function MasterHotelERP({ onErpAuthChange }: { onErpAuthChange?: (authenticated:
                 sessionVerifiedRef.current = true;
                 setSessionChecked(true);
                 setCurrentUser(user);
+                const redirectParam = new URLSearchParams(location.search).get('redirect');
+                const validRedirect = redirectParam
+                  && redirectParam.startsWith('/')
+                  && !redirectParam.startsWith('//')
+                  && !redirectParam.startsWith('/login')
+                  && !redirectParam.startsWith('/admin/login')
+                  ? redirectParam
+                  : null;
                 if (user.isSuperAdmin) {
-                  navigate('/admin');
+                  navigate(validRedirect || '/admin', { replace: true });
                 } else {
-                  navigate('/erp');
+                  navigate(validRedirect && !validRedirect.startsWith('/admin') ? validRedirect : '/erp', { replace: true });
                 }
               }} />
             }
@@ -1537,6 +1582,8 @@ function AdminPortalWrapper() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [sessionTimeoutMinutes, setSessionTimeoutMinutes] = useState<number | undefined>(() => getLastServerSessionTimeoutMinutes());
   const navigate = useNavigate();
+  const location = useLocation();
+  const adminReturnPath = `${location.pathname}${location.search}${location.hash}`;
 
   useEffect(() => {
     const checkSession = async () => {
@@ -1559,12 +1606,12 @@ function AdminPortalWrapper() {
     if (reason !== 'cross_tab_logout') {
       await logout('timeout');
     }
-    navigate('/login?reason=session_expired&redirect=/admin', {
+    navigate(`/login?reason=session_expired&redirect=${encodeURIComponent(adminReturnPath)}`, {
       state: { sessionUnauthenticated: true },
       replace: true,
     });
     setCurrentUser(null);
-  }, [navigate]);
+  }, [navigate, adminReturnPath]);
 
   useSessionTimeout({
     enabled: Boolean(currentUser) && !isDemoMode(),
@@ -1583,7 +1630,7 @@ function AdminPortalWrapper() {
   }
 
   if (!currentUser) {
-    return <Navigate to="/login?redirect=/admin" state={{ sessionUnauthenticated: true }} replace />;
+    return <Navigate to={`/login?redirect=${encodeURIComponent(adminReturnPath)}`} state={{ sessionUnauthenticated: true }} replace />;
   }
 
   if (!currentUser.isSuperAdmin) {

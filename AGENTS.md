@@ -1298,3 +1298,11 @@ Additionally, the seeded stores had `store_type = 'Warehouse'` instead of `'Depa
 - **Business rules**: `evaluateBusinessRules(category, context, propertyId)`; expressions run through `ruleEngine.ts` (own parser, never eval; tested in `ruleEngine.test.ts`). Actions: `block`, `require_approval`, `apply_discount`, `add_charge`, `set`, `notify`, `flag` — the caller applies the effects it supports. Live categories: `booking` (public booking can be blocked), `procurement` (PO submit can be blocked; `require_approval` restricts who may approve). Rules are validated on save.
 - **Workflows**: `workflowEngine.ts` — `startWorkflows(event, …)`, `advanceWorkflow`, `workflowBlocker`. State in `admin_workflow_instances`. Live triggers: `purchase_order.submitted`, `reservation.created`. A PO cannot be approved while its workflow is pending/rejected (`poApprovalGate` in `procurementPortal.routes.ts`, also applies the approval matrix and rule approvers).
 - Admin sandbox/queue endpoints: `POST /api/admin/control/rules/evaluate`, `GET /workflow-instances/mine`, `POST /workflow-instances/:id/advance`, `GET /runtime/tax-rates`.
+
+## Session Timeout — Return to Exact Page
+
+- On idle/server session timeout, staff are sent to `/login?reason=session_expired&redirect=<path+search+hash>` (POS: `/pos/login?...&redirect=/pos?...`). `handleLoginSuccess` (App.tsx) and the POS/admin login handlers navigate back to `redirect` (same-origin paths only; login paths rejected). The tenant-access check runs before the redirect.
+- Auth guards (`ErpLayout`, `ErpIndexRedirect`, `/kds`, `/kds-management`, `/admin`, `AdminPortalWrapper`, `/pos`) also pass `redirect=` so deep links survive login.
+- Forced password change keeps the redirect in `pendingPostPasswordRedirect` and applies it after the password is changed.
+- Manual logout goes to bare `/login` (no redirect) — a fresh start.
+- POS (`?tab=&outlet=`) and Super Admin (`?tab=`) keep tab/outlet state in the URL so it is restored. The Guest Portal re-renders login in place on the same `/guest/:tab` URL and restores the reservation context for the same guest.

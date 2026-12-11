@@ -15,7 +15,7 @@
  */
 
 import React from 'react';
-import { Navigate, Outlet } from 'react-router-dom';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { ShieldAlert } from 'lucide-react';
 import { useERP } from '../../context/ERPContext';
 import { DEPARTMENTS, getDefaultErpPath } from '../../config/departments';
@@ -32,6 +32,7 @@ export interface ErpLayoutProps {
 
 export function ErpLayout({ sessionChecked, currentUser, mustChangePassword, onPasswordChanged }: ErpLayoutProps) {
   const { globalHotelSettings } = useERP();
+  const location = useLocation();
 
   // 1. Session not yet verified
   if (!sessionChecked) {
@@ -44,7 +45,8 @@ export function ErpLayout({ sessionChecked, currentUser, mustChangePassword, onP
 
   // 2. Not authenticated
   if (!currentUser) {
-    return <Navigate to="/login" replace />;
+    const redirect = encodeURIComponent(`${location.pathname}${location.search}${location.hash}`);
+    return <Navigate to={`/login?redirect=${redirect}`} state={{ sessionUnauthenticated: true }} replace />;
   }
 
   // 3. Forced password change
@@ -83,8 +85,10 @@ export function ErpLayout({ sessionChecked, currentUser, mustChangePassword, onP
  */
 export function ErpIndexRedirect({ currentUser }: { currentUser: User | null }) {
   const { globalHotelSettings } = useERP();
+  const location = useLocation();
   if (!currentUser) {
-    return <Navigate to="/login" replace />;
+    const redirect = encodeURIComponent(`${location.pathname}${location.search}${location.hash}`);
+    return <Navigate to={`/login?redirect=${redirect}`} state={{ sessionUnauthenticated: true }} replace />;
   }
   const toggles = globalHotelSettings?.moduleToggles || {};
   const defaultPath = getDefaultErpPath(currentUser);

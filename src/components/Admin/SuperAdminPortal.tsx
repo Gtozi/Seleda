@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Building2, Users, Settings, BarChart3, Shield, LogOut, ChevronRight, ChevronDown, Plus, Edit, Trash2, X, Save, Loader2, Download, Upload, Database, UserMinus, UserPlus, Unlock, Globe, RotateCcw, KeyRound, Mail } from 'lucide-react';
 import { User } from '../../types/erp';
 import { BASE_DOMAIN, getApiBaseUrl } from '../../lib/subdomain';
@@ -338,14 +338,29 @@ async function exportTenantExcelWorkbook(
   XLSX.writeFile(wb, `tenant-${tenant.code}-${Date.now()}.xlsx`);
 }
 
+const SUPER_ADMIN_TABS = ['overview', 'tenants', 'users', 'portal', 'website', 'email', 'settings', 'password_resets'] as const;
+type SuperAdminTab = (typeof SUPER_ADMIN_TABS)[number];
+
 export const SuperAdminPortal: React.FC<AdminPortalProps> = ({ currentUser, onLogout }) => {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [stats, setStats] = useState<PlatformStats | null>(null);
   const [health, setHealth] = useState<PlatformHealth | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'overview' | 'tenants' | 'users' | 'portal' | 'website' | 'email' | 'settings' | 'password_resets'>('overview');
+  const urlTab = searchParams.get('tab');
+  const activeTab: SuperAdminTab = (SUPER_ADMIN_TABS as readonly string[]).includes(urlTab || '')
+    ? (urlTab as SuperAdminTab)
+    : 'overview';
+  const setActiveTab = useCallback((nextTab: SuperAdminTab) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (nextTab === 'overview') next.delete('tab');
+      else next.set('tab', nextTab);
+      return next;
+    }, { replace: true });
+  }, [setSearchParams]);
 
   // Redirect non-super-admins
   useEffect(() => {

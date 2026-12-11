@@ -3,7 +3,7 @@
  * Main component integrating all guest portal modules
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams, Navigate } from 'react-router-dom';
 import { useSessionTimeout, type SessionLogoutReason } from '../../lib/sessionTimeout';
 import { logout } from '../../lib/auth';
@@ -365,6 +365,7 @@ const GuestPortal: React.FC<GuestPortalProps> = ({
   const [sessionGuest, setSessionGuest] = useState<GuestIdentity | null>(null);
   const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const timedOutGuestContextRef = useRef<{ guestId: string; reservationId?: string } | null>(null);
 
   const hasBearerContext = !!(guestIdProp || searchParams.get('guestId') || sessionStorage.getItem('guest_portal_guest_id'));
 
@@ -405,6 +406,11 @@ const GuestPortal: React.FC<GuestPortalProps> = ({
   }, []);
 
   const handleGuestSessionTimeout = useCallback(async (reason: SessionLogoutReason) => {
+    const prevGuestId = sessionStorage.getItem('guest_portal_guest_id') || '';
+    const prevResId = sessionStorage.getItem('guest_portal_reservation_id') || undefined;
+    if (prevGuestId) {
+      timedOutGuestContextRef.current = { guestId: prevGuestId, reservationId: prevResId };
+    }
     if (reason !== 'cross_tab_logout') {
       await Promise.allSettled([
         fetch('/api/guest-portal/auth/logout', { method: 'POST', credentials: 'include', keepalive: true }),
@@ -633,6 +639,10 @@ const GuestPortal: React.FC<GuestPortalProps> = ({
           setSessionExpiredNotice(false);
           setSessionGuest(g);
           sessionStorage.setItem('guest_portal_guest_id', g.guestId);
+          if (timedOutGuestContextRef.current?.guestId === g.guestId && timedOutGuestContextRef.current.reservationId) {
+            sessionStorage.setItem('guest_portal_reservation_id', timedOutGuestContextRef.current.reservationId);
+          }
+          timedOutGuestContextRef.current = null;
           setAuthState(g.forcePasswordChange ? 'changePassword' : 'ready');
         }}
       />

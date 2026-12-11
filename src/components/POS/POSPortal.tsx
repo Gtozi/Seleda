@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.5
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   ShoppingCart,
   Utensils,
@@ -68,14 +69,39 @@ interface POSPortalProps {
   onLogout: () => void;
 }
 
+const POS_TABS = ['pos', 'outlets', 'analytics', 'settings'] as const;
+type POSTab = (typeof POS_TABS)[number];
+
 export default function POSPortal({ user, onLogout }: POSPortalProps) {
+  const [searchParams, setSearchParams] = useSearchParams();
   const publicSettings = usePublicSettings();
   const erpLogo = publicSettings.erpLogo || '';
   const erpName = publicSettings.erpName || 'SELEDA';
-  const [activeTab, setActiveTab] = useState<'pos' | 'outlets' | 'analytics' | 'settings'>('pos');
-  const [selectedOutlet, setSelectedOutlet] = useState<POSOutlet | null>(null);
+  const urlTab = searchParams.get('tab');
+  const activeTab: POSTab = (POS_TABS as readonly string[]).includes(urlTab || '') ? (urlTab as POSTab) : 'pos';
+  const setActiveTab = useCallback((nextTab: POSTab) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (nextTab === 'pos') next.delete('tab');
+      else next.set('tab', nextTab);
+      return next;
+    }, { replace: true });
+  }, [setSearchParams]);
+  const [selectedOutletState, setSelectedOutletState] = useState<POSOutlet | null>(null);
   const [userOutlets, setUserOutlets] = useState<POSOutlet[]>([]);
   const [loading, setLoading] = useState(true);
+
+  const setSelectedOutlet = useCallback((outlet: POSOutlet | null) => {
+    setSelectedOutletState(outlet);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (outlet?.id) next.set('outlet', outlet.id);
+      else next.delete('outlet');
+      return next;
+    }, { replace: true });
+  }, [setSearchParams]);
+
+  const selectedOutlet = selectedOutletState;
 
   // Initialize user outlets from props
   useEffect(() => {
@@ -85,9 +111,11 @@ export default function POSPortal({ user, onLogout }: POSPortalProps) {
       
       setUserOutlets(formattedOutlets);
       
-      // Select primary outlet or first available
+      // Restore URL outlet if accessible, otherwise select primary or first available
+      const requestedOutletId = searchParams.get('outlet');
+      const requested = requestedOutletId ? formattedOutlets.find(o => o.id === requestedOutletId) : undefined;
       const primary = formattedOutlets.find(o => o.is_primary);
-      setSelectedOutlet(primary || formattedOutlets[0]);
+      setSelectedOutletState(requested || primary || formattedOutlets[0]);
     }
     setLoading(false);
   }, [user]);

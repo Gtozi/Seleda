@@ -102,7 +102,12 @@ export default function POSLoginPage({ onLoginSuccess }: POSLoginProps) {
       }
 
       onLoginSuccess(buildPOSUser(result.user, outlets));
-      navigate('/pos');
+      const redirectParam = searchParams.get('redirect');
+      const validRedirect = redirectParam
+        && (redirectParam === '/pos' || redirectParam.startsWith('/pos?') || redirectParam.startsWith('/pos#') || (redirectParam.startsWith('/pos/') && !redirectParam.startsWith('/pos/login')))
+        ? redirectParam
+        : '/pos';
+      navigate(validRedirect, { replace: true });
     } catch (err: any) {
       console.error('POS login error:', err);
       setError(err.message || 'Login failed. Please check your credentials.');
