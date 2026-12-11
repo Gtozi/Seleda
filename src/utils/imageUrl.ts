@@ -8,9 +8,11 @@ export function normalizePublicImageUrl(raw: string | null | undefined): string 
   if (!url || url.startsWith('data:')) return url;
 
   // Google Drive: /file/d/{id}/..., /open?id={id}, /uc?id={id}
+  // lh3.googleusercontent.com serves the raw image bytes directly — the
+  // drive.google.com/thumbnail endpoint 302s and fails inside <img> tags.
   const gd = url.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?id=)([a-zA-Z0-9_-]{10,})/);
   if (gd) {
-    return `https://drive.google.com/thumbnail?id=${gd[1]}&sz=w1600`;
+    return `https://lh3.googleusercontent.com/d/${gd[1]}=w1600`;
   }
 
   // Dropbox share links: force raw file download (dl=1 serves bytes inline)
