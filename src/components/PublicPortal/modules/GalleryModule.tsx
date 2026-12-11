@@ -51,13 +51,13 @@ const GalleryModule: React.FC = () => {
 
       {error && <ErrorState message={error} onRetry={retry} />}
       {loading ? (
-        <div className="columns-2 md:columns-3 gap-4 space-y-4" aria-busy="true">
+        <div className="columns-2 md:columns-4 gap-4 space-y-4" aria-busy="true">
           {[40, 56, 48, 64, 44, 52].map((h, i) => <div key={i} className="rounded-2xl bg-stone-200 animate-pulse" style={{ height: h * 4 }} />)}
         </div>
       ) : shown.length === 0 && !error ? (
         <EmptyState title="Photos will appear here soon." />
       ) : (
-        <div className="columns-2 md:columns-3 gap-4 [&>*]:mb-4">
+        <div className="columns-2 md:columns-4 gap-4 [&>*]:mb-4">
           {shown.map((p, i) => (
             <Reveal key={`${p.url}-${i}`} delay={Math.min(i, 8) * 0.04}>
               <button onClick={() => setOpen(i)} className="group relative block w-full overflow-hidden rounded-2xl focus-visible:ring-4 ring-amber-300 outline-none">
