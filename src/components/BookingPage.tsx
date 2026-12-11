@@ -2629,8 +2629,8 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                   </div>
 
                   {loading ? (
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                      {[1, 2, 3].map(i => (
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                      {[1, 2, 3, 4].map(i => (
                         <div key={i} className="bg-white border border-stone-200 rounded-2xl overflow-hidden animate-pulse">
                           <div className="w-full h-52 bg-stone-200" />
                           <div className="p-5 space-y-3">
@@ -2648,7 +2648,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                       <p className="text-xs text-stone-400 mt-1">{settings?.bookingNoRoomsSubtext || 'Try adjusting your dates or contact the hotel.'}</p>
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                       <AnimatePresence mode="popLayout">
                         {visibleRooms.map((room, index) => {
                           const quantity = selectedItems.find(item => item.roomType === room.type)?.quantity || 0;
