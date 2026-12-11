@@ -7,6 +7,7 @@ import React, { useState, useRef } from 'react';
 import { Plus, Search, Edit2, Trash2, DollarSign, Users, Maximize, X, Upload, Image as ImageIcon } from 'lucide-react';
 import { ModalSystem } from '../../Shared/ModalSystem';
 import { button } from '../../FrontOffice/brandTheme';
+import { normalizePublicImageUrl } from '../../../utils/imageUrl';
 
 export interface RoomTypeData {
   id: string;
@@ -166,7 +167,13 @@ function RoomTypeModal({ roomType, onSave, onClose }: RoomTypeModalProps) {
     setError(null);
     setSaving(true);
     try {
-      await onSave({ ...form, name: trimmedName });
+      const keys = ['imageUrl1', 'imageUrl2', 'imageUrl3'] as const;
+      const normalized: Partial<RoomTypeData> = { ...form, name: trimmedName };
+      for (const k of keys) {
+        const v = toText(normalized[k]);
+        if (v) normalized[k] = normalizePublicImageUrl(v);
+      }
+      await onSave(normalized);
     } catch (err: any) {
       setError(err?.message || 'Failed to save room type.');
     } finally {

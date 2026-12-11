@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useERP } from '../../context/ERPContext';
 import type { GlobalHotelSettings } from '../../types/erp';
+import { normalizePublicImageUrl } from '../../utils/imageUrl';
 import { PageHeader, SectionCard, Badge } from '../FrontOffice/ui';
 import { button } from '../FrontOffice/brandTheme';
 import { AdminSubTabBar } from './shared/AdminSubTabBar';
@@ -397,7 +398,7 @@ function SystemModule() {
         maintenanceMode: form.maintenanceMode,
         maintenanceMessage: form.maintenanceMessage,
         sessionTimeout: resolvedTimeout,
-        hotelLogo: form.hotelLogo,
+        hotelLogo: normalizePublicImageUrl(form.hotelLogo),
       }
     );
     if (ok) {

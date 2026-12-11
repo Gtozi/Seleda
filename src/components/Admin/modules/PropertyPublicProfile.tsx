@@ -13,6 +13,7 @@ import { card, button } from '../../FrontOffice/brandTheme';
 import { adminAuthHeaders } from '../shared/ResourceManager';
 import { asArray, asObject, toText, nullableText, toTextArray, num } from '../shared/apiSafety';
 import { PUBLIC_TAB_HERO_DEFAULTS, sanitizeTabHeroes, type PublicTabHeroKey, type TabHeroConfig, type TabHeroesMap } from '../../../config/publicTabHeroes';
+import { normalizePublicImageUrl } from '../../../utils/imageUrl';
 
 interface PropertyRow {
   id: string;
@@ -332,6 +333,17 @@ const PropertyPublicProfile: React.FC<{ embedded?: boolean }> = ({ embedded }) =
         payload.tabHeroesMode = 'merge';
       }
 
+      // Rewrite cloud share links (Google Drive, Dropbox) to direct-display URLs
+      for (const k of ['heroImageUrl', 'hotelLogo', 'publicFavicon'] as const) {
+        if (typeof payload[k] === 'string') payload[k] = normalizePublicImageUrl(payload[k]);
+      }
+      if (payload.tabHeroes && typeof payload.tabHeroes === 'object') {
+        for (const t of Object.keys(payload.tabHeroes as Record<string, any>)) {
+          const th = (payload.tabHeroes as Record<string, any>)[t];
+          if (th && typeof th.imageUrl === 'string') th.imageUrl = normalizePublicImageUrl(th.imageUrl);
+        }
+      }
+
       const res = await fetch('/api/sales/public-page', {
         method: 'PATCH',
         credentials: 'include',
@@ -380,7 +392,7 @@ const PropertyPublicProfile: React.FC<{ embedded?: boolean }> = ({ embedded }) =
           address: { street: draft.street.trim(), city: draft.city.trim(), country: draft.country.trim() },
           metadata: {
             description: draft.description.trim(),
-            imageUrl: draft.imageUrl.trim(),
+            imageUrl: normalizePublicImageUrl(draft.imageUrl),
             amenities: splitList(draft.amenities),
             facilities: splitList(draft.facilities),
             website: draft.website.trim(),

@@ -5,6 +5,7 @@ import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 import { getTypeAvailability, getRoomImageUrl, autoAssignRoomsForPublicBookings, writeAuditEvent, resolveTenantPortalFlags } from '../services/sharedServices';
 import { computeFees, getSeasonMultiplier, getRatePlanModifier, getEffectiveNightlyRate, type FeeComponent, type SeasonRow, type RatePlanRow } from '../../utils/pricing';
 import { getGlobalSettings } from '../services/settingsService';
+import { normalizePublicImageUrl } from '../../utils/imageUrl';
 import { mergeTenantErpSettings } from './settings.routes';
 import { getRequestTenantId, getTenantPropertyIds, getTenantRoomTypeIds, scopeTenant, scopeProperty, tenantOwnsProperty } from '../services/tenantScope';
 import { nextSpaId, timeToMin } from '../services/spaService';
@@ -355,9 +356,9 @@ router.get('/rooms', async (req, res) => {
       capacity: rt.max_occupancy,
       available: displayAvailable,
       features: rt.amenities || [],
-      imageUrl: rt.image_url_1 || getRoomImageUrl(rt.name),
-      imageUrl2: rt.image_url_2 || null,
-      imageUrl3: rt.image_url_3 || null,
+      imageUrl: normalizePublicImageUrl(rt.image_url_1) || getRoomImageUrl(rt.name),
+      imageUrl2: normalizePublicImageUrl(rt.image_url_2) || null,
+      imageUrl3: normalizePublicImageUrl(rt.image_url_3) || null,
       roomSizeSqm: rt.room_size_sqm,
       bedConfiguration: rt.bed_configuration,
       displayOrder: rt.display_order || 0,
