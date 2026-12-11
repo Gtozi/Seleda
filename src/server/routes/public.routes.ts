@@ -1048,9 +1048,10 @@ router.get('/gallery', async (req, res) => {
   const seen = new Set<string>();
   const images: { url: string; caption: string; category: string }[] = [];
   const pushImg = (url: string, caption: string, category: string) => {
-    if (seen.has(url)) return;
-    seen.add(url);
-    images.push({ url, caption, category });
+    const normalized = normalizePublicImageUrl(url);
+    if (seen.has(normalized)) return;
+    seen.add(normalized);
+    images.push({ url: normalized, caption, category });
   };
 
   // 1. Custom curated gallery images (from Sales -> Public Gallery, stored in properties.metadata.galleryImages)

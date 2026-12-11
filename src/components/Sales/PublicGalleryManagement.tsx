@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Image as ImageIcon, Plus, Trash2, Eye, EyeOff, ArrowUp, ArrowDown, Edit3, Check, X, ExternalLink, Building2, Loader2, Sparkles } from 'lucide-react';
+import { normalizePublicImageUrl } from '../../utils/imageUrl';
 
 interface GalleryItem {
   id: string;
@@ -142,7 +143,7 @@ const PublicGalleryManagement: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
-          url: url.trim(),
+          url: normalizePublicImageUrl(url),
           caption: caption.trim(),
           category,
           propertyId: propertyId || properties[0]?.id,
@@ -322,7 +323,7 @@ const PublicGalleryManagement: React.FC = () => {
           </div>
           {url.trim() && (
             <div className="flex items-center gap-3 pt-1">
-              <img src={url} alt="Preview" className="w-24 h-16 object-cover rounded-xl border border-slate-200" onError={e => { e.currentTarget.style.display = 'none'; }} />
+              <img src={normalizePublicImageUrl(url)} alt="Preview" className="w-24 h-16 object-cover rounded-xl border border-slate-200" onError={e => { e.currentTarget.style.display = 'none'; }} />
               <label className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer">
                 <input type="checkbox" checked={isActive} onChange={e => setIsActive(e.target.checked)} className="accent-amber-500" />
                 Visible on public website
@@ -399,7 +400,7 @@ const PublicGalleryManagement: React.FC = () => {
                 }`}
               >
                 <div className="relative h-44 bg-slate-100">
-                  <img src={item.url} alt={item.caption} className="w-full h-full object-cover" />
+                  <img src={normalizePublicImageUrl(item.url)} alt={item.caption} className="w-full h-full object-cover" />
                   <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full bg-black/70 text-white text-[10px] font-bold">
                     {item.category}
                   </span>
@@ -486,7 +487,7 @@ const PublicGalleryManagement: React.FC = () => {
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
             {filteredAuto.map((a, idx) => (
               <div key={`${a.url}-${idx}`} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-                <img src={a.url} alt={a.caption} className="w-full h-24 object-cover" />
+                <img src={normalizePublicImageUrl(a.url)} alt={a.caption} className="w-full h-24 object-cover" />
                 <div className="p-2">
                   <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">{a.caption}</p>
                   <p className="text-[10px] text-slate-400 truncate">{a.source} · {a.category}</p>
