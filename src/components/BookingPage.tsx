@@ -229,6 +229,34 @@ const FeatureBadge = ({ text }: { text: string; key?: string | number }) => {
   );
 };
 
+const RoomGallery = ({ photos, children }: { photos: string[]; children?: React.ReactNode }) => {
+  const unique = Array.from(new Set(photos.filter(Boolean))).slice(0, 3);
+  const [active, setActive] = useState(0);
+  const current = unique[Math.min(active, unique.length - 1)] || photos[0];
+  return (
+    <div className="relative w-full h-52 shrink-0">
+      <img src={current} alt="Room" loading="lazy" onError={e => { e.currentTarget.style.visibility = 'hidden'; }} className="w-full h-full object-cover bg-stone-100 group-hover:scale-[1.03] transition-transform duration-500" />
+      {unique.length > 1 && (
+        <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex items-center gap-1.5">
+          {unique.map((p, i) => (
+            <button
+              key={i}
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setActive(i); }}
+              className={`w-11 h-8 rounded-lg overflow-hidden border-2 transition-all cursor-pointer ${
+                i === Math.min(active, unique.length - 1) ? 'border-amber-400 ring-1 ring-amber-400/50' : 'border-white/60 hover:border-white'
+              }`}
+            >
+              <img src={p} alt="" loading="lazy" className="w-full h-full object-cover" />
+            </button>
+          ))}
+        </div>
+      )}
+      {children}
+    </div>
+  );
+};
+
 const Counter = ({ label, value, onChange, min = 0, max = 10 }: { label: string; value: number; onChange: (v: number) => void; min?: number; max?: number }) => (
   <div className="flex items-center justify-between gap-3">
     <span className="text-sm font-medium text-stone-700">{label}</span>
@@ -2631,8 +2659,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                               } ${soldOut ? 'opacity-60' : ''}`}
                               onClick={() => !soldOut && !otherPropertyLocked && quantity === 0 && setRoomQuantity(room.type, 1)}
                             >
-                              <div className="relative w-full h-52 shrink-0">
-                                <img src={room.imageUrl} alt={room.title} loading="lazy" onError={e => { e.currentTarget.style.visibility = 'hidden'; }} className="w-full h-full object-cover bg-stone-100 group-hover:scale-[1.03] transition-transform duration-500" />
+                              <RoomGallery photos={[room.imageUrl, room.imageUrl2, room.imageUrl3].filter((u): u is string => Boolean(u))}>
                                 {quantity > 0 && (
                                   <div className="absolute top-3 left-3 px-2.5 py-1 bg-amber-400 text-stone-900 text-[10px] font-bold uppercase tracking-wider rounded-full">
                                     {quantity} selected
@@ -2650,7 +2677,7 @@ export default function BookingPage({ embedded = false }: { embedded?: boolean }
                                     </span>
                                   </div>
                                 )}
-                              </div>
+                              </RoomGallery>
                               <div className="flex-1 p-5 flex flex-col justify-between">
                                 <div>
                                   <div className="flex items-start justify-between gap-3">
