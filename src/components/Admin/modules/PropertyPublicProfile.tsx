@@ -252,8 +252,20 @@ const PropertyPublicProfile: React.FC<{ embedded?: boolean }> = ({ embedded }) =
           URL.revokeObjectURL(objectUrl);
           const mime = keepAlpha && (file.type === 'image/png' || file.type === 'image/webp') ? 'image/webp' : 'image/jpeg';
           let dataUrl = canvas.toDataURL(mime, 0.8);
-          if (dataUrl.length > 900_000) {
-            dataUrl = canvas.toDataURL('image/jpeg', 0.68);
+          // Keep each image well under ~450KB so multi-image saves stay
+          // below the 1MB proxy body limit.
+          if (dataUrl.length > 600_000) {
+            dataUrl = canvas.toDataURL('image/jpeg', 0.6);
+          }
+          if (dataUrl.length > 600_000) {
+            const small = document.createElement('canvas');
+            small.width = Math.max(1, Math.round(w / 2));
+            small.height = Math.max(1, Math.round(h / 2));
+            const sctx = small.getContext('2d');
+            if (sctx) {
+              sctx.drawImage(canvas, 0, 0, small.width, small.height);
+              dataUrl = small.toDataURL('image/jpeg', 0.6);
+            }
           }
           resolve(dataUrl);
         } catch {

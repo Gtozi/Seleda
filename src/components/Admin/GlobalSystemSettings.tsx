@@ -486,11 +486,31 @@ function SystemModule() {
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     if (!file) return;
-                    const reader = new FileReader();
-                    reader.onloadend = () => {
-                      if (typeof reader.result === 'string') setForm(f => ({ ...f, hotelLogo: reader.result as string }));
+                    // Downscale before base64 — raw uploads blow past the
+                    // proxy's ~1MB body limit (nginx 413).
+                    const objectUrl = URL.createObjectURL(file);
+                    const img = new Image();
+                    img.onload = () => {
+                      try {
+                        const scale = Math.min(1, 512 / Math.max(img.width, img.height));
+                        const canvas = document.createElement('canvas');
+                        canvas.width = Math.max(1, Math.round(img.width * scale));
+                        canvas.height = Math.max(1, Math.round(img.height * scale));
+                        const ctx = canvas.getContext('2d');
+                        if (ctx) {
+                          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                          setForm(f => ({ ...f, hotelLogo: canvas.toDataURL('image/jpeg', 0.8) }));
+                        } else {
+                          const reader = new FileReader();
+                          reader.onloadend = () => { if (typeof reader.result === 'string') setForm(f => ({ ...f, hotelLogo: reader.result as string })); };
+                          reader.readAsDataURL(file);
+                        }
+                      } finally {
+                        URL.revokeObjectURL(objectUrl);
+                      }
                     };
-                    reader.readAsDataURL(file);
+                    img.onerror = () => URL.revokeObjectURL(objectUrl);
+                    img.src = objectUrl;
                   }}
                 />
               </label>
