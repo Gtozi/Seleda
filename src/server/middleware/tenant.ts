@@ -10,6 +10,7 @@
 
 import { Request, Response, NextFunction } from 'express';
 import { getTenantCodeFromSubdomain, BASE_DOMAIN } from './subdomain';
+import { isCustomDomainHost } from '../../lib/subdomainParser';
 import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 import { runWithTenantStore, setResolvedTenantScope, getTenantStore, EMPTY_TENANT_SCOPE } from '../services/tenantScope';
 
@@ -48,10 +49,61 @@ export function isValidTenantCode(code: string): boolean {
 // Short-lived cache — tenant rows change rarely and this runs per request.
 const CACHE_TTL_MS = 60_000;
 const tenantCache = new Map<string, { tenant: RequestTenant | null; fetchedAt: number }>();
+// Custom domain host → tenant code (null = not a registered custom domain).
+const customDomainCache = new Map<string, { code: string | null; fetchedAt: number }>();
 
 export function invalidateTenantCache(code?: string): void {
+  // Custom domain mappings are keyed by host, not code — always flush them.
+  customDomainCache.clear();
   if (code) tenantCache.delete(code);
   else tenantCache.clear();
+}
+
+function requestHostname(req: Request): string {
+  return String(req.headers.host || req.hostname || '').split(':')[0].trim().toLowerCase().replace(/\.+$/, '');
+}
+
+/**
+ * Map a tenant custom domain (tenants.settings.portal.customDomain, exposed as
+ * the generated `custom_domain` column — migration 719) to its tenant code.
+ */
+export async function lookupTenantCodeByCustomDomain(host: string): Promise<string | null> {
+  const cached = customDomainCache.get(host);
+  if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) return cached.code;
+  if (!hasSupabaseAdminConfig || !supabaseAdmin) return null;
+
+  let { data, error } = await supabaseAdmin
+    .from('tenants')
+    .select('code')
+    .eq('custom_domain', host)
+    .maybeSingle();
+  if (error) {
+    // Migration 719 not applied yet — fall back to the JSON path.
+    ({ data, error } = await supabaseAdmin
+      .from('tenants')
+      .select('code')
+      .eq('settings->portal->>customDomain', host)
+      .maybeSingle());
+  }
+
+  const code = !error && data?.code ? String(data.code) : null;
+  customDomainCache.set(host, { code, fetchedAt: Date.now() });
+  return code;
+}
+
+/**
+ * Tenant code for the request: `<code>.seledabet.com` subdomain first, then a
+ * registered custom domain (e.g. www.hotel-abc.com masking abc.seledabet.com).
+ * Unregistered foreign hosts resolve to null and behave like the main domain.
+ */
+export async function getRequestTenantCode(req: Request): Promise<string | null> {
+  const code = getTenantCodeFromSubdomain(req);
+  if (code) return code;
+  const host = requestHostname(req);
+  if (!isCustomDomainHost(host, BASE_DOMAIN)) return null;
+  const mapped = await lookupTenantCodeByCustomDomain(host);
+  (req as any).customDomain = mapped ? host : null;
+  return mapped;
 }
 
 export async function lookupTenantByCode(code: string): Promise<RequestTenant | null> {
@@ -124,9 +176,6 @@ function renderSubdomainNotFoundHtml(tenantCode: string, isLocalHost: boolean): 
 export async function requireActiveTenantSubdomain(req: Request, res: Response, next: NextFunction) {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) return next();
 
-  const tenantCode = getTenantCodeFromSubdomain(req);
-  if (!tenantCode) return next();
-
   const p = req.path || '/';
   if (
     p.startsWith('/api/') ||
@@ -140,6 +189,8 @@ export async function requireActiveTenantSubdomain(req: Request, res: Response, 
   }
 
   try {
+    const tenantCode = await getRequestTenantCode(req);
+    if (!tenantCode) return next();
     const tenant = await lookupTenantByCode(tenantCode);
     if (!tenant || tenant.status !== 'Active') {
       const host = String(req.hostname || req.headers.host || '').split(':')[0].toLowerCase();
@@ -168,7 +219,7 @@ export async function resolveTenant(req: Request, res: Response, next: NextFunct
   // populate it here, staff sessions populate it in `authenticate`.
   return runWithTenantStore(async () => {
     try {
-      const tenantCode = getTenantCodeFromSubdomain(req);
+      const tenantCode = await getRequestTenantCode(req);
       if (!tenantCode) {
         req.tenant = null;
         // Apex/www host: tenant data lives only on tenant subdomains, so

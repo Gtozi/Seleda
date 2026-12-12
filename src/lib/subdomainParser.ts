@@ -61,3 +61,43 @@ export function parseSubdomainFromHost(
 
   return prefix;
 }
+
+const IPV4_PATTERN = /^\d{1,3}(\.\d{1,3}){3}$/;
+const DOMAIN_PATTERN = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+
+function normalizeHostname(raw: string): string {
+  return String(raw || '').trim().toLowerCase().split(':')[0].replace(/\.+$/, '');
+}
+
+/**
+ * Normalize a user-entered custom domain ("https://www.Hotel.com/" →
+ * "www.hotel.com"). Returns null for empty input.
+ */
+export function normalizeCustomDomain(raw: unknown): string | null {
+  const value = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z]+:\/\//, '')
+    .replace(/[/?#].*$/, '')
+    .replace(/:\d+$/, '')
+    .replace(/\.+$/, '');
+  return value || null;
+}
+
+/** A custom domain must be a public FQDN outside the platform's own domain. */
+export function isValidCustomDomain(domain: string, baseDomain: string): boolean {
+  const base = normalizeHostname(baseDomain);
+  return DOMAIN_PATTERN.test(domain) && domain !== base && !domain.endsWith(`.${base}`);
+}
+
+/**
+ * True when the request host is a (potential) tenant custom domain: a dotted,
+ * non-IP, non-local hostname that is not the platform domain or one of its
+ * subdomains. Container-internal hosts (no dot) and IPs are never custom.
+ */
+export function isCustomDomainHost(rawHost: string, baseDomain: string): boolean {
+  const host = normalizeHostname(rawHost);
+  if (!host || !host.includes('.') || IPV4_PATTERN.test(host) || isLocalDevHostname(host)) return false;
+  const base = normalizeHostname(baseDomain);
+  return host !== base && !host.endsWith(`.${base}`);
+}

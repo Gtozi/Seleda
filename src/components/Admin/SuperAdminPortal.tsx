@@ -2220,7 +2220,15 @@ const PortalManagementTab: React.FC<{ tenants: Tenant[] }> = ({ tenants }) => {
         }
         setTouchedKeys(new Set());
         setDirty(false);
-        setNotice({ type: 'success', message: 'Portal settings and module toggles saved successfully.' });
+        const sync = asObject(asObject(data).dokployDomainSync);
+        const syncStatus = toText(sync.status);
+        if (syncStatus === 'error' || (syncStatus === 'skipped' && toText(sync.message) !== 'Domain unchanged')) {
+          setNotice({ type: 'error', message: `Settings saved, but the custom domain was not registered in Dokploy: ${toText(sync.message)}` });
+        } else {
+          setNotice({ type: 'success', message: syncStatus === 'synced'
+            ? 'Settings saved. Custom domain registered in Dokploy — HTTPS is issued on first visit once DNS points to the server.'
+            : 'Portal settings and module toggles saved successfully.' });
+        }
       } else {
         setNotice({ type: 'error', message: toText(asObject(data).error) || 'Failed to save module toggles' });
       }
@@ -2407,9 +2415,14 @@ const PortalManagementTab: React.FC<{ tenants: Tenant[] }> = ({ tenants }) => {
                     setDirty(true);
                     setNotice(null);
                   }}
-                  placeholder={`booking.${BASE_DOMAIN}`}
+                  placeholder="www.your-hotel.com"
                   className="w-full px-3 py-1.5 text-sm border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white font-mono"
                 />
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Serves this tenant's public site on the hotel's own domain (URL stays masked). The hotel must point a DNS
+                  CNAME for this host to <span className="font-mono">{selectedTenantData?.code ? `${String(selectedTenantData.code).toLowerCase()}.${BASE_DOMAIN}` : BASE_DOMAIN}</span> (or an
+                  A record to the server IP). Routing and HTTPS are registered in Dokploy automatically on save.
+                </p>
               </div>
             </div>
           </div>

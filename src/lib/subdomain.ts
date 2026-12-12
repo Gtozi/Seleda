@@ -3,10 +3,36 @@
  * Handles tenant-specific subdomains and admin subdomain in the browser
  */
 
-import { ADMIN_SUBDOMAIN, isLocalDevHostname, parseSubdomainFromHost } from './subdomainParser';
+import { ADMIN_SUBDOMAIN, isCustomDomainHost, isLocalDevHostname, parseSubdomainFromHost } from './subdomainParser';
 
 export const BASE_DOMAIN = import.meta.env.VITE_BASE_DOMAIN || 'seledabet.com';
 const IS_DEV = import.meta.env.DEV;
+
+// Tenant resolved by the server for a custom (masked) domain such as
+// www.hotel-abc.com → tenant "abc". Populated once by initCustomDomainContext()
+// before the app renders.
+let customDomainTenantCode: string | null = null;
+
+/** True when the page is served from a tenant custom domain (not *.BASE_DOMAIN). */
+export function isOnCustomDomain(): boolean {
+  return typeof window !== 'undefined' && isCustomDomainHost(window.location.host, BASE_DOMAIN);
+}
+
+/**
+ * On a custom domain the hostname carries no tenant code, so ask the server
+ * (which maps Host → tenant). Call once before rendering; no-op elsewhere.
+ */
+export async function initCustomDomainContext(): Promise<void> {
+  if (!isOnCustomDomain()) return;
+  try {
+    const res = await fetch('/api/public/tenant-context', { credentials: 'include', cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    customDomainTenantCode = typeof data?.tenantCode === 'string' && data.tenantCode ? data.tenantCode : null;
+  } catch {
+    customDomainTenantCode = null;
+  }
+}
 
 /**
  * True on the production apex/www marketing host (e.g. seledabet.com,
@@ -30,6 +56,9 @@ export interface SubdomainInfo {
  * Get subdomain information from current URL
  */
 export function getSubdomainInfo(): SubdomainInfo {
+  if (customDomainTenantCode && isOnCustomDomain()) {
+    return { subdomain: customDomainTenantCode, isAdmin: false, tenantCode: customDomainTenantCode, isMainDomain: false };
+  }
   const urlParams = new URLSearchParams(window.location.search);
   const subdomain = parseSubdomainFromHost(
     window.location.host,
@@ -76,8 +105,9 @@ export function getTenantCode(): string | null {
 export function getApiBaseUrl(): string {
   const info = getSubdomainInfo();
 
-  // Development: use same origin (localhost:3000)
-  if (IS_DEV || isLocalDevHostname(window.location.hostname)) {
+  // Development / custom domain: use same origin (the server resolves the
+  // tenant from the Host header, and cookies are host-scoped)
+  if (IS_DEV || isLocalDevHostname(window.location.hostname) || isOnCustomDomain()) {
     return window.location.origin;
   }
 

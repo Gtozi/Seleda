@@ -168,6 +168,18 @@ const createWebsiteLead = async (l: { leadName: string; company?: string; contac
   return { ok: true, id };
 };
 
+// Tenant context for the browser. On a custom (masked) domain the SPA can't
+// derive the tenant from the hostname, so it asks the server, which resolved
+// it from the Host header in resolveTenant.
+router.get('/tenant-context', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({
+    tenantCode: req.tenant?.code ? String(req.tenant.code).toLowerCase() : null,
+    tenantName: req.tenant?.name || null,
+    customDomain: (req as any).customDomain || null,
+  });
+});
+
 // Public settings (no auth)
 router.get('/settings', async (req, res) => {
   if (!hasSupabaseAdminConfig || !supabaseAdmin) {

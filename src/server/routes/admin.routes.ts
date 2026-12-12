@@ -10,7 +10,9 @@ import { hasSupabaseAdminConfig, supabaseAdmin } from '../supabaseAdmin';
 import { writeAuditEvent, processApiIntegrationsOnRead, processApiIntegrationsOnWrite, invalidateTenantSessionSettingsCache } from '../services/sessionService';
 import { getGlobalSettings, invalidateGlobalSettingsCache } from '../services/settingsService';
 import { isValidTenantCode, invalidateTenantCache } from '../middleware/tenant';
-import { isAdminSubdomain } from '../middleware/subdomain';
+import { isAdminSubdomain, BASE_DOMAIN } from '../middleware/subdomain';
+import { normalizeCustomDomain, isValidCustomDomain } from '../../lib/subdomainParser';
+import { syncDokployCustomDomain, type DokploySyncResult } from '../services/dokployService';
 import { mergeTenantErpSettings } from './settings.routes';
 import { invalidateTenantScopeCache, runWithTenantStore, getTenantStore } from '../services/tenantScope';
 import { invalidateAdminConfigCache } from '../services/adminConfigService';
@@ -317,7 +319,7 @@ router.delete('/tenants/:tenantId', authenticate, requireSuperAdmin, async (req,
     // Get tenant info for audit
     const { data: tenant } = await supabaseAdmin
       .from('tenants')
-      .select('id, name, code')
+      .select('id, name, code, settings')
       .eq('id', tenantId)
       .single();
 
@@ -365,6 +367,10 @@ router.delete('/tenants/:tenantId', authenticate, requireSuperAdmin, async (req,
         details: { tenantName: tenant.name, tenantCode: tenant.code },
       })
     );
+
+    // 5. Drop the tenant's custom domain route/certificate from Dokploy
+    const tenantCustomDomain = normalizeCustomDomain((tenant as any).settings?.portal?.customDomain);
+    if (tenantCustomDomain) await syncDokployCustomDomain(tenantCustomDomain, null);
 
     invalidateTenantCache();
     invalidateTenantScopeCache(tenantId);
@@ -898,11 +904,27 @@ router.patch('/tenants/:tenantId/module-toggles', authenticate, requireSuperAdmi
         updatedPortal.enabled = Boolean(portalSettings.enabled);
       }
       if (portalSettings.customDomain !== undefined) {
-        const trimmed = typeof portalSettings.customDomain === 'string' ? portalSettings.customDomain.trim() : '';
-        if (!trimmed) delete updatedPortal.customDomain;
-        else updatedPortal.customDomain = trimmed;
+        const domain = normalizeCustomDomain(portalSettings.customDomain);
+        if (!domain) delete updatedPortal.customDomain;
+        else {
+          if (!isValidCustomDomain(domain, BASE_DOMAIN)) {
+            return res.status(400).json({ error: `Invalid custom domain "${domain}". Use a full hostname like www.your-hotel.com (not a ${BASE_DOMAIN} address).` });
+          }
+          const { data: clash } = await supabaseAdmin
+            .from('tenants')
+            .select('id, name')
+            .neq('id', tenantId)
+            .eq('settings->portal->>customDomain', domain)
+            .limit(1);
+          if (clash?.length) {
+            return res.status(409).json({ error: `Custom domain "${domain}" is already used by tenant "${clash[0].name}".` });
+          }
+          updatedPortal.customDomain = domain;
+        }
       }
     }
+    const previousCustomDomain = normalizeCustomDomain(currentSettings.portal?.customDomain);
+    const nextCustomDomain = normalizeCustomDomain(updatedPortal.customDomain);
 
     // Keep portal booking/guest flags aligned with their moduleToggles keys
     if (typeof moduleToggles.public_booking === 'boolean') {
@@ -946,8 +968,13 @@ router.patch('/tenants/:tenantId/module-toggles', authenticate, requireSuperAdmi
       .single();
 
     if (updateError) {
+      if (updateError.code === '23505') {
+        return res.status(409).json({ error: `Custom domain "${nextCustomDomain}" is already used by another tenant.` });
+      }
       return res.status(500).json({ error: updateError.message });
     }
+
+    const dokployDomainSync: DokploySyncResult = await syncDokployCustomDomain(previousCustomDomain, nextCustomDomain);
 
     await writeAuditEvent({
       req,
@@ -956,7 +983,7 @@ router.patch('/tenants/:tenantId/module-toggles', authenticate, requireSuperAdmi
       entityType: 'tenant',
       entityId: tenantId,
       module: 'admin',
-      details: { moduleToggles, portal: updatedPortal },
+      details: { moduleToggles, portal: updatedPortal, dokployDomainSync },
     });
 
     invalidateTenantCache();
@@ -967,6 +994,7 @@ router.patch('/tenants/:tenantId/module-toggles', authenticate, requireSuperAdmi
       tenant: updatedTenant,
       moduleToggles,
       portalSettings: flags.portalSettings,
+      dokployDomainSync,
       effectivePortalFlags: {
         publicPortalEnabled: flags.publicPortalEnabled,
         publicBookingEnabled: flags.publicBookingEnabled,
